@@ -175,6 +175,7 @@ impl PendingCall {
             CallKind::PublishPort { shell, spec } | CallKind::UnpublishPort { shell, spec } => {
                 format!("{shell} {spec}")
             }
+            CallKind::SaveTemplate { shell, tag } => format!("{shell} {tag}"),
             CallKind::Shell(ShellCall::CloseShell { shell })
             | CallKind::SendInput { shell, .. } => shell.clone(),
             CallKind::Shell(ShellCall::ReadShell {

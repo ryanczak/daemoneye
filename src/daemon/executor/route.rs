@@ -242,6 +242,9 @@ where
         CallKind::PublishPort { .. } | CallKind::UnpublishPort { .. } => {
             dispatch_sandboxes::dispatch_port(call, client, ctx, is_ghost).await
         }
+        CallKind::SaveTemplate { .. } => {
+            dispatch_sandboxes::dispatch_save_template(call, client, ctx, is_ghost).await
+        }
         CallKind::SendInput { .. } => {
             dispatch_send_input::dispatch(
                 call,

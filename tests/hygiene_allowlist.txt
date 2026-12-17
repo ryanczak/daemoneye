@@ -47,7 +47,8 @@ test src/daemon/executor/sbx_tests.rs 2540
 # (the minimal_args arm and the approval-gate test). M50 phase-09b —
 # inspect_sandbox (the minimal_args arm and the group entry). M50 phase-09c —
 # publish_port / unpublish_port (the minimal_args arms and the group entries).
-test src/ai/tools/dispatch_tests.rs 2063
+# M50 phase-11c — save_template (the minimal_args arm and the group entry).
+test src/ai/tools/dispatch_tests.rs 2065
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
@@ -69,16 +70,17 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 166
 # bringing trial_sandbox back under the line cap; line removed.
 # M49 phase-08b2 — runbook trials (the `ghost:` binding in the route arm).
 # M49 phase-09b3 — apply_sandbox_fit. M49 phase-10c — the trial arm waits
-# for the startup sweep.
-fn src/daemon/executor/route.rs route 200
+# for the startup sweep. M50 phase-11c — save_template (one more arm).
+fn src/daemon/executor/route.rs route 202
 # M50 phase-03b — the two new `open_shell` arguments (`sandbox`, `agent`)
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`
 # and its `impl_tool_args!` line. M50 phase-09b — `inspect_sandbox` adds
 # `InspectSandboxArgs` and its `impl_tool_args!` line. M50 phase-09c —
 # `publish_port` / `unpublish_port` add their args structs and
-# `impl_tool_args!` lines.
-file src/ai/tools/args.rs 830
+# `impl_tool_args!` lines. M50 phase-11c — `save_template` adds
+# `SaveTemplateArgs` and its `impl_tool_args!` line.
+file src/ai/tools/args.rs 837
 # M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
 # their wire tests push src/ipc.rs past its cap. M50 08 — the `change` field
 # on `ScheduleWritePrompt` adds four. M50 phase-04b — one

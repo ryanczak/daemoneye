@@ -105,6 +105,14 @@ const TABLE: &[Row] = &[
              ~/.daemoneye changes, so there is no artifact event to log",
         ),
     },
+    Row {
+        tools: &["save_template"],
+        events: None,
+        exemption: Some(
+            "saves an sbx template image from a sandbox; nothing under \
+             ~/.daemoneye changes, so there is no artifact event to log",
+        ),
+    },
 ];
 
 #[test]

@@ -83,6 +83,7 @@ pub fn dispatch_tool_event(
         "inspect_sandbox" => dispatch::<InspectSandboxArgs>(id, args, ts),
         "publish_port" => dispatch::<PublishPortArgs>(id, args, ts),
         "unpublish_port" => dispatch::<UnpublishPortArgs>(id, args, ts),
+        "save_template" => dispatch::<SaveTemplateArgs>(id, args, ts),
         "close_shell" => dispatch::<CloseShellArgs>(id, args, ts),
         "watch_shell" => dispatch::<WatchShellArgs>(id, args, ts),
         "send_input" => dispatch::<SendInputArgs>(id, args, ts),

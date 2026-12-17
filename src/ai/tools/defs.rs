@@ -40,6 +40,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "publish_port",
     "run_sandbox",
     "run_terminal_command",
+    "save_template",
     "unpublish_port",
     "schedule_command",
     "send_input",
@@ -978,6 +979,34 @@ pub static TOOLS: &[ToolDef] = &[
                 ty: ParamTy::Str,
                 required: true,
                 description: "The port spec to remove, e.g. \"8080\" or \"18081:9090\".",
+            },
+        ],
+        deferred_group: Some("sandboxes"),
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "save_template",
+        description: "Save a sandbox shell's live sandbox as an sbx template so a profile can \
+                      build from it with `template = \"<tag>\"`. The sandbox is stopped first \
+                      — every shell running in it ends — then `sbx template save` snapshots \
+                      its image and the result names the saved image and its size. `tag` is \
+                      an image tag, such as my-env:v1. The user is asked every time — never \
+                      covered by a session grant. Refused to Ghost Shells and to a shell that \
+                      is not a sandbox shell this session owns.",
+        params: &[
+            ParamDef {
+                name: "shell",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Sandbox shell id to save from (e.g. \"s3\"). Get ids from \
+                              list_shells; a shell that is not a sandbox shell is refused.",
+            },
+            ParamDef {
+                name: "tag",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The template tag to save under, e.g. \"my-env:v1\". Saving the \
+                              same tag again overwrites it.",
             },
         ],
         deferred_group: Some("sandboxes"),

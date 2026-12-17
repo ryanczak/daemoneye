@@ -1,7 +1,7 @@
 # Phase 11c — sbx-template-save: `save_template`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `d8b0bd5d`)
 **Depends on:** 11a and 11b (done)
 **Estimated diff:** about +400 lines: one tool through the add-a-tool checklist, one seam, one timeout bound, about eight tests, docs
@@ -142,3 +142,76 @@ Finally, the existing `doc_truth` and `dispatch_tests` tables pass with the new 
 - Restarting the shells after the save.
 
 ## Update Log
+
+### Update — 2026-12-17 01:01 (started)
+
+Work has begun: the `command_timeout` 900 s bound for `template save` and its
+test are in, `template_tag_is_valid` is `pub`, and the seam, checklist wiring
+and docs follow.
+
+### Update — 2026-12-17 01:30 (end-to-end verification)
+
+All acceptance criteria were run from `bash -c` against the real artifacts.
+
+**AC1 — every named test exists** (prints nothing):
+```
+$ for t in save_template_stops_then_saves_and_lists save_template_names_the_shells_it_ends save_template_refuses_a_bad_tag_before_asking a_declined_save_changes_nothing a_failed_save_says_the_sandbox_is_stopped a_save_whose_tag_is_not_listed_says_so save_template_is_refused_to_ghosts; do grep -qE "fn $t\b" src/daemon/executor/dispatch_sandboxes.rs || echo "missing: $t"; done; grep -rqE "fn template_save_has_a_long_bound\b" src/shell/ || echo "missing: template_save_has_a_long_bound"
+(no output)
+```
+
+**AC2 — the approval-gate entry:**
+```
+$ sed -n '/APPROVAL_GATED_TOOLS/,/^];/p' src/ai/tools/defs.rs | grep -c '^    "save_template",$'
+1
+```
+
+**AC3 — the CLAUDE.md count line:**
+```
+$ grep -c '^\*\*67 tools: 34 core + 33 deferred\.\*\*' CLAUDE.md
+1
+```
+
+**AC4 — no suppressed-outcome idioms in the new diff:**
+```
+$ git diff d8b0bd5d -- src/daemon/executor/dispatch_sandboxes.rs | grep -E '^\+' | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'
+0
+```
+
+**AC5 — no failing test suites:**
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+
+**AC6 — preservation (sbx untouched):** `sbx ls --json` printed `[]` before
+and after the full test run.
+
+**Positive control for AC6:** the same session ran the mutation checks, each
+of which made a named test fail (below) — the harness measures live code, not
+silence.
+
+**Mutation 1 — skip the stop:**
+```
+test daemon::executor::dispatch_sandboxes::tests::save_template_stops_then_saves_and_lists ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out; finished in 0.04s
+```
+(restored with the backup copy; test passes again)
+
+**Mutation 2 — name exited shells too:**
+```
+test daemon::executor::dispatch_sandboxes::tests::save_template_names_the_shells_it_ends ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out; finished in 0.04s
+```
+(restored; test passes again)
+
+**Mutation 3 — drop the 900 s bound:**
+```
+test shell::sbx_backend::tests::template_save_has_a_long_bound ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out; finished in 0.00s
+```
+(restored; test passes again)
+
+**Gates:** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets
+--all-features -- -D warnings` — 0 errors, 0 warnings; full `cargo test` —
+`4715 passed; 0 failed; 10 ignored` in the lib plus every integration suite
+`ok.`.

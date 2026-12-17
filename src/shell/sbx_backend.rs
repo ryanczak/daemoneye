@@ -27,7 +27,8 @@ pub const RUN_SANDBOX_MAX_SECS: u64 = 3600;
 /// can pull a cold kit, which takes minutes; a trial's `exec` of a
 /// `de-fit-*` sandbox runs a script, which gets [`TRIAL_RUN_SECS`]; a
 /// sandbox run's `exec` of a `de-run-*` sandbox gets [`RUN_SANDBOX_MAX_SECS`]
-/// as its backstop; every other command is a quick probe or exec.
+/// as its backstop; a `template save` builds an image, which gets 900 s;
+/// every other command is a quick probe or exec.
 pub fn command_timeout(args: &[String]) -> std::time::Duration {
     let verb = args
         .iter()
@@ -42,6 +43,12 @@ pub fn command_timeout(args: &[String]) -> std::time::Duration {
         && args.iter().any(|a| sbx::is_run_sandbox(a))
     {
         std::time::Duration::from_secs(RUN_SANDBOX_MAX_SECS)
+    } else if verb.map(String::as_str) == Some("template")
+        && args
+            .windows(2)
+            .any(|w| w[0] == "template" && w[1] == "save")
+    {
+        std::time::Duration::from_secs(900)
     } else {
         std::time::Duration::from_secs(10)
     }
@@ -338,6 +345,22 @@ mod tests {
             command_timeout(&shell),
             std::time::Duration::from_secs(10),
             "a de-shell-* exec keeps the 10 s bound"
+        );
+    }
+
+    #[test]
+    fn template_save_has_a_long_bound() {
+        let save = sbx::template_save_args("n", "t:v1");
+        assert_eq!(
+            command_timeout(&save),
+            std::time::Duration::from_secs(900),
+            "a template save gets the 900 s image-build bound"
+        );
+        let ls = sbx::template_ls_args();
+        assert_eq!(
+            command_timeout(&ls),
+            std::time::Duration::from_secs(10),
+            "template ls keeps the 10 s default"
         );
     }
 

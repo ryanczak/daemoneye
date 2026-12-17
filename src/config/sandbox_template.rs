@@ -6,7 +6,7 @@
 use crate::config::diagnostic::Severity;
 
 /// `^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`.
-fn template_tag_is_valid(tag: &str) -> bool {
+pub fn template_tag_is_valid(tag: &str) -> bool {
     let mut name = tag;
     if let Some(index) = tag.find(':') {
         let (head, tail) = tag.split_at(index);

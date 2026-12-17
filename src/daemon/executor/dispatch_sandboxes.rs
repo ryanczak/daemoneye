@@ -1,15 +1,18 @@
-//! `inspect_sandbox` (M50 09b) and the port tools `publish_port` /
-//! `unpublish_port` (M50 09c): a deferred group, `sandboxes`.
+//! `inspect_sandbox` (M50 09b), the port tools `publish_port` /
+//! `unpublish_port` (M50 09c) and `save_template` (M50 11c): a deferred
+//! group, `sandboxes`.
 
 use super::{SessionCtx, ToolCallOutcome, call_owner};
 use crate::ai::filter::mask_sensitive;
 use crate::ai::types::{CallKind, PendingCall};
+use crate::config::sandbox_template::template_tag_is_valid;
 use crate::daemon::executor::shell_sandbox::SandboxShellReply;
 use crate::shell::sbx::{
     PublishedPort, SandboxInspect, inspect_args, parse_inspect_json, parse_port_ls_json,
-    port_ls_args, port_publish_args, port_unpublish_args,
+    parse_template_ls_json, port_ls_args, port_publish_args, port_unpublish_args, stop_args,
+    template_ls_args, template_save_args,
 };
-use crate::shell::{Owner, SbxRunner, ShellRegistry, VmRun};
+use crate::shell::{Owner, SbxRunner, ShellRegistry, VmRun, with_shells};
 
 /// One port of a `ports:` block, shared with the port tools' results.
 pub(crate) fn render_ports(ports: &[PublishedPort]) -> String {
@@ -276,6 +279,125 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     }
 }
 
+/// `save_template`'s seam (M50 11c): the shared target check, the tag check,
+/// the shell list, the prompt, then the three sbx calls — stop, template
+/// save, template ls — and the masked result. Saving needs a stopped
+/// sandbox, so stopping is the first approved step; it ends every shell in
+/// that sandbox, which the prompt names.
+#[allow(clippy::too_many_arguments)] // 8 params: the seam the spec pins, shaped like `port_change_with`
+pub(crate) async fn save_template_with<C: super::client::ToolClient>(
+    reg: &ShellRegistry,
+    run: &SbxRunner,
+    client: &mut C,
+    call_id: &str,
+    shell: &str,
+    tag: &str,
+    caller: &Owner,
+    is_ghost: bool,
+) -> anyhow::Result<ToolCallOutcome> {
+    let (name, profile) = match sandbox_target(reg, shell, caller, is_ghost, "save_template") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(ToolCallOutcome::Result(refusal)),
+    };
+    if !template_tag_is_valid(tag) {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Error: template \"{tag}\": an image tag, such as my-env:v1"
+        )));
+    }
+    let shell_list: String = with_shells(reg, |store| {
+        let mut ids: Vec<(u32, String)> = store
+            .values()
+            .filter(|r| r.sandbox.as_deref() == Some(name.as_str()) && r.exited_unix.is_none())
+            .map(|r| (r.id.index(), r.id.as_str().to_string()))
+            .collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|(_, id)| id)
+            .collect::<Vec<String>>()
+            .join(", ")
+    });
+    let action = format!("save sandbox {name} (shell {shell}) as template {tag}");
+    let lines = vec![
+        format!("stops the sandbox first: its shells end ({shell_list})"),
+        format!("a profile builds from it with template = \"{tag}\""),
+    ];
+    let reply = super::shell_sandbox::ask_sandbox_shell(
+        call_id,
+        profile.as_deref().unwrap_or(""),
+        lines,
+        None,
+        Some(&action),
+        client,
+    )
+    .await?;
+    match reply {
+        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
+            "The user declined to save sandbox {name} as template {tag}. \
+             Nothing was changed."
+        ))),
+        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
+        SandboxShellReply::Approved => {
+            let stop_run = run(stop_args(std::slice::from_ref(&name))).await;
+            if stop_run.code != Some(0) {
+                return Ok(ToolCallOutcome::Result(format!(
+                    "Error: sbx stop failed: {}",
+                    first_error_line(&stop_run)
+                )));
+            }
+            let save_argv = template_save_args(&name, tag);
+            let save_run = super::client::with_keepalive_client(client, run(save_argv)).await?;
+            if save_run.code != Some(0) {
+                return Ok(ToolCallOutcome::Result(format!(
+                    "Error: sbx template save failed: {}. \
+                     The sandbox {name} is stopped; its shells ended.",
+                    first_error_line(&save_run)
+                )));
+            }
+            let ls_run = run(template_ls_args()).await;
+            let listed = if ls_run.code != Some(0) {
+                Err(format!(
+                    "sbx template ls failed: {}",
+                    first_error_line(&ls_run)
+                ))
+            } else {
+                match parse_template_ls_json(&ls_run.stdout) {
+                    Some(images) => images
+                        .iter()
+                        .find(|image| {
+                            image.short_ref() == tag
+                                || (tag.rsplit_once(':').is_none()
+                                    && image.short_ref() == format!("{tag}:latest"))
+                        })
+                        .map(|image| (image.short_ref(), image.size))
+                        .ok_or_else(|| "no such tag in sbx template ls".to_string()),
+                    None => Err("unrecognised sbx template ls output".to_string()),
+                }
+            };
+            let first = match listed {
+                Ok((short_ref, size)) => {
+                    format!(
+                        "saved sandbox {name} (shell {shell}) as template {short_ref}, \
+                         {:.1} MB",
+                        size as f64 / 1_000_000.0
+                    )
+                }
+                Err(reason) => {
+                    format!(
+                        "saved sandbox {name} (shell {shell}) as template {tag} (not listed: {reason})"
+                    )
+                }
+            };
+            let result = format!(
+                "{first}\n\
+                 The sandbox is stopped and its shells ended ({shell_list}). \
+                 A profile builds from it with template = \"{tag}\" (pull defaults \
+                 to never with a template)."
+            );
+            Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
+        }
+    }
+}
+
 pub(super) async fn dispatch(
     call: &PendingCall,
     ctx: SessionCtx<'_>,
@@ -316,6 +438,27 @@ pub(super) async fn dispatch_port<C: super::client::ToolClient>(
     let run = ctx.sandboxes.sbx_runner();
     port_change_with(
         ctx.shells, &run, client, &call.id, shell, spec, publish, &caller, is_ghost,
+    )
+    .await
+}
+
+/// `save_template` (M50 11c): only fetches the owner, the runner and the
+/// registry, as `dispatch_port` does, then hands the call to the seam.
+pub(super) async fn dispatch_save_template<C: super::client::ToolClient>(
+    call: &PendingCall,
+    client: &mut C,
+    ctx: SessionCtx<'_>,
+    is_ghost: bool,
+) -> anyhow::Result<ToolCallOutcome> {
+    let CallKind::SaveTemplate { shell, tag } = &call.kind else {
+        return Ok(ToolCallOutcome::Result(
+            "Error: save_template dispatch reached with a non-save_template call.".to_string(),
+        ));
+    };
+    let caller = call_owner(is_ghost, ctx.session_id);
+    let run = ctx.sandboxes.sbx_runner();
+    save_template_with(
+        ctx.shells, &run, client, &call.id, shell, tag, &caller, is_ghost,
     )
     .await
 }
@@ -947,5 +1090,323 @@ mod tests {
                 port_ls_args("m50-probe-ports")
             ]
         );
+    }
+
+    // ── save_template (M50 11c)
+
+    const STOP_STDOUT: &str = include_str!("../../../tests/fixtures/sbx/v0.56.0/stop-stdout.txt");
+    const TEMPLATE_SAVE_STDOUT: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/template-save-stdout.txt");
+    const TEMPLATE_LS_ONE: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/template-ls-one.json");
+    const TEMPLATE_SAVE_RUNNING_STDERR: &str = include_str!(
+        "../../../tests/fixtures/sbx/v0.56.0/template-save-running-noinput-stderr.txt"
+    );
+
+    /// The seam driven the way production drives it: canned reply bytes in,
+    /// the outcome and every `Response` frame out.
+    async fn run_save_template(
+        reg: &ShellRegistry,
+        runner: &SbxRunner,
+        canned: Vec<u8>,
+        caller: &Owner,
+        tag: &str,
+        is_ghost: bool,
+    ) -> PortRun {
+        let mut writer = PortWriter(Vec::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(canned));
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let outcome = save_template_with(
+            reg,
+            runner,
+            &mut client,
+            "st-1",
+            "s3",
+            tag,
+            caller,
+            is_ghost,
+        )
+        .await
+        .expect("the save must not error");
+        let frames: Vec<crate::ipc::Response> = String::from_utf8_lossy(&writer.0)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        PortRun { outcome, frames }
+    }
+
+    fn save_reply_bytes(approved: bool, msg: Option<&str>) -> Vec<u8> {
+        let line = serde_json::to_string(&crate::ipc::Request::SandboxShellResponse {
+            id: "st-1".to_string(),
+            approved,
+            user_message: msg.map(str::to_string),
+        })
+        .unwrap();
+        format!("{line}\n").into_bytes()
+    }
+
+    #[test]
+    fn save_template_stops_then_saves_and_lists() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            Some("web"),
+        )]);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_SAVE_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_LS_ONE, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "m50-probe-tpl:v1",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                stop_args(&["m50-probe-ports".to_string()]),
+                template_save_args("m50-probe-ports", "m50-probe-tpl:v1"),
+                template_ls_args(),
+            ]
+        );
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "saved sandbox m50-probe-ports (shell s3) as template \
+                 m50-probe-tpl:v1, 233.4 MB\n\
+                 The sandbox is stopped and its shells ended (s3). A profile \
+                 builds from it with template = \"m50-probe-tpl:v1\" (pull \
+                 defaults to never with a template)."
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn save_template_names_the_shells_it_ends() {
+        let owner = Owner::Chat("sess-a".to_string());
+        let reg = registry_with(vec![
+            profiled_sandbox_record(3, owner.clone(), Some("web")),
+            sandbox_record(4, owner.clone(), Some("m50-probe-ports".to_string()), true),
+            sandbox_record(
+                10,
+                owner.clone(),
+                Some("m50-probe-ports".to_string()),
+                false,
+            ),
+            sandbox_record(
+                5,
+                Owner::Chat("sess-b".to_string()),
+                Some("other-sbx".to_string()),
+                false,
+            ),
+        ]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome: _, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(false, None),
+            &caller,
+            "my-env:v1",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        assert_eq!(
+            frames[0],
+            crate::ipc::Response::SandboxShellPrompt {
+                id: "st-1".to_string(),
+                profile: "web".to_string(),
+                lines: vec![
+                    "stops the sandbox first: its shells end (s3, s10)".to_string(),
+                    "a profile builds from it with template = \"my-env:v1\"".to_string(),
+                ],
+                command: None,
+                action: Some(
+                    "save sandbox m50-probe-ports (shell s3) as template my-env:v1".to_string()
+                ),
+            }
+        );
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn save_template_refuses_a_bad_tag_before_asking() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "Bad Tag",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: template \"Bad Tag\": an image tag, such as my-env:v1".to_string()
+            )
+        );
+        assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_declined_save_changes_nothing() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(false, None),
+            &caller,
+            "my-env:v1",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "the prompt is still asked: {frames:?}");
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "The user declined to save sandbox m50-probe-ports as template \
+                 my-env:v1. Nothing was changed."
+                    .to_string()
+            )
+        );
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_failed_save_says_the_sandbox_is_stopped() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", TEMPLATE_SAVE_RUNNING_STDERR));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "my-env:v1",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: sbx template save failed: error: prompts are disabled \
+                 by --no-input; run without --no-input to answer the prompt. \
+                 The sandbox m50-probe-ports is stopped; its shells ended."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                stop_args(&["m50-probe-ports".to_string()]),
+                template_save_args("m50-probe-ports", "my-env:v1"),
+            ]
+        );
+        assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+    }
+
+    #[test]
+    fn a_save_whose_tag_is_not_listed_says_so() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_SAVE_STDOUT, ""));
+        canned.lock().unwrap().push(run(Some(0), "[]", ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames: _ } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "my-env:v1",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "saved sandbox m50-probe-ports (shell s3) as template my-env:v1 \
+                 (not listed: no such tag in sbx template ls)\n\
+                 The sandbox is stopped and its shells ended (s3). A profile \
+                 builds from it with template = \"my-env:v1\" (pull defaults \
+                 to never with a template)."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                stop_args(&["m50-probe-ports".to_string()]),
+                template_save_args("m50-probe-ports", "my-env:v1"),
+                template_ls_args(),
+            ]
+        );
+    }
+
+    #[test]
+    fn save_template_is_refused_to_ghosts() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let ghost_caller = call_owner(true, Some("gsid-1"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &ghost_caller,
+            "my-env:v1",
+            true,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: save_template is not available to a Ghost Shell.".to_string()
+            )
+        );
+        assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
     }
 }

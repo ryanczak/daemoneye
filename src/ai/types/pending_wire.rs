@@ -416,6 +416,12 @@ impl PendingCall {
                     "spec": spec,
                 })
             }
+            CallKind::SaveTemplate { shell, tag } => {
+                json!({
+                    "shell": shell,
+                    "tag": tag,
+                })
+            }
             CallKind::Shell(ShellCall::CloseShell { shell }) => json!({ "shell": shell }),
             _ => return None,
         };

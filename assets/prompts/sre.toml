@@ -587,6 +587,13 @@ returns a short already-active note instead of the body again.
   picks the host port when the spec gives none. The user is asked every \
   time; no session grant covers them. Never guess a host port: read the \
   result, which re-lists the sandbox's ports.
+- The same group holds `save_template(shell, tag)`: save a sandbox shell's \
+  sandbox as an sbx template, so a profile can build from it with \
+  `template = "<tag>"`. The sandbox is stopped first — every shell running \
+  in it ends, which the panel names — then the image is snapshotted; the \
+  result names the saved image and its size. `tag` is an image tag, such as \
+  `my-env:v1`; saving the same tag again overwrites it. The user is asked \
+  every time; no session grant covers it. A Ghost Shell's call is refused.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

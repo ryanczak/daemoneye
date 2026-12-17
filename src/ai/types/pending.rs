@@ -482,6 +482,13 @@ pub enum CallKind {
         shell: String,
         spec: String,
     },
+    /// Save a live sandbox shell's sandbox as an sbx template (M50 11c).
+    /// Always asked; no session grant. The sandbox is stopped first, which
+    /// ends every shell in it.
+    SaveTemplate {
+        shell: String,
+        tag: String,
+    },
     /// Write text, named keys, or both into a live PTY shell's input (M22
     /// phase-05; M28 phase-02e adds `keys` and `paste`). Approval-gated on
     /// every call; `enter` appends the carriage return (true only by default
@@ -545,6 +552,7 @@ impl PendingCall {
                 | CallKind::InspectSandbox { .. }
                 | CallKind::PublishPort { .. }
                 | CallKind::UnpublishPort { .. }
+                | CallKind::SaveTemplate { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
                 | CallKind::TrialSandbox { .. }
@@ -610,6 +618,7 @@ impl PendingCall {
             CallKind::InspectSandbox { .. } => "inspect_sandbox",
             CallKind::PublishPort { .. } => "publish_port",
             CallKind::UnpublishPort { .. } => "unpublish_port",
+            CallKind::SaveTemplate { .. } => "save_template",
             CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
             CallKind::Artifact(ArtifactCall::CreateAgent(_)) => "create_agent",
