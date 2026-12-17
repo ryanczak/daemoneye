@@ -1,7 +1,7 @@
 # Phase 13c — live-findings: kept-profile wording, shells ended by save_template, the false unused-profile warning
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-17 (at `d81571e8`)
 **Depends on:** 13a (done). 13b (the close) waits on this phase.
 **Tags:** language=rust, kind=fix, size=s
@@ -177,3 +177,135 @@ wholesale suppression of profile warnings cannot pass.
 **Gates:** `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
 `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test`
 all green.
+
+### Update — 2026-12-17 18:38 (complete, server-authored)
+
+**Summary:** **总结 + 评审备注**
+
+完成了 Phase 13c 的所有三项发现，在一个提交中完成 (`03dc089`, working tree clean, phase doc status left at `in-progress` for the server's completion tail)。
+
+- **F4:** 从 `workspace_check.rs` 中移除了 "named by no agent" 警告；`unused_profile_diagnostics` 变更为 `host_profile_diagnostics(cfg, out)` 并仅保留了 `host` 警告。`AgentRefs`/`runbook_diagnostics` 由此丢失了现在未使用的 `sandbox`/profile-name 返回值。测试已根据规范重命名；未解析调度文件测试的正向控制现在通过预先存在的 `[sandbox.profile.host]` 警告来断言“其他规则仍然报告”。
+- **F2:** `sandbox_shell_lines` 在 `keep = true` 时输出了 kept-sandbox 句子（`sandbox_run_lines` 对于 kept 配置仍显示 "removed when the command ends"）；kept 的 `open_shell(sandbox)` 结果为 `close_shell ends it.` + 现有的 `kept_note`，而非 `removed within a minute`；`open_shell` 的 `sandbox` 参数描述以及 sre.toml 中的句子均新增了关于 kept 的条款。
+- **F3:** 新增了 `stamp_shells_ended_by_stop` 到 `dispatch_sandboxes.rs`（未发现可重用的真实连接点 `closed_by_observed_end` —— 它接收一个 shell/lock 对，而不是带有共享截止时间的一组沙箱 shell，因此根据规范的 "otherwise write a small helper here" 在本地编写了一个小型辅助函数）。它收集了停止的沙箱尚未退出的 shell（与 `shell_list` 过滤器相同），轮询主机锁最多 1.5 秒，且不持有注册表锁，并在简短的 `with_shells` 获取中标记 `exited_unix`；在截止时间仍存活的宿主机将保持未标记状态。从 `save_template_with` 中在 `sbx stop` 成功后调用，涵盖了失败和成功的保存路径。
+
+**评审备注：** (1) 测试连接调整：新测试驱动现有的 `run_save_template` 连接点，但对于四个异步测试直接在 `#[tokio::test]` 中调用它，而不是通过 `tokio_block`（它是 `#[test]` 专用的运行时助手；从异步测试中调用它会触发 panic）。每个新增的异步测试都首先获取 `crate::test_home()`，以便锁探测位于沙箱主目录下。(2) `a_kept_open_result_does_not_say_removed` 使用一个 `keep = true` 配置来驱动完整的审批打开流程，并模拟了 `reuse_kept` 的预检和 ls 以及创建路径的预检和创建（与 `shell_sandbox.rs` 中现有的 kept-profile 测试使用的种子相同）。(3) 超出范围且未触动：独立消亡的 shell（F5/F6、每小时的 reaper 未变）。E2E 验证：所有验收标准的 grep/测试运行均已粘贴到阶段文档的 Update Log 中，每个标准都有正向控制；所有四个门控检查通过。
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.52s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (2458556): No such process
+kill: (-2459231): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/prompts/sre.toml` — +3 -1
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-13c-live-findings.md` — +84 -1
+- `src/ai/tools/defs.rs` — +3 -1
+- `src/config/sandbox_shell_lines.rs` — +39 -12
+- `src/daemon/executor/dispatch_open_shell.rs` — +82 -2
+- `src/daemon/executor/dispatch_sandboxes.rs` — +214 -0
+- `src/daemon/workspace_check.rs` — +29 -120
+
+**Commit:** 03dc0890851e9bbe54175f21bdf639974cd59f47
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
