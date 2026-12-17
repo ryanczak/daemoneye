@@ -1,7 +1,7 @@
 # Phase 10b — sbx-exec-opts: the profile's `workdir` and `user` on every command exec
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `eeb723da`)
 **Depends on:** phase 10a (`SandboxProfile.workdir` / `.user`, `src/shell/sbx_env.rs`)
 **Estimated diff:** about +350 lines: one options type, three argv builders changed, one argv parser widened, six spawn call sites, about nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — review: bounced (bug-10b-1 a runbook fit trial's ghost shell takes the ghost's cleared profile options, not the draft's; bug-10b-2 a second `run_sandbox_runs_as_the_profiles_user` in `dispatch_open_shell.rs` passes under mutation 3). Status `in-progress`.
 
 ## Goal
 
@@ -88,11 +89,16 @@ Beside the existing run and trial tests:
 8. `run_sandbox_runs_as_the_profiles_user`: a profile with `user = "root"` and `workdir = "/srv"`. The recorded exec of the `de-run-*` sandbox is the whole `command_exec_args` argv.
 9. `a_trial_runs_the_script_with_the_drafts_exec_opts`: the same for the trial's script exec.
 
+Added at the bounce (bug-10b-1), in `src/daemon/executor/`:
+
+10. `a_trial_ghosts_shell_takes_the_drafts_exec_opts`: the options a ghost's sandbox shell is spawned with, resolved by the one function the spawn closure in `run_ghost_sandbox_branch` calls. A session registered as a trial ghost, whose draft has `user = "root"` and `workdir = "/srv"`, gives that whole `ExecOpts`. An unregistered ghost gives its `ghost_profile`'s options. See [bug-10b-1](bugs/bug-10b-1.md).
+
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
 1. Drop the `-u` pair from `sbx_target_from_host` → `a_tagged_shell_with_exec_opts_is_still_a_target` fails.
 2. Make `vm_signal_args` ignore `user` → `vm_signals_run_as_the_shells_user` fails.
-3. Make `run_sandbox` use `exec_args` again → `run_sandbox_runs_as_the_profiles_user` fails.
+3. Make `run_sandbox` use `exec_args` again → `run_sandbox_runs_as_the_profiles_user` fails, with `0 passed` (bug-10b-2: exactly one test carries the name).
+4. (bounce) Make the ghost-spawn resolution ignore the trial registration → `a_trial_ghosts_shell_takes_the_drafts_exec_opts` fails.
 
 ## Spec
 
@@ -113,6 +119,8 @@ Beside the existing run and trial tests:
 4. `for f in src/daemon/executor/sbx_tests.rs; do sed -n '/exec options (M50 10b)/,$p' $f | grep -cE 'starts_with\(|\.contains\('; done` prints `0`.
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 6. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+7. (bug-10b-1) `grep -rqE "fn a_trial_ghosts_shell_takes_the_drafts_exec_opts\b" src/daemon/executor/ || echo "missing: a_trial_ghosts_shell_takes_the_drafts_exec_opts"` prints nothing. Today it prints the `missing:` line.
+8. (bug-10b-2) `grep -rcE "fn run_sandbox_runs_as_the_profiles_user\b" src/daemon/executor/ | grep -vc ":0$"` prints `1`. Today it prints `2`.
 
 ## Out of scope
 
@@ -354,3 +362,43 @@ kill: (-1640486): No such process
 **Commit:** 7c7609fbf6c64a7d0d9d0a09113aa44e99685637
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-17 (bounced)
+
+The run completed (227 turns) and committed the phase (7c7609fb feat; 6b5b146a the server-authored bookkeeping). `git status --short` was clean, and `git diff 6a2bfcb5 --stat` touches only the phase's files plus `src/shell/session.rs` (the `spawn_sbx_host` signature, Goal 6).
+
+Gates were re-run once each at `6b5b146a`:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: 16 `test result:` lines, all `ok.` (lib `4687 passed; 0 failed; 10 ignored`).
+- `sbx ls --json` printed `[]` before and after the test run.
+- The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p10b-marker …`) printed nothing.
+
+The three spec mutation checks were re-run **as the doc words them**:
+1. Dropping the `-u` pair from `sbx_target_from_host` fails `a_tagged_shell_with_exec_opts_is_still_a_target` (`4660 passed; 1 failed`).
+2. Making `vm_signal_args` ignore `user` fails `vm_signals_run_as_the_shells_user` (`4660 passed; 1 failed`). The executor's evidence ran a different mutation, `SbxBackend::vm` ignoring the target's user, which `a_root_shell_is_signalled_as_root` catches. Both tests are sound.
+3. Moving `run_in_sandbox` back onto `exec_args` fails `sandbox_run_tests.rs`'s `run_sandbox_runs_as_the_profiles_user`. The result line is `1 passed; 1 failed`; the `1 passed` is bug-10b-2.
+
+Criteria 1–6 hold. The allowlist count `sbx_tests.rs 2511` is exactly what the gate measures (set to `1` and re-read), with an `M50 10b` reason. The layering allowlist did not change.
+
+Held:
+- `ExecOpts`, `from_profile`, `for_profile_name` (same rule as `profile_for`: unknown or absent gives the default) and `exec_opt_args` (`-u` then `-w`), re-exported from `sbx.rs`.
+- `tagged_shell_exec_args` and `command_exec_args` put the options after any `--cloud`. `vm_signal_args` puts `-u` straight after `exec` and leaves the argv unchanged with `None`.
+- `SbxBackend::vm` passes `target.user` on every operation (FIND, STOP, CONT, HUP all go through it).
+- The parser accepts exactly the built shape, with or without a leading `--cloud`. A throwaway probe at review confirmed it rejects arguments after `bash`, a doubled `-w`, a trailing or valueless flag, `-u a -w b -u c`, `--user`, and `-u --cloud`.
+- Every pre-phase `sbx_target_from_host` rejection test is kept. The `sbx_tests.rs` diff deletes no assertion; it changes call sites only.
+- Adoption builds no argv. The shell host re-parses its own argv (`launch.rs:104`).
+- Staging execs keep `exec_args`.
+- Five of the six spawn sites pass the profile their sandbox was created from.
+- No new `unwrap`, `expect`, `panic!`, `#[allow]` or `TODO` in production code.
+
+Nits, not filed:
+- `-u ''` parses as `user: Some("")`, and `-u -w <sb> bash` parses as `user: Some("-w")`. pflag reads both the same way, and 10a's `user_shape_is_valid` refuses both at load, so no built argv carries them.
+- There is no test that combines `--cloud` with the options (the probe confirmed the round trip).
+
+Bounced on:
+- [bug-10b-1](bugs/bug-10b-1.md) (major, spec gap): a runbook fit trial's ghost runs in the `de-fit-*` sandbox built from the draft's profile (`ghost_sandbox.rs:385` returns it first). The spawn in `ghost_exec_helpers.rs:321-328` takes `ghost_profile`'s options, and the trial config clears that (`fit_trial_ghost.rs:59`), so the trial ghost runs as the default user in the default directory. The applied fit runs as the draft's user and workdir.
+- [bug-10b-2](bugs/bug-10b-2.md) (minor): a second `run_sandbox_runs_as_the_profiles_user` (`dispatch_open_shell.rs:1451`) runs a profile with no user or workdir, so it passes under mutation 3.
+
+Test 10, mutation check 4 and acceptance criteria 7–8 carry the outstanding work.
