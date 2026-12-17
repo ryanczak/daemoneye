@@ -21,9 +21,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 13b live-close
-([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
-in-progress: the live session ran on sbx v0.57.0; the PE decides D1–D4 (cloud egress, the findings, § 2.6, the release).
+**Active phase:** M50 phase 13c live-findings
+([`phase-13c-live-findings.md`](milestones/M50-live-sandboxes/phase-13c-live-findings.md)),
+todo: F2–F4 from the live session (PE, 2026-12-17); 13b (the close) follows it.
 
 M50 history: Phase 13a sbx-upgrade-057
 ([`phase-13a-sbx-upgrade-057.md`](milestones/M50-live-sandboxes/phase-13a-sbx-upgrade-057.md)),
