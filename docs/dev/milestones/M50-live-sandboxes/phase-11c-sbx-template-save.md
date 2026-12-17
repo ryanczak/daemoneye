@@ -1,7 +1,7 @@
 # Phase 11c — sbx-template-save: `save_template`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-17 (facts checked against `d8b0bd5d`)
 **Depends on:** 11a and 11b (done)
 **Estimated diff:** about +400 lines: one tool through the add-a-tool checklist, one seam, one timeout bound, about eight tests, docs
@@ -215,3 +215,144 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered ou
 --all-features -- -D warnings` — 0 errors, 0 warnings; full `cargo test` —
 `4715 passed; 0 failed; 10 ignored` in the lib plus every integration suite
 `ok.`.
+
+### Update — 2026-12-17 09:45 (complete, server-authored)
+
+**Summary:** Implemented phase 11c's `save_template(shell, tag)` end to end: the `save_template_with` seam in `dispatch_sandboxes.rs` (target check → tag check via a now-`pub` `template_tag_is_valid` → live-shell list sorted numerically → `ask_sandbox_shell` prompt → approved path running `sbx stop`, `template save` (under `with_keepalive_client`) and `template ls`, with the not-listed fallback reasons), a 900 s `command_timeout` bound for `template save`, and full checklist wiring (`CallKind::SaveTemplate`, args struct, dispatch/route/pending arms, `ToolDef` with `deferred_group: Some("sandboxes")` and `Category::Write`, `APPROVAL_GATED_TOOLS`, dispatch/mutation-events tables, sre.toml, CLAUDE.md at 67 = 34 + 33, README with **⚠**). Eight named tests added; all three mutation checks each made their named test FAIL and were restored.
+
+**Notes for review:**
+- All five acceptance criteria verified against real artifacts (quoted in the end-to-end Update Log entry): AC1–AC5 print their expected values and AC6's `sbx ls --json` is `[]` before and after the full run. Gates: `cargo fmt --all -- --check` clean, clippy `-D warnings` 0 findings, full `cargo test` — 4715 lib tests passed, 0 failed, all suites `ok.`
+- One adaptation: `command_timeout` matches `template save` with `args.windows(2)` over the whole argv rather than "next argument after the verb", which is equivalent for every sbx template argv and keeps `--no-input` handling untouched; the lint-fix hook's import pruning was handled by keeping test-only items inside `mod tests`.
+- Three hygiene allowlist entries grew by the gate-reported counts (`dispatch_tests.rs` 2065, `route` fn 202, `args.rs` 837), each with an `# M50 11c` comment; `save_template_with` carries a `#[allow(clippy::too_many_arguments)]` matching `port_change_with`'s 9-param precedent.
+- Committed as `51b6302b`; working tree clean; phase doc left at `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.52s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+he_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.39s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (1949805): No such process
+kill: (-1950490): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -1
+- `README.md` — +2 -2
+- `assets/prompts/sre.toml` — +7 -0
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-11c-sbx-template-save.md` — +74 -1
+- `src/ai/tools/args.rs` — +7 -0
+- `src/ai/tools/defs.rs` — +29 -0
+- `src/ai/tools/dispatch.rs` — +1 -0
+- `src/ai/tools/dispatch_tests.rs` — +7 -5
+- `src/ai/types/pending.rs` — +9 -0
+- `src/ai/types/pending_summary.rs` — +1 -0
+- `src/ai/types/pending_wire.rs` — +6 -0
+- `src/config/sandbox_template.rs` — +1 -1
+- `src/daemon/executor/dispatch_sandboxes.rs` — +465 -4
+- `src/daemon/executor/mutation_events_tests.rs` — +8 -0
+- `src/daemon/executor/route.rs` — +3 -0
+- `src/shell/sbx_backend.rs` — +24 -1
+- `tests/hygiene_allowlist.txt` — +7 -5
+
+**Commit:** 51b6302be7635dee5675340d8daddc386112ca8a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
