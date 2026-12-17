@@ -24,7 +24,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. M51 is scoped (planning); phase 01 safe-commands is drafted on `/rexymcp:architect next`.
+**Active phase:** Phase 01 safe-commands
+([`phase-01-safe-commands.md`](milestones/M51-approvals/phase-01-safe-commands.md)),
+todo — drafted 2026-12-17; dispatch with `/rexymcp:dispatch 01`.
 
 M50 history: Phase 13b live-close
 ([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),

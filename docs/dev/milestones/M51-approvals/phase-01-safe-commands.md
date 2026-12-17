@@ -1,0 +1,248 @@
+# Phase 01 — safe-commands: the read-only command classifier
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-17
+**Depends on:** none
+**Estimated diff:** about +600 lines: a new `daemon::approval` module with the classifier (~300) and its tests (~300), plus visibility changes in `sudo.rs`
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-17 — drafted (todo).
+
+## Goal
+
+PE decision 3 makes `[approvals] commands = "safe"` the default. Under it, a read-only command runs without asking and every other command asks. This phase builds the **classifier** that decides "read-only": a pure function from a command string, plus the user's `add` / `remove` adjustments, to `Ok(())` or a reason it is not safe.
+
+It is an internal API only. Phase 02 adds the `[approvals] safe_commands` config, phase 03 calls the classifier from the policy engine, and phase 05a wires it to `run_terminal_command`. Nothing calls it yet.
+
+**The classifier fails closed.** Anything it cannot read for certain is not safe. A command wrongly called safe runs with no prompt; a command wrongly called not safe only asks.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is the visibility change in `sudo.rs`. The new module follows.
+
+## Facts (checked at drafting against `d58f15cf`)
+
+1. **The shell-word reader** (`src/daemon/utils/sudo.rs`): `ShellWord` (`text` dequoted, `unresolvable`, `expansion`, `quoted`), `read_shell_word(chars, start) -> (ShellWord, usize)`, `is_word_delimiter`, `is_elevator`, `is_assignment`, and `command_has_sudo`, which is public and fail-closed. All but `command_has_sudo` are private today.
+   - Make the ones you use `pub(crate)`, struct fields included, and change nothing else in the file.
+   - The module is declared privately (`mod sudo;`) and glob re-exported by `src/daemon/utils/mod.rs`, so reach the items as `crate::daemon::utils::…`.
+   - `read_shell_word` reads *through* quotes. `grep -E 'a|b' f` gives the word `a|b`, not a pipe, and `s'u'do` gives `sudo`.
+2. **Placement.** Create `src/daemon/approval/mod.rs` (a module doc naming M51's one approval gate, `pub mod safe;`), `src/daemon/approval/safe.rs`, and its tests in `src/daemon/approval/safe_tests.rs`. Declare the tests the way `src/daemon/policy.rs` declares `policy_tests.rs` (`#[cfg(test)] #[path = "safe_tests.rs"] mod tests;`). Add `pub mod approval;` to `src/daemon/mod.rs` in alphabetical order. `daemon` → `daemon` is not a layering edge.
+3. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside the test module.
+4. **Hygiene caps** (`tests/hygiene.rs`): 800 production lines per file, 2000 test lines, 150 lines per function. `safe.rs` is new and must stay under them. Use table-driven tests (a `&[(&str, …)]` slice walked in one test) rather than one function per case.
+
+## The classifier
+
+```
+pub fn classify_command(cmd: &str, add: &[String], remove: &[String]) -> Result<(), NotSafe>
+pub fn is_safe_command(cmd: &str, add: &[String], remove: &[String]) -> bool   // classify_command(..).is_ok()
+```
+
+`NotSafe` is a `#[derive(Debug, Clone, PartialEq, Eq)]` enum, one variant per reason:
+
+- `Empty`
+- `Substitution`
+- `Redirection`
+- `Background`
+- `Compound`
+- `Assignment`
+- `Path`
+- `Unresolvable`
+- `Elevation`
+- `NotListed(String)`
+- `DeniedArgument { command: String, word: String }`
+
+Give it a `Display` that reads as a plain sentence, for example `not listed as safe: git push` or `find -delete is not read-only`. Phases 04–05 show it in the panel.
+
+### Global rules (checked first, in this order; the first that fires is the reason)
+
+1. Empty or whitespace-only → `Empty`.
+2. **Substitution.** The raw string contains `$(`, a backtick, `<(` or `>(` anywhere, even inside quotes → `Substitution`. That fails closed on `grep '$(' f`, which is accepted.
+3. Split into **stages** at `|`, `||`, `&&`, `;` and newlines, using the reader so a quoted `|` is not a split. A lone `&` that is not part of `&&` or a redirection → `Background`. Every stage must pass the stage rules. An empty stage (`ls;`, `ls ; ; ls`) is ignored, but if the whole command has no non-empty stage it is `Empty`.
+4. **Redirections.** Only these forms are allowed, and only after the command word:
+   - `2>&1` and `>&2`;
+   - `>/dev/null`, `1>/dev/null`, `2>/dev/null` and `&>/dev/null`, with or without a space before `/dev/null`;
+   - `< file` (an input file).
+
+   Anything else is `Redirection`: `>` or `>>` to anything but `/dev/null`, `<<`, `<<<`, `>&` to a file, or a redirection before the command word.
+
+### Stage rules (per stage)
+
+1. A leading `NAME=value` word → `Assignment`. `LD_PRELOAD=… cat` must never be safe.
+2. A command word that is a shell keyword or grouping (`if`, `then`, `while`, `for`, `case`, `do`, `{`, `!`, `function`) or starts with `(` → `Compound`.
+3. A command word that is `unresolvable` (a `$`, glob or brace expansion) → `Unresolvable`. `$`, globs and quotes in *argument* words are fine: `echo $HOME` and `ls *.txt` are safe.
+4. A command word containing `/` (`/tmp/ls`, `./ls`) → `Path`. Only bare names are looked up.
+5. A command word that `is_elevator` (dequoted, so `s'u'do` counts) → `Elevation`.
+6. **`remove`** (checked before `add` and the built-ins). An entry with one word (`cat`) removes that command whole. An entry with two words (`git log`) removes that subcommand. A removed stage → `NotListed`. **Remove wins over add.**
+7. **`add`.** Each entry is one or more words. A stage whose first words equal the entry's words, in order, is safe whatever follows (`htop` allows `htop -d 5`; `git stash list` allows `git stash list` and not `git stash drop`). An entry that is empty or contains `/` is ignored.
+8. **The built-in table.** A command not in it → `NotListed(<command word>)`. For a command with a subcommand table, an unlisted subcommand → `NotListed("<command> <subcommand>")`.
+
+Stages are checked in order, and the first stage that fails gives the reason.
+
+### Final check
+
+When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, the result is `Elevation`. It runs last so a stage's own reason wins (`$CMD -la` is `Unresolvable`, not `Elevation`). It still catches what the stage rules cannot see, such as an elevator inside an added command's quoted code. It rescans quoted text, so `grep 'sudo' /var/log/auth.log` is `Elevation`. That fails closed and is accepted. The unquoted `grep sudo /var/log/auth.log` is safe.
+
+### Built-in table (the PE's "read-only allowlist"; exact)
+
+- **Plain:** any arguments are allowed.
+  - Files and text: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `egrep`, `fgrep`, `stat`, `basename`, `dirname`, `realpath`, `readlink`, `cut`, `tr`, `column`, `diff`, `cmp`, `md5sum`, `sha1sum`, `sha256sum`, `jq`, `echo`, `printf`, `pwd`, `cd`, `which`, `du`, `df`.
+  - System: `whoami`, `id`, `groups`, `uname`, `uptime`, `free`, `nproc`, `ps`, `pgrep`, `w`, `who`, `last`, `lsblk`, `lscpu`, `lsmod`, `lspci`, `lsusb`, `lsof`, `ss`, `netstat`, `getent`, `printenv`.
+  - Network: `dig`, `host`, `nslookup`, `ping`.
+- **Plain with denied words.** A word that is one of these is `DeniedArgument`. A word that starts with a listed `--long` followed by `=` also counts. A short-option cluster (`-` then letters, such as `-rno`) that contains a listed one-letter flag counts too, which fails closed on `sort -to` and is accepted.
+  - `find`: `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprint0`, `-fprintf`, `-fls`. These are matched as whole words only; find's predicates are not clusters.
+  - `sort`: `-o`, `--output`.
+  - `date`: `-s`, `--set`.
+  - `dmesg`: `-c`, `-C`, `-D`, `-E`, `-n`, `--clear`, `--read-clear`, `--console-off`, `--console-on`, `--console-level`.
+  - `journalctl`: any word starting `--vacuum`, and `--rotate`, `--flush`, `--sync`, `--relinquish-var`, `--smart-relinquish-var`, `--setup-keys`, `--update-catalog`.
+  - `rg`: `--pre`, `--pre-glob`.
+  - `file`: `-C`, `--compile`.
+- **Argument-count rules** (`DeniedArgument`, whose `word` is the first offending argument):
+  - `uniq` takes at most one non-option argument, because the second is an output file;
+  - `hostname` takes no non-option argument and none of `-F`, `--file`, `-b`, `--boot`;
+  - `env` takes no argument at all, because `env cmd` runs `cmd`.
+- **Subcommand tables.** The subcommand is the first word after the command that does not start with `-`. An option *value* in that place (`kubectl -n prod get pods`) is read as the subcommand and so is not safe. That fails closed and is accepted.
+  - `git`: `status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `ls-tree`, `cat-file`, `blame`, `describe`, `shortlog`, `grep`. The only option allowed *before* the subcommand is `--no-pager`; any other (`-c`, `-C`, `--exec-path`, …) → `DeniedArgument`. A word starting `--output` anywhere → `DeniedArgument`.
+  - `systemctl`: `status`, `is-active`, `is-enabled`, `is-failed`, `list-units`, `list-unit-files`, `list-timers`, `list-sockets`, `show`, `cat`. Options are allowed anywhere.
+  - `kubectl`: `get`, `describe`, `logs`, `top`, `version`, `api-resources`, `api-versions`, `explain`, `cluster-info`.
+  - `docker`: `ps`, `images`, `logs`, `inspect`, `version`, `info`, `top`, `port`, `stats`.
+  - `ip`: the object is one of `addr`, `address`, `a`, `route`, `r`, `link`, `l`, `neigh`, `n`, `rule`. After it comes nothing, or a first word of `show`, `list`, `ls` or `get`. Anything else → `NotListed("ip <object> <word>")`.
+
+**Never safe by omission** (keep them out of the table): `awk`, `sed`, `perl`, `python`, `bash`, `sh`, `less`, `more`, `man`, `vim`, `tee`, `xargs`, `timeout`, `watch`, `nohup`, `nice`, `curl`, `wget`, `rm`, `mv`, `cp`. The tests pin several of them.
+
+## Closed file list
+
+- `src/daemon/utils/sudo.rs` (visibility only)
+- `src/daemon/mod.rs` (one `pub mod approval;` line)
+- new: `src/daemon/approval/mod.rs`, `src/daemon/approval/safe.rs`, `src/daemon/approval/safe_tests.rs`
+- this phase doc, and the M51 README row
+
+## Edit order
+
+1. `sudo.rs`: `pub(crate)` on the reader items you use.
+2. `approval/mod.rs` and `daemon/mod.rs`.
+3. `safe.rs`: `NotSafe` with `Display`, the global rules, the stage rules, then the table.
+4. `safe_tests.rs`: the named tests.
+
+## Tests (named; none exists today)
+
+- `read_only_commands_are_safe`: each of these is `Ok(())` with empty `add` / `remove`:
+  - `ls -la /var/log`
+  - `cat /etc/os-release`
+  - `grep -E 'error|fail' /var/log/syslog | tail -n 50`
+  - `ps aux | grep nginx | wc -l`
+  - `df -h && free -m`
+  - `uptime\nwhoami` (a real newline)
+  - `journalctl -u nginx --since today --no-pager`
+  - `systemctl status nginx`
+  - `systemctl --user list-units`
+  - `git log --oneline -n 20`
+  - `git --no-pager diff HEAD~1`
+  - `kubectl get pods -n prod -o wide`
+  - `docker ps -a`
+  - `ip -br addr show`
+  - `ip route`
+  - `find /var/log -name '*.gz' -mtime +7`
+  - `ls *.txt`
+  - `echo $HOME`
+  - `cd /srv && ls`
+  - `sort -n sizes.txt | uniq -c`
+  - `dmesg -T | tail`
+  - `cat /proc/meminfo 2>/dev/null`
+  - `ls missing 2>&1`
+  - `wc -l < /etc/passwd`
+  - `date`
+  - `hostname`
+  - `ls -l;`
+  - `grep sudo /var/log/auth.log`
+- `unsafe_commands_name_their_reason`: each `(command, expected)` pair `assert_eq!`s `classify_command`'s `Err`. The expected values are written in the test; for `NotListed`, the exact string.
+  - `Empty`: `""` and `"   "`.
+  - `NotListed`:
+    - `rm -rf /tmp/x` → `"rm"`;
+    - `ls; rm x` → `"rm"`;
+    - `ls | xargs rm` → `"xargs"`;
+    - `git push` → `"git push"`;
+    - `git branch -D main` → `"git branch"`;
+    - `systemctl restart nginx` → `"systemctl restart"`;
+    - `kubectl delete pod x` → `"kubectl delete"`;
+    - `kubectl -n prod get pods` → `"kubectl prod"`;
+    - `docker rm x` → `"docker rm"`;
+    - `ip link set eth0 down` → `"ip link set"`;
+    - `awk '{print}' f` → `"awk"`;
+    - `sed -n 1p f` → `"sed"`;
+    - `less f` → `"less"`;
+    - `tee f` → `"tee"`;
+    - `timeout 5 ls` → `"timeout"`;
+    - `curl http://x` → `"curl"`;
+    - `bash -c 'ls'` → `"bash"`;
+    - `ls >/dev/null; rm x` → `"rm"`.
+  - `Redirection`: `ls > out.txt`, `cat a >> b`, `cat <<EOF\nx\nEOF`, `ls 2>/tmp/err`, `ls >/dev/null2`, `>/dev/null ls`.
+  - `Substitution`: `echo $(rm -rf /)`, `` echo `id` ``, `echo "$(id)"`, `diff <(ls a) <(ls b)`.
+  - `Background`: `ls &`.
+  - `Elevation`: `sudo ls`, `s'u'do ls`, `ls | sudo tee f`, `grep 'sudo' /var/log/auth.log`.
+  - `Assignment`: `FOO=1 ls`, `LD_PRELOAD=/tmp/x.so cat f`.
+  - `Path`: `/tmp/ls`, `./ls`.
+  - `Unresolvable`: `$CMD -la`.
+  - `Compound`: `(ls)`, `{ ls; }`, `if true; then ls; fi`.
+  - `DeniedArgument` (exact `command` and `word`):
+    - `find . -name x -delete` → `find` / `-delete`;
+    - `find . -exec rm {} \;` → `find` / `-exec`;
+    - `sort -o out.txt in.txt` → `sort` / `-o`;
+    - `sort -no out in` → `sort` / `-no`;
+    - `uniq a b` → `uniq` / `b`;
+    - `date -s '2020-01-01'` → `date` / `-s`;
+    - `hostname newname` → `hostname` / `newname`;
+    - `dmesg -C` → `dmesg` / `-C`;
+    - `journalctl --vacuum-time=1d` → `journalctl` / `--vacuum-time=1d`;
+    - `rg --pre ./x pat` → `rg` / `--pre`;
+    - `git -c core.pager=sh log` → `git` / `-c`;
+    - `git log --output=/tmp/x` → `git` / `--output=/tmp/x`;
+    - `env rm x` → `env` / `rm`.
+- `an_added_command_is_safe_with_any_arguments`: `htop -d 5` is `NotListed("htop")` without `add`, and `Ok` with `add = ["htop"]`.
+- `an_added_subcommand_covers_only_that_prefix`: with `add = ["git stash list"]`, `git stash list` is `Ok` and `git stash drop` is `NotListed("git stash")`.
+- `a_removed_builtin_is_not_safe`:
+  - `remove = ["cat"]` makes `cat f` `NotListed("cat")`;
+  - `remove = ["git log"]` makes `git log` `NotListed("git log")`, and `git status` stays `Ok`.
+- `remove_wins_over_add`: `add = ["cat"]` with `remove = ["cat"]` makes `cat f` `NotListed("cat")`.
+- `added_commands_still_obey_the_global_rules`: with `add = ["htop"]`, `htop > f` is `Redirection`, `sudo htop` is `Elevation`, and `HOME=/x htop` is `Assignment`.
+- `an_added_entry_with_a_path_is_ignored`: with `add = ["/tmp/x"]`, `/tmp/x` is `Path`.
+- `not_safe_reasons_read_as_sentences`: `NotSafe::NotListed("git push".into()).to_string()` contains `git push`, and `DeniedArgument { command: "find", word: "-delete" }`'s text contains both `find` and `-delete`.
+
+## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
+
+1. Allow any redirection target in the redirection rule → `unsafe_commands_name_their_reason` fails.
+2. Empty `find`'s denied words → `unsafe_commands_name_their_reason` fails.
+3. Check `add` before `remove` → `remove_wins_over_add` fails.
+4. Delete the final `command_has_sudo` check → `unsafe_commands_name_their_reason` fails (the quoted-`sudo` grep case).
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–4 in order, with the named tests.
+3. **DoD.**
+   - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+   - Run each of the four mutation checks once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `for t in read_only_commands_are_safe unsafe_commands_name_their_reason an_added_command_is_safe_with_any_arguments an_added_subcommand_covers_only_that_prefix a_removed_builtin_is_not_safe remove_wins_over_add added_commands_still_obey_the_global_rules an_added_entry_with_a_path_is_ignored not_safe_reasons_read_as_sentences; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing.
+2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` prints one line that contains `ok.` and does not contain `0 passed`.
+3. `grep -c '^pub mod approval;' src/daemon/mod.rs` prints `1`.
+4. `git diff -U0 d58f15cf -- src/daemon/utils/sudo.rs | grep '^+' | grep -v '^+++' | grep -vc 'pub(crate)'` prints `0`. This is preservation: `sudo.rs` changes visibility only.
+5. `cargo test --lib sudo_detect 2>&1 | grep 'test result'` contains `ok.` (preservation).
+6. `git diff --name-only d58f15cf | grep -vE '^(src/daemon/utils/sudo\.rs|src/daemon/mod\.rs|src/daemon/approval/(mod|safe|safe_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-01-safe-commands)\.md)$'` prints nothing.
+7. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- The `[approvals]` config and `safe_commands` keys (phase 02); the policy engine (phase 03); any caller (phase 05a).
+- Remote hosts. The same classifier serves `remote_commands = "safe"` later, and nothing here is host-specific.
+
+## Update Log
