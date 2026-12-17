@@ -236,7 +236,7 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     let direction = if publish { "on" } else { "from" };
     match reply {
         SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
-            "The user declined to {verb} port {spec} {direction} sandbox {name}. \
+            "The user declined to {verb} port {spec} from sandbox {name}. \
              Nothing was changed."
         ))),
         SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(
             outcome,
             ToolCallOutcome::Result(
-                "The user declined to publish port 8080 on sandbox m50-probe-ports. \
+                "The user declined to publish port 8080 from sandbox m50-probe-ports. \
                  Nothing was changed."
                     .to_string()
             )

@@ -89,6 +89,22 @@ pub(super) fn decide_sandbox_shell(
     (false, user_msg, vec!["  ✗ not approved\n".to_string()])
 }
 
+/// The handler's two wiring decisions, pure so a test reaches them: whether
+/// to read an answer (a profile prompt the session already granted does
+/// not; a run or an action prompt always does), and what
+/// `decide_sandbox_shell` takes as its ask-every-time `command` (the run's
+/// command, else the action), so neither prompt reads or writes the grant.
+pub(super) fn prompt_plan<'a>(
+    command: Option<&'a str>,
+    action: Option<&'a str>,
+    profile: &str,
+    approval: &super::approval::SessionApproval,
+) -> (bool, Option<&'a str>) {
+    let granted =
+        command.is_none() && action.is_none() && approval.sandbox_profiles.contains(profile);
+    (!granted, command.or(action))
+}
+
 /// Show the panel, decide, and send `Request::SandboxShellResponse`.
 pub(super) async fn handle_sandbox_shell_prompt(
     msg: Response,
@@ -126,18 +142,14 @@ pub(super) async fn handle_sandbox_shell_prompt(
         (None, None) => build_approval_prompt("this profile", true),
     };
     let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
-    let input =
-        if command.is_none() && action.is_none() && approval.sandbox_profiles.contains(&profile) {
-            None
-        } else {
-            read_approval_input(renderer, stdin, &prompt_text, sb, deadline).await
-        };
-    let (approved, user_message, commit_lines) = decide_sandbox_shell(
-        &profile,
-        input.as_deref(),
-        command.as_deref().or(action.as_deref()),
-        approval,
-    );
+    let (read, once) = prompt_plan(command.as_deref(), action.as_deref(), &profile, approval);
+    let input = if read {
+        read_approval_input(renderer, stdin, &prompt_text, sb, deadline).await
+    } else {
+        None
+    };
+    let (approved, user_message, commit_lines) =
+        decide_sandbox_shell(&profile, input.as_deref(), once, approval);
     for line in commit_lines {
         let _ = renderer.commit(&line);
     }
@@ -339,6 +351,32 @@ mod action_tests {
             approval.sandbox_profiles,
             std::iter::once("web".to_string()).collect(),
             "the grant set is unchanged"
+        );
+    }
+
+    /// The handler's wiring for an action prompt (M50 09c, bug-09c-3): with
+    /// the prompt's profile already granted, an action prompt is still read,
+    /// it hands the action on as the ask-every-time command, and its `a`
+    /// approves this call only — the grant set is unchanged.
+    #[test]
+    fn an_action_prompt_is_asked_even_with_the_profile_granted() {
+        let mut approval = SessionApproval::default();
+        approval.sandbox_profiles.insert("web".to_string());
+        let action = "publish port 8080 from sandbox de-shell-s3 (shell s3)";
+
+        assert_eq!(
+            super::prompt_plan(None, None, "web", &approval),
+            (false, None),
+            "a plain open on a granted profile skips the read"
+        );
+        let plan = super::prompt_plan(None, Some(action), "web", &approval);
+        assert_eq!(plan, (true, Some(action)));
+
+        let decided = super::decide_sandbox_shell("web", Some("a"), plan.1, &mut approval);
+        assert_eq!(decided, (true, None, vec!["  ✓ approved\n".to_string()]));
+        assert_eq!(
+            approval.sandbox_profiles,
+            std::collections::HashSet::from(["web".to_string()])
         );
     }
 }

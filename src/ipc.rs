@@ -1102,13 +1102,13 @@ mod sandbox_shell_wire_tests {
             command: None,
             action: Some("publish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()),
         };
-        let wire = serde_json::to_string(&frame).expect("the frame serializes");
-        assert!(
-            wire.contains(
-                "\"action\":\"publish port 8080 from sandbox m50-probe-ports (shell s3)\""
-            ),
-            "the action rides on the wire: {wire}"
+        let value = serde_json::to_value(&frame).expect("the frame is JSON");
+        assert_eq!(
+            value["SandboxShellPrompt"]["action"],
+            serde_json::json!("publish port 8080 from sandbox m50-probe-ports (shell s3)"),
+            "the action rides on the wire"
         );
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
         let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
         assert_eq!(back, frame, "the frame round-trips whole");
 
