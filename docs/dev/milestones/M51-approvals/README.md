@@ -123,5 +123,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 
 ## Notes
 
+- **Fold into phase 05a and the docs pass (review of phase 01):** a read-only `git` command can still run code that the repository's own config names (`core.fsmonitor`, `core.pager`, hooks). In an untrusted repository, `commands = "safe"` does not make `git status` harmless. Phase 05a's panel or the docs say so.
+- **Confirm with the PE at the close:** bounce 1 of phase 01 added denied words to the built-in table (`printf -v`, `sort --compress-program`, `journalctl --cursor-file`, `git grep -O`, `ss -K/-D`, getopt prefixes). The command list itself is unchanged.
 - Phases 05a–05e each delete their tools' old client arms as they migrate. Phase 06 removes the frames and bumps the protocol once, so no intermediate tree ships a half-bumped protocol.
 - `src/cli/commands/approval.rs` (1432 lines, mostly tests) and `stream_prompts.rs` shrink a lot in phase 06. Each phase doc states the 800-line headroom of the files it grows.

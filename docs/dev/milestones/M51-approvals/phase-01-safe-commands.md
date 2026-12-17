@@ -263,6 +263,18 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 
 ## Update Log
 
+### Notes for executor — 2026-12-17 (bounce 1)
+
+**The four gates are green and the tree is clean. That is expected here, and it is NOT evidence the phase is done.** The nine named tests, the `sudo.rs` visibility change, the module layout and the first four mutation checks are approved; do not redo them. The work left is exactly the three bugs, each a fail-open path in `src/daemon/approval/safe.rs`:
+
+1. [bug-01-1](bugs/bug-01-1.md): append redirections and spaced `> /dev/null…` targets are not checked.
+2. [bug-01-2](bugs/bug-01-2.md): `<` redirection targets and parentheses are read as arguments. Any unquoted `(` or `)` in a stage must be `Compound`.
+3. [bug-01-3](bugs/bug-01-3.md): option values before a subcommand, getopt prefixes of denied long options, and the added denied words.
+
+Read the three bug docs first: each names its test and the exact `assert_eq!` table. **Make your first edit by turn 8:** add the three named tests with their tables, see them fail, then fix `safe.rs`. The finish condition is falsifiable. Acceptance criterion 2 must print `ok. 12 passed` (today it prints `9 passed`), criteria 8 and 9 must pass, and `kubectl -n prod get pods` must become `DeniedArgument { kubectl, -n }`. Run each bug doc's mutation check once and paste the FAILED `test result:` line.
+
+`safe.rs` is at 754 of its 800 production lines. Move the built-in table (the command lists and denied-word lists) into `src/daemon/approval/safe_table.rs`, declared as a child module. Do not squeeze blank lines or join statements to fit.
+
 ### Update — 2026-12-17 22:00 (started)
 
 Status flipped to `in-progress` (here and in the M51 README phase table). Beginning with edit 1 — the `pub(crate)` visibility changes in `sudo.rs` — then the new `daemon::approval` module and its table-driven tests.
