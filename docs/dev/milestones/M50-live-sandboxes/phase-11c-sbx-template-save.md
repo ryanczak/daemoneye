@@ -1,7 +1,7 @@
 # Phase 11c — sbx-template-save: `save_template`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `d8b0bd5d`)
 **Depends on:** 11a and 11b (done)
 **Estimated diff:** about +400 lines: one tool through the add-a-tool checklist, one seam, one timeout bound, about eight tests, docs
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — executed (51b6302b); reviewed and approved first try (done).
 
 ## Goal
 
@@ -356,3 +357,21 @@ kill: (-1950490): No such process
 **Commit:** 51b6302be7635dee5675340d8daddc386112ca8a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+
+### Review verdict — 2026-12-17
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. `command_timeout` matches `template save` as any adjacent `template`, `save` pair (`args.windows(2)`) rather than "the argument after the verb"; it gives the same bound for every sbx template argv, with or without `--no-input`. `save_template_with` carries `#[allow(clippy::too_many_arguments)]`: the spec pins its eight parameters, and `port_change_with` has the same allow.
+- **Evidence (reviewer's independent re-run):**
+  - Gates: `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4715 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after the full run; the real-HOME leak `find` printed nothing.
+  - Criterion 1 prints nothing, criterion 2 prints `1`, criterion 3 prints `1`, criterion 4 prints `0`, criterion 5 prints `0`, and criterion 6 held.
+  - Allowlist: with each raised line set to `1`, the hygiene gate measured `dispatch_tests.rs 2065`, `route 202` and `args.rs 837`, which equal the committed counts. Each has an `M50 phase-11c` reason. `dispatch_sandboxes.rs` is under both caps and needs no line.
+  - Mutation 1 (skip the stop): `save_template_stops_then_saves_and_lists ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out`.
+  - Mutation 2 (name exited shells too): `save_template_names_the_shells_it_ends ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out`.
+  - Mutation 3 (drop the 900 s bound): `template_save_has_a_long_bound ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4724 filtered out`.
+  - The seam follows goal 1 in order, and every text is verbatim: the target refusal, the tag check before any frame or sbx call, the live same-sandbox shells sorted by number, the prompt's action and two lines, the declined text, the redirect, stop then save under `with_keepalive_client` then `template ls`, both failure texts, the `:latest` match, the three not-listed reasons, and `233.4 MB`. The success result is masked as a whole. The add-a-tool checklist is complete, and `doc_truth` passes. The production code has no unwrap, expect or panic.
+- **Calibration:** none
