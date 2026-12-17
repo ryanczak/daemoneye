@@ -236,6 +236,18 @@ pub struct CloudProfile {
     /// The billable cloud shape. Default: "small".
     #[serde(default)]
     pub size: CloudSize,
+    /// The cloud sandbox's target platform, `linux/amd64` or `linux/arm64`,
+    /// passed as `create --platform`. Unset leaves the choice to sbx's
+    /// server. In TOML: `cloud.platform = "linux/arm64"`. Default: absent.
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// Existing persistent cloud volumes to attach at create, each
+    /// `NAME:/MOUNTPATH` (made with `sbx --cloud volume create`), passed as
+    /// `-v <volume>` per entry. sbx calls volumes experimental: when two
+    /// sandboxes mount one volume, the last to exit overwrites it with its
+    /// snapshot. In TOML: `cloud.volumes = ["cache:/cache"]`. Default: empty.
+    #[serde(default)]
+    pub volumes: Vec<String>,
 }
 
 impl Default for CloudProfile {
@@ -243,6 +255,8 @@ impl Default for CloudProfile {
         Self {
             ttl: default_cloud_ttl(),
             size: CloudSize::default(),
+            platform: None,
+            volumes: Vec::new(),
         }
     }
 }
@@ -638,16 +652,11 @@ impl SandboxConfig {
                 if let Some((profile, key, _, severity)) =
                     template_problems.iter().find(|(_, _, m, _)| *m == message)
                 {
-                    return Diagnostic::new(
-                        *severity,
-                        KeyPath::new()
-                            .key("sandbox")
-                            .key("profile")
-                            .key(profile)
-                            .key(key),
-                        file,
-                        message,
-                    );
+                    let mut path = KeyPath::new().key("sandbox").key("profile").key(profile);
+                    for segment in key.split('.') {
+                        path = path.key(segment);
+                    }
+                    return Diagnostic::new(*severity, path, file, message);
                 }
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
@@ -1368,6 +1377,35 @@ fn a_bad_template_profile_is_a_config_error() {
             ),
         ],
         "exactly the two problems, in order"
+    );
+}
+
+#[test]
+fn a_bad_cloud_platform_is_a_config_error_at_its_key() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "p".into(),
+        crate::config::SandboxProfile {
+            cloud: Some(crate::config::CloudProfile {
+                platform: Some("arm64".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let got: Vec<(crate::config::Severity, String, String)> = cfg
+        .diagnostics("config.toml")
+        .iter()
+        .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(
+            crate::config::Severity::Error,
+            "sandbox.profile.p.cloud.platform".to_string(),
+            "[sandbox] profile.p cloud.platform \"arm64\": linux/amd64 or linux/arm64".to_string()
+        )],
+        "the key splits on `.` into one path segment each"
     );
 }
 

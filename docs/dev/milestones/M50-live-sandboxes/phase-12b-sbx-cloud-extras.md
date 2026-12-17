@@ -1,7 +1,7 @@
 # Phase 12b — sbx-cloud-extras: the cloud profile's `platform` and `volumes`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `73d0dbfa`)
 **Depends on:** none
 **Estimated diff:** about +220 lines: two cloud keys, their checks, the plan fields, two create flags, about five tests
@@ -10,6 +10,12 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — started.
+
+### Update — 2026-12-17 (started)
+
+Work on the cloud profile's `platform` and `volumes` keys has begun: fields,
+checks, key-path splitting, plan fields, and create flags, in that order.
 
 ## Goal
 

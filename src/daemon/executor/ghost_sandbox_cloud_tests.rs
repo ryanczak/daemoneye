@@ -25,6 +25,7 @@ fn cloud_profile() -> crate::config::SandboxProfile {
         cloud: Some(crate::config::CloudProfile {
             ttl: crate::config::ConfigDuration::from_secs(1800),
             size: crate::config::CloudSize::Micro,
+            ..Default::default()
         }),
         network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
             allow: vec!["a.example".into()],

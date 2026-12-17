@@ -1779,6 +1779,8 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
             ttl: "1h".to_string(),
             cpus: "2".to_string(),
             memory: "4g".to_string(),
+            platform: None,
+            volumes: Vec::new(),
         }),
         "shell",
         &["daemoneye".to_string()],
@@ -1914,9 +1916,117 @@ fn cloud_profile_with(ttl_secs: u64, size: crate::config::CloudSize) -> SandboxP
         cloud: Some(crate::config::CloudProfile {
             ttl: crate::config::ConfigDuration::from_secs(ttl_secs),
             size,
+            ..Default::default()
         }),
         ..SandboxProfile::default()
     }
+}
+
+#[test]
+fn the_cloud_plan_carries_platform_and_volumes() {
+    let mut p = cloud_profile_with(1800, crate::config::CloudSize::Small);
+    let cloud = p.cloud.as_mut().expect("the profile is cloud");
+    cloud.platform = Some("linux/arm64".to_string());
+    cloud.volumes = vec!["cache:/cache".to_string(), "data:/data".to_string()];
+    assert_eq!(
+        sbx::cloud_plan(&p),
+        Ok(Some(CloudPlan {
+            ttl: "30m".to_string(),
+            cpus: "2".to_string(),
+            memory: "4g".to_string(),
+            platform: Some("linux/arm64".to_string()),
+            volumes: vec!["cache:/cache".to_string(), "data:/data".to_string()],
+        })),
+        "the plan copies the platform and the volumes, in order"
+    );
+}
+
+#[test]
+fn a_cloud_create_sends_platform_and_volumes() {
+    let shape = |platform: Option<&str>, volumes: &[&str]| {
+        CreateShape::Cloud(CloudPlan {
+            ttl: "30m".to_string(),
+            cpus: "2".to_string(),
+            memory: "4g".to_string(),
+            platform: platform.map(str::to_string),
+            volumes: volumes.iter().map(|v| v.to_string()).collect(),
+        })
+    };
+    let name = sandbox_name(SandboxKind::CloudGhost, "x");
+    assert_eq!(name, "de-cloud-x");
+    let argv = create_args(
+        &name,
+        &NetworkPlan::None,
+        &shape(Some("linux/arm64"), &["cache:/cache", "data:/data"]),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_eq!(
+        refs,
+        vec![
+            "--cloud",
+            "create",
+            "--name",
+            "de-cloud-x",
+            "--no-progress",
+            "--ttl",
+            "30m",
+            "--on-timeout",
+            "delete",
+            "--cpus",
+            "2",
+            "--memory",
+            "4g",
+            "--platform",
+            "linux/arm64",
+            "-v",
+            "cache:/cache",
+            "-v",
+            "data:/data",
+            "--kit",
+            "daemoneye",
+            "--deny-network",
+            "**",
+            "shell",
+        ],
+        "`--platform` then one `-v` per volume, right after `--memory`"
+    );
+
+    let argv = create_args(
+        &name,
+        &NetworkPlan::None,
+        &shape(None, &[]),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_eq!(
+        refs,
+        vec![
+            "--cloud",
+            "create",
+            "--name",
+            "de-cloud-x",
+            "--no-progress",
+            "--ttl",
+            "30m",
+            "--on-timeout",
+            "delete",
+            "--cpus",
+            "2",
+            "--memory",
+            "4g",
+            "--kit",
+            "daemoneye",
+            "--deny-network",
+            "**",
+            "shell",
+        ],
+        "no `--platform` and no `-v` when neither is set"
+    );
 }
 
 #[test]
@@ -2020,6 +2130,8 @@ fn cloud_create_puts_allow_hosts_on_create() {
             ttl: "1h".to_string(),
             cpus: "2".to_string(),
             memory: "4g".to_string(),
+            platform: None,
+            volumes: Vec::new(),
         }),
         "shell",
         &["daemoneye".to_string()],
@@ -2043,7 +2155,9 @@ fn cloud_plan_maps_a_local_profile_to_none_and_a_cloud_one_to_its_shape() {
         Ok(Some(CloudPlan {
             ttl: "30m".to_string(),
             cpus: "2".to_string(),
-            memory: "4g".to_string()
+            memory: "4g".to_string(),
+            platform: None,
+            volumes: Vec::new()
         }))
     );
 

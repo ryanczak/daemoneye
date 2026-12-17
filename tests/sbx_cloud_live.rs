@@ -183,6 +183,7 @@ fn cloud_config() -> SandboxConfig {
             cloud: Some(daemoneye::config::CloudProfile {
                 ttl: daemoneye::config::ConfigDuration::from_secs(600),
                 size: daemoneye::config::CloudSize::Micro,
+                ..Default::default()
             }),
             network: daemoneye::config::SandboxNetwork::Proxy(daemoneye::config::ProxyRules {
                 allow: vec!["example.com".to_string()],

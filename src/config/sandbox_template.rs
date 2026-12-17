@@ -139,7 +139,52 @@ pub fn profile_template_problems(
             }
         }
     }
+    if let Some(cloud) = &profile.cloud {
+        if let Some(platform) = &cloud.platform
+            && platform != "linux/amd64"
+            && platform != "linux/arm64"
+        {
+            out.push((
+                "cloud.platform".to_string(),
+                format!(
+                    "[sandbox] profile.{name} cloud.platform \"{platform}\": linux/amd64 or \
+                         linux/arm64"
+                ),
+                Severity::Error,
+            ));
+        }
+        for volume in &cloud.volumes {
+            if !cloud_volume_is_valid(volume) {
+                out.push((
+                    "cloud.volumes".to_string(),
+                    format!(
+                        "[sandbox] profile.{name} cloud.volumes \"{volume}\": NAME:/path — a \
+                         volume name (lowercase letters, digits, - and _) and an absolute path \
+                         other than /"
+                    ),
+                    Severity::Error,
+                ));
+            }
+        }
+    }
     out
+}
+
+/// `<name>:<path>`, split at the first `:`; the name matches
+/// `^[a-z0-9][a-z0-9_-]*$` and the path starts with `/`, is not `/`, and
+/// holds no further `:`. Pure.
+fn cloud_volume_is_valid(volume: &str) -> bool {
+    let Some((name, path)) = volume.split_once(':') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    if !matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit()) {
+        return false;
+    }
+    if !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_')) {
+        return false;
+    }
+    path.starts_with('/') && path != "/" && !path.contains(':')
 }
 
 /// An absolute path or `~/…`.
@@ -380,6 +425,92 @@ mod tests {
                 "[sandbox] profile.p pull \"sometimes\": one of always, missing, never".to_string(),
                 Severity::Error,
             )])
+        );
+    }
+
+    #[test]
+    fn cloud_platform_and_volumes_are_checked() {
+        let cloud = |platform: Option<&str>, volumes: &[&str]| SandboxProfile {
+            cloud: Some(crate::config::CloudProfile {
+                platform: platform.map(str::to_string),
+                volumes: volumes.iter().map(|v| v.to_string()).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_template_problems(
+                "p",
+                &cloud(Some("linux/arm64"), &["cache:/cache", "a_b-1:/data/x"])
+            ),
+            vec![],
+            "an arm64 platform and two well-formed volumes pass"
+        );
+        assert_eq!(
+            profile_template_problems("p", &cloud(Some("arm64"), &[])),
+            problems(vec![(
+                "cloud.platform",
+                "[sandbox] profile.p cloud.platform \"arm64\": linux/amd64 or linux/arm64"
+                    .to_string(),
+                Severity::Error,
+            )]),
+            "a bare architecture is not a platform"
+        );
+        assert_eq!(
+            profile_template_problems(
+                "p",
+                &cloud(
+                    None,
+                    &["Cache:/c", "cache", "cache:rel", "cache:/", "cache:/a:b"]
+                )
+            ),
+            problems(vec![
+                (
+                    "cloud.volumes",
+                    "[sandbox] profile.p cloud.volumes \"Cache:/c\": NAME:/path — a volume name \
+                     (lowercase letters, digits, - and _) and an absolute path other than /"
+                        .to_string(),
+                    Severity::Error,
+                ),
+                (
+                    "cloud.volumes",
+                    "[sandbox] profile.p cloud.volumes \"cache\": NAME:/path — a volume name \
+                     (lowercase letters, digits, - and _) and an absolute path other than /"
+                        .to_string(),
+                    Severity::Error,
+                ),
+                (
+                    "cloud.volumes",
+                    "[sandbox] profile.p cloud.volumes \"cache:rel\": NAME:/path — a volume \
+                     name (lowercase letters, digits, - and _) and an absolute path other than /"
+                        .to_string(),
+                    Severity::Error,
+                ),
+                (
+                    "cloud.volumes",
+                    "[sandbox] profile.p cloud.volumes \"cache:/\": NAME:/path — a volume name \
+                     (lowercase letters, digits, - and _) and an absolute path other than /"
+                        .to_string(),
+                    Severity::Error,
+                ),
+                (
+                    "cloud.volumes",
+                    "[sandbox] profile.p cloud.volumes \"cache:/a:b\": NAME:/path — a volume \
+                     name (lowercase letters, digits, - and _) and an absolute path other than /"
+                        .to_string(),
+                    Severity::Error,
+                ),
+            ]),
+            "each bad volume reports, in order"
+        );
+    }
+
+    #[test]
+    fn local_profiles_ignore_cloud_only_keys() {
+        assert_eq!(
+            profile_template_problems("p", &SandboxProfile::default()),
+            vec![],
+            "a default local profile carries no cloud-only keys"
         );
     }
 

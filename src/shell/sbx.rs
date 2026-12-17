@@ -64,13 +64,16 @@ fn trimmed_list(entries: &[String]) -> Vec<String> {
 
 pub use crate::config::CLOUD_SHAPES;
 
-/// The create-time shape of a cloud sandbox: the profile's `ttl` and the
-/// `--cpus` / `--memory` its `cloud.size` names.
+/// The create-time shape of a cloud sandbox: the profile's `ttl`, the
+/// `--cpus` / `--memory` its `cloud.size` names, its `--platform`, and the
+/// persistent volumes attached with `-v`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudPlan {
     pub ttl: String,
     pub cpus: String,
     pub memory: String,
+    pub platform: Option<String>,
+    pub volumes: Vec<String>,
 }
 
 /// Map a config profile onto the cloud create plan: `Ok(None)` for a local
@@ -102,6 +105,8 @@ pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<Clou
         ttl: cloud.ttl.sbx_ttl(),
         cpus: (*cpus).to_string(),
         memory: (*memory).to_string(),
+        platform: cloud.platform.clone(),
+        volumes: cloud.volumes.clone(),
     }))
 }
 
@@ -192,6 +197,12 @@ pub fn create_args(
                 "--memory".to_string(),
                 cloud.memory.clone(),
             ]);
+            if let Some(platform) = &cloud.platform {
+                argv.extend(["--platform".to_string(), platform.clone()]);
+            }
+            for volume in &cloud.volumes {
+                argv.extend(["-v".to_string(), volume.clone()]);
+            }
         }
         CreateShape::Local { memory, cpus } => {
             argv.extend([
