@@ -101,7 +101,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 09b | sandbox-inspect-tool ([phase-09b-sandbox-inspect-tool.md](phase-09b-sandbox-inspect-tool.md)): `inspect_sandbox(shell)` in a new deferred `sandboxes` group | done        |
 | 09c | sandbox-port-tools ([phase-09c-sandbox-port-tools.md](phase-09c-sandbox-port-tools.md)): `publish_port` / `unpublish_port`, always asked (`SandboxShellPrompt.action`) | done |
 | 10a | sbx-env-profile ([phase-10a-sbx-env-profile.md](phase-10a-sbx-env-profile.md)): the profile's `env`, `env_file`, `workdir` and `user`, checked at load; `create -e` / `--env-file` | done |
-| 10b | sbx-exec-opts: the profile's `workdir` and `user` on every command exec into its sandbox (`exec -w` / `-u`) | todo |
+| 10b | sbx-exec-opts ([phase-10b-sbx-exec-opts.md](phase-10b-sbx-exec-opts.md)): the profile's `workdir` and `user` on every command exec (shells, `run_sandbox`, trials) and on the signal exec | todo |
 | 11 | sbx-templates-lifecycle: the profile's `template` and `pull`; `keep` (a sandbox that outlives its shell, stopped, in a ledger the sweep spares); `template save`, always asked | todo |
 | 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |
 | 13 | live-close: the docs pass, a latest-sbx check, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |

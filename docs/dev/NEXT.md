@@ -21,12 +21,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 10a sbx-env-profile
-([`phase-10a-sbx-env-profile.md`](milestones/M50-live-sandboxes/phase-10a-sbx-env-profile.md)),
-todo: the profile's `env`, `env_file`, `workdir` and `user`, checked; the
-create-time environment. Phase 10 was split into 10a and 10b.
+**Active phase:** M50 phase 10b sbx-exec-opts
+([`phase-10b-sbx-exec-opts.md`](milestones/M50-live-sandboxes/phase-10b-sbx-exec-opts.md)),
+todo: the profile's `workdir` and `user` on every command exec.
 
-M50 history: Phase 09c sandbox-port-tools
+M50 history: Phase 10a sbx-env-profile
+([`phase-10a-sbx-env-profile.md`](milestones/M50-live-sandboxes/phase-10a-sbx-env-profile.md)),
+done 2026-12-17 (escalated: the executor built it, then stalled after its
+commit; the bounce — an inline env_file loop with a doubled prefix, severity
+read from operator text — was taken over, 58e27464).
+Phase 09c sandbox-port-tools
 ([`phase-09c-sandbox-port-tools.md`](milestones/M50-live-sandboxes/phase-09c-sandbox-port-tools.md)),
 done 2026-12-17 (escalated: the executor built it; the bounce — a declined
 wording, collapsed description continuations, an untested handler wiring, a
