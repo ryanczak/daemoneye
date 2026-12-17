@@ -248,3 +248,25 @@ One local probe sandbox, `m50-probe-env`. It was created with `sbx create --name
 - **The default exec** runs as `agent` (uid 1000) in `/home/agent/workspace`.
 - **`exec -w /tmp`** runs in `/tmp`. A missing directory exits 127, with sbx's `chdir to …` line printed twice.
 - **`exec -u root`** runs as uid 0. An unknown user exits 126 with `user <u> not found`. `sbx exec --help` says `--user` is not supported with `--cloud`.
+
+## Templates and stop, measured for M50 phase 11 (2026-12-17)
+
+Two local probe sandboxes were used. `m50-probe-tpl` was created with `sbx create --name m50-probe-tpl --no-progress --pull missing --deny-network '**' shell`; a marker file was written into it with `sbx exec`. `m50-probe-tpl2` was created from the saved template. Both were removed afterwards, and so was the template. Afterwards `sbx ls --json` read `[]`, and `sbx template ls --json` listed no `m50-probe` image.
+
+| File | Command | Exit |
+|---|---|---|
+| `template-save-running-noinput-stderr.txt` | `sbx --no-input template save <running n> m50-probe-tpl:v1` | 1 |
+| `stop-stdout.txt` | `sbx stop <n>` | 0 |
+| `ls-stopped.json` | `sbx ls --json` after the stop: `"status": "stopped"` | 0 |
+| `template-save-stdout.txt` | `sbx --no-input template save <stopped n> m50-probe-tpl:v1` | 0 |
+| `template-ls-one.json` | `sbx template ls --json`, filtered to the saved template; it has a `flavor` key | 0 |
+| `template-ls-kit-src.json` | one `sbx-kit-src` entry from the same listing; it has no `flavor` key | 0 |
+| `create-template-missing-stderr.txt` | `sbx create … --pull never -t m50-probe-nosuch:v1 … shell` | 1 |
+| `template-rm-stdout.txt` | `sbx template rm --force m50-probe-tpl:v1` | 0 |
+
+- **Saving needs a stopped sandbox.** On a running one, `template save` asks `Sandbox <n> is running and must be stopped before saving. Stop it now? (y/N)`. With `--no-input` (or no terminal) it fails instead. So DaemonEye runs `sbx stop <n>` first, then `sbx --no-input template save <n> <tag>`.
+- **Saving the same tag again** overwrites it without a prompt.
+- **`create -t <tag> --pull never`** builds from the saved snapshot. The marker file written before the save is there, and `inspect`'s `image_digest` is the template's id.
+- **A missing template** with `--pull never` fails the create with `image "<tag>" is not cached locally and pull_policy=never`.
+- **`template ls --json`** is a bare array of `{id, repository, tag, digest, created_at, size}`. Saved templates also carry `flavor` (the agent), and the store also lists sbx's own `sbx-kit-src` images.
+- **`template inspect`** is cloud-only in v1.

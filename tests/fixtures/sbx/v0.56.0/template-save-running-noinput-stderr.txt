@@ -1,0 +1,1 @@
+error: prompts are disabled by --no-input; run without --no-input to answer the prompt

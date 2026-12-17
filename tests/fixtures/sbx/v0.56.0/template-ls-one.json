@@ -1,0 +1,11 @@
+[
+  {
+    "id": "sha256:7235e6218a9a1a6d3d531503151bf8268137dfff30443181b9523cf24c5887a7",
+    "repository": "docker.io/library/m50-probe-tpl",
+    "tag": "v1",
+    "digest": "sha256:7235e6218a9a1a6d3d531503151bf8268137dfff30443181b9523cf24c5887a7",
+    "flavor": "shell",
+    "created_at": "2026-12-17T07:07:44Z",
+    "size": 233444261
+  }
+]

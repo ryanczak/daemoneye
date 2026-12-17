@@ -1,0 +1,3 @@
+  ○ snapshotting image in sandbox m50-probe-tpl
+  ✓ snapshotted image in sandbox m50-probe-tpl (0s)
+Saved template docker.io/library/m50-probe-tpl:v1

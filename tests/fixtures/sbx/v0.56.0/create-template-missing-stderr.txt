@@ -1,0 +1,2 @@
+info: "shell" now ships as a kit; resolving docker.io/sbx/shell:latest
+error: image "m50-probe-nosuch:v1" is not cached locally and pull_policy=never; pre-pull the image or use pull_policy=missing
