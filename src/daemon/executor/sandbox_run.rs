@@ -152,7 +152,11 @@ pub async fn run_in_sandbox(
     }
     let executed = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
-        run(sbx::exec_args(&name, &["bash", "-c", command])),
+        run(sbx::command_exec_args(
+            &name,
+            &["bash", "-c", command],
+            &crate::shell::sbx::ExecOpts::for_profile_name(cfg, Some(profile)),
+        )),
     )
     .await;
     match executed {

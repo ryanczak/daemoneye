@@ -67,6 +67,7 @@ where
         SandboxShellReply::Approved => {
             let owner = call_owner(is_ghost, *session_id);
             let size = knowledge::resolve_size(rows, cols, crate::shell::spawn_size());
+            let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg.sandbox, Some(profile));
             let outcome = open_approved_sandbox_shell_with(
                 sandboxes,
                 shells,
@@ -77,7 +78,8 @@ where
                 size,
                 cfg.shells.max_per_owner,
                 |id, sandbox| async move {
-                    crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), size.0, size.1).await
+                    crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), &exec, size.0, size.1)
+                        .await
                 },
             );
             let sentence = super::client::with_keepalive_client(client, outcome).await;
@@ -1442,6 +1444,68 @@ mod run_tool_tests {
                  \n"
             ),
             "the rendered report is the result"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_sandbox_runs_as_the_profiles_user() {
+        use crate::daemon::executor::ghost_sandbox::test_support::{ok_run, push_ready, run};
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let cfg = super::harness::sandbox_profiled_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, canned) = fake_runner_in(&sandboxes);
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        canned.lock().unwrap().push(run(Some(0), "hi\n", "")); // the exec
+
+        let call = PendingCall {
+            id: "rs-7".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(
+            &call,
+            "sess-rs-7",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("rs-7", true, None),
+        )
+        .await;
+
+        assert!(
+            matches!(run.outcome, ToolCallOutcome::Result(_)),
+            "the run returns a result"
+        );
+        let recorded = calls.lock().unwrap();
+        let create_argv = recorded
+            .iter()
+            .find(|argv| argv.first().map(String::as_str) == Some("create"))
+            .expect("the create ran");
+        let name = create_argv
+            .iter()
+            .find(|a| a.starts_with("de-run-"))
+            .expect("the create names its de-run-* sandbox")
+            .clone();
+        let expected = sbx::command_exec_args(
+            &name,
+            &["bash", "-c", "echo hi"],
+            &crate::shell::sbx::ExecOpts::for_profile_name(&cfg, Some("default")),
+        );
+        let exec = recorded
+            .iter()
+            .find(|argv| argv.first().map(String::as_str) == Some("exec"))
+            .expect("the run execs its command");
+        assert_eq!(
+            exec, &expected,
+            "the recorded exec is the whole command_exec_args argv of the run's profile: {exec:?}"
         );
     }
 }

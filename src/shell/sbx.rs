@@ -4,7 +4,7 @@
 pub const BINARY: &str = "sbx";
 
 pub use super::sbx_backend::command_timeout;
-pub use super::sbx_env::insert_env_args;
+pub use super::sbx_env::{ExecOpts, exec_opt_args, insert_env_args};
 pub use super::sbx_inspect::{
     PublishedPort, SandboxInspect, insert_publish_args, inspect_args, parse_inspect_json,
     parse_port_ls_json, port_ls_args, port_publish_args, port_unpublish_args,
@@ -269,19 +269,35 @@ pub fn shell_exec_args(name: &str, workdir: Option<&str>) -> Vec<String> {
     argv
 }
 
+/// Argv for a one-off command in a sandbox, with the profile's exec
+/// options: `exec [-u <user>] [-w <dir>] <name> <argv…>`. Every staging
+/// call keeps [`exec_args`]; only work commands take the profile's
+/// options.
+pub fn command_exec_args(name: &str, argv: &[&str], exec: &ExecOpts) -> Vec<String> {
+    let mut out = cloud_first(name);
+    out.push("exec".to_string());
+    out.extend(exec_opt_args(exec));
+    out.push(name.to_string());
+    out.extend(argv.iter().map(|a| a.to_string()));
+    out
+}
+
 /// The sandbox shell argv, tagged so a side `sbx exec` can find this shell's
 /// bash among the sandbox's other shells:
-/// `exec -it -e DE_SHELL=<tag> <name> bash`.
-pub fn tagged_shell_exec_args(name: &str, tag: &str) -> Vec<String> {
+/// `exec -it -e DE_SHELL=<tag> [-u <user>] [-w <dir>] <name> bash`.
+/// The options are the profile's (`exec_opt_args`: `-u` then `-w`), and
+/// `sbx_target_from_host` accepts exactly this shape.
+pub fn tagged_shell_exec_args(name: &str, tag: &str, exec: &ExecOpts) -> Vec<String> {
     let mut argv = cloud_first(name);
     argv.extend([
         "exec".to_string(),
         "-it".to_string(),
         "-e".to_string(),
         format!("DE_SHELL={tag}"),
-        name.to_string(),
-        "bash".to_string(),
     ]);
+    argv.extend(exec_opt_args(exec));
+    argv.push(name.to_string());
+    argv.push("bash".to_string());
     argv
 }
 
@@ -332,11 +348,19 @@ impl VmOp {
     }
 }
 
-/// `exec <sandbox> sh -c <VM_SIGNAL_SCRIPT> vmsig <tag> <OP>`.
-pub fn vm_signal_args(sandbox: &str, tag: &str, op: VmOp) -> Vec<String> {
+/// `exec [-u <user>] <sandbox> sh -c <VM_SIGNAL_SCRIPT> vmsig <tag> <OP>`.
+/// The in-VM script signals the tagged bash by reading `/proc/*/environ`,
+/// so it must run as the shell's own user: a `user = "root"` shell is
+/// signalled by `exec -u root`, which sbx's default `agent` user could not
+/// signal. `user` is `None` for a shell running as the default user.
+pub fn vm_signal_args(sandbox: &str, tag: &str, user: Option<&str>, op: VmOp) -> Vec<String> {
     let mut argv = cloud_first(sandbox);
+    argv.push("exec".to_string());
+    if let Some(user) = user {
+        argv.push("-u".to_string());
+        argv.push(user.to_string());
+    }
     argv.extend([
-        "exec".to_string(),
         sandbox.to_string(),
         "sh".to_string(),
         "-c".to_string(),
@@ -418,12 +442,19 @@ pub fn vm_op_outcome(exit_code: Option<i32>, stdout: &str, stderr: &str) -> VmOp
 pub struct SbxTarget {
     pub sandbox: String,
     pub tag: String,
+    /// The user the shell runs as (`exec -u`), `None` for the sandbox's
+    /// default. Signals into the VM are sent as this user, because the
+    /// in-VM signal script reads `/proc/*/environ`.
+    pub user: Option<String>,
 }
 
 /// `Some` when a shell host's `program` + `args` are exactly what
 /// `tagged_shell_exec_args` builds: `program`'s file name is `sbx` and
-/// `args == ["exec", "-it", "-e", "DE_SHELL=<tag>", <sandbox>, "bash"]`
-/// with a non-empty tag and sandbox.
+/// `args == ["exec", "-it", "-e", "DE_SHELL=<tag>", ["-u", <user>]
+/// ["-w", <dir>], <sandbox>, "bash"]` with a non-empty tag and sandbox. The
+/// two optional pairs appear in that order and at most once; any other
+/// flag, a pair out of order, a flag with no value, or a doubled pair is
+/// not a shape we act on.
 pub fn sbx_target_from_host(program: &str, args: &[String]) -> Option<SbxTarget> {
     if std::path::Path::new(program)
         .file_name()
@@ -442,23 +473,33 @@ pub fn sbx_target_from_host(program: &str, args: &[String]) -> Option<SbxTarget>
     if args.iter().any(|a| a == "--cloud") {
         return None;
     }
-    if args.len() != 6
-        || args[0] != "exec"
-        || args[1] != "-it"
-        || args[2] != "-e"
-        || args[5] != "bash"
-    {
-        return None;
-    }
-    let tag = args[3]
+    let prefix = ["exec", "-it", "-e"].map(str::to_string);
+    let tagged = args.strip_prefix(&prefix[..])?;
+    let tag = tagged
+        .first()?
         .strip_prefix("DE_SHELL=")
         .filter(|t| !t.is_empty())?;
-    if args[4].is_empty() || is_cloud_sandbox(&args[4]) != cloud {
+    let mut rest = &tagged[1..];
+    let mut user: Option<String> = None;
+    let mut workdir: Option<String> = None;
+    let (first_slot, second_slot) = (&mut user, &mut workdir);
+    for (flag, slot) in [("-u", first_slot), ("-w", second_slot)] {
+        if rest.first().map(String::as_str) == Some(flag) {
+            *slot = Some(rest.get(1)?.to_string());
+            rest = &rest[2..];
+        }
+    }
+    if rest.len() != 2 || rest[1] != "bash" {
+        return None;
+    }
+    let sandbox = &rest[0];
+    if sandbox.is_empty() || is_cloud_sandbox(sandbox) != cloud {
         return None;
     }
     Some(SbxTarget {
-        sandbox: args[4].clone(),
+        sandbox: sandbox.clone(),
         tag: tag.to_string(),
+        user,
     })
 }
 

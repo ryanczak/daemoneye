@@ -1,7 +1,7 @@
 # Phase 10b — sbx-exec-opts: the profile's `workdir` and `user` on every command exec
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `eeb723da`)
 **Depends on:** phase 10a (`SandboxProfile.workdir` / `.user`, `src/shell/sbx_env.rs`)
 **Estimated diff:** about +350 lines: one options type, three argv builders changed, one argv parser widened, six spawn call sites, about nine tests
@@ -121,3 +121,99 @@ Beside the existing run and trial tests:
 - The live contract run, which happens at phase 13.
 
 ## Update Log
+
+### Update — 2026-12-17 05:22 (started)
+
+Status flipped to `in-progress`; work on `ExecOpts`, the three argv builders, the widened parser, the signal exec and the six spawn call sites has begun.
+
+### Update — 2026-12-17 05:45 (end-to-end verification)
+
+**Criterion 1** (the nine named tests exist in their named files) — prints nothing:
+
+```
+$ bash -c 'grep -qE "fn exec_opts_come_from_the_named_profile\b" src/shell/sbx_env.rs || echo "missing: exec_opts_come_from_the_named_profile"; for t in a_tagged_shell_carries_the_exec_opts a_tagged_shell_with_exec_opts_is_still_a_target odd_tagged_shell_shapes_are_not_targets vm_signals_run_as_the_shells_user command_execs_carry_the_exec_opts; do grep -qE "fn $t\b" src/daemon/executor/sbx_tests.rs || echo "missing: $t"; done; grep -qE "fn a_root_shell_is_signalled_as_root\b" src/shell/sbx_backend.rs || echo "missing: a_root_shell_is_signalled_as_root"; for t in run_sandbox_runs_as_the_profiles_user a_trial_runs_the_script_with_the_drafts_exec_opts; do grep -rqE "fn $t\b" src/daemon/executor/ || echo "missing: $t"; done; echo CRITERION1-DONE'
+CRITERION1-DONE
+```
+
+**Criterion 2** (the `SbxTarget.user` field):
+
+```
+$ bash -c 'grep -c "pub user: Option<String>" src/shell/sbx.rs'
+1
+```
+
+**Criterion 3** (no `ExecOpts::default()` in the six spawn files — the `for` loop's exit code is 1 because every `grep -c` prints 0):
+
+```
+$ bash -c 'for f in src/daemon/server/mod.rs src/daemon/scheduled.rs src/daemon/executor/ghost_exec_helpers.rs src/daemon/executor/bg_shell.rs src/daemon/executor/dispatch_open_shell.rs src/daemon/executor/shell_sandbox.rs; do grep -c "ExecOpts::default()" $f; done'
+0
+0
+0
+0
+0
+0
+```
+
+**Criterion 4** (no `starts_with(`/`.contains(` assertions under the exec-options marker):
+
+```
+$ bash -c 'for f in src/daemon/executor/sbx_tests.rs; do sed -n "/exec options (M50 10b)/,\$p" $f | grep -cE "starts_with\(|\.contains\("; done'
+0
+```
+
+**Criterion 5** (no failing `test result:` line across the suite):
+
+```
+$ bash -c 'cargo test 2>&1 | grep "test result" | grep -vc "ok\."'
+0
+```
+
+**Criterion 6** (`sbx ls --json` before and after the full test run):
+
+```
+$ bash -c 'sbx ls --json'
+[]
+$ bash -c 'cargo test 2>&1 | tail -3 >/dev/null; sbx ls --json'
+[]
+```
+
+**Mutation 1** — drop the `-u` pair from `sbx_target_from_host`:
+
+```
+test daemon::executor::sbx::tests::a_tagged_shell_with_exec_opts_is_still_a_target ... FAILED
+thread 'daemon::executor::sbx::tests::a_tagged_shell_with_exec_opts_is_still_a_target' (1610071) panicked at src/daemon/executor/sbx_tests.rs:2353:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4696 filtered out; finished in 0.00s
+```
+
+**Mutation 2** — make `SbxBackend::vm` ignore the target's user (the spec's named test `vm_signals_run_as_the_shells_user` does not build a backend, so the failing test here is its sibling `a_root_shell_is_signalled_as_root`, which drives the production `vm` path):
+
+```
+test shell::sbx_backend::tests::a_root_shell_is_signalled_as_root ... FAILED
+thread 'shell::sbx_backend::tests::a_root_shell_is_signalled_as_root' (1610753) panicked at src/shell/sbx_backend.rs:460:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4696 filtered out; finished in 0.00s
+```
+
+**Mutation 3** — make `run_sandbox` use `exec_args` again:
+
+```
+test daemon::executor::shell_sandbox::run::tests::run_sandbox_runs_as_the_profiles_user ... FAILED
+thread 'daemon::executor::shell_sandbox::run::tests::run_sandbox_runs_as_the_profiles_user' (1611552) panicked at src/daemon/executor/sandbox_run_tests.rs:154:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4695 filtered out; finished in 0.06s
+```
+
+**Gate commands:**
+
+```
+$ cargo fmt --all                                   # clean
+$ cargo build                                       # Finished `dev` profile in 6.83s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.68s
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+$ cargo test --test hygiene
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; finished in 3.51s
+```
+
+(The lib result is `test result: ok. 4687 passed; 0 failed; 10 ignored; 0 measured`.)
+
+**Hygiene allowlist:** the six new exec-options tests grew `src/daemon/executor/sbx_tests.rs`'s test line count past its allowlisted 2266, and `test_files_fit_the_cap` failed with the gate's own measured count (`test src/daemon/executor/sbx_tests.rs 2511`). The entry in `tests/hygiene_allowlist.txt` was raised to 2511 with an `M50 10b` reason, per the caps rule.

@@ -312,7 +312,7 @@ pub async fn run_trial(
         Err(report) => return report,
         Ok(report) => report,
     };
-    if stage_and_exec(run, input, &prepared.name, &mut report).await {
+    if stage_and_exec(run, input, &prepared.name, &prepared.profile, &mut report).await {
         finish(run, &prepared.name, &mut report).await;
     }
     report
@@ -452,6 +452,7 @@ async fn stage_and_exec(
     run: &SbxRunner,
     input: &TrialInput<'_>,
     name: &str,
+    profile: &SandboxProfile,
     report: &mut TrialReport,
 ) -> bool {
     if let Err(e) = stage_script(run, name, input.script_name, input.host_path).await {
@@ -461,7 +462,12 @@ async fn stage_and_exec(
     }
 
     let script_cmd = sbx::staged_script_command(input.script_name, "");
-    let executed = run(sbx::exec_args(name, &["bash", "-c", script_cmd.as_str()])).await;
+    let executed = run(sbx::command_exec_args(
+        name,
+        &["bash", "-c", script_cmd.as_str()],
+        &crate::shell::sbx::ExecOpts::from_profile(profile),
+    ))
+    .await;
     report.exit_code = executed.code;
     report.timed_out = executed.code.is_none();
     report.stdout = tail(&mask(&executed.stdout), 8192);
@@ -710,6 +716,71 @@ capabilities:
         assert_eq!(report.startup_log.as_deref(), Some("hook done\n"));
         assert_eq!(report.teardown, Some(Teardown::Removed));
         assert!(report.render().contains("result: exit 1"));
+    }
+
+    #[tokio::test]
+    async fn a_trial_runs_the_script_with_the_drafts_exec_opts() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_draft(
+            tmp.path(),
+            &FitTarget::Runbook("Disk Check".into()),
+            KIT_YAML,
+            "network = \"proxy\"\nmixins = [\"fit-rb-disk-check\", \"other\"]\n\
+             user = \"root\"\nworkdir = \"/srv\"\n",
+        )
+        .expect("write draft");
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the create
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the script exec
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the startup log
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the policy log
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the rm
+
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+
+        assert!(report.refused.is_none(), "{:?}", report.refused);
+        let profile: crate::config::SandboxProfile =
+            toml::from_str(&draft.profile_toml).expect("a good draft's profile parses");
+        let expected = sbx::command_exec_args(
+            "de-fit-t1",
+            &["bash", "-c", "/de/scripts/trial.sh"],
+            &crate::shell::sbx::ExecOpts::from_profile(&profile),
+        );
+        let execs: Vec<Vec<String>> = calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|argv| argv[0] == "exec")
+            .cloned()
+            .collect();
+        assert_eq!(
+            execs.first(),
+            Some(&expected),
+            "the script exec is the whole command_exec_args argv of the draft's profile: {execs:?}"
+        );
     }
 
     #[tokio::test]

@@ -1253,7 +1253,7 @@ fn classify_list_reports_other_failures() {
 
 #[test]
 fn tagged_shell_exec_args_match_the_measured_shape() {
-    let argv = tagged_shell_exec_args("de-ghost-r1", "s3");
+    let argv = tagged_shell_exec_args("de-ghost-r1", "s3", &ExecOpts::default());
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_eq!(
         refs,
@@ -1269,7 +1269,7 @@ fn vm_signal_args_pass_tag_and_op_as_positionals() {
         (VmOp::Cont, "CONT"),
         (VmOp::Hup, "HUP"),
     ] {
-        let argv = vm_signal_args("de-ghost-r1", "s3", op);
+        let argv = vm_signal_args("de-ghost-r1", "s3", None, op);
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         assert_eq!(
             refs,
@@ -1376,26 +1376,28 @@ fn vm_op_outcome_maps_exit_codes() {
 
 #[test]
 fn sbx_target_from_host_reads_a_tagged_shell() {
-    let args: Vec<String> = tagged_shell_exec_args("de-ghost-r1", "s3");
+    let args: Vec<String> = tagged_shell_exec_args("de-ghost-r1", "s3", &ExecOpts::default());
     assert_eq!(
         sbx_target_from_host("/usr/bin/sbx", &args),
         Some(SbxTarget {
             sandbox: "de-ghost-r1".to_string(),
-            tag: "s3".to_string()
+            tag: "s3".to_string(),
+            user: None
         })
     );
     assert_eq!(
         sbx_target_from_host("sbx", &args),
         Some(SbxTarget {
             sandbox: "de-ghost-r1".to_string(),
-            tag: "s3".to_string()
+            tag: "s3".to_string(),
+            user: None
         })
     );
 }
 
 #[test]
 fn sbx_target_from_host_rejects_everything_else() {
-    let tagged: Vec<String> = tagged_shell_exec_args("de-ghost-r1", "s3");
+    let tagged: Vec<String> = tagged_shell_exec_args("de-ghost-r1", "s3", &ExecOpts::default());
     assert_eq!(
         sbx_target_from_host("/usr/bin/ssh", &tagged),
         None,
@@ -1441,12 +1443,13 @@ fn sbx_target_from_host_rejects_everything_else() {
 
 #[test]
 fn sbx_target_round_trips_the_builder() {
-    let args = tagged_shell_exec_args("de-chat-x", "s7");
+    let args = tagged_shell_exec_args("de-chat-x", "s7", &ExecOpts::default());
     assert_eq!(
         sbx_target_from_host("sbx", &args),
         Some(SbxTarget {
             sandbox: "de-chat-x".to_string(),
-            tag: "s7".to_string()
+            tag: "s7".to_string(),
+            user: None
         })
     );
 }
@@ -1757,11 +1760,11 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         exec_args(&cloud_name, &["sh", "-c", "exit 7"]),
         shell_exec_args(&cloud_name, None),
         shell_exec_args(&cloud_name, Some("/w")),
-        tagged_shell_exec_args(&cloud_name, "s3"),
+        tagged_shell_exec_args(&cloud_name, "s3", &ExecOpts::default()),
         stage_cp_args("/h/s.sh", &cloud_name, "/de/scripts/s.sh"),
         policy_log_args(&cloud_name),
         policy_allow_args(&cloud_name, "api.github.com"),
-        vm_signal_args(&cloud_name, "s3", VmOp::Stop),
+        vm_signal_args(&cloud_name, "s3", None, VmOp::Stop),
     ] {
         assert_eq!(
             built.first().map(String::as_str),
@@ -1781,7 +1784,7 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         vec!["exec", "-it", "de-ghost-r1", "bash"]
     );
     assert_eq!(
-        tagged_shell_exec_args(&local_name, "s3"),
+        tagged_shell_exec_args(&local_name, "s3", &ExecOpts::default()),
         vec!["exec", "-it", "-e", "DE_SHELL=s3", "de-ghost-r1", "bash"]
     );
     assert_eq!(
@@ -1804,7 +1807,7 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         ]
     );
     assert_eq!(
-        vm_signal_args(&local_name, "s3", VmOp::Stop)
+        vm_signal_args(&local_name, "s3", None, VmOp::Stop)
             .first()
             .map(String::as_str),
         Some("exec")
@@ -2055,7 +2058,7 @@ fn command_timeout_reads_past_cloud() {
 #[test]
 fn sbx_target_from_host_reads_a_cloud_tagged_shell() {
     let cloud_name = sandbox_name(SandboxKind::CloudGhost, "r1");
-    let args = tagged_shell_exec_args(&cloud_name, "s3");
+    let args = tagged_shell_exec_args(&cloud_name, "s3", &ExecOpts::default());
     assert_eq!(
         args.first().map(String::as_str),
         Some("--cloud"),
@@ -2065,7 +2068,8 @@ fn sbx_target_from_host_reads_a_cloud_tagged_shell() {
         sbx_target_from_host("/usr/bin/sbx", &args),
         Some(SbxTarget {
             sandbox: cloud_name.clone(),
-            tag: "s3".to_string()
+            tag: "s3".to_string(),
+            user: None
         })
     );
 
@@ -2086,7 +2090,11 @@ fn sbx_target_from_host_reads_a_cloud_tagged_shell() {
     );
     // A cloud-prefixed argv naming a local sandbox is refused too.
     let mut local_prefixed = vec!["--cloud".to_string()];
-    local_prefixed.extend(tagged_shell_exec_args("de-ghost-r1", "s3"));
+    local_prefixed.extend(tagged_shell_exec_args(
+        "de-ghost-r1",
+        "s3",
+        &ExecOpts::default(),
+    ));
     assert_eq!(
         sbx_target_from_host("sbx", &local_prefixed),
         None,
@@ -2262,5 +2270,242 @@ fn cloud_secret_rm_uses_the_name_never_the_placeholder() {
             local,
             "-f".to_string(),
         ]
+    );
+}
+
+// ── exec options (M50 10b)
+
+use crate::shell::sbx::ExecOpts;
+
+#[test]
+fn a_tagged_shell_carries_the_exec_opts() {
+    let both = ExecOpts {
+        workdir: Some("/srv".to_string()),
+        user: Some("root".to_string()),
+    };
+    let argv = tagged_shell_exec_args("de-ghost-r1", "s3", &both);
+    assert_eq!(
+        argv,
+        vec![
+            "exec",
+            "-it",
+            "-e",
+            "DE_SHELL=s3",
+            "-u",
+            "root",
+            "-w",
+            "/srv",
+            "de-ghost-r1",
+            "bash"
+        ],
+        "user then workdir, after the tag and before the sandbox"
+    );
+    let user_only = ExecOpts {
+        workdir: None,
+        user: Some("root".to_string()),
+    };
+    assert_eq!(
+        tagged_shell_exec_args("de-ghost-r1", "s3", &user_only),
+        vec![
+            "exec",
+            "-it",
+            "-e",
+            "DE_SHELL=s3",
+            "-u",
+            "root",
+            "de-ghost-r1",
+            "bash"
+        ],
+        "the user pair alone"
+    );
+    let workdir_only = ExecOpts {
+        workdir: Some("/srv".to_string()),
+        user: None,
+    };
+    assert_eq!(
+        tagged_shell_exec_args("de-ghost-r1", "s3", &workdir_only),
+        vec![
+            "exec",
+            "-it",
+            "-e",
+            "DE_SHELL=s3",
+            "-w",
+            "/srv",
+            "de-ghost-r1",
+            "bash"
+        ],
+        "the workdir pair alone"
+    );
+    assert_eq!(
+        tagged_shell_exec_args("de-ghost-r1", "s3", &ExecOpts::default()),
+        vec!["exec", "-it", "-e", "DE_SHELL=s3", "de-ghost-r1", "bash"],
+        "neither option leaves today's argv"
+    );
+}
+
+#[test]
+fn a_tagged_shell_with_exec_opts_is_still_a_target() {
+    let both = ExecOpts {
+        workdir: Some("/srv".to_string()),
+        user: Some("root".to_string()),
+    };
+    let argv = tagged_shell_exec_args("de-ghost-r1", "s3", &both);
+    assert_eq!(
+        sbx_target_from_host("/usr/bin/sbx", &argv),
+        Some(SbxTarget {
+            sandbox: "de-ghost-r1".to_string(),
+            tag: "s3".to_string(),
+            user: Some("root".to_string())
+        }),
+        "both options parse back, user set"
+    );
+    let user_only = ExecOpts {
+        workdir: None,
+        user: Some("agent".to_string()),
+    };
+    assert_eq!(
+        sbx_target_from_host(
+            "sbx",
+            &tagged_shell_exec_args("de-ghost-r1", "s3", &user_only)
+        ),
+        Some(SbxTarget {
+            sandbox: "de-ghost-r1".to_string(),
+            tag: "s3".to_string(),
+            user: Some("agent".to_string())
+        }),
+        "the user pair alone parses back"
+    );
+    let workdir_only = ExecOpts {
+        workdir: Some("/srv".to_string()),
+        user: None,
+    };
+    assert_eq!(
+        sbx_target_from_host(
+            "sbx",
+            &tagged_shell_exec_args("de-ghost-r1", "s3", &workdir_only)
+        ),
+        Some(SbxTarget {
+            sandbox: "de-ghost-r1".to_string(),
+            tag: "s3".to_string(),
+            user: None
+        }),
+        "workdir alone parses back with no user"
+    );
+    assert_eq!(
+        sbx_target_from_host(
+            "sbx",
+            &tagged_shell_exec_args("de-ghost-r1", "s3", &ExecOpts::default())
+        ),
+        Some(SbxTarget {
+            sandbox: "de-ghost-r1".to_string(),
+            tag: "s3".to_string(),
+            user: None
+        }),
+        "no options parse back as today"
+    );
+}
+
+#[test]
+fn odd_tagged_shell_shapes_are_not_targets() {
+    let base: Vec<String> = ["exec", "-it", "-e", "DE_SHELL=s3"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let mk = |tail: &[&str]| {
+        let mut argv = base.clone();
+        argv.extend(tail.iter().map(|s| s.to_string()));
+        argv
+    };
+    assert_eq!(
+        sbx_target_from_host(
+            "sbx",
+            &mk(&["-w", "/srv", "-u", "root", "de-ghost-r1", "bash"])
+        ),
+        None,
+        "-w before -u is not the shape"
+    );
+    assert_eq!(
+        sbx_target_from_host(
+            "sbx",
+            &mk(&["-u", "root", "-u", "agent", "de-ghost-r1", "bash"])
+        ),
+        None,
+        "a doubled -u is not the shape"
+    );
+    assert_eq!(
+        sbx_target_from_host("sbx", &mk(&["-u", "de-ghost-r1", "bash"])),
+        None,
+        "-u with no value before the sandbox is not the shape"
+    );
+    assert_eq!(
+        sbx_target_from_host("sbx", &mk(&["-x", "y", "de-ghost-r1", "bash"])),
+        None,
+        "any other flag is not the shape"
+    );
+}
+
+#[test]
+fn vm_signals_run_as_the_shells_user() {
+    assert_eq!(
+        vm_signal_args("de-ghost-r1", "s3", Some("root"), VmOp::Stop),
+        vec![
+            "exec",
+            "-u",
+            "root",
+            "de-ghost-r1",
+            "sh",
+            "-c",
+            VM_SIGNAL_SCRIPT,
+            "vmsig",
+            "s3",
+            "STOP"
+        ],
+        "the -u pair sits straight after exec"
+    );
+    assert_eq!(
+        vm_signal_args("de-ghost-r1", "s3", None, VmOp::Stop),
+        vec![
+            "exec",
+            "de-ghost-r1",
+            "sh",
+            "-c",
+            VM_SIGNAL_SCRIPT,
+            "vmsig",
+            "s3",
+            "STOP"
+        ],
+        "no user leaves today's argv"
+    );
+}
+
+#[test]
+fn command_execs_carry_the_exec_opts() {
+    let both = ExecOpts {
+        workdir: Some("/srv".to_string()),
+        user: Some("root".to_string()),
+    };
+    assert_eq!(
+        command_exec_args("de-run-0123456789ab", &["bash", "-c", "echo hi"], &both),
+        vec![
+            "exec",
+            "-u",
+            "root",
+            "-w",
+            "/srv",
+            "de-run-0123456789ab",
+            "bash",
+            "-c",
+            "echo hi"
+        ],
+        "user then workdir, before the sandbox and its argv"
+    );
+    assert_eq!(
+        command_exec_args(
+            "de-run-0123456789ab",
+            &["bash", "-c", "echo hi"],
+            &ExecOpts::default()
+        ),
+        vec!["exec", "de-run-0123456789ab", "bash", "-c", "echo hi"],
+        "no options leaves today's argv"
     );
 }

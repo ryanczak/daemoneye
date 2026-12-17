@@ -114,6 +114,49 @@ async fn run_in_sandbox_runs_the_command_and_tears_down() {
     );
 }
 
+#[tokio::test]
+async fn run_sandbox_runs_as_the_profiles_user() {
+    let (_home, _dir) = crate::test_home();
+    let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+    let (runner, calls, canned) = fake();
+    let mut cfg = profiled_config("runp");
+    cfg.profile.insert(
+        "runp".to_string(),
+        crate::config::SandboxProfile {
+            kit: "shell-kit".to_string(),
+            user: Some("root".to_string()),
+            workdir: Some("/srv".to_string()),
+            ..Default::default()
+        },
+    );
+    push_ready(&canned);
+    canned.lock().unwrap().push(ok_run("")); // the create
+    canned.lock().unwrap().push(run(Some(0), "hello\n", ""));
+
+    let report = run_in_sandbox(&sandboxes, &runner, &cfg, "runp", "echo hello", 60).await;
+
+    assert_eq!(report.refused, None, "the run went ahead");
+    assert_eq!(report.exit_code, Some(0), "the command ran");
+    let name = report.sandbox.clone().expect("the run names a sandbox");
+    let expected_exec = sbx::command_exec_args(
+        &name,
+        &["bash", "-c", "echo hello"],
+        &crate::shell::sbx::ExecOpts {
+            user: Some("root".to_string()),
+            workdir: Some("/srv".to_string()),
+        },
+    );
+    let recorded = calls.lock().unwrap();
+    let exec = recorded
+        .iter()
+        .find(|argv| argv.first().map(String::as_str) == Some("exec"))
+        .expect("the run execs its command");
+    assert_eq!(
+        exec, &expected_exec,
+        "the run's exec is the whole profile's command_exec_args argv: {exec:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_in_sandbox_times_out_and_still_tears_down() {
     let (_home, _dir) = crate::test_home();

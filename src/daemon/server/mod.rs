@@ -197,8 +197,10 @@ where
             let cfg = state.config.current();
             let (rows, cols) = cfg.shells.size();
             let spawn_profile = profile.clone();
+            let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg.sandbox, Some(profile));
             let spawn = move |id: crate::shell::ShellId, sandbox: String| async move {
-                crate::shell::spawn_sbx_host(id, &sandbox, Some(&spawn_profile), rows, cols).await
+                crate::shell::spawn_sbx_host(id, &sandbox, Some(&spawn_profile), &exec, rows, cols)
+                    .await
             };
             sandbox_open::handle_sandbox_open(
                 tx,

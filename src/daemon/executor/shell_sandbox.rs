@@ -376,7 +376,8 @@ pub async fn open_sandbox_shell(
         rows,
         cols,
         |id, sandbox| async move {
-            crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), rows, cols).await
+            let exec = crate::shell::sbx::ExecOpts::for_profile_name(cfg, Some(profile));
+            crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), &exec, rows, cols).await
         },
     )
     .await

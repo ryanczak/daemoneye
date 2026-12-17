@@ -75,9 +75,16 @@ impl<B: ShellBackend> SbxBackend<B> {
         Self { inner, target, run }
     }
 
-    /// Run one in-VM signal operation against this shell's target.
+    /// Run one in-VM signal operation against this shell's target, as the
+    /// shell's own user (the in-VM script reads `/proc/*/environ`, which
+    /// only the shell's user may read).
     async fn vm(&self, op: VmOp) -> VmRun {
-        let argv = vm_signal_args(&self.target.sandbox, &self.target.tag, op);
+        let argv = vm_signal_args(
+            &self.target.sandbox,
+            &self.target.tag,
+            self.target.user.as_deref(),
+            op,
+        );
         (self.run)(argv).await
     }
 
@@ -370,6 +377,7 @@ mod tests {
         SbxTarget {
             sandbox: "de-ghost-t".into(),
             tag: "s9".into(),
+            user: None,
         }
     }
 
@@ -415,10 +423,43 @@ mod tests {
         assert_eq!(
             *calls,
             vec![
-                vm_signal_args("de-ghost-t", "s9", VmOp::Stop),
-                vm_signal_args("de-ghost-t", "s9", VmOp::Cont),
+                vm_signal_args("de-ghost-t", "s9", None, VmOp::Stop),
+                vm_signal_args("de-ghost-t", "s9", None, VmOp::Cont),
             ],
             "the recorded argv must be the vm script's Stop then Cont forms"
+        );
+    }
+
+    #[test]
+    fn a_root_shell_is_signalled_as_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = spawn_inner(&dir);
+        let canned: CannedRuns = Arc::new(Mutex::new(vec![VmRun {
+            code: Some(0),
+            stdout: "stopped bash=1 fg=2".into(),
+            stderr: String::new(),
+        }]));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let root_target = SbxTarget {
+            user: Some("root".to_string()),
+            ..target()
+        };
+        let backend = SbxBackend::new(
+            Arc::clone(&inner),
+            root_target,
+            fake_runner(Arc::clone(&canned), Arc::clone(&calls)),
+        );
+        let rt = runtime();
+        rt.block_on(async {
+            backend
+                .signal(ShellSignal::Stop)
+                .await
+                .expect("stop must succeed");
+        });
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![vm_signal_args("de-ghost-t", "s9", Some("root"), VmOp::Stop)],
+            "the stop runs as the shell's own user, compared whole"
         );
     }
 
@@ -618,7 +659,7 @@ mod tests {
         backend.close().await.expect("close must succeed");
         assert_eq!(
             *calls.lock().unwrap(),
-            vec![vm_signal_args("de-ghost-t", "s9", VmOp::Hup)],
+            vec![vm_signal_args("de-ghost-t", "s9", None, VmOp::Hup)],
             "close must run exactly the Hup argv"
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

@@ -318,8 +318,17 @@ where
                         move |shell_id| {
                             let (rows, cols) = crate::shell::spawn_size();
                             let s = spawn_sandbox.clone();
+                            let ghost_profile =
+                                ghost_sandbox::ghost_profile(ghost.as_ref(), sandbox_cfg)
+                                    .ok()
+                                    .flatten();
+                            let exec = crate::shell::sbx::ExecOpts::for_profile_name(
+                                sandbox_cfg,
+                                ghost_profile.as_deref(),
+                            );
                             async move {
-                                crate::shell::spawn_sbx_host(shell_id, &s, None, rows, cols).await
+                                crate::shell::spawn_sbx_host(shell_id, &s, None, &exec, rows, cols)
+                                    .await
                             }
                         },
                     )
