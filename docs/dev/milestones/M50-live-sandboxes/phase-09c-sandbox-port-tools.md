@@ -1,7 +1,7 @@
 # Phase 09c — sandbox-port-tools: `publish_port` / `unpublish_port`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced at review 2026-12-17: [bug-09c-1](bugs/bug-09c-1.md), [bug-09c-2](bugs/bug-09c-2.md), [bug-09c-3](bugs/bug-09c-3.md), [bug-09c-4](bugs/bug-09c-4.md))
 **Drafted:** 2026-12-17 (facts checked against `8102e7f4`)
 **Depends on:** phase 09a (`PortSpec`, `port_publish_args`, `port_unpublish_args`), phase 09b (`dispatch_sandboxes.rs`, the `sandboxes` group)
 **Estimated diff:** about +450 lines: two tools through the add-a-tool checklist, one IPC field, one client panel branch, about twelve tests, the docs
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — review: bounced (bug-09c-1 a declined publish says "on sandbox", the spec says "from sandbox"; bug-09c-2 the port tools' schema descriptions carry runs of 20–30 literal spaces; bug-09c-3 nothing pins the client's ask-every-time wiring for an action prompt; bug-09c-4 the new wire test asserts a substring).
 
 ## Goal
 
@@ -109,11 +110,17 @@ In `src/ipc_tests.rs` (or the `ipc.rs` wire tests where `a_sandbox_prompt_with_a
 
 11. `a_sandbox_prompt_with_an_action_round_trips`: a frame with `action` round-trips whole, and the same JSON with `action` removed decodes to `action: None`.
 
+In `stream_prompts_sandbox.rs`'s tests (bug-09c-3):
+
+12. `an_action_prompt_is_asked_even_with_the_profile_granted`: drives the handler's own decision (whether to read input, and what goes to `decide_sandbox_shell`) for an action prompt whose profile `approval.sandbox_profiles` holds; the question is asked, and an `a` answer approves this call only and leaves the grant set unchanged. Whole values.
+
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
 1. Pass the raw `spec` to sbx instead of `to_arg()` → `publish_port_asks_then_publishes_and_lists` fails (its argument is `08080`).
 2. Skip the prompt → `a_declined_publish_makes_no_sbx_call` fails.
 3. Write the session grant on an action prompt's `a` → `an_action_prompt_never_uses_the_session_grant` fails.
+4. (bug-09c-3) Drop `action.is_none()` from the handler's skip-the-read decision → `an_action_prompt_is_asked_even_with_the_profile_granted` fails.
+5. (bug-09c-3) Hand `decide_sandbox_shell` the `command` alone instead of `command` or `action` → a named test fails.
 
 ## Spec
 
@@ -128,11 +135,15 @@ In `src/ipc_tests.rs` (or the `ipc.rs` wire tests where `a_sandbox_prompt_with_a
 ## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
 
 1. `for t in publish_port_asks_then_publishes_and_lists unpublish_port_asks_then_unpublishes_and_lists a_declined_publish_makes_no_sbx_call a_redirected_publish_returns_the_users_message a_bad_spec_is_refused_before_the_prompt a_failed_publish_reports_sbxs_error port_tools_refuse_a_ghost_and_another_sessions_shell inspect_sandbox_names_the_shells_profile; do grep -qE "fn $t\b" src/daemon/executor/dispatch_sandboxes.rs || echo "missing: $t"; done; for t in an_action_prompt_shows_the_action_and_lines an_action_prompt_never_uses_the_session_grant; do grep -qE "fn $t\b" src/cli/commands/stream_prompts_sandbox.rs || echo "missing: $t"; done; grep -rqE "fn a_sandbox_prompt_with_an_action_round_trips\b" src/ || echo "missing: a_sandbox_prompt_with_an_action_round_trips"` prints nothing.
-2. `grep -c '66 tools: 34 core + 32 deferred' CLAUDE.md` prints `1`, and `grep -cE '"(publish|unpublish)_port",' src/ai/tools/defs.rs` prints `2` (the `APPROVAL_GATED_TOOLS` entries).
+2. `grep -c '66 tools: 34 core + 32 deferred' CLAUDE.md` prints `1`, and `grep -cE '^    "(publish|unpublish)_port",$' src/ai/tools/defs.rs` prints `2` (the `APPROVAL_GATED_TOOLS` entries; corrected at review — the first form also matched the two `name:` lines).
 3. `for f in src/daemon/executor/dispatch_sandboxes.rs; do sed -n '/port tools (M50 09c)/,$p' $f | grep -cE 'starts_with\(|\.contains\('; done` prints `0`.
 4. `cargo test --test doc_truth 2>&1 | grep 'test result'` shows `0 failed` (preservation).
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 6. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+7. (bug-09c-1) `grep -c '"The user declined to publish port 8080 from sandbox m50-probe-ports. ' src/daemon/executor/dispatch_sandboxes.rs` prints `1`, and `grep -c 'declined to publish port 8080 on sandbox' src/daemon/executor/dispatch_sandboxes.rs` prints `0`.
+8. (bug-09c-2) `sed -n '/name: "publish_port"/,/name: "read_shell"/p' src/ai/tools/defs.rs | grep -cE '[^ ]   +[^ ]'` prints `0`.
+9. (bug-09c-3) `grep -cE 'fn an_action_prompt_is_asked_even_with_the_profile_granted\b' src/cli/commands/stream_prompts_sandbox.rs` prints `1`, and mutation checks 4 and 5 each FAIL a named test (pasted in the Update Log).
+10. (bug-09c-4) `sed -n '/fn a_sandbox_prompt_with_an_action_round_trips/,/^    }$/p' src/ipc.rs | grep -c 'contains('` prints `0`.
 
 ## Out of scope
 
@@ -304,3 +315,17 @@ kill: (-1275563): No such process
 **Commit:** 9af79db5db841b2def6541e4938327ddaf9288ca
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-17 (bounced)
+
+Gates re-run once each at `63c1ab48`: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` 16 `test result:` lines, all `ok.` (lib `4663 passed; 0 failed; 10 ignored`). `sbx ls --json` → `[]` before and after. The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p09c-marker …`) printed nothing. The three spec mutation checks each FAILED their named test (`test result: FAILED. 0 passed; 1 failed` each). Criterion 2's second grep prints `4`: an architect spec-grep collision (it also matched the two `name:` lines), accepted, and the criterion is corrected above; `APPROVAL_GATED_TOOLS` holds each name exactly once.
+
+Held: `sandbox_target` shared by all three tools, `inspect_sandbox`'s refusal strings unchanged and its seven 09b tests untouched (the test hunk is append-only); the port tools' `changes only this session's sandboxes` refusal; `PortSpec::parse(spec, false)` before any prompt and `to_arg()` always sent to sbx; the prompt frame (profile or `""`, `command: None`, the action and lines exact); `ask_sandbox_shell`'s existing callers pass `None`; the approved and redirect results, `port ls` after a change and its `ports: unknown` fallback, `mask_sensitive` on the approved result; the client panel lines and prompt text, and the handler's skip-the-read branch correctly excludes an action prompt; `ask.rs` auto-deny matches the frame with `{ id, .. }`; the plumbing, `Category::Write`, the README `**⚠**` marks, 66/34/32, `sre.toml`, `doc_truth` green; the `mutation_events_tests.rs` exemption row. The allowlist counts `ipc.rs 835`, `args.rs 830` and `dispatch_tests.rs 2063` are exactly what the gate measures (each set to 1 and re-read); the layering allowlist did not change. The `#[allow(clippy::too_many_arguments)]` on `port_change_with` carries a reason and is forced by the spec's nine-parameter seam (58 precedents in `src/`).
+
+Bounced on:
+- [bug-09c-1](bugs/bug-09c-1.md) (major): a declined publish says `… publish port 8080 on sandbox …`; Goal 4 says `from sandbox` (`dispatch_sandboxes.rs:236-241`, pinned by the test at `:767`).
+- [bug-09c-2](bugs/bug-09c-2.md) (minor): the five new description strings in `defs.rs` (lines 936, 942, 948, 956, 962) hold runs of 20–30 literal spaces, which every provider's schema sends to the model.
+- [bug-09c-3](bugs/bug-09c-3.md) (minor): nothing pins the handler's ask-every-time wiring (`stream_prompts_sandbox.rs:129-140`). Dropping `action.is_none()` from the skip-the-read condition, or passing `command.as_deref()` alone to `decide_sandbox_shell`, each leaves `cargo test --lib prompts_sandbox` at `test result: ok. 8 passed; 0 failed`. The architect's test 10 targeted `decide_sandbox_shell` only.
+- [bug-09c-4](bugs/bug-09c-4.md) (nit): `a_sandbox_prompt_with_an_action_round_trips` asserts `wire.contains(…)` (`src/ipc.rs:1107`).
+
+Acceptance criteria 7–10, test 12 and mutation checks 4–5 carry the outstanding work.
