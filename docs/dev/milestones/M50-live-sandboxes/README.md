@@ -109,7 +109,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 12b | sbx-cloud-extras ([phase-12b-sbx-cloud-extras.md](phase-12b-sbx-cloud-extras.md)): the cloud profile's `platform` and `volumes` (`--platform`, `-v`), checked at load; the ttl extension is deferred to a follow-up issue | done |
 | 13a | sbx-upgrade-057 ([phase-13a-sbx-upgrade-057.md](phase-13a-sbx-upgrade-057.md)): sbx v0.57.0 (stable, 2026-12-16) installed and captured in `tests/fixtures/sbx/v0.57.0/`; every parser reads the captures; the cloud size sent as `--type <size>` (`included` added); the pin and the version notes | done |
 | 13b | live-close ([phase-13b-live-close.md](phase-13b-live-close.md)): the live session on v0.57.0 (done), both live contracts (cloud fails at egress), the findings, the docs pass, the close (PE gates) | blocked on 13c |
-| 13c | live-findings ([phase-13c-live-findings.md](phase-13c-live-findings.md)): F2 kept-profile wording, F3 shells ended by save_template stamped, F4 the false unused-profile warning dropped (PE, 2026-12-17) | todo |
+| 13c | live-findings ([phase-13c-live-findings.md](phase-13c-live-findings.md)): F2 kept-profile wording, F3 shells ended by save_template stamped, F4 the false unused-profile warning dropped (PE, 2026-12-17) | in-progress |
 
 ## Notes
 

@@ -1,7 +1,7 @@
 # Phase 13c — live-findings: kept-profile wording, shells ended by save_template, the false unused-profile warning
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (at `d81571e8`)
 **Depends on:** 13a (done). 13b (the close) waits on this phase.
 **Tags:** language=rust, kind=fix, size=s
@@ -94,3 +94,24 @@ You have up to 1200 turns (max_turns), so use them efficiently. Read the scoping
 - F5 and F6 (cosmetic labels; follow-ups).
 
 ## Update Log
+
+### Update — 2026-12-17 (started)
+
+Phase started; status flipped to in-progress. Breakdown:
+
+- **F4** (`src/daemon/workspace_check.rs`): remove the "named by no agent" warning from
+  `unused_profile_diagnostics`, keep the `host` warning, rename the function to what it
+  does; update `workspace_check_unused_profile_warns` → `a_profile_named_by_nothing_is_not_reported`
+  and repoint `workspace_warns_once_on_an_unparseable_schedules_file` at the `host` warning.
+- **F2** (wording): `src/config/sandbox_shell_lines.rs` kept-profile last line; kept
+  `open_shell(sandbox)` result says `close_shell ends it.` + kept note instead of
+  `removed within a minute`; one clause added to the `sandbox` parameter description in
+  `src/ai/tools/defs.rs` and the matching sentence in `assets/prompts/sre.toml`;
+  `sandbox_run_lines` unchanged. Tests: `a_kept_profile_says_the_sandbox_is_kept`,
+  `a_kept_profiles_run_lines_still_say_removed`, `a_kept_open_result_does_not_say_removed`.
+- **F3** (`src/daemon/executor/dispatch_sandboxes.rs`): stamp `exited_unix` for shells of
+  the sandbox listed as ending (same filter as `shell_list`) as soon as `sbx stop` succeeds
+  in `save_template_with`, probing hosts (up to 1.5 s total, no registry lock held while
+  probing/sleeping, stamps in short `with_shells` acquisitions). Result text unchanged.
+  Tests: `save_template_stamps_the_shells_it_ended`, `a_failed_save_still_stamps_the_ended_shells`,
+  `a_declined_save_stamps_nothing`, `a_live_host_is_not_stamped`.
