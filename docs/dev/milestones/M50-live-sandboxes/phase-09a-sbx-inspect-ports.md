@@ -1,7 +1,7 @@
 # Phase 09a — sbx-inspect-ports: `inspect` and `port` argv and parsers, and the profile's `publish`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-16 (facts checked against `696af2bf`)
 **Depends on:** none
 **Estimated diff:** about +350 lines: one new pure module, one config key with its check, one create hook, about twelve tests
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — first run completed (review).
+- 2026-12-16 — approved at review (done).
 
 ## Goal
 
@@ -288,3 +290,20 @@ kill: (-1010721): No such process
 **Commit:** 5cde2ad8813e51630093e244137e8a421b9fcd84
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** approved_first_try. GLM-5.3-Flash built the phase in 293 turns and committed it as `5cde2ad8`.
+- **Bounces:** none.
+- **Executor:** GLM-5.3-Flash.
+- **Reviewer re-run:** `cargo fmt --all -- --check` clean; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finished with no warnings. `cargo test 2>&1 | grep 'test result'` gave 16 lines, all `ok.` (lib: `ok. 4645 passed; 0 failed; 10 ignored`). `sbx ls --json` printed `[]` before and after the run. The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p09a-marker …`) printed nothing. Criteria 1–4 pass (criterion 3 → `0` over the 293-line test tail). No allowlist grew: `git diff 7a2bfae7 -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt` is empty, and `sbx_lifecycle.rs` stays within its cap, because the hygiene gate passes 16/16.
+- **Mutations (re-run once each, restored with `git checkout`):** any host IP accepted → `a_non_loopback_host_ip_is_refused ... FAILED`; workload popped as `None` (so `-p` lands after the workload) → `publish_args_go_before_the_workload ... FAILED`; `protocol: String::new()` → `port_ls_parses_the_captured_shapes ... FAILED`. Each gave `test result: FAILED. 0 passed; 1 failed`.
+- **Probes (a throwaway test, since removed):**
+  - Every non-loopback form is refused: `127.0.0.1.5`, `127.0.0.01`, `127.1`, `2130706433`, `localhost` and `0.0.0.0:80`. So are `[::1]:80:80` and `::1:80:80` (bad syntax), `127.0.0.1:0:80`, `:80`, `80:`, `8080/TCP`, ` 8080`, `65536`, `1:2:3:4`, `8080/`, `/tcp`, the empty string and `8080/tcp/udp`. An accepted three-part spec always has the IP `127.0.0.1`, and sbx binds a spec with no IP on loopback (fixture README). DaemonEye therefore never publishes off loopback.
+  - Diagnostics across two profiles: each entry's `Error` lands at its own profile's `sandbox.profile.<p>.publish`. The producer's message carries the profile name, so the by-message classification cannot cross profiles.
+- **Scope deviations:**
+  - `PortSpec` lives in `src/config/sandbox_ports.rs`, not `sbx_inspect.rs`. The layering argument is true: `tests/layering.rs` puts `config` at layer 3 and `shell` at layer 4, so a config → shell reference points up a layer. This is the `d65e398c` pattern, and it is accepted.
+  - The executor's log says shell re-exports `PortSpec`, as `d65e398c` did. It does not: `sbx.rs`'s new `pub use` names only the `sbx_inspect` items, and the module's tests import `crate::config::sandbox_ports::PortSpec`. No caller needs `shell::sbx::PortSpec` today, so this is not a bounce. Phase 09b imports it from `config::sandbox_ports`.
+- **Calibration:**
+  - Sixth UI-shape phase. The assertion shape held: every new test compares whole vecs, structs, `Err` strings or diagnostic tuples.
+  - Nit, not filed: `u16::from_str` accepts `+80` and `08080`, and the create hook passes the raw entry to sbx, not `to_arg()`. That cannot widen the bind address, but sbx may refuse the spec at create. If 09b's tools take specs, have them pass `to_arg()`.
