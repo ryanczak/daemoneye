@@ -107,7 +107,8 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 11c | sbx-template-save ([phase-11c-sbx-template-save.md](phase-11c-sbx-template-save.md)): `save_template`, always asked — stop the shell's sandbox, `template save`, list it | done |
 | 12a | sbx-clone ([phase-12a-sbx-clone.md](phase-12a-sbx-clone.md)): the profile's `clone` — a kept sandbox shell on an in-sandbox clone of a host Git repository (`create --clone`), clone needs keep | done |
 | 12b | sbx-cloud-extras ([phase-12b-sbx-cloud-extras.md](phase-12b-sbx-cloud-extras.md)): the cloud profile's `platform` and `volumes` (`--platform`, `-v`), checked at load; the ttl extension is deferred to a follow-up issue | done |
-| 13 | live-close: the docs pass, a latest-sbx check, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |
+| 13a | sbx-upgrade-057: sbx v0.57.0 (stable, 2026-12-16) installed; every parser re-measured into `tests/fixtures/sbx/v0.57.0/`; the cloud size sent as sbx's new `--type <size>`; the local live contract on v0.57.0 | todo |
+| 13b | live-close: the docs pass, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |
 
 ## Notes
 
