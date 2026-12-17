@@ -1,7 +1,7 @@
 # Bug 1 on phase-12b: `src/shell/sbx.rs` has two allowlist lines, and the cap the file shows (947) is not the one the gate reads
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (41367d62, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

@@ -1,7 +1,7 @@
 # Phase 12b — sbx-cloud-extras: the cloud profile's `platform` and `volumes`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: [bug-12b-1](bugs/bug-12b-1.md))
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `73d0dbfa`)
 **Depends on:** none
 **Estimated diff:** about +220 lines: two cloud keys, their checks, the plan fields, two create flags, about five tests
@@ -12,6 +12,7 @@
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — started.
 - 2026-12-17 — bounced to in-progress: [bug-12b-1](bugs/bug-12b-1.md) (a second, shadowing allowlist line for `src/shell/sbx.rs`; stale doc comments in `sandbox_template.rs`).
+- 2026-12-17 — the bounce taken over by the architect (41367d62); done.
 
 ### Update — 2026-12-17 (started)
 
@@ -279,3 +280,23 @@ Behaviour matches goals 1–5:
 `sbx_tests.rs` grew by 114 lines: the two named tests, plus `platform: None, volumes: Vec::new()` in three literals and one `..Default::default()`. Most of it is the two whole argv vectors, which the calibration requires. That is not bloat.
 
 The allowlist counts were measured: with each line set to `1`, the gate reports `file src/config/sandbox.rs 970`, `file src/shell/sbx.rs 950` and `test src/daemon/executor/sbx_tests.rs 2654`, which match the new lines. But `src/shell/sbx.rs` now has **two** lines, the old 947 (line 36, now dead) and the new 950 (line 123). That is [bug-12b-1](bugs/bug-12b-1.md) (minor), together with the stale `sandbox_template.rs` doc comments (nit). Criteria 6–7 carry the work, and criterion 3 is re-pinned. The gates, criteria 1–2 and 4–5, and mutations 1–3 hold.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-12b-1, minor). It was small, so it was taken over under the PE's standing rule. The bug was:
+  - a second `file src/shell/sbx.rs` allowlist line, which left the first one dead;
+  - two doc comments that did not name the new keys.
+- **Executor:** GLM-5.3-Flash, 121 turns (68e8e76d, 0266b1d3). Claude Code (architect) fixed the bounce in 41367d62.
+- **Scope deviations:** none left.
+  - Criterion 3 was re-pinned by the reviewer to `1, 0, 0`. Its one hit is the production validator `cloud_volume_is_valid`, which goal 2 asks for; this was a spec error.
+  - The executor described its mutation evidence instead of pasting it. The reviewer's re-runs stand in for it.
+- **Fixes:**
+  - The duplicate allowlist line is merged into the file's own entry, at the gate's measured 950, with the M50 12b reason.
+  - The module doc and the function doc in `sandbox_template.rs` now name `platform` and `volumes`.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean.
+  - `cargo test`: 16 `test result:` lines, all `ok.`. The lib line is `test result: ok. 4728 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after the test run. The real-HOME leak `find` printed nothing.
+  - Criterion 6 printed `1` and `1`, and the hygiene gate shows `0 failed`. Criterion 7 printed `1` and `2`.
+- **Calibration:** a "raise the line" instruction must say "raise the existing line" when the file already has one. A grep for loose assertions must be limited to test code, or it catches a validator the spec asks for.
