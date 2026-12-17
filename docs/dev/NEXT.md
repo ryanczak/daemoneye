@@ -21,11 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 09b sandbox-inspect-tool
-([`phase-09b-sandbox-inspect-tool.md`](milestones/M50-live-sandboxes/phase-09b-sandbox-inspect-tool.md)),
-todo: `inspect_sandbox`, the first tool of a deferred `sandboxes` group.
+**Active phase:** M50 phase 09c sandbox-port-tools
+([`phase-09c-sandbox-port-tools.md`](milestones/M50-live-sandboxes/phase-09c-sandbox-port-tools.md)),
+todo: `publish_port` / `unpublish_port` in the `sandboxes` group, always asked.
 
-M50 history: Phase 09a sbx-inspect-ports
+M50 history: Phase 09b sandbox-inspect-tool
+([`phase-09b-sandbox-inspect-tool.md`](milestones/M50-live-sandboxes/phase-09b-sandbox-inspect-tool.md)),
+done 2026-12-17 (approved; run 1 stalled with no edits, the refined
+re-dispatch with a named seam and harness facts built it).
+Phase 09a sbx-inspect-ports
 ([`phase-09a-sbx-inspect-ports.md`](milestones/M50-live-sandboxes/phase-09a-sbx-inspect-ports.md)),
 done 2026-12-16 (approved first try; `PortSpec` lives in `config::sandbox_ports`
 for the layering gate).
