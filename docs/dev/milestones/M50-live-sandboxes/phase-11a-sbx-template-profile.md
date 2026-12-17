@@ -1,7 +1,7 @@
 # Phase 11a — sbx-template-profile: the profile's `template` and `pull`, and the template argv and parser
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `d01b765e`)
 **Depends on:** none
 **Estimated diff:** about +400 lines: two profile keys, one check module, one pure sbx module, one create hook, about eleven tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — review: bounced (bug-11a-1 the template check refuses tags the goal-2 regex accepts — `my_env:v1`, `ghcr.io/o/x`, `a/b`; bug-11a-2 `a_bad_template_profile_is_a_config_error` picks each diagnostic with `find` instead of comparing the whole list). Status `in-progress`.
 
 ## Goal
 
@@ -94,11 +95,17 @@ In `src/daemon/executor/sbx_lifecycle_tests.rs`:
 
 11. `create_with_builds_from_the_profiles_template`: a profile with `template = "my-env:v1"` and `env = {A: "1"}`. The recorded create argv is the whole expected vec: `--pull never`, and `-t my-env:v1 -e A=1` just before the workload.
 
+Changed at the bounce:
+
+- (bug-11a-1) Test 7, `template_tags_are_image_refs`, also passes `my_env:v1`, `ghcr.io/o/x` and `a/b`: a template is an Error exactly when it does not match the goal-2 regex. See [bug-11a-1](bugs/bug-11a-1.md).
+- (bug-11a-2) Test 10, `a_bad_template_profile_is_a_config_error`, compares the whole `(severity, path, message)` list `diagnostics()` returns with `assert_eq!`, no `find`. See [bug-11a-2](bugs/bug-11a-2.md).
+
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
 1. Default the pull to `missing` even with a template → `template_args_set_the_pull_policy_and_the_tag` fails.
 2. Insert `-t` after the workload → `template_args_set_the_pull_policy_and_the_tag` fails.
 3. Classify the `pull "always"` problem as an Error → `a_bad_template_profile_is_a_config_error` fails.
+4. (bounce) Make the template check refuse `_` in the name again → `template_tags_are_image_refs` fails.
 
 ## Spec
 
@@ -119,6 +126,8 @@ In `src/daemon/executor/sbx_lifecycle_tests.rs`:
 4. `for f in src/shell/sbx_template.rs src/config/sandbox_template.rs; do sed -n '/mod tests/,$p' $f | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'; done` prints `0` twice.
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 6. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+7. (bug-11a-1) `bash -c "sed -n '/fn template_tags_are_image_refs/,/^    }/p' src/config/sandbox_template.rs | grep -oE '\"(my_env:v1|ghcr\\.io/o/x|a/b)\"' | sort -u | wc -l"` prints `3`. Today it prints `0`.
+8. (bug-11a-2) `bash -c "sed -n '/fn a_bad_template_profile_is_a_config_error/,/^}/p' src/config/sandbox.rs | grep -c '\\.find('"` prints `0`. Today it prints `2`.
 
 ## Out of scope
 
@@ -334,3 +343,40 @@ kill: (-1787817): No such process
 **Commit:** 7bfe3bba70717e406311b63a012928704688fe08
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-17 (bounced)
+
+The run completed and committed the phase (7bfe3bba feat; 6af492dc the server-authored bookkeeping). `git status --short` was clean.
+
+Gates were re-run once each at `6af492dc`:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: 16 `test result:` lines, all `ok.` (lib `4698 passed; 0 failed; 10 ignored`).
+- `sbx ls --json` printed `[]` before and after the test run.
+- The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p11a-marker …`) printed nothing.
+
+The three spec mutation checks were re-run as the doc words them:
+1. Defaulting the pull to `missing` with a template: `template_args_set_the_pull_policy_and_the_tag ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4707 filtered out`.
+2. Inserting `-t` after the workload: `template_args_set_the_pull_policy_and_the_tag ... FAILED`, same result line.
+3. Classifying `pull "always"` as an Error: `config::sandbox::a_bad_template_profile_is_a_config_error ... FAILED`, same result line.
+
+Criteria 1–6 hold (criterion 3: `contains(` is 29 at `446b3aa9` and 29 now). The allowlist counts `sandbox.rs 936` and `sbx_lifecycle.rs 808` are exactly what the gate measures (set to `1` and re-read), with an `M50 11a` reason. The 5-line hook is rustfmt's wrap of the one call.
+
+Held:
+- Severity comes from the producer: `profile_template_problems` returns `(key, message, Severity)`, and `diagnostics()` finds the problem by message equality and takes the producer's severity, as the env pair does. No message-text classification.
+- `pull_is_one_of_three` asserts `always` whole as exactly `[(pull, <Warning message>, Warning)]`: it passes (no Error) and warns.
+- `effective_pull`: an explicit pull wins, unset gives `never` with a template and `missing` without (probe: `(None,None)` → missing, `(Some,None)` → never, `(Some,always)` → always).
+- `apply_template_args` leaves a cloud argv (no `--pull`) alone. `-t` lands before the workload, and before the `-e` that `insert_env_args` adds after it (the create test's whole argv).
+- `parse_template_ls_json` gives the whole expected vec for both fixtures, `Some([])` for `[]`, `None` for garbage and for an entry with no `repository` (probe).
+- Cloud profiles give only the two cloud messages, in order (probe, with `pull = "always"` too).
+- The config reference is blessed and committed (two rows, no `x-reload`).
+- No new `unwrap`, `expect`, `panic!`, `#[allow]` or `TODO` in production code (the two `panic!` are inside test 10's `unwrap_or_else`).
+
+Note, not filed: `parse_template_ls_json` also needs `id`, `created_at` and `size` (the spec's struct has them non-optional); sbx v0.56.0 always prints them.
+
+Bounced on:
+- [bug-11a-1](bugs/bug-11a-1.md) (major): `template_tag_is_valid` (`src/config/sandbox_template.rs:9-37`) leaves `_` out of the name (line 32) and refuses a slashed name with no tag (line 36). A probe gave Error for `my_env:v1`, `ghcr.io/o/x`, `a/b` and `a__b:v1`, all of which match the goal-2 regex. An Error refuses the config at load and the reload whole.
+- [bug-11a-2](bugs/bug-11a-2.md) (minor): `a_bad_template_profile_is_a_config_error` picks each diagnostic with `find` (`src/config/sandbox.rs:1327`, `:1350`) instead of comparing the whole list, so a duplicate, extra or reordered diagnostic would pass. A probe showed the list is exactly the two entries today.
+
+The changed tests 7 and 10, mutation check 4 and acceptance criteria 7–8 carry the outstanding work.

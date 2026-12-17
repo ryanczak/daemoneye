@@ -102,7 +102,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 09c | sandbox-port-tools ([phase-09c-sandbox-port-tools.md](phase-09c-sandbox-port-tools.md)): `publish_port` / `unpublish_port`, always asked (`SandboxShellPrompt.action`) | done |
 | 10a | sbx-env-profile ([phase-10a-sbx-env-profile.md](phase-10a-sbx-env-profile.md)): the profile's `env`, `env_file`, `workdir` and `user`, checked at load; `create -e` / `--env-file` | done |
 | 10b | sbx-exec-opts ([phase-10b-sbx-exec-opts.md](phase-10b-sbx-exec-opts.md)): the profile's `workdir` and `user` on every command exec (shells, `run_sandbox`, trials) and on the signal exec | done |
-| 11a | sbx-template-profile ([phase-11a-sbx-template-profile.md](phase-11a-sbx-template-profile.md)): the profile's `template` and `pull`, checked at load; `create -t` / `--pull`; the pure `sbx template` argv and `template ls` parser | review |
+| 11a | sbx-template-profile ([phase-11a-sbx-template-profile.md](phase-11a-sbx-template-profile.md)): the profile's `template` and `pull`, checked at load; `create -t` / `--pull`; the pure `sbx template` argv and `template ls` parser | in-progress |
 | 11b | sbx-keep: the profile's `keep`, a sandbox that outlives its shell, stopped, recorded in a ledger the sweep spares | todo |
 | 11c | sbx-template-save: `save_template`, always asked (stop, then `template save`) | todo |
 | 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |
