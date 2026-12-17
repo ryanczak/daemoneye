@@ -1,7 +1,7 @@
 # Phase 13a — sbx-upgrade-057: sbx v0.57.0, its captures, and the cloud size sent as `--type`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: [bug-13a-1](bugs/bug-13a-1.md))
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `6e4775fe` plus the new `tests/fixtures/sbx/v0.57.0/`)
 **Depends on:** none
 **Estimated diff:** about +350 lines: about nine capture tests, the `--type` change, the version pin, four doc lines
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — bounced to in-progress: [bug-13a-1](bugs/bug-13a-1.md) (the v0.56.0 inspect and port-ls tests were moved to v0.57.0; the `--type` test is not a whole-value compare; two allowlist lines not lowered).
+- 2026-12-17 — the bounce taken over by the architect (12ead039); both live contracts run; done.
 
 ## Goal
 
@@ -324,3 +325,35 @@ kill: (-2322243): No such process
 **Commit:** 0e6f8ecc543b2d31d097a20489546a2f2c3517e8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-13a-1). It was small, so it was taken over under the PE's standing rule.
+  - The executor had moved the v0.56.0 inspect and port tests onto the v0.57.0 captures.
+  - The `--type` test checked parts of the argv rather than the whole.
+  - Two allowlist lines were not lowered.
+- **Executor:** GLM-5.3-Flash, 215 turns (0e6f8ecc). Claude Code (architect) fixed the bounce in 12ead039.
+- **Fixes:**
+  - The v0.56.0 constants and the expected values of `inspect_parses_the_captured_shape` are restored byte for byte: `git diff f22b16a9 -- src/shell/sbx_inspect.rs` removes no line. The new tests read separate `*_V57` constants.
+  - `a_cloud_create_sends_the_size_as_type` is one whole-argv `assert_eq!`.
+  - The allowlist lines take the gate's counts: `sbx.rs 937`, `sandbox.rs 963` (the `CloudSize` doc grew by two lines) and `sbx_tests.rs 2862`.
+  - The `CloudSize` doc, the `create_args` doc and the CLAUDE.md `sbx.rs` row name the `--type` size. The config reference is re-blessed.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean.
+  - `cargo test`: 16 `test result:` lines, all `ok.`. The lib line is `test result: ok. 4739 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after.
+  - bug-13a-1 criteria: `5`, `2`, `5`, `0`, and the hygiene gate shows `0 failed`.
+  - Mutation 1 (`--cpus 2 --memory 4g` after `--type`): `a_cloud_create_sends_the_size_as_type ... FAILED`, with `test result: FAILED. 0 passed; 1 failed`.
+- **Live contracts on v0.57.0:**
+  - **Local:** the reviewer's run gave `test result: ok. 2 passed; 0 failed` (19.86 s).
+  - **Cloud (billed):** `FAILED` at step 7, `tests/sbx_cloud_live.rs:381`: `the allowed host must be reachable: 000 / curl: (6) Could not resolve host: example.com`.
+    - Steps 1–6 passed: the ledger, the `--type micro` create, the secrets, and the staged script's exit 7.
+    - No cloud sandbox was left: `sbx --cloud ls` printed `[]`.
+- **The cloud egress failure is not this phase's.** Three billed probes (`m57-probe-cloud-*`, each removed) measured:
+  - A cloud sandbox created with `--allow-network example.com` cannot resolve `example.com` (`getent` exit 2, curl exit 6). The `--type micro` and `--cpus 1 --memory 2g` creates fail the same way.
+  - v0.57.0's new post-create `sbx --cloud policy allow network --sandbox <n> example.com` answers `allow example.com`, but resolution still fails.
+  - The account policy (`sbx --cloud policy ls --json`) is `"mode": "deny-all"` with no allows.
+  - The same contract passed at the M49 close on v0.56.0, in 174 s. The failure goes to the PE at 13b.
+- **Real-HOME note:** `~/.daemoneye/etc/prompts/sre.toml` and `.sre.toml.seed` were rewritten at 17:02:28 UTC. That was the architect's `~/.cargo/bin/daemoneye --version` (the installed 2.21.0) upgrading its unedited prompt copy. It was not the test suite.
+- **Calibration:** "the v0.56.0 tests stay" needs its own preservation criterion. Use `git diff <draft> -- <file>` removing no line in every file holding a twin test, as bug-13a-1's criteria do.

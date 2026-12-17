@@ -1,7 +1,7 @@
 # Bug 1 on phase-13a: the v0.56.0 inspect and port-ls tests now read v0.57.0, and the named `--type` test is not a whole-value compare
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (12ead039, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong
