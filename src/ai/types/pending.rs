@@ -465,6 +465,11 @@ pub enum CallKind {
         sandbox: Option<String>,
         agent: Option<String>,
     },
+    /// Report what a live sandbox shell's sandbox looks like from sbx's side
+    /// (M50 09b). Read-only; no approval, no mutation.
+    InspectSandbox {
+        shell: String,
+    },
     /// Write text, named keys, or both into a live PTY shell's input (M22
     /// phase-05; M28 phase-02e adds `keys` and `paste`). Approval-gated on
     /// every call; `enter` appends the carriage return (true only by default
@@ -525,6 +530,7 @@ impl PendingCall {
                 | CallKind::Artifact(ArtifactCall::ReadAgent { .. })
                 | CallKind::Artifact(ArtifactCall::ListAgents { .. })
                 | CallKind::OpenShell { .. }
+                | CallKind::InspectSandbox { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
                 | CallKind::TrialSandbox { .. }
@@ -587,6 +593,7 @@ impl PendingCall {
             CallKind::GetShellContext { .. } => "get_shell_context",
             CallKind::Shell(ShellCall::ListShells { .. }) => "list_shells",
             CallKind::OpenShell { .. } => "open_shell",
+            CallKind::InspectSandbox { .. } => "inspect_sandbox",
             CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
             CallKind::Artifact(ArtifactCall::CreateAgent(_)) => "create_agent",

@@ -689,7 +689,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **63 tools**. The 34 **core** tools are sent with every request; the 29 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **64 tools**. The 34 **core** tools are sent with every request; the 30 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -746,6 +746,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `history` | `list_shell_logs`, `read_shell_log` |
 | `skills` | `list_skills`, `install_skill` **⚠**, `update_skill` **⚠**, `remove_skill` **⚠**, `write_skill` **⚠** |
 | `fit` | `trial_sandbox` **⚠**, `apply_sandbox_fit` **⚠** |
+| `sandboxes` | `inspect_sandbox` |
 
 * `run_log_tail` reads the last N records of one run's turn log (`~/.daemoneye/var/log/runs/<run_id>.jsonl`); limit clamped inside the reader at 200, default 50 — the header says when a request was clamped.
 * `run_log_search` searches one run's turn log for records containing a substring, case-insensitively, under the same clamp.

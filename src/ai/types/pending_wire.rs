@@ -409,6 +409,7 @@ impl PendingCall {
                 "sandbox": sandbox,
                 "agent": agent,
             }),
+            CallKind::InspectSandbox { shell } => json!({ "shell": shell }),
             CallKind::Shell(ShellCall::CloseShell { shell }) => json!({ "shell": shell }),
             _ => return None,
         };

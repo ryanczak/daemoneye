@@ -238,6 +238,7 @@ where
         CallKind::OpenShell { .. } | CallKind::RunSandbox { .. } => {
             dispatch_open_shell::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
+        CallKind::InspectSandbox { .. } => dispatch_sandboxes::dispatch(call, ctx, is_ghost).await,
         CallKind::SendInput { .. } => {
             dispatch_send_input::dispatch(
                 call,

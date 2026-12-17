@@ -43,8 +43,9 @@ test src/daemon/executor/sbx_tests.rs 2266
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
 # (the minimal_args arm and the group entry). M50 phase-04b — run_sandbox
-# (the minimal_args arm and the approval-gate test).
-test src/ai/tools/dispatch_tests.rs 2057
+# (the minimal_args arm and the approval-gate test). M50 phase-09b —
+# inspect_sandbox (the minimal_args arm and the group entry).
+test src/ai/tools/dispatch_tests.rs 2059
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
@@ -72,7 +73,7 @@ fn src/daemon/executor/route.rs route 200
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`
 # and its `impl_tool_args!` line.
-file src/ai/tools/args.rs 810
+file src/ai/tools/args.rs 816
 # M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
 # their wire tests push src/ipc.rs past its cap. M50 08 — the `change` field
 # on `ScheduleWritePrompt` adds four. M50 phase-04b — one

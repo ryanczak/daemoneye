@@ -1,7 +1,7 @@
 # Phase 09b — sandbox-inspect-tool: `inspect_sandbox`, a deferred `sandboxes` group
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16 (facts checked against `040d7e07`)
 **Depends on:** phase 09a (`inspect_args`, `port_ls_args`, `parse_inspect_json`, `parse_port_ls_json`)
 **Estimated diff:** about +400 lines: one tool through the add-a-tool checklist, one dispatch module, one pure renderer, about eight tests, the docs
@@ -156,3 +156,14 @@ Do not use `contains` or `starts_with`, `<=` bounds, or `assert!(a && b)`.
 - Inspecting a sandbox by name rather than through a shell.
 
 ## Update Log
+### Update — 2026-12-17 01:20 (started)
+
+Work on phase 09b has begun: `src/daemon/executor/dispatch_sandboxes.rs` created
+with `render_inspect`, `inspect_sandbox_with` (the refusals, the two sbx calls
+through the daemon's sbx runner, the parse, the masked render) and `dispatch`;
+`CallKind::InspectSandbox` plumbed through `pending.rs`, `pending_wire.rs`,
+`pending_summary.rs`, `dispatch.rs`, `defs.rs` (deferred group `sandboxes`,
+`Category::Read`, not approval-gated) and `route.rs`; the sre.toml `sandboxes`
+group note and the CLAUDE.md / README.md tables bumped to 64 tools
+(34 core + 30 deferred); the hygiene allowlist lines for `args.rs` and
+`dispatch_tests.rs` updated for the new args struct and dispatch-test arms.

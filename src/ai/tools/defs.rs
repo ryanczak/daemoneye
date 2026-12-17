@@ -912,6 +912,24 @@ pub static TOOLS: &[ToolDef] = &[
         category: Category::Read,
     },
     ToolDef {
+        name: "inspect_sandbox",
+        description: "Report what a sandbox shell's live sandbox looks like from sbx's side: \
+                      state, uptime, agent, size, kits, working directory, sessions and the \
+                      ports published out of it. `shell` is a sandbox shell id (\"s3\") this \
+                      session owns — one opened with open_shell's `sandbox` argument. \
+                      Read-only; run it before publishing a port to see what is already \
+                      bound.",
+        params: &[ParamDef {
+            name: "shell",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Sandbox shell id to inspect (e.g. \"s3\"). Get ids from \
+                          list_shells; a shell that is not a sandbox shell is refused.",
+        }],
+        deferred_group: Some("sandboxes"),
+        category: Category::Read,
+    },
+    ToolDef {
         name: "read_shell",
         description: "Read the recorded output of a PTY shell's past commands — its command \
                       log, not the live screen. Each command the shell ran is recorded with \

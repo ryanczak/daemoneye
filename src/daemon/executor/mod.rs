@@ -14,6 +14,7 @@ mod dispatch_memory;
 mod dispatch_meta;
 mod dispatch_open_shell;
 mod dispatch_runs;
+mod dispatch_sandboxes;
 mod dispatch_schedule;
 mod dispatch_send_input;
 mod dispatch_shells;
