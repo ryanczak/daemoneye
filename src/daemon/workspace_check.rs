@@ -11,26 +11,25 @@
 use crate::config::{Config, Diagnostic, KeyPath, SRE_PROMPT_TOML, SandboxNetwork, Severity};
 use crate::daemon::executor::sbx_lifecycle::profile_for;
 use crate::daemon::scheduled::{ScriptPlacement, script_job_placement};
-use crate::scheduler::{ActionOn, JobSandbox, JobStatus, ScheduledJob};
+use crate::scheduler::{ActionOn, JobStatus};
 
 /// Every workspace diagnostic for `cfg`, agents first, then runbooks, the
-/// prompt and the unused profiles. Reads the files under the current HOME;
+/// prompt and the `host` profile. Reads the files under the current HOME;
 /// a file that does not load is one `Error` and the walk carries on.
 pub fn check_workspace(cfg: &Config) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let agents = agent_diagnostics(cfg, &mut out);
-    let runbook_profiles = runbook_diagnostics(cfg, &agents, &mut out);
+    runbook_diagnostics(cfg, &agents, &mut out);
     prompt_diagnostics(cfg, &mut out);
     prompt_seed_diagnostics(cfg, &mut out);
-    unused_profile_diagnostics(cfg, &agents, &runbook_profiles, &mut out);
+    host_profile_diagnostics(cfg, &mut out);
     no_network_job_diagnostics(cfg, &mut out);
     out
 }
 
-/// One loaded agent: its name and the profile it names.
+/// One loaded agent: its name.
 struct AgentRefs {
     name: String,
-    sandbox: Option<String>,
 }
 
 fn error(file: &str, path: KeyPath, message: String) -> Diagnostic {
@@ -42,7 +41,7 @@ fn warning(file: &str, path: KeyPath, message: String) -> Diagnostic {
 }
 
 /// The agents' `model` and `sandbox` references; returns every agent that
-/// loaded, for the runbook and unused-profile rules.
+/// loaded, for the runbook rules.
 fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> {
     let infos = match crate::agents::list_agents() {
         Ok(infos) => infos,
@@ -109,22 +108,13 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
                 )
             });
         }
-        agents.push(AgentRefs {
-            name: agent.name,
-            sandbox: agent.sandbox,
-        });
+        agents.push(AgentRefs { name: agent.name });
     }
     agents
 }
 
-/// Each runbook's `agent:`, `hosts:` and `profile:` references. Returns the
-/// profile names the runbooks' `profile:` frontmatter sets.
-fn runbook_diagnostics(
-    cfg: &Config,
-    agents: &[AgentRefs],
-    out: &mut Vec<Diagnostic>,
-) -> Vec<String> {
-    let mut runbook_profiles: Vec<String> = Vec::new();
+/// Each runbook's `agent:`, `hosts:` and `profile:` references.
+fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnostic>) {
     let infos = match crate::runbook::list_runbooks() {
         Ok(infos) => infos,
         Err(e) => {
@@ -133,7 +123,7 @@ fn runbook_diagnostics(
                 KeyPath::new(),
                 format!("the runbooks could not be listed: {e:#}"),
             ));
-            return runbook_profiles;
+            return;
         }
     };
     for info in infos {
@@ -204,9 +194,7 @@ fn runbook_diagnostics(
                 ),
             ));
         }
-        runbook_profiles.extend(runbook.ghost_config.sandbox_profile.iter().cloned());
     }
-    runbook_profiles
 }
 
 /// The skills' workspace diagnostics: every name in `named` that resolves to
@@ -302,17 +290,12 @@ fn prompt_seed_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// With the sandbox enabled, a profile no agent, no runbook (`profile:`),
-/// no host and no `script_profile` names is a `Warning`. A profile named
-/// `host` is always a `Warning`, even when something names it: `host`
-/// means an unsandboxed ghost on the daemon host, never a configured
-/// profile.
-fn unused_profile_diagnostics(
-    cfg: &Config,
-    agents: &[AgentRefs],
-    runbook_profiles: &[String],
-    out: &mut Vec<Diagnostic>,
-) {
+/// With the sandbox enabled, a profile named `host` is always a `Warning`:
+/// `host` means an unsandboxed ghost on the daemon host, never a configured
+/// profile. Any other profile is usable by `open_shell(sandbox)`,
+/// `run_sandbox` and `/sandbox` even when nothing else names it, so it is
+/// not reported.
+fn host_profile_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
     use super::executor::ghost_sandbox::HOST_PROFILE;
     if !cfg.sandbox.enabled {
         return;
@@ -332,45 +315,8 @@ fn unused_profile_diagnostics(
             ));
             continue;
         }
-        let named = agents.iter().any(|a| a.sandbox.as_ref() == Some(profile))
-            || runbook_profiles.iter().any(|p| p == profile)
-            || cfg
-                .hosts
-                .values()
-                .any(|h| h.sandbox_profile.as_ref() == Some(profile))
-            || cfg.sandbox.script_profile.as_ref() == Some(profile)
-            || schedule_jobs()
-                .iter()
-                .any(|j| j.sandbox == JobSandbox::Profile(profile.clone()));
-        if !named {
-            out.push(Diagnostic::new(
-                Severity::Warning,
-                KeyPath::new().key("sandbox").key("profile").key(profile),
-                "config.toml",
-                format!(
-                    "[sandbox.profile.{profile}] is named by no agent (`sandbox = \
-                     \"{profile}\"`), no runbook (`profile:`), no host and not \
-                     script_profile, so nothing uses it"
-                ),
-            ));
-        }
     }
 }
-
-/// The jobs in `schedules.json`, or an empty list when the file is missing
-/// or does not parse; `no_network_job_diagnostics` reports the parse
-/// failure itself, this shared read is only an over-approximation.
-fn schedule_jobs() -> Vec<ScheduledJob> {
-    let path = Config::schedules_path();
-    if !path.exists() {
-        return Vec::new();
-    }
-    match crate::scheduler::ScheduleStore::load_or_create(path) {
-        Ok(store) => store.list(),
-        Err(_) => Vec::new(),
-    }
-}
-
 /// With the sandbox enabled, every non-cancelled script job whose sandbox
 /// profile has no network is a `Warning` naming the fix. A missing
 /// `schedules.json` says nothing; one that does not parse gets a single
@@ -450,7 +396,7 @@ fn no_network_job_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scheduler::{ScheduleKind, ScheduleStore};
+    use crate::scheduler::{JobSandbox, ScheduleKind, ScheduleStore, ScheduledJob};
 
     fn write(path: std::path::PathBuf, text: &str) {
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -601,55 +547,14 @@ mod tests {
     }
 
     #[test]
-    fn workspace_check_unused_profile_warns() {
+    fn a_profile_named_by_nothing_is_not_reported() {
         let (_home, _dir) = crate::test_home();
         no_agents();
         let enabled = format!("{BASE}[sandbox]\nenabled = true\n[sandbox.profile.web]\n");
-        let warnings = |cfg: &Config| -> Vec<String> {
-            of(&check_workspace(cfg), Severity::Warning)
-                .iter()
-                .map(|d| d.path.to_string())
-                .collect()
-        };
-        assert_eq!(warnings(&config(&enabled)), ["sandbox.profile.web"]);
-
-        agent("researcher", "sandbox = \"web\"\n");
-        assert!(warnings(&config(&enabled)).is_empty(), "an agent names it");
-
-        no_agents();
-        let disabled = format!("{BASE}[sandbox.profile.web]\n");
         assert!(
-            warnings(&config(&disabled)).is_empty(),
-            "no warning with the sandbox disabled"
-        );
-    }
-
-    #[test]
-    fn a_profile_named_only_by_a_runbook_is_not_unused() {
-        let (_home, _dir) = crate::test_home();
-        no_agents();
-        let enabled = format!("{BASE}[sandbox]\nenabled = true\n[sandbox.profile.fit]\n");
-        let fit_warnings = |cfg: &Config| -> Vec<String> {
-            of(&check_workspace(cfg), Severity::Warning)
-                .iter()
-                .filter(|d| d.message.contains("fit"))
-                .map(|d| d.path.to_string())
-                .collect()
-        };
-
-        runbook("fitted", "profile: fit\n");
-        assert!(
-            fit_warnings(&config(&enabled)).is_empty(),
-            "a runbook's profile: names it, so it is not unused"
-        );
-
-        std::fs::remove_file(crate::runbook::runbooks_dir().join("fitted.md"))
-            .expect("remove the runbook");
-        no_agents();
-        assert_eq!(
-            fit_warnings(&config(&enabled)),
-            ["sandbox.profile.fit"],
-            "without the runbook the profile is unused: the positive control"
+            of(&check_workspace(&config(&enabled)), Severity::Warning).is_empty(),
+            "any configured profile is usable by open_shell(sandbox), run_sandbox \
+             and /sandbox, so nothing reports it"
         );
     }
 
@@ -909,8 +814,8 @@ mod tests {
         assert!(
             !of(&diags, Severity::Warning)
                 .iter()
-                .any(|d| d.message.contains("is named by no agent")),
-            "a scheduled job uses the profile: {diags:#?}"
+                .any(|d| d.message.contains("unused")),
+            "a scheduled job uses the profile, and no unused-profile rule fires: {diags:#?}"
         );
     }
 
@@ -949,12 +854,16 @@ mod tests {
         no_agents();
         write(Config::schedules_path(), "this is not json");
 
-        let diags = check_workspace(&sandbox_cfg());
+        let cfg = config(&format!(
+            "{BASE}[sandbox]\nenabled = true\n[sandbox.profile.web]\nnetwork = \
+             {{ proxy = {{ allow = [\"example.com\"] }} }}\n[sandbox.profile.host]\n"
+        ));
+        let diags = check_workspace(&cfg);
         assert_eq!(schedule_warnings(&diags).len(), 1, "{diags:#?}");
         assert!(
             of(&diags, Severity::Warning)
                 .iter()
-                .any(|d| d.message.contains("is named by no agent")),
+                .any(|d| d.message.contains("never used")),
             "the other rules still report: {diags:#?}"
         );
     }

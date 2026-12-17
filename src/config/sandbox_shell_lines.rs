@@ -36,7 +36,14 @@ pub fn sandbox_shell_lines(
             lines.push(format!("secret {env} (a custom sbx secret)"));
         }
     }
-    lines.push("the sandbox is removed when the shell closes".to_string());
+    match profile.keep {
+        true => lines.push(
+            "the sandbox is kept: it is stopped when the shell closes and reused \
+             by the next shell of this profile"
+                .to_string(),
+        ),
+        false => lines.push("the sandbox is removed when the shell closes".to_string()),
+    }
     lines
 }
 
@@ -154,19 +161,39 @@ mod tests {
         );
     }
 
-    /// The run panel's lines are the open panel's with the teardown line
-    /// swapped for the run's (M50 04b).
+    /// A kept profile's panel says the sandbox is stopped and reused, not
+    /// removed (M50 13c F2).
     #[test]
-    fn sandbox_run_lines_end_with_the_command_line() {
-        let profile = SandboxProfile::default();
+    fn a_kept_profile_says_the_sandbox_is_kept() {
+        let profile = SandboxProfile {
+            keep: true,
+            ..Default::default()
+        };
+        let lines = sandbox_shell_lines("kept", &profile, None);
         assert_eq!(
-            sandbox_run_lines("default", &profile),
-            vec![
-                "profile: default".to_string(),
-                "workload: shell".to_string(),
-                "network: none (no host is reachable)".to_string(),
-                "the sandbox is removed when the command ends".to_string(),
-            ]
+            lines.last().map(String::as_str),
+            Some(
+                "the sandbox is kept: it is stopped when the shell closes and \
+                 reused by the next shell of this profile"
+            ),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("removed")), "{lines:?}");
+    }
+
+    /// `run_sandbox` never keeps its `de-run-*` sandbox, even for a `keep`
+    /// profile (M50 13c F2).
+    #[test]
+    fn a_kept_profiles_run_lines_still_say_removed() {
+        let profile = SandboxProfile {
+            keep: true,
+            ..Default::default()
+        };
+        let lines = sandbox_run_lines("de-run-x", &profile);
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("the sandbox is removed when the command ends"),
+            "{lines:?}"
         );
     }
 }

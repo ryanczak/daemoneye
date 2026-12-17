@@ -1236,7 +1236,9 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "Optional sandbox profile name (a [sandbox.profile.<name>] \
                               key, or \"default\") to open the shell in a fresh sandbox \
                               built from it. The user is asked first; the sandbox is \
-                              removed when the shell closes. Cannot be combined with \
+                              removed when the shell closes — a profile with \
+                              `keep = true` keeps the sandbox instead, stopped, for \
+                              the next shell of that profile. Cannot be combined with \
                               `host`.",
             },
             ParamDef {

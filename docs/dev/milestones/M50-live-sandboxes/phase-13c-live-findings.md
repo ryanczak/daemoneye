@@ -115,3 +115,65 @@ Phase started; status flipped to in-progress. Breakdown:
   probing/sleeping, stamps in short `with_shells` acquisitions). Result text unchanged.
   Tests: `save_template_stamps_the_shells_it_ended`, `a_failed_save_still_stamps_the_ended_shells`,
   `a_declined_save_stamps_nothing`, `a_live_host_is_not_stamped`.
+
+### Update — 2026-12-17 (end-to-end verification)
+
+**Acceptance criteria, run against the working tree at HEAD:**
+
+`grep -rn "named by no agent" src` — no matches (exit 1):
+
+```
+grep1 exit: 1
+```
+
+`grep -c "removed within a minute" src/daemon/executor/dispatch_open_shell.rs` —
+4 (≥ 1; the non-kept sentence is preserved in production text and tests):
+
+```
+4
+```
+
+`cargo test --lib -- a_kept_ save_template_stamps a_failed_save_still_stamps
+a_declined_save_stamps a_live_host_is_not_stamped a_profile_named_by_nothing
+workspace_warns_once` — one run, `test result: ok. 15 passed; 0 failed;
+0 ignored; 0 measured; 4739 filtered out; finished in 1.66s`. Every test named
+in the phase ran and passed:
+
+```
+test config::sandbox_shell_lines::tests::a_kept_profile_says_the_sandbox_is_kept ... ok
+test config::sandbox_shell_lines::tests::a_kept_profiles_run_lines_still_say_removed ... ok
+test daemon::executor::dispatch_sandboxes::tests::a_live_host_is_not_stamped ... ok
+test daemon::executor::dispatch_sandboxes::tests::a_declined_save_stamps_nothing ... ok
+test daemon::executor::dispatch_open_shell::sandbox_tests::a_kept_open_result_does_not_say_removed ... ok
+test daemon::executor::dispatch_sandboxes::tests::a_failed_save_still_stamps_the_ended_shells ... ok
+test daemon::executor::dispatch_sandboxes::tests::save_template_stamps_the_shells_it_ended ... ok
+test daemon::workspace_check::tests::a_profile_named_by_nothing_is_not_reported ... ok
+test daemon::workspace_check::tests::workspace_warns_once_on_an_unparseable_schedules_file ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 4739 filtered out; finished in 1.66s
+```
+
+(The remaining five in the 15 are the pre-existing `a_kept_*` tests in
+`ghost_sandbox`, `sbx_clone` and `shell_sandbox`, which also match the filter.)
+
+`cargo test` — every `test result:` line `ok` (18 suites: lib 4744 passed,
+plus integration suites; zero failures, 13 ignored pre-existing live-model tests):
+
+```
+test result: ok. 4744 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 169.28s
+… (all 18 suite lines ok; a grep for non-ok lines matched nothing)
+```
+
+**Positive control:** `save_template_stamps_the_shells_it_ended` holds a leaked
+`InstanceLock` on `s5` (a shell of *another* sandbox) and asserts `s3`/`s10`
+stamped while `s5` unstamped — the same run observes both a stamp and a
+non-stamp, so a no-op stamping path cannot pass it. `a_live_host_is_not_stamped`
+is the same control on the stamp side: the held lock keeps the host reading
+alive through the full 1.5 s window and the shell stays unstamped.
+`a_profile_named_by_nothing_is_not_reported` asserts no warning at all for a
+configured profile with nothing naming it; `a_profile_named_host_is_never_used`
+(the pre-existing test, unchanged) still asserts the `host` warning fires, so a
+wholesale suppression of profile warnings cannot pass.
+
+**Gates:** `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test`
+all green.

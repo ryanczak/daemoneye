@@ -279,6 +279,49 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     }
 }
 
+/// Stamp the `exited_unix` of every shell `sbx stop <name>` just ended: the
+/// shells the prompt listed as ending (the same filter as `shell_list` — the
+/// same sandbox, not yet exited). After a successful stop each shell's host
+/// is gone, but the host releases its lock asynchronously, so poll up to
+/// 1.5 s and stamp only hosts observed dead; a host still alive at the
+/// deadline may still be running and is left unstamped. No registry lock is
+/// held while probing or sleeping; each stamp is one short acquisition.
+async fn stamp_shells_ended_by_stop(reg: &ShellRegistry, name: &str) {
+    let locks: Vec<(String, std::path::PathBuf)> = with_shells(reg, |store| {
+        store
+            .values()
+            .filter(|r| r.sandbox.as_deref() == Some(name) && r.exited_unix.is_none())
+            .map(|r| {
+                (
+                    r.id.as_str().to_string(),
+                    crate::shell::lock_path(r.id.as_str()),
+                )
+            })
+            .collect()
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let gone: Vec<&(String, std::path::PathBuf)> = locks
+            .iter()
+            .filter(|(_, lock)| !crate::shell::host_is_alive(lock))
+            .collect();
+        if !gone.is_empty() {
+            let now = crate::shell::now_unix();
+            with_shells(reg, |store| {
+                for (id, _) in &gone {
+                    if let Some(record) = store.get_mut(id.as_str()) {
+                        record.exited_unix.get_or_insert(now);
+                    }
+                }
+            });
+        }
+        if gone.len() == locks.len() || std::time::Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// `save_template`'s seam (M50 11c): the shared target check, the tag check,
 /// the shell list, the prompt, then the three sbx calls — stop, template
 /// save, template ls — and the masked result. Saving needs a stopped
@@ -344,6 +387,7 @@ pub(crate) async fn save_template_with<C: super::client::ToolClient>(
                     first_error_line(&stop_run)
                 )));
             }
+            stamp_shells_ended_by_stop(reg, &name).await;
             let save_argv = template_save_args(&name, tag);
             let save_run = super::client::with_keepalive_client(client, run(save_argv)).await?;
             if save_run.code != Some(0) {
@@ -1240,6 +1284,176 @@ mod tests {
             }
         );
         assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    /// A live host holds its per-id lock the way the `shell_life` close tests
+    /// hold one: an acquired and leaked `InstanceLock` under the test `HOME`.
+    fn hold_shell_lock(id: &str) -> crate::instance::InstanceLock {
+        crate::instance::InstanceLock::acquire(&crate::shell::lock_path(id))
+            .expect("holding the per-id instance lock")
+    }
+
+    #[tokio::test]
+    async fn save_template_stamps_the_shells_it_ended() {
+        let (_guard, _home) = crate::test_home();
+        let owner = Owner::Chat("sess-a".to_string());
+        let reg = registry_with(vec![
+            profiled_sandbox_record(3, owner.clone(), Some("web")),
+            sandbox_record(
+                10,
+                owner.clone(),
+                Some("m50-probe-ports".to_string()),
+                false,
+            ),
+            sandbox_record(
+                5,
+                Owner::Chat("sess-b".to_string()),
+                Some("other-sbx".to_string()),
+                false,
+            ),
+        ]);
+        let (runner, _calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_SAVE_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_LS_ONE, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let _keep = hold_shell_lock("s5");
+        let PortRun {
+            outcome: _,
+            frames: _,
+        } = run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "my-env:v1",
+            false,
+        )
+        .await;
+
+        let (s3, s10, s5) = with_shells(&reg, |store| {
+            (
+                store.get("s3").and_then(|r| r.exited_unix),
+                store.get("s10").and_then(|r| r.exited_unix),
+                store.get("s5").and_then(|r| r.exited_unix),
+            )
+        });
+        assert!(
+            s3.is_some() && s10.is_some(),
+            "the shells of the stopped sandbox are stamped: s3={s3:?} s10={s10:?}"
+        );
+        assert!(
+            s5.is_none(),
+            "a shell of another sandbox stays unstamped: s5={s5:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_still_stamps_the_ended_shells() {
+        let (_guard, _home) = crate::test_home();
+        let owner = Owner::Chat("sess-a".to_string());
+        let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+        let (runner, _calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "save blew up"));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames: _ } = run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "my-env:v1",
+            false,
+        )
+        .await;
+        assert!(
+            matches!(outcome, ToolCallOutcome::Result(ref t) if t.contains("template save failed")),
+            "the save failed: {outcome:?}"
+        );
+        let stamped = with_shells(&reg, |store| {
+            store.get("s3").and_then(|r| r.exited_unix).is_some()
+        });
+        assert!(stamped, "the stop succeeded, so the shell is stamped");
+    }
+
+    #[tokio::test]
+    async fn a_declined_save_stamps_nothing() {
+        let (_guard, _home) = crate::test_home();
+        let owner = Owner::Chat("sess-a".to_string());
+        let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames: _ } = run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(false, None),
+            &caller,
+            "my-env:v1",
+            false,
+        )
+        .await;
+        assert!(
+            matches!(outcome, ToolCallOutcome::Result(ref t) if t.contains("declined")),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            Vec::<Vec<String>>::new(),
+            "a decline makes no sbx call"
+        );
+        let stamped = with_shells(&reg, |store| {
+            store.get("s3").and_then(|r| r.exited_unix).is_some()
+        });
+        assert!(!stamped, "nothing was stopped, so nothing is stamped");
+    }
+
+    /// A host still alive at the deadline is left unstamped, since it may
+    /// still be alive.
+    #[tokio::test]
+    async fn a_live_host_is_not_stamped() {
+        let (_guard, _home) = crate::test_home();
+        let owner = Owner::Chat("sess-a".to_string());
+        let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+        let (runner, _calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(0), STOP_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_SAVE_STDOUT, ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), TEMPLATE_LS_ONE, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let _keep = hold_shell_lock("s3");
+        let PortRun {
+            outcome: _,
+            frames: _,
+        } = run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(true, None),
+            &caller,
+            "my-env:v1",
+            false,
+        )
+        .await;
+        let stamped = with_shells(&reg, |store| {
+            store.get("s3").and_then(|r| r.exited_unix).is_some()
+        });
+        assert!(
+            !stamped,
+            "the lock is still held, so the host may be alive and the shell is not stamped"
+        );
     }
 
     #[test]

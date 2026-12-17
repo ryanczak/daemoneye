@@ -131,8 +131,7 @@ where
             "Opened shell {} in sandbox {} (profile {}, workload {}) at {}x{}. \
              Run commands in it with run_terminal_command(shell: \"{}\") — \
              interactive: true for a TUI such as an agent — read it with \
-             read_shell_screen, type into it with send_input. close_shell ends \
-             it, and its sandbox is removed within a minute.",
+             read_shell_screen, type into it with send_input. {}",
             opened.shell_id.as_str(),
             opened.sandbox,
             opened.profile,
@@ -140,6 +139,11 @@ where
             size.0,
             size.1,
             opened.shell_id.as_str(),
+            if opened.kept {
+                "close_shell ends it."
+            } else {
+                "close_shell ends it, and its sandbox is removed within a minute."
+            },
         );
         if let Some(note) = super::shell_sandbox::kept_note(&opened) {
             text.push(' ');
@@ -918,6 +922,82 @@ mod sandbox_tests {
             calls.lock().unwrap()
         );
 
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &sandboxes.sbx_runner(),
+            &sandbox_name,
+        )
+        .await;
+    }
+
+    /// A kept profile's open result says `close_shell ends it.` and carries
+    /// the kept note; it never says the sandbox is removed within a minute
+    /// (M50 13c F2).
+    #[tokio::test]
+    async fn a_kept_open_result_does_not_say_removed() {
+        let (_guard, _home) = crate::test_home();
+        let (runner, _calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+        crate::daemon::executor::ghost_sandbox::test_support::push_ready(&canned);
+        // `reuse_kept` runs its own preflight plus an `sbx ls`; a listed
+        // nothing falls through to the create path's own preflight and
+        // create, exactly as `a_kept_profile_creates_when_nothing_is_listed`
+        // seeds them.
+        canned
+            .lock()
+            .unwrap()
+            .push(crate::daemon::executor::ghost_sandbox::test_support::ok_run("[]"));
+        crate::daemon::executor::ghost_sandbox::test_support::push_ready(&canned);
+        canned
+            .lock()
+            .unwrap()
+            .push(crate::daemon::executor::ghost_sandbox::test_support::ok_run(""));
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        sandboxes.set_sbx_runner(runner);
+        let reg = crate::shell::ShellRegistry::default();
+        let owner = crate::shell::Owner::Chat("sess-sb-keep".to_string());
+        let profile = crate::config::SandboxProfile {
+            keep: true,
+            ..Default::default()
+        };
+        let cfg = crate::config::SandboxConfig {
+            enabled: true,
+            profile: [("keptweb".to_string(), profile)].into_iter().collect(),
+            ..Default::default()
+        };
+
+        let outcome = open_approved_sandbox_shell_with(
+            &sandboxes,
+            &reg,
+            owner,
+            &cfg,
+            "keptweb",
+            None,
+            (24, 80),
+            5,
+            |id, _sandbox| async move {
+                crate::daemon::executor::ghost_sandbox::test_support::spawn_in_process_host(id)
+                    .await
+            },
+        )
+        .await
+        .expect("the open succeeds");
+
+        assert!(outcome.contains("close_shell ends it."), "{outcome}");
+        assert!(!outcome.contains("removed within a minute"), "{outcome}");
+        assert!(
+            outcome.contains("The sandbox de-shell-keep-keptweb is kept"),
+            "{outcome}"
+        );
+
+        let sandbox_name = crate::shell::with_shells(&reg, |store| {
+            store
+                .values()
+                .next()
+                .expect("one shell registered")
+                .sandbox
+                .clone()
+                .expect("a sandbox shell names its sandbox")
+        });
         let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
             &sandboxes,
             &sandboxes.sbx_runner(),

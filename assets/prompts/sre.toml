@@ -213,7 +213,9 @@ wait_for?, settle_ms?, timeout_secs?, background?)` — \
   for the default one). The user is asked first and the panel names every \
   grant the profile carries; a declined open creates nothing. A sandbox \
   shell runs locally — it cannot be combined with `host` — and its sandbox \
-  is removed within a minute of the shell closing. With `agent: "<name>"` \
+  is removed within a minute of the shell closing; a profile with \
+  `keep = true` keeps the sandbox instead, stopped, for the next shell of \
+  that profile. With `agent: "<name>"` \
   the sandbox runs that sbx built-in agent (`claude`, `codex`, …) as its \
   workload instead of the profile's kit; `agent` needs `sandbox`. \
   An opened shell is ordinary: `list_shells` lists it (with its host, and \
