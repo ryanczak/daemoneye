@@ -1,7 +1,7 @@
 # Phase 12a — sbx-clone: a kept sandbox shell on a clone of a host Git repository
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: [bug-12a-1](bugs/bug-12a-1.md))
 **Drafted:** 2026-12-17 (facts checked against `06332998`)
 **Depends on:** 11b (done)
 **Estimated diff:** about +300 lines: one profile key, its checks, one pure argv helper, one resolution step, one create branch, one note, about seven tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — bounced to in-progress: [bug-12a-1](bugs/bug-12a-1.md) (a cloud profile with a non-host `clone` path reports the path Error too).
 
 ## Goal
 
@@ -88,12 +89,14 @@ Compare every argv, `Result`, problem list and note whole with `assert_eq!`. Do 
    - No scratch workspace directory exists for the name afterwards; compare `workspace_dir(name).exists()` with `false`.
 6. `create_with_ignores_clone_for_other_sandboxes`, in the same file: the same profile under `de-ghost-x` gives a create argv with no `--clone`, compared whole.
 7. `kept_notes_name_the_clone`, in `shell_sandbox.rs`: the reused and the new kept note, each with a clone, as whole strings.
+8. `a_cloud_clone_reports_only_the_cloud_message`, in `src/config/sandbox_template.rs` (bug-12a-1): a cloud profile with `clone = "src/x"` gives exactly `[("clone", "[sandbox] profile.p clone: a cloud sandbox has no host repository", Error)]`, whole.
 
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
 1. `clone_for` ignores `is_kept_sandbox` → `clone_applies_only_to_a_kept_sandbox` fails.
 2. Append the repo after the mounts → `clone_args_put_the_repo_first` fails.
 3. Drop the clone-without-keep Error → `clone_needs_keep_and_a_local_profile` fails.
+4. (bug-12a-1) Put the path check back outside the cloud branch, as it was at 9232ccb8 → `a_cloud_clone_reports_only_the_cloud_message` fails.
 
 ## Spec
 
@@ -102,7 +105,7 @@ Compare every argv, `Result`, problem list and note whole with `assert_eq!`. Do 
 3. **DoD.**
    - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
    - `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
-   - Run each of the three mutation checks once.
+   - Run each of the four mutation checks once.
 4. **Evidence.** Paste into the Update Log each criterion's output, and each mutation's `FAILED` test name with its `test result:` line, **pasted rather than described**.
 5. **Finish.** Commit, then call `complete`.
 
@@ -116,6 +119,8 @@ Compare every argv, `Result`, problem list and note whole with `assert_eq!`. Do 
 3. `for f in src/shell/sbx_clone.rs src/daemon/executor/sbx_clone.rs src/config/sandbox_template.rs src/daemon/executor/sbx_lifecycle_tests.rs src/daemon/executor/shell_sandbox.rs; do git diff 06332998 -- $f | grep -E '^\+' | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'; done` prints `0` five times. (The new files show in `git diff` only once they are added; run it after `git add -N` or after the commit with `06332998..HEAD`.)
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+6. (bug-12a-1) `grep -cE 'fn a_cloud_clone_reports_only_the_cloud_message\b' src/config/sandbox_template.rs` prints `1` (prints `0` today), and `cargo test --lib -- a_cloud_clone_reports_only_the_cloud_message 2>&1 | grep 'test result'` shows `1 passed; 0 failed`.
+7. (bug-12a-1) `sed -n '/^\/\/\/ One profile/,/^pub fn profile_template_problems/p' src/config/sandbox_template.rs | grep -c clone` prints at least `1` (prints `0` today), and `sed -n '1,4p' src/config/sandbox_template.rs | grep -c clone` prints at least `1` (prints `0` today). Run each from a script file or `bash -c`, so the sed escapes survive.
 
 ## Out of scope
 
@@ -262,3 +267,44 @@ kill: (-2028066): No such process
 **Commit:** 9232ccb8ed7a09e3bc9f26e24881f6f3bef2986a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-17 (bounced)
+
+The run completed and committed the phase (9232ccb8 feat; e74d6387 the server-authored bookkeeping). `git status --short` was clean.
+
+Gates were re-run once each at `e74d6387`:
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`, first run: the lib failed once on `daemon::executor::ghost_remote::tests::a_ghost_reuses_its_shell_for_later_commands_on_that_host` (`"v="`, at `ghost_remote.rs:363`). That is a pre-existing test the phase does not touch. It then passed 5 times out of 5 run alone, and the full re-run was green: 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4722 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out`. Criterion 4 printed `0`. This is a load flake.
+- `sbx ls --json` printed `[]` before and after the test runs.
+- The real-HOME leak `find` over `~/.daemoneye` printed nothing. The `~` maxdepth-2 `find` printed only `/home/matt` itself: its mtime came from a `.claude.json` rewrite. Nothing new appeared there.
+
+The stray `kill: (…): No such process` lines come from two tests. `shell::backend::tests::close_hangs_up_a_shell_and_its_foreground_job` prints `kill: (<pid>)`, and `shell::pty::pause_resume_tests::pty_hangup_while_paused_ends_the_shell` prints `kill: (-<pgid>)`. Both print the same lines at `def4e556`, run in a throwaway worktree, so they are pre-existing and not from this phase.
+
+Allowlist: `sandbox.rs 960` and `sbx_lifecycle.rs 818` are the counts the gate measured (each set to `1`, then re-read). Both carry an `M50 12a` reason.
+
+Criteria 1–3 hold. Criterion 1 printed nothing, and criterion 2 printed `1`. Criterion 3, run as `git diff def4e556..9232ccb8`, printed `0` five times.
+
+The three spec mutation checks were re-run as the doc words them:
+1. `(Some(clone), _)`: `daemon::executor::sbx_clone::tests::clone_applies_only_to_a_kept_sandbox ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4731 filtered out`.
+2. Repo pushed after the mounts: `shell::sbx_clone::tests::clone_args_put_the_repo_first ... FAILED`, same result line.
+3. The `else if !profile.keep` branch dropped: `config::sandbox_template::tests::clone_needs_keep_and_a_local_profile ... FAILED`, same result line.
+
+Held:
+- The four messages are verbatim. For a local profile the order is template, pull, keep, clone, with keep before path.
+- `insert_clone_args` puts `--clone` immediately before the workload, then the repo, then the mounts after it.
+- `clone_for` gives `Ok(None)` for every non-kept name. It expands `~`, canonicalizes, gives the missing-path text verbatim, and applies `refused_mount` against the canonicalized home with the `clone <c>: <reason>` wrapping.
+- In `create_with`, a clone makes no scratch workspace, and the old mounts block is the unchanged `else`.
+- The kept note's clone sentence is verbatim.
+- `--clone` is gated by the kept name. Ghosts (`ghost_sandbox::ensure_sandbox` → `create_sandbox` → `de-ghost-*`), chats (`de-chat-*`), `run_sandbox` (`de-run-*`) and trials (`sbx_trial` → `create_with` on `de-fit-*`) never match `is_kept_sandbox`.
+- There is no new `unwrap`, `expect`, `panic!`, `#[allow]` or `TODO` in production code. The tests use `tempdir` and `test_home`, and no existing test was weakened.
+
+Notes, not filed:
+- `create_with_clones_the_profiles_repo` checks the workspace with `assert!(!…exists())`, where the spec said to compare with `false`. It is equivalent for a bool.
+- The completion entry describes the criteria and mutation outputs but does not paste them. All were reproduced here.
+
+Bounced on:
+- [bug-12a-1](bugs/bug-12a-1.md) (major): a cloud profile with `clone = "src/x"` reports the cloud message **and** the path Error. The path check at `src/config/sandbox_template.rs:128` sits outside the cloud branch, which goal 2 and the function's own doc comment rule out. A probe at review showed the two-entry list. The module and function doc comments also still name only template/pull/keep.
+
+Named test 8, mutation check 4 and acceptance criteria 6–7 carry the outstanding work.
