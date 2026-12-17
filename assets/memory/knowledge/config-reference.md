@@ -335,6 +335,7 @@ a refused set refuses the sandbox.
 | `sandbox.profile.<name>.mounts[].path` | string | none | reload | The sandbox path the workspace appears as inside the sandbox. Absolute; never `/`, never `/de` or inside it (DaemonEye stages its own scripts and skills there, and a workspace would shadow them). |
 | `sandbox.profile.<name>.mounts[].writable` | boolean | `false` | reload | `true` makes the workspace read-write; `false` (the default) makes it read-only. A fit sets `writable = true` only when a trial showed the target writing there. |
 | `sandbox.profile.<name>.network` | `SandboxNetwork` | `none` | reload | The network mode: `"none"` (default, no route out) or `{ proxy = { allow, deny } }` (egress via the containerized proxy on a shared user-defined network, narrowed by `deny` and widened by `allow`). |
+| `sandbox.profile.<name>.publish` | array of string | `[]` | reload | Ports this profile's sandbox publishes at create, each an sbx port spec (`"8080"`, `"127.0.0.1:3000:3000/tcp"`); the host side is always loopback. A cloud profile takes none. In TOML: `[sandbox.profile.<name>] publish = [...]`. Default: empty. |
 | `sandbox.profile.<name>.secrets[].env` | string | none | reload | A custom secret's environment variable name. Required for custom. |
 | `sandbox.profile.<name>.secrets[].header` | array of string | `[]` | reload | A custom secret's bound HTTP headers. |
 | `sandbox.profile.<name>.secrets[].host` | array of string | `[]` | reload | A custom secret's bound hosts. Present iff the secret is custom. |

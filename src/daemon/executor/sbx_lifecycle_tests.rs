@@ -1477,3 +1477,48 @@ async fn collect_sbx_status_survives_a_failed_listing() {
     );
     assert!(report.containers.is_empty());
 }
+
+#[tokio::test]
+async fn create_with_publishes_the_profiles_ports() {
+    let (_home, _dir) = crate::test_home();
+    let profile = crate::config::SandboxProfile {
+        publish: vec!["8080".to_string()],
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, canned) = fake();
+    canned.lock().unwrap().push(ok_run("")); // the create succeeds
+
+    let got = create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Ghost,
+        "r1",
+        kits,
+        None,
+    )
+    .await
+    .expect("a publish-only profile creates");
+
+    assert_eq!(got, "de-ghost-r1");
+    let mut expected = sbx::create_args(
+        "de-ghost-r1",
+        &NetworkPlan::None,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let workload = expected.pop().expect("the workload is the last element");
+    expected.extend(["-p".to_string(), "8080".to_string(), workload]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![expected],
+        "the create carries the profile's publish specs before the workload"
+    );
+}

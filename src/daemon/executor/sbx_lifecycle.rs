@@ -442,6 +442,7 @@ pub async fn create_with(
         .map_err(anyhow::Error::msg)?;
     let mounts = resolve_mounts(profile, &mount_home()).map_err(anyhow::Error::msg)?;
     let mut argv = sbx::create_args(name, &plan, &shape, workload, mixins, &profile.kit_args);
+    sbx::insert_publish_args(&mut argv, &profile.publish);
     if !mounts.is_empty() {
         // The scratch primary workspace: the first workspace must be
         // read-write, and is the sandbox's working directory.

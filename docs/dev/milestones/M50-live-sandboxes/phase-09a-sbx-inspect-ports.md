@@ -1,7 +1,7 @@
 # Phase 09a — sbx-inspect-ports: `inspect` and `port` argv and parsers, and the profile's `publish`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16 (facts checked against `696af2bf`)
 **Depends on:** none
 **Estimated diff:** about +350 lines: one new pure module, one config key with its check, one create hook, about twelve tests
@@ -109,3 +109,43 @@ Do not use `contains` or `starts_with`, `<=` bounds, or `assert!(a && b)`.
 - The chat sandbox's create in `chat_sandbox.rs`, which builds its own argv.
 
 ## Update Log
+
+### Update — 2026-12-16 23:50 (started)
+
+Work on phase 09a has begun: the `sbx_inspect` module (argv builders,
+parsers, `PortSpec`), the profile `publish` key with its diagnostics, and
+the create hook.
+
+### Update — 2026-12-17 00:40 (end-to-end verification)
+
+All acceptance criteria ran from `bash -c`, once, against the real tree.
+
+1. The ten named tests in `src/shell/sbx_inspect.rs` — no `missing:` lines, rc 0.
+2. `a_bad_publish_entry_is_a_config_error`,
+   `a_cloud_profile_with_publish_is_a_config_error` in `src/config/sandbox.rs`
+   and `create_with_publishes_the_profiles_ports` in
+   `src/daemon/executor/sbx_lifecycle_tests.rs` — no `missing:` lines, rc 0.
+3. `sed -n '/inspect and ports (M50 09a)/,$p' src/shell/sbx_inspect.rs |
+   grep -cE 'starts_with\(|\.contains\('` → `0` (rc 1 from grep's zero-match
+   exit, the count itself is 0).
+4. `grep -c "pub publish: Vec<String>" src/config/sandbox.rs` → `1`.
+5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (57 test
+   binaries, all `ok.`).
+6. `sbx ls --json` → `[]` before and after the full test run.
+
+Mutation checks (each run once, then restored; the named test FAILED):
+
+- `ip != "127.0.0.1"` → `ip == "__any_ip_is_accepted__"`:
+  `shell::sbx_inspect::tests::a_non_loopback_host_ip_is_refused ... FAILED`,
+  `test result: FAILED. 0 passed; 1 failed`.
+- The `-p` pairs pushed after the workload:
+  `shell::sbx_inspect::tests::publish_args_go_before_the_workload ... FAILED`,
+  `test result: FAILED. 0 passed; 1 failed`.
+- `protocol: p.protocol` → `String::new()` in `parse_port_ls_json`:
+  `shell::sbx_inspect::tests::port_ls_parses_the_captured_shapes ... FAILED`,
+  `test result: FAILED. 0 passed; 1 failed`.
+
+Gates: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets
+--all-features -- -D warnings` clean; `cargo build` zero warnings; full
+`cargo test` 0 non-ok results; `tests/hygiene` 16/16 and `tests/layering`
+13/13 pass.

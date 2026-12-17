@@ -150,6 +150,12 @@ pub struct SandboxProfile {
     /// `[[sandbox.profile.<name>.mounts]]`. Default: empty.
     #[serde(default)]
     pub mounts: Vec<crate::config::sandbox_mount::SandboxMount>,
+    /// Ports this profile's sandbox publishes at create, each an sbx port
+    /// spec (`"8080"`, `"127.0.0.1:3000:3000/tcp"`); the host side is always
+    /// loopback. A cloud profile takes none. In TOML:
+    /// `[sandbox.profile.<name>] publish = [...]`. Default: empty.
+    #[serde(default)]
+    pub publish: Vec<String>,
     /// The cloud workload: present means the profile's sandbox runs in the
     /// Docker cloud (a sbx `--cloud` sandbox with a TTL); absent means a
     /// container on this host. Read when the sandbox is created.
@@ -225,6 +231,7 @@ impl Default for SandboxProfile {
             kit_args: std::collections::BTreeMap::new(),
             secrets: Vec::new(),
             mounts: Vec::new(),
+            publish: Vec::new(),
             cloud: None,
         }
     }
@@ -498,6 +505,7 @@ impl SandboxConfig {
     pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
         use super::diagnostic::{Diagnostic, KeyPath, Severity};
         let mount_problems = self.mount_warnings();
+        let publish_problems = self.publish_warnings();
         self.warnings()
             .into_iter()
             .map(|message| {
@@ -518,6 +526,20 @@ impl SandboxConfig {
                         message,
                     );
                 }
+                // Publish refusals are classified the same way, from the
+                // producer's knowledge rather than the message text.
+                if let Some((profile, _)) = publish_problems.iter().find(|(_, m)| *m == message) {
+                    return Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new()
+                            .key("sandbox")
+                            .key("profile")
+                            .key(profile)
+                            .key("publish"),
+                        file,
+                        message,
+                    );
+                }
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
                 } else if message.contains("limits.memory") {
@@ -533,11 +555,13 @@ impl SandboxConfig {
                 } else {
                     KeyPath::new().key("sandbox")
                 };
-                // The memory ceiling is not renderable by sbx and a zero
-                // cloud ttl would bill forever; every other `[sandbox]`
-                // problem is a Warning (mount problems were handled above).
+                // The memory ceiling is not renderable by sbx, a zero cloud
+                // ttl would bill forever, and a refused publish spec would
+                // fail at create; every other `[sandbox]` problem is a
+                // Warning (mount and publish problems were handled above).
                 let severity = if message.contains("limits.memory")
                     || message.contains("a cloud sandbox needs a deadline")
+                    || publish_problems.iter().any(|(_, m)| *m == message)
                 {
                     Severity::Error
                 } else {
@@ -555,6 +579,48 @@ impl SandboxConfig {
             .find(|name| message.contains(&format!("profile.{name} ")))
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Every publish refusal of this section, as `(profile name, message)`
+    /// pairs in [`Self::warnings`] order and text. Classification lives
+    /// here, never in the message's substrings.
+    fn publish_warnings(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut names: Vec<&String> = self.profile.keys().collect();
+        names.sort();
+        for name in names {
+            let profile = &self.profile[name];
+            out.extend(self.publish_warnings_matching(name, profile));
+        }
+        out
+    }
+
+    /// One profile's publish refusals, as `(profile name, message)` pairs.
+    fn publish_warnings_matching(
+        &self,
+        name: &str,
+        profile: &crate::config::SandboxProfile,
+    ) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (index, spec) in profile.publish.iter().enumerate() {
+            let cloud = profile.cloud.is_some();
+            if let Err(reason) = crate::config::sandbox_ports::PortSpec::parse(spec, cloud) {
+                out.push((
+                    name.to_string(),
+                    format!("[sandbox] profile.{name} publish[{index}]: {reason}"),
+                ));
+            }
+        }
+        if profile.cloud.is_some() && !profile.publish.is_empty() {
+            out.push((
+                name.to_string(),
+                format!(
+                    "[sandbox] profile.{name} publish: a cloud sandbox publishes no ports \
+                     yet (publish is local-only until phase 12)"
+                ),
+            ));
+        }
+        out
     }
 
     /// Every mount refusal of this section, as `(profile name, message)`
@@ -645,6 +711,11 @@ impl SandboxConfig {
             }
             out.extend(
                 self.mount_warnings_matching(name, profile)
+                    .into_iter()
+                    .map(|(_, message)| message),
+            );
+            out.extend(
+                self.publish_warnings_matching(name, profile)
                     .into_iter()
                     .map(|(_, message)| message),
             );
@@ -1500,5 +1571,80 @@ fn profile_shape_unknown_cloud_key_is_refused() {
         errors[0].message.contains("size"),
         "the refusal suggests `size`: {}",
         errors[0].message
+    );
+}
+
+#[test]
+fn a_bad_publish_entry_is_a_config_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "web".into(),
+        crate::config::SandboxProfile {
+            publish: vec!["0.0.0.0:80:80".to_string()],
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "a bad publish entry gives exactly one Error: {diagnostics:?}"
+    );
+    assert_eq!(
+        (
+            errors[0].severity,
+            errors[0].path.to_string(),
+            &errors[0].message
+        ),
+        (
+            crate::config::Severity::Error,
+            "sandbox.profile.web.publish".to_string(),
+            &"[sandbox] profile.web publish[0]: port spec \"0.0.0.0:80:80\": only loopback \
+              (127.0.0.1) is published; publish another address by hand with sbx port publish"
+                .to_string(),
+        ),
+        "the whole diagnostic: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_cloud_profile_with_publish_is_a_config_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "cloudy".into(),
+        crate::config::SandboxProfile {
+            publish: vec!["8080".to_string()],
+            cloud: Some(crate::config::CloudProfile::default()),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "a cloud profile with publish gives exactly one Error: {diagnostics:?}"
+    );
+    assert_eq!(
+        (
+            errors[0].severity,
+            errors[0].path.to_string(),
+            &errors[0].message
+        ),
+        (
+            crate::config::Severity::Error,
+            "sandbox.profile.cloudy.publish".to_string(),
+            &"[sandbox] profile.cloudy publish: a cloud sandbox publishes no ports yet \
+              (publish is local-only until phase 12)"
+                .to_string(),
+        ),
+        "the whole diagnostic: {diagnostics:?}"
     );
 }

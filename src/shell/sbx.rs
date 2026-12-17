@@ -4,6 +4,10 @@
 pub const BINARY: &str = "sbx";
 
 pub use super::sbx_backend::command_timeout;
+pub use super::sbx_inspect::{
+    PublishedPort, SandboxInspect, insert_publish_args, inspect_args, parse_inspect_json,
+    parse_port_ls_json, port_ls_args, port_publish_args, port_unpublish_args,
+};
 pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
