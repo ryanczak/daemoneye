@@ -340,8 +340,10 @@ its own trust design for unattended callers.
 With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes
 microVMs through the `sbx` CLI. A ghost run gets its own sandbox; a
 chat session's `wait: false` commands share the session's sandbox; a
-scheduled script runs in its job's. Foreground commands, `[hosts.*]`
-commands and MCP servers are not sandboxed. A runbook's `profile: host`,
+scheduled script runs in its job's. A sandbox shell is a live PTY shell
+inside a sandbox, driven by the agent and the user together, and
+`run_sandbox` runs one command in a fresh sandbox. Foreground commands,
+`[hosts.*]` commands and MCP servers are not sandboxed. A runbook's `profile: host`,
 or an agent's `sandbox = "host"`, runs that ghost on the daemon host,
 unsandboxed, by the operator's choice; sbx on a remote host is a future
 improvement.
@@ -394,7 +396,46 @@ improvement.
   Cloud names are account-wide, so each daemon keeps a ledger of the
   cloud sandboxes it created. Its startup sweep and its status touch
   only those, and clean up the secrets cloud removal leaves behind.
-  Chat sandboxes are always local.
+  Chat sandboxes are always local. A cloud profile sets its `size`
+  (sbx's `--type`), and may set a `platform` and persistent `volumes`.
+- **Sandbox shells (M50).** `open_shell(sandbox: <profile>)` (or the
+  user's `/sandbox`) creates a `de-shell-*` sandbox from the profile,
+  with the profile's kit or an sbx built-in agent (`claude`, `codex`, …)
+  as its workload, and opens a PTY shell whose child is `sbx exec` into
+  it.
+  - **The shell is ordinary.** The agent reads its screen, types into it
+    and runs commands and TUIs in it. The user lists, tails and attaches
+    to it.
+  - **Asking.** The agent's open is asked first, through a panel that
+    says in plain words what the sandbox can reach. The user's
+    `/sandbox` is not asked.
+  - **Teardown.** When no shell uses the sandbox any more, it is removed.
+  - **Kept sandboxes.** A profile with `keep = true` keeps one
+    `de-shell-keep-<profile>` sandbox instead. When no shell uses it,
+    and on every teardown or sweep, it is stopped, never removed. The
+    next shell of the profile reuses it, files and all. With `clone`,
+    a kept sandbox's agent works on a private clone of a host Git
+    repository.
+  - **The `sandboxes` tool group** inspects a shell's sandbox, publishes
+    and unpublishes its ports (loopback only), and saves it as an sbx
+    template that a profile builds from (`template`). Each change is
+    asked every time.
+  - **Limits.** Sandbox shells are local only, and ghosts are refused
+    them.
+- **One command (M50).** `run_sandbox` runs one command in a fresh
+  `de-run-*` sandbox built from a profile. It returns a masked report
+  (the exit code, blocked hosts, missing commands and paths, and the
+  output), then removes the sandbox. It is asked on every call.
+- **Profile options.** Besides kits, network, secrets and mounts, a
+  profile can set:
+  - the sandbox's environment (`env`, `env_file`);
+  - the working directory and user commands run with (`workdir`,
+    `user`);
+  - its base image (`template`, `pull`);
+  - ports published at create (`publish`).
+
+  Each option maps to one sbx flag. One that the sandbox's location does
+  not take is a config error.
 - **Fitting (M49).** The agent fits a sandbox to one scheduled script or
   one runbook; DaemonEye drafts, trials and binds, and sbx enforces every
   grant. A draft is a kit (exact hosts through `network-policy@2`,
@@ -419,7 +460,7 @@ improvement.
   every exit path. A chat sandbox idle for 600 s is reaped. At
   startup the daemon adopts sandbox shells that are still alive and
   sweeps the `de-*` sandboxes, the secret scopes and the workspaces
-  that no live record owns. No sandbox, secret scope, workspace or
+  that no live record owns (a kept sandbox is stopped, not removed). No sandbox, secret scope, workspace or
   trial is made until that sweep has run, so the sweep never removes
   something made after it looked: a creator waits, bounded, and then
   refuses rather than racing it. The gate opens however the sweep ends.

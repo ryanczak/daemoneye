@@ -603,7 +603,10 @@ returns a short already-active note instead of the body again.
   profile's `secrets` entry is injected only in a cloud sandbox: in a local \
   one the service receives the placeholder, so an auth failure there is \
   expected, not a wrong key. A fitted kit's `credential@1` is injected \
-  locally too, once its sbx credential binding exists.
+  locally too, once its sbx credential binding exists. On sbx v0.57.0 a \
+  cloud profile's `proxy_allow` hosts may not resolve, because the account's \
+  governed policy wins over the sandbox's own allow. A `Could not resolve \
+  host` error for an allowed host in a cloud sandbox is that, not a typo.
 - MCP servers the user configured appear there as groups named `mcp:<server>`; \
   their tools are named `mcp__<server>__<tool>` and take the arguments their \
   schema describes. A call usually waits on the user's approval, and a server \

@@ -254,13 +254,42 @@ With it:
   `kit_args`, its egress policy (`network`, with the proxy lists nested as
   `network = { proxy = { allow, deny } }`),
   its secrets, and — for cloud profiles — a `cloud = { ttl, size }`
-  table. A ghost's sandbox uses the profile its agent names with
+  table (`size` is sbx's `--type`, `included` through `xl`; `platform`
+  and `volumes` are optional).
+  A profile can also set:
+  - the sandbox's environment (`env`, `env_file`);
+  - the working directory and user its commands run with (`workdir`,
+    `user`);
+  - a base image (`template`, `pull`);
+  - ports to publish to `127.0.0.1` (`publish`). A ghost's sandbox uses the profile its agent names with
   `sandbox = "<profile>"` (none = the default profile; a profile that
   is not configured refuses the run); a
   scheduled script uses `[sandbox] script_profile`; chat uses the
   default. `host` is not a profile: a runbook's `profile: host` (or an
   agent's `sandbox = "host"`) runs the ghost on the daemon host,
   unsandboxed. Check what is live with `daemoneye sandbox status`.
+- **Sandbox shells.** Ask the agent to run `claude`, `codex` or a script
+  in a sandbox, and it opens a shell inside a fresh sandbox built from a
+  profile (`open_shell` with `sandbox`, and optionally `agent`).
+  - **Asking.** You are asked first; the panel says in plain words what
+    the sandbox can reach.
+  - **Driving.** The agent reads the screen and types into the program.
+    You can `/attach` and drive it yourself, or open your own with
+    `/sandbox <profile> [agent]`.
+  - **Teardown.** The sandbox is removed once its last shell closes.
+  - **Kept sandboxes.** With `keep = true` the profile keeps one sandbox
+    instead. It is stopped when unused and reused with its files by the
+    next shell. `clone = "<repo>"` gives its agent a private clone of a
+    host Git repository, whose commits you fetch from the `sandbox-<n>`
+    remote.
+  - **The `sandboxes` tool group** inspects a shell's sandbox,
+    publishes or unpublishes a port to `127.0.0.1`, and saves the
+    sandbox as an sbx template a profile can build from (`template`).
+    You are asked for each change.
+- **One command.** `run_sandbox` runs one command in a fresh sandbox
+  built from a profile and reports the exit code, the blocked hosts, the
+  missing commands and paths, and the output. Then the sandbox is
+  removed. You are asked every time.
 - **Kits.** A profile's `kit` names an sbx kit — a kit-spec v3 directory
   under `~/.daemoneye/kits/` (or a path, git URL or OCI reference). The
   daemon's own `daemoneye` mixin is always included first. The AI can
@@ -313,6 +342,13 @@ With it:
   daemon keeps a ledger of the cloud sandboxes it created: its cleanup
   touches only those, never another machine's. Chat sandboxes stay
   local.
+  **Known limit (sbx v0.57.0,
+  [#38](https://github.com/ryanczak/daemoneye/issues/38)):** if your
+  Docker account's cloud network policy is governed and set to `deny-all`,
+  a cloud profile's `proxy_allow` hosts stay unreachable. sbx ignores the
+  per-sandbox allow it is given at create. Hosts that your account policy
+  allows (for example through `sbx --cloud policy init balanced`) are
+  reachable.
 - **No network by default.** A profile's `network = "none"` denies all
   egress. `network = "proxy"` uses your global `sbx` network policy;
   the table form, `network = { proxy = { allow = [...], deny = [...] } }`,

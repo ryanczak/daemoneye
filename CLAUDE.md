@@ -331,6 +331,23 @@ in 2.17.0: a config holding one refuses to load.
   every exit path. Commands run in a PTY shell whose child is `sbx exec`.
   A runbook's `profile: host` (or an agent's `sandbox = "host"`) runs the
   ghost on the daemon host, unsandboxed, even with `[sandbox] enabled`.
+- **Sandbox shells** (M50, `shell_sandbox.rs`, `dispatch_open_shell.rs`):
+  `open_shell(sandbox, agent?)` or the user's `/sandbox` opens a PTY shell
+  whose child is `sbx exec` into a fresh `de-shell-*` sandbox. The
+  workload is the profile's kit, or an sbx built-in agent.
+  - The agent's open asks first, through `SandboxShellPrompt`.
+  - The sandbox is removed once no live shell holds it. `close_shell`
+    and `save_template` stamp the shells they end as exited.
+  - `keep = true` keeps one `de-shell-keep-<profile>` sandbox instead.
+    `forget_and_teardown` stops it and never removes it, and the next
+    shell of the profile reuses it. `clone` needs `keep`.
+  - `run_sandbox` runs one command in a `de-run-*` sandbox and removes
+    it.
+  - The `sandboxes` group holds `inspect_sandbox`, `publish_port`,
+    `unpublish_port` and `save_template`.
+  - Further profile keys: `env`, `env_file`, `workdir`, `user`,
+    `template`, `pull`, `publish`. They are checked by
+    `config/sandbox_template.rs`.
 - **Chat `wait: false`** runs in a per-session sandbox `de-chat-<id>`; the
   dedicated shell closes after its completion message, and the hourly
   reaper removes a sandbox no shell uses once it has idled 600 s.
@@ -394,6 +411,12 @@ in 2.17.0: a config holding one refuses to load.
   ones, and `sandbox status` shows the ledger's sandboxes, their secrets
   and a `cloud` line — a `de-cloud-*` name another daemon minted is never
   touched.
+  - The cloud table also holds `size` (sent as `--type`; `included`
+    through `xl`), `platform` and `volumes`.
+  - **Known limit (sbx v0.57.0, #38):** under a governed `deny-all`
+    account policy, the create-time `--allow-network` has no effect. A
+    cloud profile's `proxy_allow` hosts do not resolve, and the cloud
+    live contract fails at its egress step.
 - **Not sandboxed:** foreground commands, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon
   host as the user). Local daemon sandboxes are created `--static-mcp
