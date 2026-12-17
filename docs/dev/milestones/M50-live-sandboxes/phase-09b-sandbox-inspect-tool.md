@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-17 — run 1 hard_fail (100 read-only turns, no edits); refined with the seam and the facts it searched for, re-dispatched.
 
 ## Goal
 
@@ -32,15 +33,38 @@ A new AI tool, `inspect_sandbox(shell)`, in a new **deferred** group `sandboxes`
    - `<cpus>` is the `f64`'s `Display` (`1` for `1.0`).
    - The ports come from `port ls`, in its order, one per line, indented two spaces. No ports renders as the single line `ports: none`.
    - No profile renders as `(no profile)` in place of `(profile <p>)`.
-4. **Refusals.** Each is a plain result starting `Error: `, with no sbx call:
-   - a ghost: `Error: inspect_sandbox is not available to a Ghost Shell.`
-   - an unknown or exited shell, and another session's shell: reuse the exact wording `close_shell` uses for the same cases.
-   - a host shell: `Error: shell <id> is not a sandbox shell.`
+4. **Refusals.** Each is a plain result starting `Error: `, with no sbx call. Check them in this order:
+   1. A ghost: `Error: inspect_sandbox is not available to a Ghost Shell.`
+   2. An id the registry does not hold, or a record with `exited_unix.is_some()`: `knowledge::unknown_shell_error(reg, id)`, verbatim. It is `pub(crate)` in `src/daemon/executor/knowledge/shell_watch.rs` and re-exported at `src/daemon/executor/knowledge/mod.rs:61`.
+   3. Another owner, meaning `record.owner.key() != caller.key()` and the owner is not `Owner::User`: `Error: shell <id> is not yours (it belongs to <owner key>); inspect_sandbox reads only this session's sandboxes.`
+   3. A record with `sandbox: None`: `Error: shell <id> is not a sandbox shell.`
 5. **A failed sbx call** (a non-zero exit, or output that does not parse) gives `Error: sbx inspect failed: <first non-empty line of its output>`, or `Error: sbx port ls failed: …` for the second call.
 
 ## You have 1200 turns (max_turns). Use them efficiently.
 
-Read the facts, and widen only if one proves wrong (log why in the Update Log). **Make your first edit by turn 5.** Edit 1 is `render_inspect` and its two tests, in a new `src/daemon/executor/dispatch_sandboxes.rs`.
+Run 1 spent 100 turns reading and made no edit. Everything it was looking for is now in the facts below, so **do not search for it again**.
+
+**Edit order:**
+1. Turn 1: create `src/daemon/executor/dispatch_sandboxes.rs`, and add `mod dispatch_sandboxes;` after `mod dispatch_open_shell;` in `src/daemon/executor/mod.rs` (line 15).
+2. `render_inspect` and tests 1–2, then `cargo test --lib dispatch_sandboxes`.
+3. The seam `inspect_sandbox_with` and tests 3–7.
+4. The thin `dispatch`.
+5. The plumbing (fact 1), then the docs.
+
+**The seam.** Put all of the tool's logic in one pure-input function, so the tests need no `SessionCtx`:
+```
+pub(crate) async fn inspect_sandbox_with(
+    reg: &ShellRegistry,
+    run: &SbxRunner,
+    shell: &str,
+    caller: &Owner,
+    is_ghost: bool,
+) -> String
+```
+- It makes the refusals (goal 4), the two calls through `run(argv).await` (a `VmRun { code, stdout, stderr }`), the parse, and the masked render.
+- The first non-empty line of a failed call comes from `stderr` and then `stdout`.
+- `dispatch(call, ctx: SessionCtx<'_>, is_ghost)` only does three things: it gets the owner from `super::call_owner(is_ghost, ctx.session_id)` (`mod.rs:384`), the runner from `ctx.sandboxes.sbx_runner()`, and the registry from `ctx.shells`. Then it returns `Ok(ToolCallOutcome::Result(inspect_sandbox_with(…).await))`.
+- In `route.rs`, the arm `CallKind::InspectSandbox { .. } => dispatch_sandboxes::dispatch(call, ctx, is_ghost).await,` sits beside the `OpenShell` arm.
 
 ## Facts (checked at drafting)
 
@@ -57,8 +81,14 @@ Read the facts, and widen only if one proves wrong (log why in the Update Log). 
    - `inspect-with-ports.json`, `inspect.json`;
    - `port-ls-two.json`, `port-ls-empty.json`;
    - `inspect-missing-stderr.txt` (`error: sandbox 'm50-probe-nonexistent' not found`, then `  try: sbx ls`; exit 1).
-3. **The fake sbx runner for tests:** `fake_runner_in(&sandboxes)` in `dispatch_open_shell.rs`'s test `harness` module (around line 585), built on `ghost_sandbox::test_support::fake()` and `CannedRuns`. It records every argv and answers from canned outputs. Use it, or copy its two lines.
-4. **Shell records:** `ShellRecord.sandbox: Option<String>` and `.profile: Option<String>` (`src/shell/registry.rs`). The `list_shells` / `close_shell` tests build registries with sandbox records. `registry_with` / `sandbox_record` helpers exist in `src/daemon/counters.rs`'s tests as a model.
+3. **The fake sbx runner for tests:** `let (runner, calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();` (`ghost_sandbox.rs:637`).
+   - Push answers with `canned.lock().unwrap().push(test_support::run(Some(0), stdout, ""))` (`run(code, stdout, stderr)` at `:644`). They are answered in order.
+   - `calls.lock().unwrap().clone()` is every recorded argv.
+   - Pass `&runner` to the seam.
+4. **Shell records and registries.** Copy the test helpers `record(index, owner, dedicated, exited)`, `registry_with(records)` and `sandbox_record(index, owner, sandbox, exited)` from `src/daemon/counters.rs`'s tests (lines 225–262) into your `mod tests`, and add `profile` with `ShellRecord { profile: Some(…), ..sandbox_record(…) }`.
+   - `ShellRecord.sandbox` and `.profile` are `Option<String>`; `exited_unix: Option<u64>`.
+   - `Owner::key()` gives `chat:<id>`, `ghost:<id>`, `user` or `adopted`.
+   - Get a record with `crate::shell::with_shells(reg, |store| store.get(id).cloned())`.
 5. **Masking:** `crate::ai::filter::mask_sensitive`.
 6. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
 7. **Caps.** A new file starts empty. Keep `route.rs`, `pending.rs` and `defs.rs` (exempt) to one arm each. Any allowlist count is **the count the gate reports** (set the line to `1` and read it), never `wc -l`.
