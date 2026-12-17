@@ -21,11 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 13a sbx-upgrade-057
-([`phase-13a-sbx-upgrade-057.md`](milestones/M50-live-sandboxes/phase-13a-sbx-upgrade-057.md)),
-todo: sbx v0.57.0's captures, the cloud size as `--type`. Then 13b, the live close.
+**Active phase:** M50 phase 13b live-close
+([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
+in-progress: the live session ran on sbx v0.57.0; the PE decides D1–D4 (cloud egress, the findings, § 2.6, the release).
 
-M50 history: Phase 12b sbx-cloud-extras
+M50 history: Phase 13a sbx-upgrade-057
+([`phase-13a-sbx-upgrade-057.md`](milestones/M50-live-sandboxes/phase-13a-sbx-upgrade-057.md)),
+done 2026-12-17 (escalated: the v0.56.0 inspect/port tests had been moved to
+v0.57.0; taken over in 12ead039).
+Phase 12b sbx-cloud-extras
 ([`phase-12b-sbx-cloud-extras.md`](milestones/M50-live-sandboxes/phase-12b-sbx-cloud-extras.md)),
 done 2026-12-17 (escalated: a duplicate sbx.rs allowlist line and two stale
 doc comments; taken over in 41367d62).
