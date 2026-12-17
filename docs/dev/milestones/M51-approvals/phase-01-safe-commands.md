@@ -1,7 +1,7 @@
 # Phase 01 — safe-commands: the read-only command classifier
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-17: bug-01-1, bug-01-2, bug-01-3)
 **Drafted:** 2026-12-17
 **Depends on:** none
 **Estimated diff:** about +600 lines: a new `daemon::approval` module with the classifier (~300) and its tests (~300), plus visibility changes in `sudo.rs`
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — review → in-progress: bounced on three fail-open paths ([bug-01-1](bugs/bug-01-1.md), [bug-01-2](bugs/bug-01-2.md), [bug-01-3](bugs/bug-01-3.md)).
 
 ## Goal
 
@@ -63,15 +64,16 @@ Give it a `Display` that reads as a plain sentence, for example `not listed as s
 3. Split into **stages** at `|`, `||`, `&&`, `;` and newlines, using the reader so a quoted `|` is not a split. A lone `&` that is not part of `&&` or a redirection → `Background`. Every stage must pass the stage rules. An empty stage (`ls;`, `ls ; ; ls`) is ignored, but if the whole command has no non-empty stage it is `Empty`.
 4. **Redirections.** Only these forms are allowed, and only after the command word:
    - `2>&1` and `>&2`;
+   - (bounce 1, [bug-01-1](bugs/bug-01-1.md)) the target of the spaced form is the whole next word and must be exactly `/dev/null`; `>>` to anything is `Redirection`; a file-descriptor digit before `<`/`>` belongs to the redirection, so `2>/dev/null ls` is `Redirection`;
    - `>/dev/null`, `1>/dev/null`, `2>/dev/null` and `&>/dev/null`, with or without a space before `/dev/null`;
    - `< file` (an input file).
 
-   Anything else is `Redirection`: `>` or `>>` to anything but `/dev/null`, `<<`, `<<<`, `>&` to a file, or a redirection before the command word.
+   A redirection target is not an argument word: the stage rules, the table and `add` / `remove` see only the words bash passes to the command ([bug-01-2](bugs/bug-01-2.md)). Anything else is `Redirection`: `>` or `>>` to anything but `/dev/null`, `<<`, `<<<`, `>&` to a file, or a redirection before the command word.
 
 ### Stage rules (per stage)
 
 1. A leading `NAME=value` word → `Assignment`. `LD_PRELOAD=… cat` must never be safe.
-2. A command word that is a shell keyword or grouping (`if`, `then`, `while`, `for`, `case`, `do`, `{`, `!`, `function`) or starts with `(` → `Compound`.
+2. (Bounce 1, [bug-01-2](bugs/bug-01-2.md)) An unquoted `(` or `)` anywhere in the stage → `Compound`, so `ls() (rm x)` is not safe. A command word that is a shell keyword or grouping (`if`, `then`, `while`, `for`, `case`, `do`, `{`, `!`, `function`) or starts with `(` → `Compound`.
 3. A command word that is `unresolvable` (a `$`, glob or brace expansion) → `Unresolvable`. `$`, globs and quotes in *argument* words are fine: `echo $HOME` and `ls *.txt` are safe.
 4. A command word containing `/` (`/tmp/ls`, `./ls`) → `Path`. Only bare names are looked up.
 5. A command word that `is_elevator` (dequoted, so `s'u'do` counts) → `Elevation`.
@@ -104,8 +106,11 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
   - `hostname` takes no non-option argument and none of `-F`, `--file`, `-b`, `--boot`;
   - `env` takes no argument at all, because `env cmd` runs `cmd`.
 - **Subcommand tables.** The subcommand is the first word after the command that does not start with `-`. An option *value* in that place (`kubectl -n prod get pods`) is read as the subcommand and so is not safe. That fails closed and is accepted.
+  - **Amended at bounce 1 ([bug-01-3](bugs/bug-01-3.md)):** an option *before* the subcommand (or `ip`'s object) is allowed only if it is on a per-command list of options that take no separate value; any other option there is `DeniedArgument` naming it. `systemctl --user list-units`, `git --no-pager diff` and `ip -br addr show` stay safe; kubectl and docker allow none, so `kubectl -n prod get pods` is `DeniedArgument { command: "kubectl", word: "-n" }`. An option value equal to a listed subcommand (`systemctl -p status stop nginx`) must never be read as the subcommand.
+  - **Abbreviations (bounce 1):** a word `--p` or `--p=…` where `--p` is a prefix of a listed `--long` denied word counts as that word (getopt accepts unambiguous prefixes: `sort --o=f`).
+  - **More denied words (bounce 1):** `printf` `-v`; `sort` `--compress-program`; `journalctl` `--cursor-file`; `git` `-O` and `--open-files-in-pager` after the subcommand (clusters included); `ss` `-K`, `--kill`, `-D`, `--diag` (`ss` moves from Plain to Plain with denied words).
   - `git`: `status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `ls-tree`, `cat-file`, `blame`, `describe`, `shortlog`, `grep`. The only option allowed *before* the subcommand is `--no-pager`; any other (`-c`, `-C`, `--exec-path`, …) → `DeniedArgument`. A word starting `--output` anywhere → `DeniedArgument`.
-  - `systemctl`: `status`, `is-active`, `is-enabled`, `is-failed`, `list-units`, `list-unit-files`, `list-timers`, `list-sockets`, `show`, `cat`. Options are allowed anywhere.
+  - `systemctl`: `status`, `is-active`, `is-enabled`, `is-failed`, `list-units`, `list-unit-files`, `list-timers`, `list-sockets`, `show`, `cat`. Options are allowed after the subcommand; before it, only valueless ones (bounce 1).
   - `kubectl`: `get`, `describe`, `logs`, `top`, `version`, `api-resources`, `api-versions`, `explain`, `cluster-info`.
   - `docker`: `ps`, `images`, `logs`, `inspect`, `version`, `info`, `top`, `port`, `stats`.
   - `ip`: the object is one of `addr`, `address`, `a`, `route`, `r`, `link`, `l`, `neigh`, `n`, `rule`. After it comes nothing, or a first word of `show`, `list`, `ls` or `get`. Anything else → `NotListed("ip <object> <word>")`.
@@ -117,6 +122,7 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - `src/daemon/utils/sudo.rs` (visibility only)
 - `src/daemon/mod.rs` (one `pub mod approval;` line)
 - new: `src/daemon/approval/mod.rs`, `src/daemon/approval/safe.rs`, `src/daemon/approval/safe_tests.rs`
+- bounce 1: optionally `src/daemon/approval/safe_table.rs`, a child module of `safe.rs` for the built-in table, if the fixes would take `safe.rs` past 800 production lines (it is 754 today; headroom 46). Do not squeeze blank lines to fit.
 - this phase doc, and the M51 README row
 
 ## Edit order
@@ -167,7 +173,6 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
     - `git branch -D main` → `"git branch"`;
     - `systemctl restart nginx` → `"systemctl restart"`;
     - `kubectl delete pod x` → `"kubectl delete"`;
-    - `kubectl -n prod get pods` → `"kubectl prod"`;
     - `docker rm x` → `"docker rm"`;
     - `ip link set eth0 down` → `"ip link set"`;
     - `awk '{print}' f` → `"awk"`;
@@ -199,7 +204,8 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
     - `rg --pre ./x pat` → `rg` / `--pre`;
     - `git -c core.pager=sh log` → `git` / `-c`;
     - `git log --output=/tmp/x` → `git` / `--output=/tmp/x`;
-    - `env rm x` → `env` / `rm`.
+    - `env rm x` → `env` / `rm`;
+    - `kubectl -n prod get pods` → `kubectl` / `-n` (re-pinned at bounce 1).
 - `an_added_command_is_safe_with_any_arguments`: `htop -d 5` is `NotListed("htop")` without `add`, and `Ok` with `add = ["htop"]`.
 - `an_added_subcommand_covers_only_that_prefix`: with `add = ["git stash list"]`, `git stash list` is `Ok` and `git stash drop` is `NotListed("git stash")`.
 - `a_removed_builtin_is_not_safe`:
@@ -208,6 +214,10 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - `remove_wins_over_add`: `add = ["cat"]` with `remove = ["cat"]` makes `cat f` `NotListed("cat")`.
 - `added_commands_still_obey_the_global_rules`: with `add = ["htop"]`, `htop > f` is `Redirection`, `sudo htop` is `Elevation`, and `HOME=/x htop` is `Assignment`.
 - `an_added_entry_with_a_path_is_ignored`: with `add = ["/tmp/x"]`, `/tmp/x` is `Path`.
+- Bounce 1 (the bug docs hold the exact tables; copy them):
+  - `redirections_outside_the_allowed_forms_are_refused` ([bug-01-1](bugs/bug-01-1.md));
+  - `redirection_targets_and_parentheses_are_not_arguments` ([bug-01-2](bugs/bug-01-2.md));
+  - `option_values_and_abbreviations_fail_closed` ([bug-01-3](bugs/bug-01-3.md)).
 - `not_safe_reasons_read_as_sentences`: `NotSafe::NotListed("git push".into()).to_string()` contains `git push`, and `DeniedArgument { command: "find", word: "-delete" }`'s text contains both `find` and `-delete`.
 
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
@@ -216,6 +226,9 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 2. Empty `find`'s denied words → `unsafe_commands_name_their_reason` fails.
 3. Check `add` before `remove` → `remove_wins_over_add` fails.
 4. Delete the final `command_has_sudo` check → `unsafe_commands_name_their_reason` fails (the quoted-`sudo` grep case).
+5. (Bounce 1) Make the `>>` branch skip the target check → `redirections_outside_the_allowed_forms_are_refused` fails.
+6. (Bounce 1) Push the input-redirection target back into the stage's words → `redirection_targets_and_parentheses_are_not_arguments` fails.
+7. (Bounce 1) Allow every option before the subcommand → `option_values_and_abbreviations_fail_closed` fails.
 
 ## Spec
 
@@ -224,17 +237,20 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 3. **DoD.**
    - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
    - Run each of the four mutation checks once.
-4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
+4. **Fix the bounce-1 bugs** — read `bugs/bug-01-1.md`, `bug-01-2.md` and `bug-01-3.md`, add their three named tests with the tables they give, re-pin `kubectl -n prod get pods`, make the tests pass, and run mutations 5–7 once each.
+5. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
 
 ## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
 
 1. `for t in read_only_commands_are_safe unsafe_commands_name_their_reason an_added_command_is_safe_with_any_arguments an_added_subcommand_covers_only_that_prefix a_removed_builtin_is_not_safe remove_wins_over_add added_commands_still_obey_the_global_rules an_added_entry_with_a_path_is_ignored not_safe_reasons_read_as_sentences; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing.
-2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` prints one line that contains `ok.` and does not contain `0 passed`.
+2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` prints one line that contains `ok. 12 passed` (re-pinned at bounce 1; today `9 passed`).
 3. `grep -c '^pub mod approval;' src/daemon/mod.rs` prints `1`.
 4. `git diff -U0 d58f15cf -- src/daemon/utils/sudo.rs | grep '^+' | grep -v '^+++' | grep -vc 'pub(crate)'` prints `0`. This is preservation: `sudo.rs` changes visibility only.
 5. `cargo test --lib sudo_detect 2>&1 | grep 'test result'` contains `ok.` (preservation).
-6. `git diff --name-only d58f15cf | grep -vE '^(src/daemon/utils/sudo\.rs|src/daemon/mod\.rs|src/daemon/approval/(mod|safe|safe_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-01-safe-commands)\.md)$'` prints nothing.
+6. `git diff --name-only d58f15cf | grep -vE '^(src/daemon/utils/sudo\.rs|src/daemon/mod\.rs|src/daemon/approval/(mod|safe|safe_table|safe_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-01-safe-commands|bugs/bug-01-[0-9]+)\.md)$'` prints nothing.
 7. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+8. (Bounce 1) `for t in redirections_outside_the_allowed_forms_are_refused redirection_targets_and_parentheses_are_not_arguments option_values_and_abbreviations_fail_closed; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing (today: three `missing:` lines).
+9. (Bounce 1) `grep -c 'kubectl prod' src/daemon/approval/safe_tests.rs` prints `0` (today `1`).
 
 ## Authorizations
 
