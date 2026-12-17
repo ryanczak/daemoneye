@@ -19,6 +19,7 @@ mod registry;
 mod registry_sweep;
 pub mod sbx;
 mod sbx_backend;
+mod sbx_clone;
 mod sbx_env;
 mod sbx_inspect;
 mod sbx_kit;

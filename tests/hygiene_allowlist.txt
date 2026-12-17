@@ -112,5 +112,7 @@ file src/cli/commands/stream_prompts.rs 811
 # M50 11b — the keep key and its doc comment push sandbox.rs further; the
 # Teardown::Kept variant, its doc lines and the two sweep arms push
 # sbx_lifecycle.rs further.
-file src/config/sandbox.rs 946
-file src/daemon/executor/sbx_lifecycle.rs 811
+# M50 12a — the clone key and its doc comment push sandbox.rs further; the
+# clone_for call and the clone branch push sbx_lifecycle.rs further.
+file src/config/sandbox.rs 960
+file src/daemon/executor/sbx_lifecycle.rs 818

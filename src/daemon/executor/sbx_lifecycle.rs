@@ -441,6 +441,8 @@ pub async fn create_with(
     let shape = sbx::CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, profile)
         .map_err(anyhow::Error::msg)?;
     let mounts = resolve_mounts(profile, &mount_home()).map_err(anyhow::Error::msg)?;
+    let clone =
+        super::sbx_clone::clone_for(name, profile, &mount_home()).map_err(anyhow::Error::msg)?;
     let mut argv = sbx::create_args(name, &plan, &shape, workload, mixins, &profile.kit_args);
     sbx::apply_template_args(
         &mut argv,
@@ -451,7 +453,12 @@ pub async fn create_with(
         .map_err(anyhow::Error::msg)?;
     sbx::insert_env_args(&mut argv, &profile.env, &env_files);
     sbx::insert_publish_args(&mut argv, &profile.publish);
-    if !mounts.is_empty() {
+    if let Some(repo) = clone {
+        // The clone is the primary workspace: no scratch workspace is
+        // made, and the repository is the first workspace after the
+        // workload.
+        sbx::insert_clone_args(&mut argv, &repo, &mounts);
+    } else if !mounts.is_empty() {
         // The scratch primary workspace: the first workspace must be
         // read-write, and is the sandbox's working directory.
         let primary = workspace_dir(name);

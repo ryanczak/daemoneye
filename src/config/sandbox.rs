@@ -207,6 +207,19 @@ pub struct SandboxProfile {
     /// `sbx rm de-shell-keep-<profile>`. Default: false.
     #[serde(default)]
     pub keep: bool,
+    /// The host Git repository this profile's sandbox shell clones at
+    /// create, an absolute path or `~/…`, passed as `sbx create --clone`.
+    /// The agent works on an in-sandbox clone of the repository; the host
+    /// repository is mounted read-only and gains a git remote
+    /// `sandbox-<n>`, from which the user fetches the agent's commits.
+    /// Requires `keep = true` — the clone's commits live only in the
+    /// sandbox until fetched, and `sbx rm` drops them. Applies only to
+    /// kept sandbox shells (`is_kept_sandbox`): ghosts, chats,
+    /// `run_sandbox` and trials ignore it. The path must exist, and must
+    /// not be a refused mount; sbx refuses a path that is not a Git
+    /// repository at create. A cloud profile takes none. Default: absent.
+    #[serde(default)]
+    pub clone: Option<String>,
 }
 
 /// The cloud-only keys (`[sandbox.profile.<name>.cloud]`). A present table
@@ -286,6 +299,7 @@ impl Default for SandboxProfile {
             user: None,
             cloud: None,
             keep: false,
+            clone: None,
         }
     }
 }

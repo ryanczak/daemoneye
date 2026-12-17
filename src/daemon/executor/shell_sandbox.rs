@@ -87,6 +87,11 @@ pub struct SandboxShell {
     /// The kept sandbox already existed — a previous shell or daemon left
     /// it, and this open adopted it instead of creating.
     pub reused: bool,
+    /// The profile's `clone` value as written, when the profile takes a
+    /// clone: the agent works on an in-sandbox clone of that host Git
+    /// repository (M50 12a), and the user fetches its commits with a
+    /// `git fetch sandbox-<n>` before removing the sandbox.
+    pub clone: Option<String>,
 }
 
 /// The sbx profile name that means "run unsandboxed on the daemon host".
@@ -292,6 +297,13 @@ pub fn kept_note(shell: &SandboxShell) -> Option<String> {
             shell.sandbox, shell.profile, shell.sandbox
         ))
     }
+    .map(|note| match &shell.clone {
+        Some(clone) => format!(
+            "{note} The agent works on a clone of {clone}: fetch its commits with \
+             `git -C {clone} fetch sandbox-<n>` before removing the sandbox."
+        ),
+        None => note,
+    })
 }
 
 /// Open a PTY shell in a fresh sandbox built from `profile`, with `agent` (an
@@ -331,6 +343,7 @@ where
     // id: shell ids are reused across daemon restarts, and a restart that
     // reuses `s2` must not adopt this sandbox.
     let keep = super::sbx_lifecycle::profile_for(cfg, Some(profile)).keep;
+    let clone = super::sbx_lifecycle::profile_for(cfg, Some(profile)).clone;
     let id = if keep {
         format!("keep-{profile}")
     } else {
@@ -426,6 +439,7 @@ where
         workload,
         kept: keep,
         reused,
+        clone,
     })
 }
 
@@ -1418,6 +1432,7 @@ mod profile_tests {
             workload: "shell-kit".to_string(),
             kept,
             reused,
+            clone: None,
         };
         assert_eq!(
             kept_note(&shell(false, false)),
@@ -1443,6 +1458,43 @@ mod profile_tests {
                     .to_string()
             ),
             "the new note names the sandbox, the profile and the removal"
+        );
+    }
+
+    #[test]
+    fn kept_notes_name_the_clone() {
+        let shell = |kept: bool, reused: bool, clone: Option<&str>| SandboxShell {
+            shell_id: crate::shell::ShellId::from_index(1),
+            sandbox: "de-shell-keep-web".to_string(),
+            profile: "web".to_string(),
+            workload: "shell-kit".to_string(),
+            kept,
+            reused,
+            clone: clone.map(str::to_string),
+        };
+        assert_eq!(
+            kept_note(&shell(true, true, Some("~/src/project"))),
+            Some(
+                "Reused the kept sandbox de-shell-keep-web: it keeps its files, is stopped when \
+                 no shell uses it, and picks up no profile change until it is removed with \
+                 `sbx rm de-shell-keep-web`. The agent works on a clone of ~/src/project: fetch \
+                 its commits with `git -C ~/src/project fetch sandbox-<n>` before removing the \
+                 sandbox."
+                    .to_string()
+            ),
+            "the reused note names the clone and the fetch"
+        );
+        assert_eq!(
+            kept_note(&shell(true, false, Some("~/src/project"))),
+            Some(
+                "The sandbox de-shell-keep-web is kept: it is stopped when no shell uses it, and \
+                 the next sandbox shell of profile web reuses it; remove it with \
+                 `sbx rm de-shell-keep-web`. The agent works on a clone of ~/src/project: fetch \
+                 its commits with `git -C ~/src/project fetch sandbox-<n>` before removing the \
+                 sandbox."
+                    .to_string()
+            ),
+            "the new note names the clone and the fetch"
         );
     }
 }

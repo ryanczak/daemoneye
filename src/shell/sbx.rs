@@ -4,6 +4,7 @@
 pub const BINARY: &str = "sbx";
 
 pub use super::sbx_backend::command_timeout;
+pub use super::sbx_clone::insert_clone_args;
 pub use super::sbx_env::{ExecOpts, exec_opt_args, insert_env_args};
 pub use super::sbx_inspect::{
     PublishedPort, SandboxInspect, insert_publish_args, inspect_args, parse_inspect_json,

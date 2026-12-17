@@ -107,7 +107,41 @@ pub fn profile_template_problems(
             ));
         }
     }
+    if let Some(clone) = &profile.clone {
+        if cloud {
+            out.push((
+                "clone".to_string(),
+                format!("[sandbox] profile.{name} clone: a cloud sandbox has no host repository"),
+                Severity::Error,
+            ));
+        } else if !profile.keep {
+            out.push((
+                "keep".to_string(),
+                format!(
+                    "[sandbox] profile.{name} clone: needs keep = true — the agent's commits live \
+                     only in the sandbox until fetched, and a sandbox that is not kept is removed \
+                     when its shell ends"
+                ),
+                Severity::Error,
+            ));
+        }
+        if !clone_is_a_host_path(clone) {
+            out.push((
+                "clone".to_string(),
+                format!(
+                    "[sandbox] profile.{name} clone \"{clone}\": an absolute path or ~/…, to a \
+                     Git repository"
+                ),
+                Severity::Error,
+            ));
+        }
+    }
     out
+}
+
+/// An absolute path or `~/…`.
+fn clone_is_a_host_path(clone: &str) -> bool {
+    clone.get(..1) == Some("/") || clone.get(..2) == Some("~/")
 }
 
 /// `^[a-z0-9][a-z0-9-]{0,48}$` — the names that map to themselves under
@@ -186,6 +220,84 @@ mod tests {
             profile_template_problems("web", &kept_profile(false)),
             vec![],
             "web is a fine kept name"
+        );
+    }
+
+    #[test]
+    fn clone_needs_keep_and_a_local_profile() {
+        let cloud_clone = SandboxProfile {
+            cloud: Some(Default::default()),
+            clone: Some("/r".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_template_problems("p", &cloud_clone),
+            problems(vec![(
+                "clone",
+                "[sandbox] profile.p clone: a cloud sandbox has no host repository".to_string(),
+                Severity::Error,
+            )]),
+            "a cloud profile reports only the cloud message"
+        );
+        let no_keep = SandboxProfile {
+            clone: Some("/r".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_template_problems("p", &no_keep),
+            problems(vec![(
+                "keep",
+                "[sandbox] profile.p clone: needs keep = true — the agent's commits live only in \
+                 the sandbox until fetched, and a sandbox that is not kept is removed when its \
+                 shell ends"
+                    .to_string(),
+                Severity::Error,
+            )]),
+            "clone without keep"
+        );
+        let mut bad_path = kept_profile(false);
+        bad_path.clone = Some("src/x".to_string());
+        assert_eq!(
+            profile_template_problems("p", &bad_path),
+            problems(vec![(
+                "clone",
+                "[sandbox] profile.p clone \"src/x\": an absolute path or ~/…, to a Git repository"
+                    .to_string(),
+                Severity::Error,
+            )]),
+            "a relative path"
+        );
+        let both = SandboxProfile {
+            clone: Some("src/x".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_template_problems("p", &both),
+            problems(vec![
+                (
+                    "keep",
+                    "[sandbox] profile.p clone: needs keep = true — the agent's commits live only \
+                     in the sandbox until fetched, and a sandbox that is not kept is removed when \
+                     its shell ends"
+                        .to_string(),
+                    Severity::Error,
+                ),
+                (
+                    "clone",
+                    "[sandbox] profile.p clone \"src/x\": an absolute path or ~/…, to a Git \
+                     repository"
+                        .to_string(),
+                    Severity::Error,
+                ),
+            ]),
+            "no keep and a bad path, keep first"
+        );
+        let mut good = kept_profile(false);
+        good.clone = Some("~/src/x".to_string());
+        assert_eq!(
+            profile_template_problems("p", &good),
+            vec![],
+            "keep and ~/… pass"
         );
     }
 

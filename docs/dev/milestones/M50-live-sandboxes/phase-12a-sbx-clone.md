@@ -1,7 +1,7 @@
 # Phase 12a — sbx-clone: a kept sandbox shell on a clone of a host Git repository
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `06332998`)
 **Depends on:** 11b (done)
 **Estimated diff:** about +300 lines: one profile key, its checks, one pure argv helper, one resolution step, one create branch, one note, about seven tests
@@ -124,3 +124,10 @@ Compare every argv, `Result`, problem list and note whole with `assert_eq!`. Do 
 - Checking at load that the path is a Git repository; sbx refuses it at create, as measured.
 
 ## Update Log
+
+### Update — 2026-12-17 09:56 (started)
+
+Work on phase 12a has begun: the phase status flipped to `in-progress`, and the
+edit order is the shell argv helper first, then the profile key and checks,
+the resolution, the create branch, and the note.
+

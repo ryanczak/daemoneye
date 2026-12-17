@@ -1667,3 +1667,112 @@ async fn create_with_refuses_a_relative_env_file() {
         calls.lock().unwrap()
     );
 }
+
+#[tokio::test]
+async fn create_with_clones_the_profiles_repo() {
+    let (_home, _dir) = crate::test_home();
+    let repo = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(repo.path().join("data")).expect("mkdir");
+    let data = repo.path().join("data");
+    let profile = crate::config::SandboxProfile {
+        keep: true,
+        clone: Some(repo.path().to_str().expect("utf-8").to_string()),
+        mounts: vec![crate::config::SandboxMount {
+            host: data.to_str().expect("utf-8").to_string(),
+            path: "/mnt/data".to_string(),
+            writable: false,
+        }],
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, canned) = fake();
+    canned.lock().unwrap().push(ok_run("")); // the create succeeds
+
+    let got = create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Shell,
+        "keep-web",
+        kits,
+        None,
+    )
+    .await
+    .expect("a clone profile creates");
+
+    assert_eq!(got, "de-shell-keep-web");
+    let canonical = std::fs::canonicalize(repo.path()).expect("canonical");
+    let data_canonical = std::fs::canonicalize(&data).expect("canonical");
+    let mut expected = sbx::create_args(
+        "de-shell-keep-web",
+        &NetworkPlan::None,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let workload = expected.pop().expect("the workload is the last element");
+    expected.extend([
+        "--clone".to_string(),
+        workload,
+        canonical.display().to_string(),
+        format!("{}:/mnt/data:ro", data_canonical.display()),
+    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![expected],
+        "the create carries --clone, the workload, then the repo as the first workspace, then the mounts"
+    );
+    assert!(
+        !crate::daemon::executor::sbx_lifecycle::workspace_dir("de-shell-keep-web").exists(),
+        "a clone profile makes no scratch workspace"
+    );
+}
+
+#[tokio::test]
+async fn create_with_ignores_clone_for_other_sandboxes() {
+    let (_home, _dir) = crate::test_home();
+    let repo = tempfile::tempdir().expect("tempdir");
+    let profile = crate::config::SandboxProfile {
+        keep: true,
+        clone: Some(repo.path().to_str().expect("utf-8").to_string()),
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, canned) = fake();
+    canned.lock().unwrap().push(ok_run("")); // the create succeeds
+
+    create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Ghost,
+        "r1",
+        kits,
+        None,
+    )
+    .await
+    .expect("a ghost ignores the profile's clone");
+
+    let expected = sbx::create_args(
+        "de-ghost-r1",
+        &NetworkPlan::None,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![expected],
+        "a ghost's create carries no --clone and no workspace args"
+    );
+}
