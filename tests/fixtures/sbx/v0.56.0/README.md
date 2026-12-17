@@ -270,3 +270,22 @@ Two local probe sandboxes were used. `m50-probe-tpl` was created with `sbx creat
 - **A missing template** with `--pull never` fails the create with `image "<tag>" is not cached locally and pull_policy=never`.
 - **`template ls --json`** is a bare array of `{id, repository, tag, digest, created_at, size}`. Saved templates also carry `flavor` (the agent), and the store also lists sbx's own `sbx-kit-src` images.
 - **`template inspect`** is cloud-only in v1.
+
+## Clone, measured for M50 phase 12 (2026-12-17)
+
+These measurements used a throwaway Git repository in the scratchpad (`/tmp/claude-1000/s/752875364609/scratchpad/clone-probe/repo`, two commits) and a plain directory beside it (`plain`). The probe sandboxes were created with `sbx create --clone --name <n> --no-progress --pull missing --deny-network '**' shell <repo> [<plain>:/mnt/plain:ro]`. All of them were removed afterwards, along with the repository. `sbx ls --json` then read `[]`.
+
+| File | Command | Exit |
+|---|---|---|
+| `create-clone-stdout.txt` | `sbx create --clone … shell <repo>` | 0 |
+| `create-clone-not-repo-stderr.txt` | `sbx create --clone … shell <plain>` | 1 |
+| `rm-clone-stderr.txt` | `sbx rm --force <n>` for a clone sandbox | 0 |
+
+- **The clone.** The agent works on a private clone at the repository's own host path, which is also the effective working directory. Its `origin` is `/run/sandbox/source`, where the host repository is mounted read-only.
+- **Inspect.** `sbx inspect --json` gains `workspace` and `source_repo_dir`, both the repository path, and a `host_mounts` entry `{container_target: "/run/sandbox/source", read_only: true}`.
+- **The host repository gains a remote**, `sandbox-<n>`, with an `uploadpack` that runs `sbx upload-pack <n>` and a second fetch refspec into `refs/sandboxes/<n>/*`.
+- **Getting the commits.** `git fetch sandbox-<n>` on the host brings in the agent's commits, as `sandbox-<n>/master` and `refs/sandboxes/<n>/master`.
+- **Writes stay in the clone.** A file written inside the clone never reaches the host repository.
+- **Not a repository.** `--clone` on a plain directory fails with `--clone requires a Git repository`.
+- **Extra workspaces still work.** A further `HOST:PATH:ro` workspace after the repository is mounted read-only as usual.
+- **Removal.** `sbx rm` warns that unfetched commits are lost, then removes the sandbox and the `sandbox-<n>` remote. The `refs/sandboxes/<n>/*` refs stay in the host repository.

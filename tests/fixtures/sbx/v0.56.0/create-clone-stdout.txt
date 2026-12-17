@@ -1,0 +1,5 @@
+info: "shell" now ships as a kit; resolving docker.io/sbx/shell:latest
+  ✓ workspace — Git repository at /tmp/claude-1000/s/752875364609/scratchpad/clone-probe/repo
+  Remote:  sandbox-m50-probe-clone
+
+  ✓ Created sandbox m50-probe-clone

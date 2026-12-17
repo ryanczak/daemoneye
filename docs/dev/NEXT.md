@@ -21,11 +21,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 11c sbx-template-save
-([`phase-11c-sbx-template-save.md`](milestones/M50-live-sandboxes/phase-11c-sbx-template-save.md)),
-todo: `save_template`, always asked.
+**Active phase:** M50 phase 12a sbx-clone
+([`phase-12a-sbx-clone.md`](milestones/M50-live-sandboxes/phase-12a-sbx-clone.md)),
+todo: a kept sandbox shell on a clone of a host Git repository.
 
-M50 history: Phase 11b sbx-keep
+M50 history: Phase 11c sbx-template-save
+([`phase-11c-sbx-template-save.md`](milestones/M50-live-sandboxes/phase-11c-sbx-template-save.md)),
+done 2026-12-17 (approved first try).
+Phase 11b sbx-keep
 ([`phase-11b-sbx-keep.md`](milestones/M50-live-sandboxes/phase-11b-sbx-keep.md)),
 done 2026-12-17 (escalated: the executor hard-failed on output flood with the
 work nearly done; one test's canned order and the gates taken over in 728b7425).
