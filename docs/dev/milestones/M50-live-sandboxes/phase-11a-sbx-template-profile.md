@@ -1,7 +1,7 @@
 # Phase 11a — sbx-template-profile: the profile's `template` and `pull`, and the template argv and parser
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** review
 **Drafted:** 2026-12-17 (facts checked against `d01b765e`)
 **Depends on:** none
 **Estimated diff:** about +400 lines: two profile keys, one check module, one pure sbx module, one create hook, about eleven tests
@@ -199,3 +199,138 @@ Positive control: mutation 1 shows the template-argv test fails when the
 effective-pull line is wrong — the suite can fail, so its pass is
 informative; the `sbx ls --json` `[]` before/after pair shows the daemon
 state was real and unchanged.
+
+### Update — 2026-12-17 07:53 (complete, server-authored)
+
+**Summary:** Phase 11a is implemented and committed (`7bfe3bba`): `SandboxProfile` gains `template` and `pull` (both `#[serde(default)]`, doc-commented); a new pure `src/config/sandbox_template.rs` produces each problem with its severity (Error/Warning per the spec's exact messages, cloud-only messages per key, template-then-pull order) and `SandboxConfig::diagnostics()` reports them at `sandbox.profile.<p>.template`/`.pull` through the `template_warnings`/`template_warnings_matching` pair; a new pure `src/shell/sbx_template.rs` (re-exported from `shell::sbx`) ships `template_save_args`/`template_ls_args`/`template_rm_args`, `parse_template_ls_json` + `TemplateImage::short_ref`, `effective_pull`, and `apply_template_args`; `create_with` applies it as one line before `insert_env_args`, so the create flags come out `-t …, -e …, --env-file …, -p …, workload`. The config reference was re-blessed (two new rows, no `x-reload`), and the hygiene allowlist was raised to the gate-reported counts (936 / 808) with `# M50 11a` comments.
+
+**Notes for review**
+
+- All gates pass: `cargo fmt --all -- --check`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` (4876 passed, 0 failed; `grep 'test result' | grep -vc 'ok\.'` → 0).
+- End-to-end: acceptance criteria 1–6 all verified against the real artifacts (criterion 3's `contains(` count stayed at 29 before/after; `sbx ls --json` printed `[]` before and after the full test run). All three mutation checks ran once and each made its named test FAIL, pasted in the phase Update Log.
+- One adaptation: `pull_is_one_of_three` iterates `missing`/`never` in the "passes" loop rather than all three — `always` necessarily also yields the Warning, so asserting it empty would contradict the same test's Warning assertion; `always` is still covered as the Warning case. The hygiene cap for `sbx_lifecycle.rs` grew by 5 lines (803 → 808) rather than the spec's one-line hook alone because the hook line and its long-form wrapping exceeded the old cap; all logic stays in the new modules.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.63s
+
+
+LINT
+    Checking daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.63s
+
+
+TEST
+he_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.52s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.65s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (1787138): No such process
+kill: (-1787817): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +2 -0
+- `docs/dev/milestones/M50-live-sandboxes/phase-11a-sbx-template-profile.md` — +72 -0
+- `src/config/mod.rs` — +1 -0
+- `src/config/sandbox.rs` — +122 -0
+- `src/config/sandbox_template.rs` — +191 -0
+- `src/daemon/executor/sbx_lifecycle.rs` — +5 -0
+- `src/daemon/executor/sbx_lifecycle_tests.rs` — +57 -0
+- `src/shell/mod.rs` — +1 -0
+- `src/shell/sbx.rs` — +4 -0
+- `src/shell/sbx_template.rs` — +326 -0
+- `tests/hygiene_allowlist.txt` — +6 -2
+
+**Commit:** 7bfe3bba70717e406311b63a012928704688fe08
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
