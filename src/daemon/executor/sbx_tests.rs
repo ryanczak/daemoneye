@@ -185,6 +185,84 @@ fn parse_kit_validate_reads_the_v0_56_0_captures() {
 }
 
 #[test]
+fn parse_kit_validate_reads_the_v0_57_0_captures() {
+    let valid = parse_kit_validate(
+        Some(0),
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-valid.json"),
+        "",
+    );
+    assert_eq!(
+        valid,
+        KitValidation::Valid {
+            warnings: Vec::new()
+        },
+        "the v0.57.0 valid answer is Valid with no warnings"
+    );
+
+    let invalid_arg = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-invalid-arg.json"),
+        "",
+    );
+    match &invalid_arg {
+        KitValidation::Invalid { error } => assert!(
+            !error.trim().is_empty(),
+            "invalid-arg is invalid with a non-empty reason: {error:?}"
+        ),
+        other => panic!("invalid-arg must read as Invalid, got {other:?}"),
+    }
+
+    let required_arg = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-required-arg.json"),
+        "",
+    );
+    match &required_arg {
+        KitValidation::Invalid { error } => assert!(
+            !error.trim().is_empty(),
+            "required-arg is invalid with a non-empty reason: {error:?}"
+        ),
+        other => panic!("required-arg must read as Invalid, got {other:?}"),
+    }
+
+    let schema_error = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-schema-error.json"),
+        "",
+    );
+    match &schema_error {
+        KitValidation::Invalid { error } => assert!(
+            !error.trim().is_empty(),
+            "schema-error is invalid with a non-empty reason: {error:?}"
+        ),
+        other => panic!("schema-error must read as Invalid, got {other:?}"),
+    }
+
+    let undeclared_arg = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-undeclared-arg.json"),
+        "",
+    );
+    match &undeclared_arg {
+        KitValidation::Invalid { error } => assert!(
+            !error.trim().is_empty(),
+            "undeclared-arg is invalid with a non-empty reason: {error:?}"
+        ),
+        other => panic!("undeclared-arg must read as Invalid, got {other:?}"),
+    }
+
+    let missing = parse_kit_validate(
+        Some(1),
+        "",
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/kit-validate-missing-stderr.txt"),
+    );
+    assert!(
+        matches!(&missing, KitValidation::Invalid { error } if !error.trim().is_empty()),
+        "the missing-kit stderr reads as invalid with a reason: {missing:?}"
+    );
+}
+
+#[test]
 fn parse_kit_validate_reports_no_answer_as_unchecked() {
     let spawn_error = parse_kit_validate(None, "", "spawning sbx: No such file");
     assert_eq!(
@@ -786,6 +864,41 @@ fn parse_ls_json_reads_the_v0_56_0_captures() {
 }
 
 #[test]
+fn parse_ls_json_reads_the_v0_57_0_captures() {
+    let listed = parse_ls_json(include_str!(
+        "../../../tests/fixtures/sbx/v0.57.0/ls-one.json"
+    ))
+    .expect("the captured bare array parses");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0],
+        SandboxInfo {
+            name: "m57-probe-a".into(),
+            status: "running".into(),
+            id: Some("a9f0d08a-3d9c-4441-aa85-863d3181947d".into()),
+        }
+    );
+    assert_eq!(
+        parse_ls_json(include_str!(
+            "../../../tests/fixtures/sbx/v0.57.0/ls-stopped.json"
+        )),
+        Some(vec![SandboxInfo {
+            name: "m57-probe-a".into(),
+            status: "stopped".into(),
+            id: Some("a9f0d08a-3d9c-4441-aa85-863d3181947d".into()),
+        }]),
+        "the stopped capture reads as one stopped sandbox"
+    );
+    assert_eq!(
+        parse_ls_json(include_str!(
+            "../../../tests/fixtures/sbx/v0.57.0/ls-empty.json"
+        )),
+        Some(vec![]),
+        "the empty capture reads as no sandboxes"
+    );
+}
+
+#[test]
 fn parse_ls_json_reads_the_measured_shape() {
     let text = r#"{"sandboxes": [
             {"name": "a", "id": "id-a", "agent": "shell", "status": "running",
@@ -966,6 +1079,24 @@ fn classify_preflight_accepts_the_captured_v0_56_0_outputs() {
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.56.0".to_string())
+    );
+}
+
+#[test]
+fn classify_preflight_accepts_the_captured_v0_57_0_outputs() {
+    let version = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/version.txt"),
+        "",
+    );
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/daemon-status-running.json"),
+        "",
+    );
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.57.0".to_string())
     );
 }
 
@@ -1655,6 +1786,32 @@ fn parse_policy_log_reads_the_v0_56_0_capture() {
 }
 
 #[test]
+fn parse_policy_log_reads_the_v0_57_0_capture() {
+    let audit = parse_policy_log(
+        include_str!("../../../tests/fixtures/sbx/v0.57.0/policy-log-one-blocked.json"),
+        "m57-probe-a",
+    )
+    .expect("the captured v0.57.0 output parses");
+
+    assert!(
+        audit.allowed.is_empty(),
+        "the captured log allows nothing: {audit:?}"
+    );
+    assert_eq!(
+        audit
+            .blocked
+            .iter()
+            .map(|e| (e.host.as_str(), e.vm_name.as_str(), e.count_since))
+            .collect::<Vec<_>>(),
+        vec![
+            ("example.org:443", "m57-probe-a", 1),
+            ("example.com:443", "m57-probe-a", 1),
+        ],
+        "both blocked hosts read, in capture order, with their sandbox and count"
+    );
+}
+
+#[test]
 fn describe_unavailable_tells_how_to_start_the_daemon_detached() {
     let msg = describe_unavailable(&SbxUnavailable::DaemonNotRunning {
         detail: "stopped".to_string(),
@@ -1777,8 +1934,7 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         &NetworkPlan::None,
         &CreateShape::Cloud(CloudPlan {
             ttl: "1h".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "medium".to_string(),
             platform: None,
             volumes: Vec::new(),
         }),
@@ -1932,8 +2088,7 @@ fn the_cloud_plan_carries_platform_and_volumes() {
         sbx::cloud_plan(&p),
         Ok(Some(CloudPlan {
             ttl: "30m".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "small".to_string(),
             platform: Some("linux/arm64".to_string()),
             volumes: vec!["cache:/cache".to_string(), "data:/data".to_string()],
         })),
@@ -1942,12 +2097,37 @@ fn the_cloud_plan_carries_platform_and_volumes() {
 }
 
 #[test]
+fn a_cloud_create_sends_the_size_as_type() {
+    let argv = create_args(
+        "de-cloud-x",
+        &NetworkPlan::None,
+        &CreateShape::Cloud(CloudPlan {
+            ttl: "30m".to_string(),
+            size: "medium".to_string(),
+            platform: None,
+            volumes: Vec::new(),
+        }),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert!(
+        refs.windows(2).any(|w| w == ["--type", "medium"]),
+        "the size goes to sbx as `--type medium`: {refs:?}"
+    );
+    assert!(
+        !refs.contains(&"--cpus") && !refs.contains(&"--memory"),
+        "a cloud create sends no `--cpus` and no `--memory`: {refs:?}"
+    );
+}
+
+#[test]
 fn a_cloud_create_sends_platform_and_volumes() {
     let shape = |platform: Option<&str>, volumes: &[&str]| {
         CreateShape::Cloud(CloudPlan {
             ttl: "30m".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "small".to_string(),
             platform: platform.map(str::to_string),
             volumes: volumes.iter().map(|v| v.to_string()).collect(),
         })
@@ -1975,10 +2155,8 @@ fn a_cloud_create_sends_platform_and_volumes() {
             "30m",
             "--on-timeout",
             "delete",
-            "--cpus",
-            "2",
-            "--memory",
-            "4g",
+            "--type",
+            "small",
             "--platform",
             "linux/arm64",
             "-v",
@@ -1991,7 +2169,7 @@ fn a_cloud_create_sends_platform_and_volumes() {
             "**",
             "shell",
         ],
-        "`--platform` then one `-v` per volume, right after `--memory`"
+        "`--platform` then one `-v` per volume, right after `--type`"
     );
 
     let argv = create_args(
@@ -2015,10 +2193,8 @@ fn a_cloud_create_sends_platform_and_volumes() {
             "30m",
             "--on-timeout",
             "delete",
-            "--cpus",
-            "2",
-            "--memory",
-            "4g",
+            "--type",
+            "small",
             "--kit",
             "daemoneye",
             "--deny-network",
@@ -2057,10 +2233,8 @@ fn cloud_create_carries_ttl_on_timeout_delete_and_a_shape() {
             "1h",
             "--on-timeout",
             "delete",
-            "--cpus",
-            "2",
-            "--memory",
-            "4g",
+            "--type",
+            "small",
             "--kit",
             "daemoneye",
             "--deny-network",
@@ -2128,8 +2302,7 @@ fn cloud_create_puts_allow_hosts_on_create() {
         &NetworkPlan::None,
         &CreateShape::Cloud(CloudPlan {
             ttl: "1h".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "small".to_string(),
             platform: None,
             volumes: Vec::new(),
         }),
@@ -2145,6 +2318,28 @@ fn cloud_create_puts_allow_hosts_on_create() {
 }
 
 #[test]
+fn included_is_a_cloud_size() {
+    let sized: crate::config::Config =
+        toml::from_str("[sandbox.profile.ci]\ncloud = { ttl = \"1h\", size = \"included\" }\n")
+            .unwrap_or_else(|e| panic!("`included` loads: {e}"));
+    assert_eq!(
+        sized.sandbox.profile["ci"].cloud.as_ref().map(|c| c.size),
+        Some(crate::config::CloudSize::Included),
+        "`included` loads as CloudSize::Included"
+    );
+    assert_eq!(
+        sbx::cloud_plan(&sized.sandbox.profile["ci"]),
+        Ok(Some(CloudPlan {
+            ttl: "1h".to_string(),
+            size: "included".to_string(),
+            platform: None,
+            volumes: Vec::new()
+        })),
+        "the plan carries the included size whole"
+    );
+}
+
+#[test]
 fn cloud_plan_maps_a_local_profile_to_none_and_a_cloud_one_to_its_shape() {
     let local = SandboxProfile::default();
     assert_eq!(sbx::cloud_plan(&local), Ok(None));
@@ -2154,8 +2349,7 @@ fn cloud_plan_maps_a_local_profile_to_none_and_a_cloud_one_to_its_shape() {
         sbx::cloud_plan(&p),
         Ok(Some(CloudPlan {
             ttl: "30m".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "small".to_string(),
             platform: None,
             volumes: Vec::new()
         }))

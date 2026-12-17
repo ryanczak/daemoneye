@@ -62,16 +62,13 @@ fn trimmed_list(entries: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub use crate::config::CLOUD_SHAPES;
-
 /// The create-time shape of a cloud sandbox: the profile's `ttl`, the
-/// `--cpus` / `--memory` its `cloud.size` names, its `--platform`, and the
-/// persistent volumes attached with `-v`.
+/// `--type` its `cloud.size` names, its `--platform`, and the persistent
+/// volumes attached with `-v`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudPlan {
     pub ttl: String,
-    pub cpus: String,
-    pub memory: String,
+    pub size: String,
     pub platform: Option<String>,
     pub volumes: Vec<String>,
 }
@@ -94,17 +91,9 @@ pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<Clou
                 .to_string(),
         );
     }
-    let (_, cpus, memory) = match cloud.size {
-        crate::config::CloudSize::Micro => CLOUD_SHAPES[0],
-        crate::config::CloudSize::Small => CLOUD_SHAPES[1],
-        crate::config::CloudSize::Medium => CLOUD_SHAPES[2],
-        crate::config::CloudSize::Large => CLOUD_SHAPES[3],
-        crate::config::CloudSize::Xl => CLOUD_SHAPES[4],
-    };
     Ok(Some(CloudPlan {
         ttl: cloud.ttl.sbx_ttl(),
-        cpus: (*cpus).to_string(),
-        memory: (*memory).to_string(),
+        size: cloud.size.as_str().to_string(),
         platform: cloud.platform.clone(),
         volumes: cloud.volumes.clone(),
     }))
@@ -192,10 +181,8 @@ pub fn create_args(
                 cloud.ttl.clone(),
                 "--on-timeout".to_string(),
                 "delete".to_string(),
-                "--cpus".to_string(),
-                cloud.cpus.clone(),
-                "--memory".to_string(),
-                cloud.memory.clone(),
+                "--type".to_string(),
+                cloud.size.clone(),
             ]);
             if let Some(platform) = &cloud.platform {
                 argv.extend(["--platform".to_string(), platform.clone()]);

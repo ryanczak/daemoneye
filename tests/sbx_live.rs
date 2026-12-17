@@ -299,7 +299,7 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         .unwrap_or_else(|e| panic!("preflight against the installed sbx failed: {e:?}"));
     println!("sbx version: {version}");
     assert_eq!(
-        version, "v0.56.0",
+        version, "v0.57.0",
         "the installed sbx is not the version this phase pinned"
     );
 

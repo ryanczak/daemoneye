@@ -230,6 +230,46 @@ mod tests {
     }
 
     #[test]
+    fn template_ls_parses_the_v0_57_0_captures() {
+        let with_flavor = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/sbx/v0.57.0/template-ls-one.json"
+        ))
+        .unwrap_or_else(|e| panic!("the fixture reads: {e}"));
+        assert_eq!(
+            parse_template_ls_json(&with_flavor),
+            Some(vec![TemplateImage {
+                repository: "docker.io/library/m57-probe-tpl".to_string(),
+                tag: "v1".to_string(),
+                id: "sha256:f5746e94107257c1fc1b6b8af1af8dd2d139fd1e31929a8956292d5671102c84"
+                    .to_string(),
+                created_at: "2026-12-17T16:00:39Z".to_string(),
+                size: 233471212,
+                flavor: Some("shell".to_string()),
+            }]),
+            "the saved template carries its flavor"
+        );
+        let without_flavor = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/sbx/v0.57.0/template-ls-kit-src.json"
+        ))
+        .unwrap_or_else(|e| panic!("the fixture reads: {e}"));
+        assert_eq!(
+            parse_template_ls_json(&without_flavor),
+            Some(vec![TemplateImage {
+                repository: "docker.io/library/sbx-kit-src".to_string(),
+                tag: "kit-0f8af3858040".to_string(),
+                id: "sha256:80b4c80a42eeb6a791f2f5ebeeb7285da1ec3d124191e5dd3227114abfba68d4"
+                    .to_string(),
+                created_at: "2026-12-13T21:49:14Z".to_string(),
+                size: 5920,
+                flavor: None,
+            }]),
+            "a kit-source image has no flavor"
+        );
+    }
+
+    #[test]
     fn template_ls_rejects_garbage() {
         assert_eq!(parse_template_ls_json("not json"), None);
         assert_eq!(parse_template_ls_json("[{\"tag\":\"v1\"}]"), None);

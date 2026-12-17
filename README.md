@@ -75,7 +75,7 @@ systemctl --user enable --now daemoneye
 | Linux | `fork(2)`, PTYs, Unix domain sockets |
 | Rust 1.79+ | Required by Rust edition 2024 |
 | OpenSSH client | Optional. Needed only for `[hosts.<name>]` remote hosts |
-| Docker Sandboxes (`sbx`) v0.55.0+ | Optional. Needed only with `[sandbox] enabled = true`; signed in (`sbx login`), and local sandboxes need its daemon (`sbx daemon start --detach`). `daemoneye sandbox status` checks it |
+| Docker Sandboxes (`sbx`) v0.57.0+ | Optional. Needed only with `[sandbox] enabled = true`; signed in (`sbx login`), and local sandboxes need its daemon (`sbx daemon start --detach`). `daemoneye sandbox status` checks it |
 | tmux 2.6+ | Optional. Inside tmux the chat client sizes itself to its pane, detects truecolor, passes OSC 7501 program status through, and the viewer's `y` copies to a tmux buffer. Without it everything works the same. The daemon never runs tmux |
 
 To install the binary into `~/.cargo/bin` instead of building in place: `cargo install --path .`
@@ -236,7 +236,7 @@ When a class flag is `true`, approval is pre-granted for the entire class at ses
 
 > With `[sandbox] enabled = true`, agent work runs inside **Docker
 > Sandboxes** (`sbx`) microVMs instead of on your host. The sandbox stays
-> **off by default**, so `sbx` (v0.55.0 or later, signed in with
+> **off by default**, so `sbx` (v0.57.0 or later, signed in with
 > `sbx login`; local sandboxes also need its daemon,
 > `sbx daemon start --detach`) is not needed to build, test or run
 > DaemonEye. Check it with `daemoneye sandbox status`.
@@ -279,7 +279,7 @@ With it:
   secret you stored for a fitted kit, whose service the kit's sbx credential
   binding names (`~/.config/sbx/credentials.yaml`), is expected: doctor reads
   that binding and reports the secret as fitted instead of warning.
-  **Known limit (sbx v0.55.0, v0.56.0):** a *local* sandbox's custom secret is
+  **Known limit (sbx v0.55.0 to v0.57.0):** a *local* sandbox's custom secret is
   not injected: the service receives the placeholder, not the value
   (sbx marks custom secrets experimental).
   Cloud sandboxes inject it. A fitted kit's credential (below) is injected

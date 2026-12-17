@@ -233,7 +233,8 @@ pub struct CloudProfile {
     /// Default: "1h".
     #[serde(default = "default_cloud_ttl")]
     pub ttl: ConfigDuration,
-    /// The billable cloud shape. Default: "small".
+    /// The cloud sandbox's shape, sent to sbx as `create --type`. Default:
+    /// "small".
     #[serde(default)]
     pub size: CloudSize,
     /// The cloud sandbox's target platform, `linux/amd64` or `linux/arm64`,
@@ -271,6 +272,8 @@ fn default_cloud_ttl() -> ConfigDuration {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum CloudSize {
+    /// The allocation your account includes.
+    Included,
     Micro,
     #[default]
     Small,
@@ -282,6 +285,7 @@ pub enum CloudSize {
 impl CloudSize {
     pub fn as_str(&self) -> &'static str {
         match self {
+            CloudSize::Included => "included",
             CloudSize::Micro => "micro",
             CloudSize::Small => "small",
             CloudSize::Medium => "medium",
@@ -913,19 +917,6 @@ impl SandboxConfig {
     }
 }
 
-/// The billable cloud shapes sbx's `--cpus`/`--memory` pair accepts, in
-/// [`crate::config::CloudSize`] variant order. Kept as a table of the
-/// daemon-flag shapes; the config layer no longer validates against it
-/// (an unknown size is a deserialize error now), so the only reader is the
-/// sbx create plan.
-pub const CLOUD_SHAPES: &[(&str, &str, &str)] = &[
-    ("micro", "1", "2g"),
-    ("small", "2", "4g"),
-    ("medium", "4", "8g"),
-    ("large", "8", "16g"),
-    ("xl", "16", "32g"),
-];
-
 /// Every kit name in a profile's create composition: the `daemoneye` mixin,
 /// the profile's mixins and its workload, each named by its basename (the
 /// last path segment, without a `.zip` suffix).
@@ -1322,6 +1313,7 @@ fn an_unknown_cloud_size_is_a_load_error_at_its_path() {
 #[test]
 fn cloud_size_round_trips_as_lowercase_words() {
     for (word, size) in [
+        ("included", crate::config::CloudSize::Included),
         ("micro", crate::config::CloudSize::Micro),
         ("small", crate::config::CloudSize::Small),
         ("medium", crate::config::CloudSize::Medium),
@@ -1691,8 +1683,7 @@ fn profile_shape_cloud_table_makes_a_profile_cloud() {
         .expect("an empty cloud table plans")
         .expect("…with a plan");
     assert_eq!(plan.ttl, "1h");
-    assert_eq!(plan.cpus, "2");
-    assert_eq!(plan.memory, "4g");
+    assert_eq!(plan.size, "small");
 
     let sized: crate::config::Config =
         toml::from_str("[sandbox.profile.ci]\ncloud = { ttl = \"2h\", size = \"micro\" }\n")
@@ -1701,8 +1692,7 @@ fn profile_shape_cloud_table_makes_a_profile_cloud() {
         .expect("a sized cloud table plans")
         .expect("…with a plan");
     assert_eq!(plan.ttl, "2h");
-    assert_eq!(plan.cpus, "1");
-    assert_eq!(plan.memory, "2g");
+    assert_eq!(plan.size, "micro");
 }
 
 #[test]

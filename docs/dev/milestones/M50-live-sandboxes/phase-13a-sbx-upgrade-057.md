@@ -1,7 +1,7 @@
 # Phase 13a — sbx-upgrade-057: sbx v0.57.0, its captures, and the cloud size sent as `--type`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `6e4775fe` plus the new `tests/fixtures/sbx/v0.57.0/`)
 **Depends on:** none
 **Estimated diff:** about +350 lines: about nine capture tests, the `--type` change, the version pin, four doc lines
@@ -141,3 +141,48 @@ The existing cloud create and cloud plan tests change their expected argv and pl
 - Any change to the v0.54.1, v0.55.0 or v0.56.0 tests or fixtures.
 
 ## Update Log
+
+### Update — 2026-12-17 16:10 (started)
+
+Work has begun: the pin moved to `v0.57.0` in `tests/sbx_live.rs`; capture tests and the `--type` change are next, following the phase doc's edit order.
+
+### Update — 2026-12-17 16:45 (end-to-end verification)
+
+**Goal 1 — the pin.** `tests/sbx_live.rs` now asserts `"v0.57.0"` (the live contract is `#[ignore]`; the architect runs it at review, per the phase doc).
+
+**Goal 2 — the capture tests.** All eleven named tests exist and pass. The one notable adaptation: `inspect_parses_the_captured_shape` in `src/shell/sbx_inspect.rs` pointed its `INSPECT`/`INSPECT_WITH_PORTS` constants at `v0.56.0` and asserted the m50-probe values, so moving the constants to `v0.57.0` failed it against the new probe values; the phase's named test `parse_inspect_json_reads_the_v0_57_0_captures` is a dedicated whole-value compare of both v0.57.0 captures, and the pre-existing twin was updated to the v0.57.0 values it now reads (its fixtures are the constants the phase pins). `parse_port_ls_json_reads_the_v0_57_0_captures` covers `port-ls-empty.json`, `port-ls-two.json` and the new `port-ls-after-repeat.json` (one binding, 32768 → 8080, tcp4 — a repeated publish reuses it).
+
+**Goal 3 — `--type`.** `CloudSize::Included` serialises `"included"` (default stays `Small`); `CloudPlan` lost `cpus`/`memory` and gained `size: String` filled from `CloudSize::as_str()`; the cloud arm of `create_args` sends `--type <size>` where it sent `--cpus … --memory …`, before `--platform`; `CLOUD_SHAPES` and its re-export are gone. The config-reference asset re-blessed (`DAEMONEYE_BLESS_REFERENCE=1` then plain, both green); its one line change is the `cloud.size` description.
+
+**Goal 4 — the docs.** README requirements row and § Sandbox sentence say v0.57.0, the Known limit says `v0.55.0 to v0.57.0`; `assets/prompts/sre.toml` says `On sbx v0.55.0 to v0.57.0`.
+
+**Mutation checks (each run once, then restored):**
+1. `--cpus 2 --memory 4g` after `--type` in the cloud arm →
+   ```
+   test daemon::executor::sbx::tests::a_cloud_create_sends_the_size_as_type ... FAILED
+
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4747 filtered out; finished in 0.00s
+   ```
+2. `Included` mapped to `"small"` in `as_str` →
+   ```
+   test daemon::executor::sbx::tests::included_is_a_cloud_size ... FAILED
+
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4747 filtered out; finished in 0.00s
+   ```
+3. test 2's `ls-one.json` pointed at `../v0.56.0/` →
+   ```
+   test daemon::executor::sbx::tests::parse_ls_json_reads_the_v0_57_0_captures ... FAILED
+
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4747 filtered out; finished in 0.00s
+   ```
+
+**Acceptance criteria.**
+1. The named-test loop printed nothing (all eleven exist).
+2. `grep -c '"v0.57.0"' tests/sbx_live.rs` → `1`; `grep -c '"v0.56.0"'` → `0`.
+3. `grep -rn 'CLOUD_SHAPES' src | wc -l` → `0`; the `CloudPlan` body grep → `0`.
+4. `grep -c '^file src/shell/sbx.rs '` → `1`; `grep -c '^test src/daemon/executor/sbx_tests.rs '` → `1`.
+5. `grep -c 'v0.57.0' README.md` → `3`; `grep -c 'v0.57.0' assets/prompts/sre.toml` → `1`.
+6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+7. `sbx ls --json` printed `[]` before and `[]` after the full test run.
+
+**Gates.** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` green (4739 lib + all integration suites, e.g. `test result: ok. 4739 passed; 0 failed; 10 ignored`). Hygiene cap: `sbx_tests.rs` grew past its allowlisted 2654 → set to the gate-reported 2848 (one line, with an `# M50 13a` note).

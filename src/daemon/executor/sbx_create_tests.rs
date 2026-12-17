@@ -160,8 +160,7 @@ fn local_create_carries_static_mcp_none() {
         &NetworkPlan::None,
         &CreateShape::Cloud(CloudPlan {
             ttl: "1h".to_string(),
-            cpus: "2".to_string(),
-            memory: "4g".to_string(),
+            size: "small".to_string(),
             platform: None,
             volumes: Vec::new(),
         }),

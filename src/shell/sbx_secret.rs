@@ -577,6 +577,41 @@ mod tests {
     }
 
     #[test]
+    fn parse_secret_ls_reads_the_v0_57_0_capture() {
+        let sandbox = parse_secret_ls(include_str!(
+            "../../tests/fixtures/sbx/v0.57.0/secret-ls-sandbox.json"
+        ))
+        .expect("the v0.57.0 sandbox capture parses");
+        assert_eq!(
+            sandbox,
+            vec![
+                StoredSecret {
+                    scope: "m57-probe-orphan".into(),
+                    kind: StoredKind::Service {
+                        name: "github".into()
+                    },
+                },
+                StoredSecret {
+                    scope: "m57-probe-orphan".into(),
+                    kind: StoredKind::Custom {
+                        env: "DE_TEST_KEY".into(),
+                        targets: vec!["httpbin.org".into()],
+                        placeholder: "sbx-cs-M6hAJGIBCrwrbgvb".into(),
+                        name: None,
+                    },
+                },
+            ],
+            "one service entry and one custom entry, scoped to the orphan probe",
+        );
+
+        let empty = parse_secret_ls(include_str!(
+            "../../tests/fixtures/sbx/v0.57.0/secret-ls-empty.json"
+        ))
+        .expect("the v0.57.0 empty capture parses");
+        assert_eq!(empty, Vec::new(), "an empty listing is an empty list");
+    }
+
+    #[test]
     fn parse_secret_ls_is_none_for_unreadable_output() {
         assert_eq!(parse_secret_ls(""), None, "empty output is unreadable");
         assert_eq!(

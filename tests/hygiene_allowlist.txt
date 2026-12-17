@@ -42,8 +42,9 @@ file src/shell/sbx.rs 950
 # unowned-shell-sandbox sweep test. M50 10b — the six exec-options tests.
 # M50 11b — the_sweep_spares_kept_sandboxes, the sweep test for kept names.
 # M50 12b — the cloud-plan and cloud-create argv tests push sbx_tests.rs
-# past its cap.
-test src/daemon/executor/sbx_tests.rs 2654
+# past its cap. M50 13a — the v0.57.0 capture tests, the --type argv test and
+# included_is_a_cloud_size grow it further.
+test src/daemon/executor/sbx_tests.rs 2848
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
