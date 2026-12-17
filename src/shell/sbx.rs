@@ -154,7 +154,7 @@ impl CreateShape {
 /// a profile mixin that resolves to the same reference is skipped. The shape
 /// decides local vs cloud: a local create pulls with the config limits and
 /// leaves allow hosts to later `policy_allow_args` calls; a cloud create
-/// carries `--ttl … --on-timeout delete`, the plan's billable shape and the
+/// carries `--ttl … --on-timeout delete`, the plan's `--type` size and the
 /// allow hosts on the create itself (cloud has no post-create policy
 /// command). A cloud name with a local shape, or the reverse, is a caller bug.
 pub fn create_args(

@@ -419,7 +419,9 @@ A byte size such as "5MiB" or "1GiB" — units B, KiB, MiB, GiB and TiB (powers 
 
 ### `CloudSize`
 
-The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
+The cloud sandbox's size (`[sandbox.profile.<name>.cloud] size`), sent as
+sbx's `--type`: `included` (the allocation the account includes) or a
+paid shape.
 
 ### `ConfigDuration`
 

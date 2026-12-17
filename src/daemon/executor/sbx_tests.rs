@@ -2112,13 +2112,27 @@ fn a_cloud_create_sends_the_size_as_type() {
         &Default::default(),
     );
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    assert!(
-        refs.windows(2).any(|w| w == ["--type", "medium"]),
-        "the size goes to sbx as `--type medium`: {refs:?}"
-    );
-    assert!(
-        !refs.contains(&"--cpus") && !refs.contains(&"--memory"),
-        "a cloud create sends no `--cpus` and no `--memory`: {refs:?}"
+    assert_eq!(
+        refs,
+        vec![
+            "--cloud",
+            "create",
+            "--name",
+            "de-cloud-x",
+            "--no-progress",
+            "--ttl",
+            "30m",
+            "--on-timeout",
+            "delete",
+            "--type",
+            "medium",
+            "--kit",
+            "daemoneye",
+            "--deny-network",
+            "**",
+            "shell",
+        ],
+        "the size goes to sbx as `--type medium`, with no `--cpus` and no `--memory`"
     );
 }
 

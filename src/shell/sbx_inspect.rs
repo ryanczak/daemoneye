@@ -183,13 +183,19 @@ mod tests {
     use super::*;
     use crate::config::sandbox_ports::PortSpec;
 
-    const INSPECT: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/inspect.json");
+    const INSPECT: &str = include_str!("../../tests/fixtures/sbx/v0.56.0/inspect.json");
     const INSPECT_WITH_PORTS: &str =
+        include_str!("../../tests/fixtures/sbx/v0.56.0/inspect-with-ports.json");
+    const PORT_LS_EMPTY: &str = include_str!("../../tests/fixtures/sbx/v0.56.0/port-ls-empty.json");
+    const PORT_LS_ONE: &str = include_str!("../../tests/fixtures/sbx/v0.56.0/port-ls-one.json");
+    const PORT_LS_TWO: &str = include_str!("../../tests/fixtures/sbx/v0.56.0/port-ls-two.json");
+    const INSPECT_V57: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/inspect.json");
+    const INSPECT_WITH_PORTS_V57: &str =
         include_str!("../../tests/fixtures/sbx/v0.57.0/inspect-with-ports.json");
-    const PORT_LS_EMPTY: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-empty.json");
-    const PORT_LS_ONE: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-one.json");
-    const PORT_LS_TWO: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-two.json");
-    const PORT_LS_AFTER_REPEAT: &str =
+    const PORT_LS_EMPTY_V57: &str =
+        include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-empty.json");
+    const PORT_LS_TWO_V57: &str = include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-two.json");
+    const PORT_LS_AFTER_REPEAT_V57: &str =
         include_str!("../../tests/fixtures/sbx/v0.57.0/port-ls-after-repeat.json");
 
     #[test]
@@ -259,9 +265,9 @@ mod tests {
 
     #[test]
     fn parse_port_ls_json_reads_the_v0_57_0_captures() {
-        assert_eq!(parse_port_ls_json(PORT_LS_EMPTY), Some(vec![]));
+        assert_eq!(parse_port_ls_json(PORT_LS_EMPTY_V57), Some(vec![]));
         assert_eq!(
-            parse_port_ls_json(PORT_LS_TWO),
+            parse_port_ls_json(PORT_LS_TWO_V57),
             Some(vec![
                 PublishedPort {
                     host_ip: "127.0.0.1".to_string(),
@@ -279,7 +285,7 @@ mod tests {
             "the two-port capture reads whole"
         );
         assert_eq!(
-            parse_port_ls_json(PORT_LS_AFTER_REPEAT),
+            parse_port_ls_json(PORT_LS_AFTER_REPEAT_V57),
             Some(vec![PublishedPort {
                 host_ip: "127.0.0.1".to_string(),
                 host_port: 32768,
@@ -293,7 +299,7 @@ mod tests {
     #[test]
     fn parse_inspect_json_reads_the_v0_57_0_captures() {
         assert_eq!(
-            parse_inspect_json(INSPECT),
+            parse_inspect_json(INSPECT_V57),
             Some(SandboxInspect {
                 name: "m57-probe-a".to_string(),
                 agent: "shell".to_string(),
@@ -312,7 +318,7 @@ mod tests {
             "the no-ports inspect capture reads whole"
         );
         assert_eq!(
-            parse_inspect_json(INSPECT_WITH_PORTS),
+            parse_inspect_json(INSPECT_WITH_PORTS_V57),
             Some(SandboxInspect {
                 name: "m57-probe-a".to_string(),
                 agent: "shell".to_string(),
@@ -340,16 +346,16 @@ mod tests {
         assert_eq!(
             parse_inspect_json(INSPECT),
             Some(SandboxInspect {
-                name: "m57-probe-a".to_string(),
+                name: "m50-probe-ports".to_string(),
                 agent: "shell".to_string(),
                 state: "running".to_string(),
                 kits: vec![
-                    "docker.io/sbx/shell@sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4"
+                    "docker.io/sbx/shell@sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc"
                         .to_string(),
                 ],
                 cpus: 1.0,
                 memory: "1g".to_string(),
-                uptime: "5s".to_string(),
+                uptime: "1s".to_string(),
                 ports: vec![],
                 sessions: 0,
                 effective_working_dir: "/home/agent/workspace".to_string(),
@@ -358,16 +364,16 @@ mod tests {
         assert_eq!(
             parse_inspect_json(INSPECT_WITH_PORTS),
             Some(SandboxInspect {
-                name: "m57-probe-a".to_string(),
+                name: "m50-probe-ports".to_string(),
                 agent: "shell".to_string(),
                 state: "running".to_string(),
                 kits: vec![
-                    "docker.io/sbx/shell@sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4"
+                    "docker.io/sbx/shell@sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc"
                         .to_string(),
                 ],
                 cpus: 1.0,
                 memory: "1g".to_string(),
-                uptime: "9s".to_string(),
+                uptime: "4s".to_string(),
                 ports: vec![
                     "127.0.0.1:32768->8080/tcp4".to_string(),
                     "127.0.0.1:18081->9090/tcp".to_string(),

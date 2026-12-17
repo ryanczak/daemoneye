@@ -266,7 +266,9 @@ fn default_cloud_ttl() -> ConfigDuration {
     ConfigDuration::from_secs(3600)
 }
 
-/// The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
+/// The cloud sandbox's size (`[sandbox.profile.<name>.cloud] size`), sent as
+/// sbx's `--type`: `included` (the allocation the account includes) or a
+/// paid shape.
 #[derive(
     Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq, Default,
 )]
