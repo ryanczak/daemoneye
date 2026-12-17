@@ -387,23 +387,6 @@ pub fn resolve_mounts(
     Ok(out)
 }
 
-/// Expand the profile's `env_file` entries against `home`, in the profile's
-/// order. A refused entry (neither absolute nor `~/…`) fails the create,
-/// as a refused mount does.
-pub fn expand_env_files(
-    profile: &crate::config::SandboxProfile,
-    home: &std::path::Path,
-) -> Result<Vec<std::path::PathBuf>, String> {
-    profile
-        .env_file
-        .iter()
-        .map(|entry| {
-            crate::config::sandbox_env::expand_env_file(entry, home)
-                .map_err(|reason| format!("env_file entry \"{entry}\": {reason}"))
-        })
-        .collect()
-}
-
 /// A sandbox that create finished making: its name and the create's stderr,
 /// which a trial reads for credential and hook notes.
 pub struct Created {
@@ -459,7 +442,8 @@ pub async fn create_with(
         .map_err(anyhow::Error::msg)?;
     let mounts = resolve_mounts(profile, &mount_home()).map_err(anyhow::Error::msg)?;
     let mut argv = sbx::create_args(name, &plan, &shape, workload, mixins, &profile.kit_args);
-    let env_files = expand_env_files(profile, &mount_home()).map_err(anyhow::Error::msg)?;
+    let env_files = crate::config::sandbox_env::expand_env_files(profile, &mount_home())
+        .map_err(anyhow::Error::msg)?;
     sbx::insert_env_args(&mut argv, &profile.env, &env_files);
     sbx::insert_publish_args(&mut argv, &profile.publish);
     if !mounts.is_empty() {

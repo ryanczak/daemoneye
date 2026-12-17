@@ -44,14 +44,31 @@ pub fn env_entry_problems(name: &str, key: &str, value: &str) -> Vec<String> {
     if !is_one_line(value) {
         out.push(format!("{prefix}a value is one line"));
     }
+    out.extend(secret_warning(name, key));
+    out
+}
+
+/// The warning for an env name that looks like a secret, or `None`.
+fn secret_warning(name: &str, key: &str) -> Option<String> {
     let upper = key.to_ascii_uppercase();
-    if SECRET_TOKENS.iter().any(|t| upper.contains(t)) {
-        out.push(format!(
+    SECRET_TOKENS.iter().any(|t| upper.contains(t)).then(|| {
+        format!(
             "[sandbox] profile.{name} env \"{key}\" looks like a secret: env values sit in \
              config.toml and in sbx's argv; use [[sandbox.profile.{name}.secrets]] or env_file"
-        ));
-    }
-    out
+        )
+    })
+}
+
+/// The profile's secret-looking-name warnings, exactly as
+/// [`profile_env_problems`] words them: the one env problem that is a
+/// `Warning`. The caller classifies by equality with these, never by the
+/// message text, which interpolates the operator's own key.
+pub fn env_secret_warnings(name: &str, profile: &crate::config::SandboxProfile) -> Vec<String> {
+    profile
+        .env
+        .keys()
+        .filter_map(|key| secret_warning(name, key))
+        .collect()
 }
 
 /// Expand one `env_file` entry: `~/x` becomes `home.join("x")`, an absolute
@@ -66,6 +83,19 @@ pub fn expand_env_file(entry: &str, home: &Path) -> Result<PathBuf, String> {
             "env_file entry \"{entry}\": a path is absolute or starts with ~/"
         ))
     }
+}
+
+/// Expand every `env_file` entry of `profile`, in order; the first refused
+/// entry fails the list with [`expand_env_file`]'s own reason, unwrapped.
+pub fn expand_env_files(
+    profile: &crate::config::SandboxProfile,
+    home: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    profile
+        .env_file
+        .iter()
+        .map(|entry| expand_env_file(entry, home))
+        .collect()
 }
 
 /// One profile's env, env_file, workdir and user problems, as
@@ -84,7 +114,7 @@ pub fn profile_env_problems(
         );
     }
     for (index, entry) in profile.env_file.iter().enumerate() {
-        if !entry.starts_with("~/") && !Path::new(entry.as_str()).is_absolute() {
+        if expand_env_file(entry, Path::new("/")).is_err() {
             out.push((
                 "env_file".to_string(),
                 format!(

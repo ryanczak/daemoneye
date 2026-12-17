@@ -99,7 +99,8 @@ file src/daemon/server/shells.rs 801
 file src/cli/commands/stream_prompts.rs 811
 # M50 10a — the four profile keys (env, env_file, workdir, user), their doc
 # lines, Default entries and the env_warnings / env_warnings_matching pair
-# push sandbox.rs past its cap; the create-time env hook (expand_env_files
-# plus the insert_env_args line) pushes sbx_lifecycle.rs past its.
-file src/config/sandbox.rs 866
-file src/daemon/executor/sbx_lifecycle.rs 819
+# push sandbox.rs past its cap, with the producer-side severity lookup
+# (bug-10a-2); the create-time env hook (the expand_env_files call and the
+# insert_env_args line) pushes sbx_lifecycle.rs past its.
+file src/config/sandbox.rs 871
+file src/daemon/executor/sbx_lifecycle.rs 803

@@ -572,7 +572,11 @@ impl SandboxConfig {
                 // refusals are Errors; a secret-looking env key is a Warning.
                 if let Some((profile, key, _)) = env_problems.iter().find(|(_, _, m)| *m == message)
                 {
-                    let severity = if message.contains("looks like a secret") {
+                    let secret = crate::config::sandbox_env::env_secret_warnings(
+                        profile,
+                        &self.profile[profile.as_str()],
+                    );
+                    let severity = if secret.contains(&message) {
                         Severity::Warning
                     } else {
                         Severity::Error
@@ -1787,6 +1791,49 @@ fn a_secret_looking_env_key_is_a_warning() {
               in config.toml and in sbx's argv; use [[sandbox.profile.web.secrets]] or env_file"
                 .to_string(),
         )],
+        "the whole diagnostic list: {diagnostics:?}"
+    );
+}
+
+/// The severity comes from the producer, not the message text: a key whose
+/// own text says "looks like a secret" is still an invalid name, an Error,
+/// and then a secret-looking name, a Warning (M50 10a, bug-10a-2).
+#[test]
+fn an_invalid_env_name_mentioning_a_secret_is_an_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "web".into(),
+        crate::config::SandboxProfile {
+            env: std::collections::BTreeMap::from([(
+                "x looks like a secret".to_string(),
+                "v".to_string(),
+            )]),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                crate::config::Severity::Error,
+                "sandbox.profile.web.env".to_string(),
+                "[sandbox] profile.web env \"x looks like a secret\": a name is letters, digits \
+                 and _, not starting with a digit"
+                    .to_string(),
+            ),
+            (
+                crate::config::Severity::Warning,
+                "sandbox.profile.web.env".to_string(),
+                "[sandbox] profile.web env \"x looks like a secret\" looks like a secret: env \
+                 values sit in config.toml and in sbx's argv; use \
+                 [[sandbox.profile.web.secrets]] or env_file"
+                    .to_string(),
+            ),
+        ],
         "the whole diagnostic list: {diagnostics:?}"
     );
 }

@@ -1599,7 +1599,11 @@ async fn create_with_refuses_a_relative_env_file() {
     )
     .await;
 
-    assert!(got.is_err(), "a relative env_file refuses the create");
+    assert_eq!(
+        got.map_err(|e| e.to_string()).err(),
+        Some("env_file entry \"rel.env\": a path is absolute or starts with ~/".to_string()),
+        "a relative env_file refuses the create with its reason, carried once"
+    );
     assert!(
         calls.lock().unwrap().is_empty(),
         "no create argv is recorded: {:?}",
