@@ -104,7 +104,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 10b | sbx-exec-opts ([phase-10b-sbx-exec-opts.md](phase-10b-sbx-exec-opts.md)): the profile's `workdir` and `user` on every command exec (shells, `run_sandbox`, trials) and on the signal exec | done |
 | 11a | sbx-template-profile ([phase-11a-sbx-template-profile.md](phase-11a-sbx-template-profile.md)): the profile's `template` and `pull`, checked at load; `create -t` / `--pull`; the pure `sbx template` argv and `template ls` parser | done |
 | 11b | sbx-keep ([phase-11b-sbx-keep.md](phase-11b-sbx-keep.md)): the profile's `keep` — a sandbox shell's sandbox `de-shell-keep-<profile>`, stopped (never removed) when no shell uses it, spared by the sweep, reused by the next shell of the profile | done |
-| 11c | sbx-template-save: `save_template`, always asked (stop, then `template save`) | todo |
+| 11c | sbx-template-save ([phase-11c-sbx-template-save.md](phase-11c-sbx-template-save.md)): `save_template`, always asked — stop the shell's sandbox, `template save`, list it | todo |
 | 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |
 | 13 | live-close: the docs pass, a latest-sbx check, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |
 
