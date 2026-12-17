@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+pub mod approval;
 pub mod auto_name;
 pub mod auto_turn;
 pub mod away_digest;

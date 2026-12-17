@@ -1,7 +1,7 @@
 # Phase 01 — safe-commands: the read-only command classifier
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17
 **Depends on:** none
 **Estimated diff:** about +600 lines: a new `daemon::approval` module with the classifier (~300) and its tests (~300), plus visibility changes in `sudo.rs`
@@ -246,3 +246,7 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - Remote hosts. The same classifier serves `remote_commands = "safe"` later, and nothing here is host-specific.
 
 ## Update Log
+
+### Update — 2026-12-17 22:00 (started)
+
+Status flipped to `in-progress` (here and in the M51 README phase table). Beginning with edit 1 — the `pub(crate)` visibility changes in `sudo.rs` — then the new `daemon::approval` module and its table-driven tests.

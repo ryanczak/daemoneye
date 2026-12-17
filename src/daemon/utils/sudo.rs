@@ -70,25 +70,25 @@ const ELEVATORS: [&str; 6] = ["sudo", "sudoedit", "su", "doas", "pkexec", "run0"
 /// One shell word, read the way the shell reads it: quote characters and
 /// backslashes removed, the text they protect kept. So `s\udo`, `s'u'do`
 /// and `"su""do"` all read as the word `sudo`.
-struct ShellWord {
+pub(crate) struct ShellWord {
     /// The dequoted text.
-    text: String,
+    pub(crate) text: String,
     /// True when the word still carries an unquoted parameter expansion,
     /// glob character or brace expansion after dequoting — a word the
     /// detector cannot resolve.
-    unresolvable: bool,
+    pub(crate) unresolvable: bool,
     /// True when the word carries an unquoted parameter expansion (`$`),
     /// as distinct from a glob. A wrapper runs its arguments through the
     /// shell, so an expansion behind one fails closed; a glob does not.
-    expansion: bool,
+    pub(crate) expansion: bool,
     /// The contents of any quoted regions, scanned as a command in their own
     /// right: the string handed to `sh -c` is itself a command.
-    quoted: String,
+    pub(crate) quoted: String,
 }
 
 /// The characters that end a shell word. Quotes are deliberately absent:
 /// they are read *through*, as part of the word.
-fn is_word_delimiter(c: char) -> bool {
+pub(crate) fn is_word_delimiter(c: char) -> bool {
     matches!(
         c,
         ' ' | '\t' | ';' | '&' | '|' | '\n' | '\r' | '(' | ')' | '<' | '>' | '`'
@@ -101,7 +101,7 @@ fn is_word_delimiter(c: char) -> bool {
 /// escaped characters. A `$`, `*`, `?` or `[` that survives unquoted and
 /// unescaped marks the word unresolvable. Returns the word and the index of
 /// the first character after it.
-fn read_shell_word(chars: &[char], start: usize) -> (ShellWord, usize) {
+pub(crate) fn read_shell_word(chars: &[char], start: usize) -> (ShellWord, usize) {
     let mut text = String::new();
     let mut quoted = String::new();
     let mut unresolvable = false;
@@ -196,7 +196,7 @@ fn read_shell_word(chars: &[char], start: usize) -> (ShellWord, usize) {
 /// Is `word` (already dequoted) an elevating command? Only the basename
 /// after the last `/` is compared, so `/bin/su` counts; a leading `\` was
 /// already removed by dequoting, so `\doas` counts.
-fn is_elevator(word: &str) -> bool {
+pub(crate) fn is_elevator(word: &str) -> bool {
     let basename = std::path::Path::new(word)
         .file_name()
         .and_then(|n| n.to_str())
@@ -216,7 +216,7 @@ fn is_shell_command_word(word: &str) -> bool {
 
 /// A leading `NAME=value` assignment in command position keeps the next
 /// word there too: `FOO=1 sudo id`.
-fn is_assignment(word: &str) -> bool {
+pub(crate) fn is_assignment(word: &str) -> bool {
     let name = word.split('=').next().unwrap_or("");
     word.split_once('=').is_some()
         && name
