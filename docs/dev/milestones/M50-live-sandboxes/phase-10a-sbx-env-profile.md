@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — built and committed by the executor (29f7293c, d9cd762b), which then stalled (NoProgressStall, turn 275) without calling complete; reviewed as committed.
+- 2026-12-17 — review: bounced (bug-10a-1 the env_file expansion loop sits in `sbx_lifecycle.rs`, wraps its error twice, and its refusal test asserts only `is_err()`; bug-10a-2 an env diagnostic's severity is read from message text holding the operator's key). Status stays `in-progress`.
 
 ## Goal
 
@@ -89,13 +91,19 @@ In `src/shell/sbx_env.rs`'s tests:
 In `src/daemon/executor/sbx_lifecycle_tests.rs`, beside `create_with_publishes_the_profiles_ports`:
 
 11. `create_with_sets_the_profiles_environment`: a profile with `env = {A: "1"}`, `env_file = ["~/x.env"]` and `publish = ["8080"]`. The recorded create argv is the whole expected vec: `-e A=1 --env-file <home>/x.env -p 8080` just before `shell`, with `<home>` being what `mount_home()` returns in the test.
-12. `create_with_refuses_a_relative_env_file`: the create is refused, and **no** `create` argv is recorded.
+12. `create_with_refuses_a_relative_env_file`: the create is refused with the whole error `env_file entry "rel.env": a path is absolute or starts with ~/` (compared with `assert_eq!`, carried once — bug-10a-1), and **no** `create` argv is recorded.
+
+In `src/config/sandbox.rs`'s tests (added at the bounce, bug-10a-2):
+
+13. `an_invalid_env_name_mentioning_a_secret_is_an_error`: `env = { "x looks like a secret" = "v" }` gives exactly an `Error` for the name, then the `Warning` for the secret look, at `sandbox.profile.<p>.env`, compared as the whole list.
 
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
 1. Drop the `DE_SHELL` refusal → `env_keys_are_names` fails.
 2. Insert the env flags after the workload → `env_args_go_before_the_workload` fails.
 3. Skip the `env_file` expansion (pass the raw entry) → `create_with_sets_the_profiles_environment` fails.
+4. (bounce) Wrap the expansion's error in a second `env_file entry "<f>": ` prefix → `create_with_refuses_a_relative_env_file` fails.
+5. (bounce) Class every env diagnostic whose message contains `looks like a secret` as a Warning → `an_invalid_env_name_mentioning_a_secret_is_an_error` fails.
 
 ## Spec
 
@@ -114,6 +122,9 @@ In `src/daemon/executor/sbx_lifecycle_tests.rs`, beside `create_with_publishes_t
 3. `for f in src/config/sandbox_env.rs src/shell/sbx_env.rs; do sed -n '/mod tests/,$p' $f | grep -cE 'starts_with\(|\.contains\('; done` prints `0` twice.
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+6. (bug-10a-1) `grep -c 'fn expand_env_files' src/daemon/executor/sbx_lifecycle.rs` prints `0`, and `grep -cE '^file src/daemon/executor/sbx_lifecycle.rs 80[1-4]$' tests/hygiene_allowlist.txt` prints `1` (the count the gate reports; set the line to `1`, run `cargo test --test hygiene`, read it). Today: `1` and `0`.
+7. (bug-10a-1) `sed -n '/fn create_with_refuses_a_relative_env_file/,/^}/p' src/daemon/executor/sbx_lifecycle_tests.rs | grep -c 'is_err()'` prints `0`, and `grep -cF 'env_file entry \"rel.env\": a path is absolute or starts with ~/' src/daemon/executor/sbx_lifecycle_tests.rs` prints `1`. Today: `1` and `0`.
+8. (bug-10a-2) `grep -cF 'contains("looks like a secret")' src/config/sandbox.rs` prints `0`, and `grep -cE 'fn an_invalid_env_name_mentioning_a_secret_is_an_error\b' src/config/sandbox.rs` prints `1`. Today: `1` and `0`.
 
 ## Out of scope
 
@@ -214,3 +225,44 @@ gained the four new rows (`env`, `env_file`, `workdir`, `user`); the un-blessed
 run passes. Two hygiene allowlist entries were raised to the counts the gate
 reported (`src/config/sandbox.rs 866`, `src/daemon/executor/sbx_lifecycle.rs
 819`), each with an `# M50 10a` comment.
+
+### Review — 2026-12-17 (bounced)
+
+The run hard-failed (NoProgressStall at turn 275, about 100 read-only turns of unrelated memory-index reads) after it had committed the phase (29f7293c feat, d9cd762b evidence). The architect reviewed the committed work as a completed phase rather than re-dispatching it. `git status --short` was clean, so the executor left no uncommitted edits. `git diff b5d9dc0f --stat` touches only the phase's files.
+
+Gates were re-run once each at `d9cd762b`:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: 16 `test result:` lines, all `ok.` (lib `4676 passed; 0 failed; 10 ignored`).
+- `sbx ls --json` printed `[]` before and after the test run.
+- The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p10a-marker …`) printed nothing.
+
+The three spec mutation checks were re-run, and each failed its named test with `test result: FAILED. 0 passed; 1 failed`:
+1. `DE_SHELL` → `DE_SHELL_MUTATED` fails `env_keys_are_names`.
+2. No pop of the workload fails `env_args_go_before_the_workload`.
+3. The raw entry passed through fails `create_with_sets_the_profiles_environment`.
+
+Criteria 1–5 hold. The allowlist counts `sandbox.rs 866` and `sbx_lifecycle.rs 819` are exactly what the gate measures (each set to `1` and re-read), and the layering allowlist did not change.
+
+Held:
+- The four fields, each `#[serde(default)]` with a doc comment, and their `Default` entries.
+- Every Goal 2 message, letter for letter.
+- The diagnostic order: env by key, env_file by index, workdir, user.
+- The paths `sandbox.profile.<p>.<key>`.
+- `insert_env_args`: `-e` by key, then `--env-file`, before the workload. It mirrors `insert_publish_args`, and an empty argv gets the bare flags, which is correct.
+- `create_with` calls it just before `insert_publish_args`.
+- `expand_env_file`'s semantics.
+- A refused `env_file` records no create argv.
+- The config reference is blessed.
+- No new `unwrap`, `expect`, `panic!`, `#[allow]` or `TODO` in production code.
+
+Nits, not filed:
+- A cloud profile with a malformed `user` reports only the cloud message (an `else if`).
+- `profile_env_problems` re-implements `expand_env_file`'s path rule instead of calling it.
+
+Bounced on:
+- [bug-10a-1](bugs/bug-10a-1.md) (major): `expand_env_files`, a loop over `env_file` entries, was written in `sbx_lifecycle.rs:390-405` (the file was at its cap; Goal 3 put the logic in `sandbox_env.rs` and the hook at one or two lines). That pushed the file to 819 lines and added an allowlist line. Its `map_err` (`:402`) wraps `expand_env_file`'s message again, so the create error reads `env_file entry "rel.env": env_file entry "rel.env": a path is absolute or starts with ~/` (measured). `create_with_refuses_a_relative_env_file` asserts only `is_err()` (`sbx_lifecycle_tests.rs:1602`).
+- [bug-10a-2](bugs/bug-10a-2.md) (minor): `diagnostics()` decides an env problem's severity with `message.contains("looks like a secret")` (`sandbox.rs:575`) on text that holds the operator's key. Measured: `env = { "x looks like a secret" = "v" }` gives a `Warning`, not an `Error`, for the invalid name.
+
+Acceptance criteria 6–8, test 13 (and test 12's whole-error assertion) and mutation checks 4–5 carry the outstanding work.
