@@ -1,7 +1,7 @@
 # Bug 2 on phase-09c: the port tools' schema descriptions carry runs of 20–30 literal spaces
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (97c98a67, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

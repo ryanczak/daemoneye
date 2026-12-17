@@ -1,7 +1,7 @@
 # Phase 09c — sandbox-port-tools: `publish_port` / `unpublish_port`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced at review 2026-12-17: [bug-09c-1](bugs/bug-09c-1.md), [bug-09c-2](bugs/bug-09c-2.md), [bug-09c-3](bugs/bug-09c-3.md), [bug-09c-4](bugs/bug-09c-4.md))
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `8102e7f4`)
 **Depends on:** phase 09a (`PortSpec`, `port_publish_args`, `port_unpublish_args`), phase 09b (`dispatch_sandboxes.rs`, the `sandboxes` group)
 **Estimated diff:** about +450 lines: two tools through the add-a-tool checklist, one IPC field, one client panel branch, about twelve tests, the docs
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — review: bounced (bug-09c-1 a declined publish says "on sandbox", the spec says "from sandbox"; bug-09c-2 the port tools' schema descriptions carry runs of 20–30 literal spaces; bug-09c-3 nothing pins the client's ask-every-time wiring for an action prompt; bug-09c-4 the new wire test asserts a substring).
+- 2026-12-17 — the bounce taken over by the architect (97c98a67); done.
 
 ## Goal
 
@@ -329,3 +330,21 @@ Bounced on:
 - [bug-09c-4](bugs/bug-09c-4.md) (nit): `a_sandbox_prompt_with_an_action_round_trips` asserts `wire.contains(…)` (`src/ipc.rs:1107`).
 
 Acceptance criteria 7–10, test 12 and mutation checks 4–5 carry the outstanding work.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-09c-1..4, all small; taken over per the PE's standing rule)
+- **Executor:** GLM-5.3-Flash (296 turns) built the phase; Claude Code (architect) fixed the bounce in 97c98a67
+- **Scope deviations:** a `mutation_events_tests.rs` exemption row for the two port tools (the gate needs it; sbx changes nothing under `~/.daemoneye`); criterion 2's grep fixed (an architect grep collision with the `name:` lines)
+- **Fixes:**
+  - bug-09c-1: a declined publish or unpublish says `from sandbox`.
+  - bug-09c-2: the port tools' descriptions use `\` line continuations again.
+  - bug-09c-3: `prompt_plan` holds the handler's read-or-skip and ask-every-time wiring, and `an_action_prompt_is_asked_even_with_the_profile_granted` pins it.
+  - bug-09c-4: the wire test compares the `action` field whole.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4664 passed; 0 failed; 10 ignored`.
+  - Preservation: `sbx ls --json` printed `[]` before and after; the real-HOME leak `find` printed nothing.
+  - Criteria 7–10 print `1 0`, `0`, `1` and `0`.
+  - Mutation 4 (drop `action.is_none()`) and mutation 5 (hand on `command` alone) each gave `an_action_prompt_is_asked_even_with_the_profile_granted ... FAILED` and `test result: FAILED. 0 passed; 1 failed`.
+- **Calibration:** test the handler's wiring, not only the pure decision it calls; dry-run each criterion grep against every line it can match, `name:` fields included.

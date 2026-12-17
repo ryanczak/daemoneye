@@ -1,7 +1,7 @@
 # Bug 1 on phase-09c: a declined `publish_port` says "on sandbox", the spec says "from sandbox"
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (97c98a67, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

@@ -1,7 +1,7 @@
 # Bug 3 on phase-09c: nothing pins the client's ask-every-time wiring for an action prompt
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (97c98a67, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

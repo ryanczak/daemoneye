@@ -1,7 +1,7 @@
 # Bug 4 on phase-09c: the new wire test asserts a substring
 
 **Severity:** nit
-**Status:** open
+**Status:** fixed (97c98a67, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong
