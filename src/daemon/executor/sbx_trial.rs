@@ -530,6 +530,7 @@ pub async fn run_runbook_trial(
     let outcome = ghost(TrialGhostStart {
         runbook: input.runbook.to_string(),
         sandbox: prepared.name.clone(),
+        exec: crate::shell::sbx::ExecOpts::from_profile(&prepared.profile),
         message: crate::daemon::executor::fit_trial_ghost::trial_message(input.runbook),
     })
     .await;

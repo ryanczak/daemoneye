@@ -19,6 +19,9 @@ pub const FIT_TRIAL_MAX_TURNS: usize = 12;
 pub struct TrialGhostStart {
     pub runbook: String,
     pub sandbox: String,
+    /// The draft profile's exec options: the trial ghost's shell runs with
+    /// them, as the applied fit's real run will.
+    pub exec: crate::shell::sbx::ExecOpts,
     pub message: String,
 }
 
@@ -130,7 +133,12 @@ async fn run_trial_ghost(state: Arc<DaemonState>, start: TrialGhostStart) -> Tri
     )
     .await;
     let session_id = started.session_id;
-    super::fit_ghost::register(&state.sandboxes, &session_id, &start.sandbox);
+    super::fit_ghost::register(
+        &state.sandboxes,
+        &session_id,
+        &start.sandbox,
+        start.exec.clone(),
+    );
     let turn = crate::daemon::ghost::spawn::run_turn(
         &session_id,
         &state,

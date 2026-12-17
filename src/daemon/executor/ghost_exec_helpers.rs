@@ -309,6 +309,12 @@ where
             match staged {
                 Ok(cmd_to_run) => {
                     let spawn_sandbox = sandbox.clone();
+                    let exec = ghost_sandbox::ghost_exec_opts(
+                        sandboxes,
+                        &sid,
+                        ghost.as_ref(),
+                        sandbox_cfg,
+                    );
                     ghost_sandbox::run_ghost_in_sandbox(
                         shells,
                         crate::shell::Owner::Ghost(sid.clone()),
@@ -318,14 +324,7 @@ where
                         move |shell_id| {
                             let (rows, cols) = crate::shell::spawn_size();
                             let s = spawn_sandbox.clone();
-                            let ghost_profile =
-                                ghost_sandbox::ghost_profile(ghost.as_ref(), sandbox_cfg)
-                                    .ok()
-                                    .flatten();
-                            let exec = crate::shell::sbx::ExecOpts::for_profile_name(
-                                sandbox_cfg,
-                                ghost_profile.as_deref(),
-                            );
+                            let exec = exec.clone();
                             async move {
                                 crate::shell::spawn_sbx_host(shell_id, &s, None, &exec, rows, cols)
                                     .await

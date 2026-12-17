@@ -398,6 +398,24 @@ pub async fn ensure_ghost_sandbox(
     .await
 }
 
+/// The exec options a ghost's sandbox shell is spawned with: those of the
+/// profile its sandbox was built from. A registered trial ghost's sandbox
+/// was built from the trial's draft (`fit_ghost`), as in
+/// [`ensure_ghost_sandbox`]'s short-circuit; every other ghost's from
+/// [`ghost_profile`].
+pub fn ghost_exec_opts(
+    sandboxes: &SandboxState,
+    session: &str,
+    ghost: Option<&crate::ipc::GhostConfig>,
+    cfg: &crate::config::SandboxConfig,
+) -> crate::shell::sbx::ExecOpts {
+    if let Some(exec) = super::fit_ghost::exec_of(sandboxes, session) {
+        return exec;
+    }
+    let profile = ghost_profile(ghost, cfg).ok().flatten();
+    crate::shell::sbx::ExecOpts::for_profile_name(cfg, profile.as_deref())
+}
+
 /// The sandbox profile a ghost run uses: the one its runbook's `profile:`
 /// frontmatter or its agent names with `sandbox = "<profile>"`
 /// (`GhostConfig.sandbox_profile`), or `None` for the default profile. A name

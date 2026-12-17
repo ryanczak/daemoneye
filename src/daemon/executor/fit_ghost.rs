@@ -8,10 +8,12 @@ use super::ghost_sandbox::SandboxState;
 use crate::ai::types::{CallKind, FileCall, PendingCall};
 use crate::util::UnpoisonExt;
 
-/// One trial ghost: the sandbox its commands run in and the needs it hit.
+/// One trial ghost: the sandbox its commands run in, the exec options of
+/// the draft profile that sandbox was built from, and the needs it hit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitGhost {
     pub sandbox: String,
+    pub exec: crate::shell::sbx::ExecOpts,
     pub needs: Vec<String>,
 }
 
@@ -33,16 +35,34 @@ const TRIAL_ALLOWED: &[&str] = &[
     "activate_skill",
 ];
 
-/// Register `session` as a trial ghost whose commands run in `sandbox`,
-/// replacing any earlier entry for it.
-pub fn register(sandboxes: &SandboxState, session: &str, sandbox: &str) {
+/// Register `session` as a trial ghost whose commands run in `sandbox`
+/// with `exec` (the draft profile's user and workdir), replacing any
+/// earlier entry for it.
+pub fn register(
+    sandboxes: &SandboxState,
+    session: &str,
+    sandbox: &str,
+    exec: crate::shell::sbx::ExecOpts,
+) {
     sandboxes.fit_ghosts.lock().unwrap_or_log().insert(
         session.to_string(),
         FitGhost {
             sandbox: sandbox.to_string(),
+            exec,
             needs: Vec::new(),
         },
     );
+}
+
+/// The exec options `session`'s trial sandbox was built with, if it is a
+/// trial ghost.
+pub fn exec_of(sandboxes: &SandboxState, session: &str) -> Option<crate::shell::sbx::ExecOpts> {
+    sandboxes
+        .fit_ghosts
+        .lock()
+        .unwrap_or_log()
+        .get(session)
+        .map(|g| g.exec.clone())
 }
 
 /// The trial sandbox `session` is registered with, if it is a trial ghost.
@@ -231,7 +251,12 @@ mod tests {
     fn refusal_records_each_need_once_for_a_registered_ghost_only() {
         let (_home, _dir) = crate::test_home();
         let state = SandboxState::default();
-        register(&state, "g1", "de-fit-t1");
+        register(
+            &state,
+            "g1",
+            "de-fit-t1",
+            crate::shell::sbx::ExecOpts::default(),
+        );
         let rf = read_file("/etc/app.conf");
 
         let text = refusal(&state, Some("g1"), &rf, None).expect("refused");
@@ -254,7 +279,12 @@ mod tests {
     fn refusal_stops_recording_at_max_needs() {
         let (_home, _dir) = crate::test_home();
         let state = SandboxState::default();
-        register(&state, "g1", "de-fit-t1");
+        register(
+            &state,
+            "g1",
+            "de-fit-t1",
+            crate::shell::sbx::ExecOpts::default(),
+        );
         for i in 0..MAX_NEEDS + 5 {
             let rf = read_file(&format!("/data/f{i}"));
             assert!(refusal(&state, Some("g1"), &rf, None).is_some(), "{i}");
@@ -270,7 +300,12 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let state = SandboxState::default();
         let (runner, calls, _canned) = fake();
-        register(&state, "g3", "de-fit-t3");
+        register(
+            &state,
+            "g3",
+            "de-fit-t3",
+            crate::shell::sbx::ExecOpts::default(),
+        );
 
         let got = ensure_ghost_sandbox(&state, &runner, &enabled_sbx(), "g3", None).await;
         assert_eq!(got, Ok("de-fit-t3".to_string()));
@@ -298,7 +333,12 @@ mod tests {
         use tokio::io::AsyncReadExt as _;
         let (_home, _dir) = crate::test_home();
         let state = SandboxState::default();
-        register(&state, "g5", "de-fit-t5");
+        register(
+            &state,
+            "g5",
+            "de-fit-t5",
+            crate::shell::sbx::ExecOpts::default(),
+        );
         let store = crate::daemon::session::SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
@@ -341,6 +381,47 @@ mod tests {
         assert_eq!(
             take(&state, "g5").expect("registered").needs,
             vec!["read_file /etc/app.conf".to_string()]
+        );
+    }
+
+    /// A trial ghost's shell takes the exec options of the draft its trial
+    /// sandbox was built from; any other ghost takes its own profile's
+    /// (M50 10b, bug-10b-1).
+    #[test]
+    fn a_trial_ghosts_shell_takes_the_drafts_exec_opts() {
+        use crate::shell::sbx::ExecOpts;
+        let state = SandboxState::default();
+        let mut cfg = crate::config::SandboxConfig::default();
+        cfg.profile.insert(
+            "web".to_string(),
+            crate::config::SandboxProfile {
+                user: Some("alice".to_string()),
+                workdir: Some("/w".to_string()),
+                ..Default::default()
+            },
+        );
+        let ghost = crate::ipc::GhostConfig {
+            sandbox_profile: Some("web".to_string()),
+            ..Default::default()
+        };
+        let draft = ExecOpts {
+            workdir: Some("/srv".to_string()),
+            user: Some("root".to_string()),
+        };
+        register(&state, "trial", "de-fit-t9", draft.clone());
+
+        assert_eq!(
+            super::super::ghost_sandbox::ghost_exec_opts(&state, "trial", Some(&ghost), &cfg),
+            draft,
+            "a registered trial ghost runs with the draft's options"
+        );
+        assert_eq!(
+            super::super::ghost_sandbox::ghost_exec_opts(&state, "plain", Some(&ghost), &cfg),
+            ExecOpts {
+                workdir: Some("/w".to_string()),
+                user: Some("alice".to_string()),
+            },
+            "any other ghost runs with its own profile's options"
         );
     }
 }
