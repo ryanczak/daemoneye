@@ -1,6 +1,7 @@
 //! The `[sandbox.profile.<name>]` lifecycle keys — `template`, `pull`,
-//! `keep` and `clone` — checked lexically before any `sbx` call, the way `sandbox_env`
-//! checks the environment keys. Each problem is one message plus its
+//! `keep` and `clone`, and the cloud table's `platform` and `volumes` —
+//! checked lexically before any `sbx` call, the way `sandbox_env` checks the
+//! environment keys. Each problem is one message plus its
 //! severity; the caller decides what to do with it. Pure.
 
 use crate::config::diagnostic::Severity;
@@ -34,9 +35,11 @@ pub fn template_tag_is_valid(tag: &str) -> bool {
 const PULL_POLICIES: &[&str] = &["always", "missing", "never"];
 
 /// One profile's lifecycle problems, as `(key, message, severity)` triples
-/// in template, pull, keep, clone order. A cloud profile reports only the
-/// cloud message for each key it sets; a local `clone` reports the missing
-/// `keep` before a bad path. Pure.
+/// in template, pull, keep, clone, cloud.platform, cloud.volumes order. A
+/// cloud profile reports only the cloud message for each local key it sets;
+/// a local `clone` reports the missing `keep` before a bad path; the cloud
+/// table's `platform` and `volumes` are checked only on a cloud profile.
+/// Pure.
 pub fn profile_template_problems(
     name: &str,
     profile: &crate::config::SandboxProfile,
