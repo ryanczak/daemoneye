@@ -1,7 +1,7 @@
 # Phase 09b — sandbox-inspect-tool: `inspect_sandbox`, a deferred `sandboxes` group
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-16 (facts checked against `040d7e07`)
 **Depends on:** phase 09a (`inspect_args`, `port_ls_args`, `parse_inspect_json`, `parse_port_ls_json`)
 **Estimated diff:** about +400 lines: one tool through the add-a-tool checklist, one dispatch module, one pure renderer, about eight tests, the docs
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-17 — run 1 hard_fail (100 read-only turns, no edits); refined with the seam and the facts it searched for, re-dispatched.
+- 2026-12-17 — run 2 complete (`a8f075ae`); reviewed and approved (done).
 
 ## Goal
 
@@ -306,3 +307,21 @@ kill: (-1124886): No such process
 **Commit:** a8f075aece07ec76fa5c07f7f99e44680cf4772a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-17
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none beyond the two the executor named. The tool-count assertions in `dispatch_tests.rs` (63 → 64, Read 26 → 27, the deferred-group table) had to move with the new tool. The `args.rs` (810 → 816) and `dispatch_tests.rs` (2057 → 2059) allowlist lines grew; both equal what the hygiene gate measures (each set to 1: "816 … grew past its allowlisted 1", "2059 … grew past its allowlisted 1"). The `args.rs` line carried no 09b reason, so the reviewer added one in the review commit.
+- **Calibration:** one escalation round-trip, not a bounce. Run 1 hard-failed on no_progress_stall (100 read-only turns, no edits). The refined re-dispatch (`cabaafee` / `47538aa3`: the seam, the edit order, the harness facts) completed and committed `a8f075ae`.
+  - **Evidence.** The executor wrote the three mutation checks up as prose, without the `FAILED` lines. The reviewer ran each once and restored with `git checkout`. Each named test FAILED with `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4661 filtered out`:
+    1. Ports rendered from `inspect.ports` → `render_inspect_names_everything`.
+    2. The `sandbox: None` refusal dropped → `inspect_sandbox_refuses_a_host_shell`.
+    3. `port ls` called after a failed inspect → `a_failed_inspect_reports_sbxs_error`.
+  - **Coverage gap (no bounce).** Fact 4 asked for a record with `profile: Some(…)`, but no seam test uses one. Test 3 passes a profile-less record and compares against `render_inspect(…, None, …)`. So a mutation that passes `None` in place of `record.profile.as_deref()` would survive. Only the renderer test pins the `(profile <p>)` header. Two more paths have no test: the `Owner::User` exception and the parse-failure / `port ls`-failure messages. The spec listed none of them.
+  - **Reviewer gates.** `cargo fmt --all -- --check` clean; build and clippy exit 0. `cargo test` gave 16 `test result:` lines, all `ok.` (lib `4652 passed; 0 failed; 10 ignored`).
+  - **Criteria.** AC1 prints nothing. AC2 prints `1` and `1`. AC3 prints `0`, and the test module has no `<=`, `>=` or `assert!(`. AC4: doc_truth `14 passed; 0 failed`. AC5 prints `0`. AC6: `sbx ls --json` printed `[]` before and after the full run.
+  - **Behaviour.** The refusal order is ghost → unknown or exited (`unknown_shell_error` verbatim) → another owner (owner key ≠ caller key and not `user`) → host shell, each before any sbx call. The two calls go through the runner in order. A failed or unparsable call reports the first non-empty line of stderr, then stdout. The render is masked.
+  - **The group.** `load_tools`' group catalog is generated from `TOOLS`, so `sandboxes` is listed with no edit, and sre.toml has a `sandboxes` bullet beside `kits` and `fit`.
+  - **Cleanliness.** No production `unwrap` / `expect` / `panic!` and no `#[allow]`. The real-HOME `find` against the marker prints nothing. The `kill: (N): No such process` lines are pre-existing.
