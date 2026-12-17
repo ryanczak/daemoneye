@@ -1,7 +1,7 @@
 # Phase 12a — sbx-clone: a kept sandbox shell on a clone of a host Git repository
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: [bug-12a-1](bugs/bug-12a-1.md))
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `06332998`)
 **Depends on:** 11b (done)
 **Estimated diff:** about +300 lines: one profile key, its checks, one pure argv helper, one resolution step, one create branch, one note, about seven tests
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — bounced to in-progress: [bug-12a-1](bugs/bug-12a-1.md) (a cloud profile with a non-host `clone` path reports the path Error too).
+- 2026-12-17 — the bounce taken over by the architect (c6b8e1f5); done.
 
 ## Goal
 
@@ -308,3 +309,20 @@ Bounced on:
 - [bug-12a-1](bugs/bug-12a-1.md) (major): a cloud profile with `clone = "src/x"` reports the cloud message **and** the path Error. The path check at `src/config/sandbox_template.rs:128` sits outside the cloud branch, which goal 2 and the function's own doc comment rule out. A probe at review showed the two-entry list. The module and function doc comments also still name only template/pull/keep.
 
 Named test 8, mutation check 4 and acceptance criteria 6–7 carry the outstanding work.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-12a-1). The path check sat outside the cloud branch, so a cloud profile with a bad clone path reported two errors. It was small and taken over per the PE's standing rule.
+- **Executor:** GLM-5.3-Flash built the phase in 171 turns (9232ccb8). Claude Code (architect) fixed the bounce in c6b8e1f5.
+- **Scope deviations:** none left. The allowlist counts `sandbox.rs 960` and `sbx_lifecycle.rs 818` are the gate's measured counts, with reasons.
+- **Fix:** the path check now runs only in the local branch, after the missing-keep check. The module and function docs now name `clone`. New test: `a_cloud_clone_reports_only_the_cloud_message`.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0, and clippy `-D warnings` clean.
+  - `cargo test`: 16 `test result:` lines, all `ok.`. The lib line is `test result: ok. 4723 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after the test run, and the real-HOME leak `find` printed nothing.
+  - Criterion 6 printed `1`. Criterion 7 printed `2` and `1`.
+  - Mutation 4 (the path check reached for a cloud profile): `a_cloud_clone_reports_only_the_cloud_message ... FAILED`, with `test result: FAILED. 0 passed; 1 failed`.
+- **Noted:**
+  - The reviewer saw `ghost_remote::tests::a_ghost_reuses_its_shell_for_later_commands_on_that_host` fail once under full-suite load. It passed 5 of 5 times alone. This phase does not touch it; it is a flake to watch.
+- **Calibration:** "a cloud profile reports only the cloud message" needs a test with a cloud profile **and** an otherwise-bad value. A valid value cannot catch a check that sits outside the branch.

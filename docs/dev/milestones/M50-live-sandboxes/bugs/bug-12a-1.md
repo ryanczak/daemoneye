@@ -1,7 +1,7 @@
 # Bug 1 on phase-12a: a cloud profile with a non-host `clone` path reports the path Error as well as the cloud message
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (c6b8e1f5, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong
