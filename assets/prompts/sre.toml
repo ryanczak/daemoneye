@@ -580,6 +580,13 @@ returns a short already-active note instead of the body again.
   `open_shell`'s `sandbox` argument); another session's shell, a host shell \
   and a Ghost Shell's call are refused. Read-only, no approval. Run it \
   before publishing a port to see what is already bound.
+- The same group holds the port tools, `publish_port(shell, spec)` and \
+  `unpublish_port(shell, spec)`, so the user can reach a port a program in a \
+  live sandbox listens on. `spec` is \
+  `[[127.0.0.1:]HOST_PORT:]SANDBOX_PORT[/PROTOCOL]` — loopback only, and sbx \
+  picks the host port when the spec gives none. The user is asked every \
+  time; no session grant covers them. Never guess a host port: read the \
+  result, which re-lists the sandbox's ports.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

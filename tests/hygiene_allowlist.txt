@@ -44,8 +44,9 @@ test src/daemon/executor/sbx_tests.rs 2266
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
 # (the minimal_args arm and the group entry). M50 phase-04b — run_sandbox
 # (the minimal_args arm and the approval-gate test). M50 phase-09b —
-# inspect_sandbox (the minimal_args arm and the group entry).
-test src/ai/tools/dispatch_tests.rs 2059
+# inspect_sandbox (the minimal_args arm and the group entry). M50 phase-09c —
+# publish_port / unpublish_port (the minimal_args arms and the group entries).
+test src/ai/tools/dispatch_tests.rs 2063
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
@@ -73,16 +74,19 @@ fn src/daemon/executor/route.rs route 200
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`
 # and its `impl_tool_args!` line. M50 phase-09b — `inspect_sandbox` adds
-# `InspectSandboxArgs` and its `impl_tool_args!` line.
-file src/ai/tools/args.rs 816
+# `InspectSandboxArgs` and its `impl_tool_args!` line. M50 phase-09c —
+# `publish_port` / `unpublish_port` add their args structs and
+# `impl_tool_args!` lines.
+file src/ai/tools/args.rs 830
 # M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
 # their wire tests push src/ipc.rs past its cap. M50 08 — the `change` field
 # on `ScheduleWritePrompt` adds four. M50 phase-04b — one
 # `#[serde(default)] command` field on `SandboxShellPrompt`. M50 phase-05b —
 # the `SandboxOpen` request variant and its doc lines. M50 phase-05c — the
 # `#[serde(default)] sandboxes` field on `SessionCounters` and the
-# wire-test lines for it.
-file src/ipc.rs 830
+# wire-test lines for it. M50 phase-09c — the `#[serde(default)] action`
+# field on `SandboxShellPrompt` and its wire test.
+file src/ipc.rs 835
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.

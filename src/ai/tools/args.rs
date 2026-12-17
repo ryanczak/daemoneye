@@ -267,6 +267,18 @@ pub(super) struct InspectSandboxArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct PublishPortArgs {
+    shell: String,
+    spec: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct UnpublishPortArgs {
+    shell: String,
+    spec: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct CloseShellArgs {
     shell: String,
 }
@@ -769,6 +781,8 @@ impl_tool_args!(ListShellsArgs => Shell(ShellCall::ListShells) { scope });
 impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, scope });
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols, sandbox, agent });
 impl_tool_args!(InspectSandboxArgs => InspectSandbox { shell });
+impl_tool_args!(PublishPortArgs => PublishPort { shell, spec });
+impl_tool_args!(UnpublishPortArgs => UnpublishPort { shell, spec });
 impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });
 impl_tool_args!(WatchShellArgs => Shell(ShellCall::WatchShell) { shell, timeout_secs, pattern, background });
 impl_tool_args!(ListShellLogsArgs => Shell(ShellCall::ListShellLogs) { since, limit });

@@ -37,8 +37,10 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "edit_file",
     "install_skill",
     "remove_skill",
+    "publish_port",
     "run_sandbox",
     "run_terminal_command",
+    "unpublish_port",
     "schedule_command",
     "send_input",
     "set_config",
@@ -928,6 +930,46 @@ pub static TOOLS: &[ToolDef] = &[
         }],
         deferred_group: Some("sandboxes"),
         category: Category::Read,
+    },
+    ToolDef {
+        name: "publish_port",
+        description: "Publish a port out of a sandbox shell's live sandbox so the user can                       reach it from this machine (127.0.0.1 only). `spec` is                       [[127.0.0.1:]HOST_PORT:]SANDBOX_PORT[/PROTOCOL] in sbx's syntax; with                       no host port sbx allocates one. The user is asked every time — never                       covered by a session grant. Run inspect_sandbox first to see what is                       already bound. Refused to Ghost Shells and to a shell that is not a                       sandbox shell this session owns.",
+        params: &[
+            ParamDef {
+                name: "shell",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Sandbox shell id to publish from (e.g. \"s3\"). Get ids from                               list_shells; a shell that is not a sandbox shell is refused.",
+            },
+            ParamDef {
+                name: "spec",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The port spec, e.g. \"8080\" or \"127.0.0.1:18081:9090/tcp\".                               Only loopback is published.",
+            },
+        ],
+        deferred_group: Some("sandboxes"),
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "unpublish_port",
+        description: "Take a published port away again from a sandbox shell's live sandbox.                       `spec` names the port as it was published. The user is asked every                       time — never covered by a session grant. Refused to Ghost Shells and                       to a shell that is not a sandbox shell this session owns.",
+        params: &[
+            ParamDef {
+                name: "shell",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Sandbox shell id to unpublish from (e.g. \"s3\"). Get ids from                               list_shells; a shell that is not a sandbox shell is refused.",
+            },
+            ParamDef {
+                name: "spec",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The port spec to remove, e.g. \"8080\" or \"18081:9090\".",
+            },
+        ],
+        deferred_group: Some("sandboxes"),
+        category: Category::Write,
     },
     ToolDef {
         name: "read_shell",

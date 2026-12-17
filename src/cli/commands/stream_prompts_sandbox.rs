@@ -31,6 +31,14 @@ pub(super) fn sandbox_run_prompt_lines(command: &str, lines: &[String]) -> Vec<S
     out
 }
 
+/// The panel's body for a port-tool prompt (M50 09c): the header names the
+/// change (`action`), then any extra lines (publish warns about reachability).
+pub(super) fn sandbox_action_prompt_lines(action: &str, lines: &[String]) -> Vec<String> {
+    let mut out = vec!["\n  ⧉ AI wants to ".to_string() + action + "\n"];
+    out.extend(lines.iter().map(|l| format!("    {l}\n")));
+    out
+}
+
 /// One decision for the sandbox-shell panel, pure over the input so the
 /// tests drive it without a renderer. `input` is the read answer, or `None`
 /// at the deadline. Returns `(approved, user_message)` for
@@ -96,6 +104,7 @@ pub(super) async fn handle_sandbox_shell_prompt(
         profile,
         lines,
         command,
+        action,
     } = msg
     else {
         return Ok(());
@@ -103,25 +112,32 @@ pub(super) async fn handle_sandbox_shell_prompt(
     status.blocked(crate::shell::program_status::Kind::Permission);
     sb.grants = approval.summary();
     sb.prompt_opened();
-    let panel_lines = match &command {
-        Some(command) => sandbox_run_prompt_lines(command, &lines),
-        None => sandbox_prompt_lines(&lines),
+    let panel_lines = match (&command, &action) {
+        (Some(command), _) => sandbox_run_prompt_lines(command, &lines),
+        (None, Some(action)) => sandbox_action_prompt_lines(action, &lines),
+        (None, None) => sandbox_prompt_lines(&lines),
     };
     for line in panel_lines {
         let _ = renderer.commit(&line);
     }
-    let prompt_text = match &command {
-        Some(_) => "  Run it? [Y]es  [N]o  or type a message › ".to_string(),
-        None => build_approval_prompt("this profile", true),
+    let prompt_text = match (&command, &action) {
+        (Some(_), _) => "  Run it? [Y]es  [N]o  or type a message › ".to_string(),
+        (None, Some(_)) => "  Allow it? [Y]es  [N]o  or type a message › ".to_string(),
+        (None, None) => build_approval_prompt("this profile", true),
     };
     let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
-    let input = if command.is_none() && approval.sandbox_profiles.contains(&profile) {
-        None
-    } else {
-        read_approval_input(renderer, stdin, &prompt_text, sb, deadline).await
-    };
-    let (approved, user_message, commit_lines) =
-        decide_sandbox_shell(&profile, input.as_deref(), command.as_deref(), approval);
+    let input =
+        if command.is_none() && action.is_none() && approval.sandbox_profiles.contains(&profile) {
+            None
+        } else {
+            read_approval_input(renderer, stdin, &prompt_text, sb, deadline).await
+        };
+    let (approved, user_message, commit_lines) = decide_sandbox_shell(
+        &profile,
+        input.as_deref(),
+        command.as_deref().or(action.as_deref()),
+        approval,
+    );
     for line in commit_lines {
         let _ = renderer.commit(&line);
     }
@@ -278,6 +294,51 @@ mod run_tests {
                 "    network: none (no host is reachable)\n".to_string(),
                 "    the sandbox is removed when the command ends\n".to_string(),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::super::approval::SessionApproval;
+
+    /// The action panel's body: the header names the change, then each
+    /// extra line indented four spaces.
+    #[test]
+    fn an_action_prompt_shows_the_action_and_lines() {
+        assert_eq!(
+            super::sandbox_action_prompt_lines(
+                "publish port 8080 from sandbox m50-probe-ports (shell s3)",
+                &["reachable from this machine only (127.0.0.1)".to_string()],
+            ),
+            vec![
+                "\n  ⧉ AI wants to publish port 8080 from sandbox m50-probe-ports (shell s3)\n"
+                    .to_string(),
+                "    reachable from this machine only (127.0.0.1)\n".to_string(),
+            ]
+        );
+    }
+
+    /// A port tool is asked every time: the session grant is neither read
+    /// nor written, so `a` approves this call only and leaves an existing
+    /// grant untouched.
+    #[test]
+    fn an_action_prompt_never_uses_the_session_grant() {
+        let mut approval = SessionApproval::default();
+        approval.sandbox_profiles.insert("web".to_string());
+        let (approved, msg, lines) = super::decide_sandbox_shell(
+            "web",
+            Some("a"),
+            Some("publish port 8080 from sandbox m50-probe-ports (shell s3)"),
+            &mut approval,
+        );
+        assert!(approved, "a approves this call: {approved}");
+        assert_eq!(msg, None);
+        assert_eq!(lines, vec!["  ✓ approved\n".to_string()]);
+        assert_eq!(
+            approval.sandbox_profiles,
+            std::iter::once("web".to_string()).collect(),
+            "the grant set is unchanged"
         );
     }
 }

@@ -652,6 +652,11 @@ pub enum Response {
         /// command to run once. Asked every time — no session grant.
         #[serde(default)]
         command: Option<String>,
+        /// Some(action) when the prompt is a port tool's (M50 09c): what
+        /// the change is, e.g. `publish port 8080 from sandbox …`. Asked
+        /// every time — no session grant.
+        #[serde(default)]
+        action: Option<String>,
     },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
@@ -1024,6 +1029,7 @@ mod sandbox_shell_wire_tests {
                 "network: none (no host is reachable)".to_string(),
             ],
             command: None,
+            action: None,
         };
         assert_eq!(frame.kind(), "SandboxShellPrompt");
         let wire = serde_json::to_string(&frame).expect("the frame serializes");
@@ -1033,6 +1039,7 @@ mod sandbox_shell_wire_tests {
             profile,
             lines,
             command,
+            ..
         } = back
         else {
             panic!("expected SandboxShellPrompt, got {back:?}");
@@ -1058,6 +1065,7 @@ mod sandbox_shell_wire_tests {
             profile: "default".to_string(),
             lines: vec!["profile: default".to_string()],
             command: Some("echo hi".to_string()),
+            action: None,
         };
         let wire = serde_json::to_string(&frame).expect("the frame serializes");
         assert!(
@@ -1081,6 +1089,40 @@ mod sandbox_shell_wire_tests {
             panic!("expected SandboxShellPrompt, got {back:?}");
         };
         assert_eq!(command, None, "a missing command deserialises to None");
+    }
+
+    /// A port-tool prompt's `action` round-trips whole, and a frame JSON
+    /// without `action` decodes to `None` (M50 09c).
+    #[test]
+    fn a_sandbox_prompt_with_an_action_round_trips() {
+        let frame = Response::SandboxShellPrompt {
+            id: "s3".to_string(),
+            profile: "web".to_string(),
+            lines: vec!["reachable from this machine only (127.0.0.1)".to_string()],
+            command: None,
+            action: Some("publish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()),
+        };
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        assert!(
+            wire.contains(
+                "\"action\":\"publish port 8080 from sandbox m50-probe-ports (shell s3)\""
+            ),
+            "the action rides on the wire: {wire}"
+        );
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        assert_eq!(back, frame, "the frame round-trips whole");
+
+        let mut bare = serde_json::to_value(&frame).expect("the frame is JSON");
+        bare["SandboxShellPrompt"]
+            .as_object_mut()
+            .expect("a struct variant is an object")
+            .remove("action");
+        let wire = serde_json::to_string(&bare).expect("the stripped frame serializes");
+        let back: Response = serde_json::from_str(&wire).expect("a stripped frame round-trips");
+        let Response::SandboxShellPrompt { action, .. } = back else {
+            panic!("expected SandboxShellPrompt, got {back:?}");
+        };
+        assert_eq!(action, None, "a missing action deserialises to None");
     }
 
     /// A `SandboxShellResponse` round-trips both ways; a wire form without

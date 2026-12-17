@@ -470,6 +470,18 @@ pub enum CallKind {
     InspectSandbox {
         shell: String,
     },
+    /// Publish a port out of a live sandbox shell's sandbox (M50 09c).
+    /// Always asked; no session grant.
+    PublishPort {
+        shell: String,
+        spec: String,
+    },
+    /// Take a published port away again (M50 09c). Always asked; no session
+    /// grant.
+    UnpublishPort {
+        shell: String,
+        spec: String,
+    },
     /// Write text, named keys, or both into a live PTY shell's input (M22
     /// phase-05; M28 phase-02e adds `keys` and `paste`). Approval-gated on
     /// every call; `enter` appends the carriage return (true only by default
@@ -531,6 +543,8 @@ impl PendingCall {
                 | CallKind::Artifact(ArtifactCall::ListAgents { .. })
                 | CallKind::OpenShell { .. }
                 | CallKind::InspectSandbox { .. }
+                | CallKind::PublishPort { .. }
+                | CallKind::UnpublishPort { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
                 | CallKind::TrialSandbox { .. }
@@ -594,6 +608,8 @@ impl PendingCall {
             CallKind::Shell(ShellCall::ListShells { .. }) => "list_shells",
             CallKind::OpenShell { .. } => "open_shell",
             CallKind::InspectSandbox { .. } => "inspect_sandbox",
+            CallKind::PublishPort { .. } => "publish_port",
+            CallKind::UnpublishPort { .. } => "unpublish_port",
             CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
             CallKind::Artifact(ArtifactCall::CreateAgent(_)) => "create_agent",

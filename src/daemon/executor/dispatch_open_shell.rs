@@ -57,7 +57,7 @@ where
     let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
     let lines =
         crate::config::sandbox_shell_lines::sandbox_shell_lines(profile, &resolved_profile, agent);
-    let reply = ask_sandbox_shell(&call.id, profile, lines, None, client).await?;
+    let reply = ask_sandbox_shell(&call.id, profile, lines, None, None, client).await?;
     match reply {
         SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
             "The user declined opening a sandbox shell with profile {profile}. \
@@ -298,7 +298,7 @@ where
     }
     let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
     let lines = crate::config::sandbox_shell_lines::sandbox_run_lines(profile, &resolved_profile);
-    let reply = ask_sandbox_shell(&call.id, profile, lines, Some(command), client).await?;
+    let reply = ask_sandbox_shell(&call.id, profile, lines, Some(command), None, client).await?;
     match reply {
         SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
             "The user declined running the command in a sandbox with profile \
@@ -1325,6 +1325,7 @@ mod run_tool_tests {
             profile,
             lines,
             command,
+            ..
         } = prompts[0]
         else {
             panic!("expected a SandboxShellPrompt, got {run:?}");

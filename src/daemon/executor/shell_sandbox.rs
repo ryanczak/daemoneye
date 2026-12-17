@@ -33,6 +33,7 @@ pub async fn ask_sandbox_shell<C: ToolClient>(
     profile: &str,
     lines: Vec<String>,
     command: Option<&str>,
+    action: Option<&str>,
     client: &mut C,
 ) -> anyhow::Result<SandboxShellReply> {
     let masked: Vec<String> = lines.into_iter().map(|l| mask_sensitive(&l)).collect();
@@ -42,6 +43,7 @@ pub async fn ask_sandbox_shell<C: ToolClient>(
             profile: profile.to_string(),
             lines: masked,
             command: command.map(mask_sensitive),
+            action: action.map(mask_sensitive),
         })
         .await?;
     let mut line = Vec::new();
@@ -952,7 +954,7 @@ mod ask_tests {
         let mut reader = tokio::io::BufReader::new(Cursor::new(canned));
         let mut out: Vec<u8> = Vec::new();
         let mut client = StreamClient::new(&mut out, &mut reader);
-        let result = ask_sandbox_shell("c1", "p", lines, None, &mut client).await;
+        let result = ask_sandbox_shell("c1", "p", lines, None, None, &mut client).await;
         let frames: Vec<Response> = String::from_utf8_lossy(&out)
             .lines()
             .filter_map(|l| serde_json::from_str(l).ok())
@@ -972,6 +974,7 @@ mod ask_tests {
             "p",
             vec!["profile: p".to_string()],
             Some("echo password=hunter2"),
+            None,
             &mut client,
         )
         .await;

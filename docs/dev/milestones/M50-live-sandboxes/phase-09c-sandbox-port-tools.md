@@ -1,7 +1,7 @@
 # Phase 09c — sandbox-port-tools: `publish_port` / `unpublish_port`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `8102e7f4`)
 **Depends on:** phase 09a (`PortSpec`, `port_publish_args`, `port_unpublish_args`), phase 09b (`dispatch_sandboxes.rs`, the `sandboxes` group)
 **Estimated diff:** about +450 lines: two tools through the add-a-tool checklist, one IPC field, one client panel branch, about twelve tests, the docs
@@ -141,3 +141,6 @@ In `src/ipc_tests.rs` (or the `ipc.rs` wire tests where `a_sandbox_prompt_with_a
 - Choosing the host port for the model, since sbx picks one when the spec gives none.
 
 ## Update Log
+### Update — 2026-12-17 02:06 (started)
+
+Work on phase 09c has begun: the `action` field on `SandboxShellPrompt`, the `sandbox_target` / `render_ports` factoring in `dispatch_sandboxes.rs`, the two port tools with their plumbing, the client panel branch, the tests and the docs.

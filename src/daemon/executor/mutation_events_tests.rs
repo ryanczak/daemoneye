@@ -97,6 +97,14 @@ const TABLE: &[Row] = &[
              daemon_restart_refused in daemon::restart",
         ),
     },
+    Row {
+        tools: &["publish_port", "unpublish_port"],
+        events: None,
+        exemption: Some(
+            "changes a sandbox's runtime ports through sbx; nothing under \
+             ~/.daemoneye changes, so there is no artifact event to log",
+        ),
+    },
 ];
 
 #[test]

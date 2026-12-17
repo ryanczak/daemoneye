@@ -1,14 +1,30 @@
-//! `inspect_sandbox` (M50 09b): a read tool reporting what a session's live
-//! sandbox looks like from sbx's side. One deferred group, `sandboxes`.
+//! `inspect_sandbox` (M50 09b) and the port tools `publish_port` /
+//! `unpublish_port` (M50 09c): a deferred group, `sandboxes`.
 
 use super::{SessionCtx, ToolCallOutcome, call_owner};
 use crate::ai::filter::mask_sensitive;
 use crate::ai::types::{CallKind, PendingCall};
+use crate::daemon::executor::shell_sandbox::SandboxShellReply;
 use crate::shell::sbx::{
     PublishedPort, SandboxInspect, inspect_args, parse_inspect_json, parse_port_ls_json,
-    port_ls_args,
+    port_ls_args, port_publish_args, port_unpublish_args,
 };
 use crate::shell::{Owner, SbxRunner, ShellRegistry, VmRun};
+
+/// One port of a `ports:` block, shared with the port tools' results.
+pub(crate) fn render_ports(ports: &[PublishedPort]) -> String {
+    if ports.is_empty() {
+        return "ports: none".to_string();
+    }
+    let mut out = String::from("ports:");
+    for p in ports {
+        out.push_str(&format!(
+            "\n  {}:{} -> {}/{}",
+            p.host_ip, p.host_port, p.sandbox_port, p.protocol
+        ));
+    }
+    out
+}
 
 /// Render one sandbox inspection. `ports` are the published ports from
 /// `sbx port ls`, in its order — never `inspect`'s own port strings.
@@ -41,17 +57,8 @@ pub(crate) fn render_inspect(
         inspect.sessions,
         inspect.kits.join(", "),
     );
-    if ports.is_empty() {
-        out.push_str("\nports: none");
-    } else {
-        out.push_str("\nports:");
-        for p in ports {
-            out.push_str(&format!(
-                "\n  {}:{} -> {}/{}",
-                p.host_ip, p.host_port, p.sandbox_port, p.protocol
-            ));
-        }
-    }
+    out.push('\n');
+    out.push_str(&render_ports(ports));
     out
 }
 
@@ -86,6 +93,48 @@ fn target(reg: &ShellRegistry, shell: &str) -> Option<Target> {
     })
 }
 
+/// The shared target check (M50 09c): the refusals the three sandboxes
+/// tools give before anything else, factored out of `inspect_sandbox_with`.
+/// Returns the sandbox's name and profile, or the refusal text. `tool`
+/// names the caller in the refusals.
+fn sandbox_target(
+    reg: &ShellRegistry,
+    shell: &str,
+    caller: &Owner,
+    is_ghost: bool,
+    tool: &str,
+) -> Result<(String, Option<String>), String> {
+    if is_ghost {
+        return Err(format!("Error: {tool} is not available to a Ghost Shell."));
+    }
+    let Some(record) = target(reg, shell) else {
+        return Err(crate::daemon::executor::knowledge::unknown_shell_error(
+            reg, shell,
+        ));
+    };
+    if record.exited {
+        return Err(crate::daemon::executor::knowledge::unknown_shell_error(
+            reg, shell,
+        ));
+    }
+    if record.owner_key != caller.key() && record.owner_key != Owner::User.key() {
+        let verb = if tool == "inspect_sandbox" {
+            "reads"
+        } else {
+            "changes"
+        };
+        return Err(format!(
+            "Error: shell {shell} is not yours (it belongs to {}); \
+             {tool} {verb} only this session's sandboxes.",
+            record.owner_key
+        ));
+    }
+    let Some(name) = record.sandbox else {
+        return Err(format!("Error: shell {shell} is not a sandbox shell."));
+    };
+    Ok((name, record.profile))
+}
+
 /// The refusals, then the two sbx calls, the parse and the masked render.
 pub(crate) async fn inspect_sandbox_with(
     reg: &ShellRegistry,
@@ -94,24 +143,9 @@ pub(crate) async fn inspect_sandbox_with(
     caller: &Owner,
     is_ghost: bool,
 ) -> String {
-    if is_ghost {
-        return "Error: inspect_sandbox is not available to a Ghost Shell.".to_string();
-    }
-    let Some(record) = target(reg, shell) else {
-        return crate::daemon::executor::knowledge::unknown_shell_error(reg, shell);
-    };
-    if record.exited {
-        return crate::daemon::executor::knowledge::unknown_shell_error(reg, shell);
-    }
-    if record.owner_key != caller.key() && record.owner_key != Owner::User.key() {
-        return format!(
-            "Error: shell {shell} is not yours (it belongs to {}); \
-             inspect_sandbox reads only this session's sandboxes.",
-            record.owner_key
-        );
-    }
-    let Some(name) = record.sandbox else {
-        return format!("Error: shell {shell} is not a sandbox shell.");
+    let (name, profile) = match sandbox_target(reg, shell, caller, is_ghost, "inspect_sandbox") {
+        Ok(found) => found,
+        Err(refusal) => return refusal,
     };
     let inspect_run = run(inspect_args(&name)).await;
     let inspect = if inspect_run.code != Some(0) {
@@ -147,12 +181,99 @@ pub(crate) async fn inspect_sandbox_with(
             }
         }
     };
-    mask_sensitive(&render_inspect(
-        shell,
-        record.profile.as_deref(),
-        &inspect,
-        &ports,
-    ))
+    mask_sensitive(&render_inspect(shell, profile.as_deref(), &inspect, &ports))
+}
+
+/// The port tools' seam (M50 09c): the shared target check, the spec check,
+/// the prompt and the answers, then the sbx change and the `port ls` render.
+/// `publish` picks `port publish` or `port unpublish`. The result is masked
+/// as a whole.
+#[allow(clippy::too_many_arguments)] // 9 params: the seam the spec pins; each names one input the port tools share
+pub(crate) async fn port_change_with<C: super::client::ToolClient>(
+    reg: &ShellRegistry,
+    run: &SbxRunner,
+    client: &mut C,
+    call_id: &str,
+    shell: &str,
+    spec: &str,
+    publish: bool,
+    caller: &Owner,
+    is_ghost: bool,
+) -> anyhow::Result<ToolCallOutcome> {
+    let tool = if publish {
+        "publish_port"
+    } else {
+        "unpublish_port"
+    };
+    let (name, profile) = match sandbox_target(reg, shell, caller, is_ghost, tool) {
+        Ok(found) => found,
+        Err(refusal) => return Ok(ToolCallOutcome::Result(refusal)),
+    };
+    let spec = match crate::config::sandbox_ports::PortSpec::parse(spec, false) {
+        Ok(parsed) => parsed.to_arg(),
+        Err(refusal) => return Ok(ToolCallOutcome::Result(format!("Error: {refusal}"))),
+    };
+    let profile = profile.unwrap_or_default();
+    let action = format!(
+        "{} port {spec} from sandbox {name} (shell {shell})",
+        if publish { "publish" } else { "unpublish" }
+    );
+    let lines = if publish {
+        vec!["reachable from this machine only (127.0.0.1)".to_string()]
+    } else {
+        Vec::new()
+    };
+    let reply = super::shell_sandbox::ask_sandbox_shell(
+        call_id,
+        &profile,
+        lines,
+        None,
+        Some(&action),
+        client,
+    )
+    .await?;
+    let verb = if publish { "publish" } else { "unpublish" };
+    let direction = if publish { "on" } else { "from" };
+    match reply {
+        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
+            "The user declined to {verb} port {spec} {direction} sandbox {name}. \
+             Nothing was changed."
+        ))),
+        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
+        SandboxShellReply::Approved => {
+            let change_argv = if publish {
+                port_publish_args(&name, std::slice::from_ref(&spec))
+            } else {
+                port_unpublish_args(&name, std::slice::from_ref(&spec))
+            };
+            let change_run = run(change_argv).await;
+            if change_run.code != Some(0) {
+                return Ok(ToolCallOutcome::Result(format!(
+                    "Error: sbx port {verb} failed: {}",
+                    first_error_line(&change_run)
+                )));
+            }
+            let ls_run = run(port_ls_args(&name)).await;
+            let ports_block = if ls_run.code != Some(0) {
+                format!(
+                    "ports: unknown (sbx port ls failed: {})",
+                    first_error_line(&ls_run)
+                )
+            } else {
+                match parse_port_ls_json(&ls_run.stdout) {
+                    Some(ports) => render_ports(&ports),
+                    None => format!(
+                        "ports: unknown (sbx port ls failed: {})",
+                        first_error_line(&ls_run)
+                    ),
+                }
+            };
+            let result = format!(
+                "{verb}ed {spec} {direction} sandbox {name} (shell {shell})\n{ports_block}"
+            );
+            Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
+        }
+    }
 }
 
 pub(super) async fn dispatch(
@@ -172,6 +293,31 @@ pub(super) async fn dispatch(
     Ok(ToolCallOutcome::Result(
         inspect_sandbox_with(reg, &run, &shell, &caller, is_ghost).await,
     ))
+}
+
+/// The two port tools (M50 09c): only fetches the owner, the runner and the
+/// registry, as `dispatch` does, then hands the call to the seam.
+pub(super) async fn dispatch_port<C: super::client::ToolClient>(
+    call: &PendingCall,
+    client: &mut C,
+    ctx: SessionCtx<'_>,
+    is_ghost: bool,
+) -> anyhow::Result<ToolCallOutcome> {
+    let (shell, spec, publish) = match &call.kind {
+        CallKind::PublishPort { shell, spec } => (shell, spec, true),
+        CallKind::UnpublishPort { shell, spec } => (shell, spec, false),
+        _ => {
+            return Ok(ToolCallOutcome::Result(
+                "Error: port-tool dispatch reached with a non-port call.".to_string(),
+            ));
+        }
+    };
+    let caller = call_owner(is_ghost, ctx.session_id);
+    let run = ctx.sandboxes.sbx_runner();
+    port_change_with(
+        ctx.shells, &run, client, &call.id, shell, spec, publish, &caller, is_ghost,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -391,5 +537,415 @@ mod tests {
             .build()
             .unwrap()
             .block_on(fut)
+    }
+
+    // ── port tools (M50 09c)
+
+    const PUBLISH_STDOUT: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/port-publish-stdout.txt");
+    const PORT_LS_ONE: &str = include_str!("../../../tests/fixtures/sbx/v0.56.0/port-ls-one.json");
+    const PORT_LS_EMPTY: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/port-ls-empty.json");
+    const UNPUBLISH_STDOUT: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/port-unpublish-stdout.txt");
+    const PUBLISH_BAD_SPEC_STDERR: &str =
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/port-publish-bad-spec-stderr.txt");
+
+    fn profiled_sandbox_record(index: u32, owner: Owner, profile: Option<&str>) -> ShellRecord {
+        ShellRecord {
+            sandbox: Some("m50-probe-ports".to_string()),
+            profile: profile.map(str::to_string),
+            ..record(index, owner, false, false)
+        }
+    }
+
+    /// Collects what `send` writes so the test can read the frames back.
+    struct PortWriter(Vec<u8>);
+
+    impl tokio::io::AsyncWrite for PortWriter {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            self.0.extend_from_slice(buf);
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    /// The seam driven the way production drives it: canned reply bytes in,
+    /// the outcome and every `Response` frame out.
+    struct PortRun {
+        outcome: ToolCallOutcome,
+        frames: Vec<crate::ipc::Response>,
+    }
+
+    async fn run_port_change(
+        reg: &ShellRegistry,
+        runner: &SbxRunner,
+        canned: Vec<u8>,
+        publish: bool,
+        caller: &Owner,
+        spec: &str,
+        is_ghost: bool,
+    ) -> PortRun {
+        let mut writer = PortWriter(Vec::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(canned));
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let outcome = port_change_with(
+            reg,
+            runner,
+            &mut client,
+            "pc-1",
+            "s3",
+            spec,
+            publish,
+            caller,
+            is_ghost,
+        )
+        .await
+        .expect("the port change must not error");
+        let frames: Vec<crate::ipc::Response> = String::from_utf8_lossy(&writer.0)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        PortRun { outcome, frames }
+    }
+
+    fn reply_bytes(approved: bool, msg: Option<&str>) -> Vec<u8> {
+        let line = serde_json::to_string(&crate::ipc::Request::SandboxShellResponse {
+            id: "pc-1".to_string(),
+            approved,
+            user_message: msg.map(str::to_string),
+        })
+        .unwrap();
+        format!("{line}\n").into_bytes()
+    }
+
+    #[test]
+    fn publish_port_asks_then_publishes_and_lists() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            Some("web"),
+        )]);
+        let (runner, calls, canned) = fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), PUBLISH_STDOUT, ""));
+        canned.lock().unwrap().push(run(Some(0), PORT_LS_ONE, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            true,
+            &caller,
+            "08080",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        assert_eq!(
+            frames[0],
+            crate::ipc::Response::SandboxShellPrompt {
+                id: "pc-1".to_string(),
+                profile: "web".to_string(),
+                lines: vec!["reachable from this machine only (127.0.0.1)".to_string()],
+                command: None,
+                action: Some(
+                    "publish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()
+                ),
+            }
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                port_publish_args("m50-probe-ports", &["8080".to_string()]),
+                port_ls_args("m50-probe-ports"),
+            ]
+        );
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "published 8080 on sandbox m50-probe-ports (shell s3)\n\
+                 ports:\n\
+                 \x20 127.0.0.1:32768 -> 8080/tcp4"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn unpublish_port_asks_then_unpublishes_and_lists() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, canned) = fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), UNPUBLISH_STDOUT, ""));
+        canned.lock().unwrap().push(run(Some(0), PORT_LS_EMPTY, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            false,
+            &caller,
+            "8080",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        assert_eq!(
+            frames[0],
+            crate::ipc::Response::SandboxShellPrompt {
+                id: "pc-1".to_string(),
+                profile: String::new(),
+                lines: Vec::new(),
+                command: None,
+                action: Some(
+                    "unpublish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()
+                ),
+            }
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                port_unpublish_args("m50-probe-ports", &["8080".to_string()]),
+                port_ls_args("m50-probe-ports"),
+            ]
+        );
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "unpublished 8080 from sandbox m50-probe-ports (shell s3)\nports: none".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_declined_publish_makes_no_sbx_call() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(false, None),
+            true,
+            &caller,
+            "8080",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "the prompt is still asked: {frames:?}");
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "The user declined to publish port 8080 on sandbox m50-probe-ports. \
+                 Nothing was changed."
+                    .to_string()
+            )
+        );
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_redirected_publish_returns_the_users_message() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames: _ } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(false, Some("use a fixed port")),
+            true,
+            &caller,
+            "8080",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::UserMessage("use a fixed port".to_string())
+        );
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_bad_spec_is_refused_before_the_prompt() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            true,
+            &caller,
+            "0.0.0.0:80:80",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: port spec \"0.0.0.0:80:80\": only loopback (127.0.0.1) is published; \
+                 publish another address by hand with sbx port publish"
+                    .to_string()
+            )
+        );
+        assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_failed_publish_reports_sbxs_error() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            None,
+        )]);
+        let (runner, calls, canned) = fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", PUBLISH_BAD_SPEC_STDERR));
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames: _ } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            true,
+            &caller,
+            "8080",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: sbx port publish failed: error: invalid port spec \"notaport\": \
+                 invalid sandbox port: \"notaport\" is not a valid port number"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![port_publish_args("m50-probe-ports", &["8080".to_string()])],
+            "port ls is never called after a failed publish"
+        );
+    }
+
+    #[test]
+    fn port_tools_refuse_a_ghost_and_another_sessions_shell() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-b".to_string()),
+            None,
+        )]);
+        let (runner, calls, _canned) = fake();
+        let ghost_caller = call_owner(true, Some("gsid-1"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            true,
+            &ghost_caller,
+            "8080",
+            true,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: publish_port is not available to a Ghost Shell.".to_string()
+            )
+        );
+        assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
+
+        let other_caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_port_change(
+            &reg,
+            &runner,
+            reply_bytes(true, None),
+            true,
+            &other_caller,
+            "8080",
+            false,
+        ));
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result(
+                "Error: shell s3 is not yours (it belongs to chat:sess-b); \
+                 publish_port changes only this session's sandboxes."
+                    .to_string()
+            )
+        );
+        assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
+        assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn inspect_sandbox_names_the_shells_profile() {
+        let reg = registry_with(vec![profiled_sandbox_record(
+            3,
+            Owner::Chat("sess-a".to_string()),
+            Some("web"),
+        )]);
+        let (runner, calls, canned) = fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(0), INSPECT_WITH_PORTS, ""));
+        canned.lock().unwrap().push(run(Some(0), PORT_LS_TWO, ""));
+        let caller = call_owner(false, Some("sess-a"));
+        let result = tokio_block(inspect_sandbox_with(&reg, &runner, "s3", &caller, false));
+        assert_eq!(
+            result,
+            "sandbox m50-probe-ports (profile web), shell s3\n\
+             state: running, up 4s\n\
+             agent: shell\n\
+             cpus: 1, memory: 1g\n\
+             workdir: /home/agent/workspace\n\
+             sessions: 0\n\
+             kits: docker.io/sbx/shell@sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc\n\
+             ports:\n\
+             \x20 127.0.0.1:18081 -> 9090/tcp\n\
+             \x20 127.0.0.1:32768 -> 8080/tcp4"
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            vec![
+                inspect_args("m50-probe-ports"),
+                port_ls_args("m50-probe-ports")
+            ]
+        );
     }
 }

@@ -410,6 +410,12 @@ impl PendingCall {
                 "agent": agent,
             }),
             CallKind::InspectSandbox { shell } => json!({ "shell": shell }),
+            CallKind::PublishPort { shell, spec } | CallKind::UnpublishPort { shell, spec } => {
+                json!({
+                    "shell": shell,
+                    "spec": spec,
+                })
+            }
             CallKind::Shell(ShellCall::CloseShell { shell }) => json!({ "shell": shell }),
             _ => return None,
         };
