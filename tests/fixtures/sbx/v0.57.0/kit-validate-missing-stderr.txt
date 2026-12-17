@@ -1,0 +1,2 @@
+error: kit path ./nonexistent does not exist
+  try: sbx kit validate --help

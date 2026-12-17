@@ -1,0 +1,7 @@
+{
+  "reference": "./reqkit",
+  "kind": "directory",
+  "valid": false,
+  "error": "create-phase kit arg \"token_dir\" has no resolved value",
+  "warnings": []
+}

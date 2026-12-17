@@ -1,0 +1,3 @@
+  Status:  ● running
+  Socket:  /home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock
+  Logs:    /home/user/.local/state/sandboxes/sandboxes/sandboxd/daemon.log

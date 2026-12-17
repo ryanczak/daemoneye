@@ -21,7 +21,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 13a sbx-upgrade-057, not yet drafted. sbx v0.57.0 (stable, 2026-12-16) came out during the milestone, so an upgrade phase goes first, as the README's sbx decision requires. Installing it needs the PE's sudo (`sudo apt install docker-sbx`). Then 13b, the live close.
+**Active phase:** M50 phase 13a sbx-upgrade-057
+([`phase-13a-sbx-upgrade-057.md`](milestones/M50-live-sandboxes/phase-13a-sbx-upgrade-057.md)),
+todo: sbx v0.57.0's captures, the cloud size as `--type`. Then 13b, the live close.
 
 M50 history: Phase 12b sbx-cloud-extras
 ([`phase-12b-sbx-cloud-extras.md`](milestones/M50-live-sandboxes/phase-12b-sbx-cloud-extras.md)),

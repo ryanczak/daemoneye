@@ -1,0 +1,10 @@
+[
+  {
+    "id": "sha256:80b4c80a42eeb6a791f2f5ebeeb7285da1ec3d124191e5dd3227114abfba68d4",
+    "repository": "docker.io/library/sbx-kit-src",
+    "tag": "kit-0f8af3858040",
+    "digest": "sha256:80b4c80a42eeb6a791f2f5ebeeb7285da1ec3d124191e5dd3227114abfba68d4",
+    "created_at": "2026-12-13T21:49:14Z",
+    "size": 5920
+  }
+]

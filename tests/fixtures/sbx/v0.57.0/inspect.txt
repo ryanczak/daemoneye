@@ -1,0 +1,25 @@
+
+  Name:                    m57-probe-a
+  Agent:                   shell
+  Kits:                    docker.io/sbx/shell@sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4
+  State:                   running (5s)
+  Created with:            v0.57.0
+  CPUs:                    1
+  Memory:                  1g
+  Image:                   sandbox-kit-assembled:60a1859da1d928a6
+  Image digest:            sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4
+  Auth mode:               not configured
+  Workspace:               -
+  Working directory:       /home/agent/workspace
+  Clone source:            -
+  Network policy:          sandbox-specific
+  Mount policy:            allowed
+  Configured host mounts:  none
+  Proxy:                   172.17.0.0:3128
+  Secrets:                 none
+  MCP gateway:             configured
+  MCP mode:                dynamic
+  MCP servers:             none
+  Ports:                   none published
+  Sessions:                0
+  Daemon:                  v0.57.0   uptime 50s

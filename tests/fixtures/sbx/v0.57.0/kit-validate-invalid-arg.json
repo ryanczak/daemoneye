@@ -1,0 +1,7 @@
+{
+  "reference": "./argkit",
+  "kind": "directory",
+  "valid": false,
+  "error": "kit arg \"scripts_dir\": value \"bad path\" does not match pattern \"^/[A-Za-z0-9_/.-]+$\"",
+  "warnings": []
+}

@@ -1,0 +1,31 @@
+{
+  "id": "a9f0d08a-3d9c-4441-aa85-863d3181947d",
+  "created_at": "2026-12-17T08:00:26-08:00",
+  "name": "m57-probe-a",
+  "agent": "shell",
+  "kits": [
+    "docker.io/sbx/shell@sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4"
+  ],
+  "state": "running",
+  "created_version": "v0.57.0",
+  "uptime": "5s",
+  "image": "sandbox-kit-assembled:60a1859da1d928a6",
+  "image_digest": "sha256:b107e12a8814827b8fa8a923c8f5dc62a3db626ca3c2245edd1767113814fca4",
+  "cpus": 1,
+  "memory": "1g",
+  "network": "m57-probe-a",
+  "network_policy": {
+    "scope": "sandbox"
+  },
+  "proxy": "172.17.0.0:3128",
+  "mcp_gateway": true,
+  "mcp_mode": "dynamic",
+  "mcp_servers": [],
+  "runtime_mounts": [],
+  "sessions": 0,
+  "daemon_version": "v0.57.0",
+  "daemon_uptime": "50s",
+  "host_mounts": [],
+  "working_dir": "",
+  "effective_working_dir": "/home/agent/workspace"
+}

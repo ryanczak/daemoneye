@@ -1,0 +1,3 @@
+info: "shell" now ships as a kit; resolving docker.io/sbx/shell:latest
+error: --clone requires a Git repository, but /tmp/scratch/clone-probe/plain is not in a Git repository
+  try: sbx create --help

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "m57-probe-a",
+    "id": "a9f0d08a-3d9c-4441-aa85-863d3181947d",
+    "agent": "shell",
+    "status": "stopped",
+    "last_used_at": "2026-12-17T16:00:38.185603052Z",
+    "cpus": 1,
+    "memory": "1g",
+    "memory_mib": 1024,
+    "created_at": "2026-12-17T16:00:26Z",
+    "effective_working_dir": "/home/agent/workspace"
+  }
+]

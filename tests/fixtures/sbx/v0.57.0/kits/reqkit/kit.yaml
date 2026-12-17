@@ -1,0 +1,13 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+args:
+  token_dir:
+    pattern: '^/[a-z/]+$'
+    description: no default
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: [sh, -c, "mkdir -p ${{ kit.args.token_dir }}"]
+          user: "0"

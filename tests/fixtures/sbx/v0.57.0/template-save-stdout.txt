@@ -1,0 +1,3 @@
+  ○ snapshotting image in sandbox m57-probe-a
+  ✓ snapshotted image in sandbox m57-probe-a (0s)
+Saved template docker.io/library/m57-probe-tpl:v1

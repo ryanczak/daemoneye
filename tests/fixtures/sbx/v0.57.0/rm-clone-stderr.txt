@@ -1,0 +1,2 @@
+warning: sandbox "m57-probe-clone" runs on an in-container clone (--clone); commits the agent made inside it are lost on removal unless fetched first (fetched branches are mirrored into refs/sandboxes/m57-probe-clone/* and survive removal; recover one with `git branch LOCAL refs/sandboxes/m57-probe-clone/BRANCH`), or ask the agent to push them to an upstream remote
+  try: git fetch sandbox-m57-probe-clone

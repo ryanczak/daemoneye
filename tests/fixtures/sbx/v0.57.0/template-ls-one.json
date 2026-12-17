@@ -1,0 +1,11 @@
+[
+  {
+    "id": "sha256:f5746e94107257c1fc1b6b8af1af8dd2d139fd1e31929a8956292d5671102c84",
+    "repository": "docker.io/library/m57-probe-tpl",
+    "tag": "v1",
+    "digest": "sha256:f5746e94107257c1fc1b6b8af1af8dd2d139fd1e31929a8956292d5671102c84",
+    "flavor": "shell",
+    "created_at": "2026-12-17T16:00:39Z",
+    "size": 233471212
+  }
+]
