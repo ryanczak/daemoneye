@@ -231,3 +231,20 @@ One local probe sandbox, `m50-probe-ports`. It was created with `sbx create --na
   - `runtime_mounts[]`, `ports[]`, `sessions` (number), `daemon_version`, `daemon_uptime`;
   - `host_mounts[]`, `working_dir`, `effective_working_dir`.
 - **Unpublish answers "requested".** `port ls` right after it no longer lists the port.
+
+## Environment, working directory and user, measured for M50 phase 10 (2026-12-17)
+
+One local probe sandbox, `m50-probe-env`. It was created with `sbx create --name m50-probe-env --no-progress --pull missing -e PROBE_A=alpha -e BOTH=from-flag --env-file <file> --deny-network '**' shell`, where `<file>` held `FROMFILE=file-value`, a `#` comment line and `BOTH=from-file`. It was removed afterwards, and `sbx ls --json` read `[]`.
+
+| File | Command | Exit |
+|---|---|---|
+| `exec-workdir-missing-stderr.txt` | `sbx exec -w /nonexistent-dir <n> pwd` | 127 |
+| `exec-user-missing-stderr.txt` | `sbx exec -u nosuchuser <n> id` | 126 |
+
+- **`create -e` and `create --env-file` reach every later `exec`**, with or without `-it`.
+  - `sbx exec <n> sh -c 'echo $PROBE_A $FROMFILE $BOTH'` printed `alpha file-value from-flag`, so a `-e` wins over the file.
+  - An `exec -e X=1` adds to the create-time environment; it does not replace it.
+  - `inspect --json` shows none of these variables.
+- **The default exec** runs as `agent` (uid 1000) in `/home/agent/workspace`.
+- **`exec -w /tmp`** runs in `/tmp`. A missing directory exits 127, with sbx's `chdir to …` line printed twice.
+- **`exec -u root`** runs as uid 0. An unknown user exits 126 with `user <u> not found`. `sbx exec --help` says `--user` is not supported with `--cloud`.
