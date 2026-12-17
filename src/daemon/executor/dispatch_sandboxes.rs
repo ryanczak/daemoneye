@@ -1323,7 +1323,8 @@ mod tests {
             .unwrap()
             .push(run(Some(0), TEMPLATE_LS_ONE, ""));
         let caller = call_owner(false, Some("sess-a"));
-        let _keep = hold_shell_lock("s5");
+        // No lock held for s5: its host reads as gone, so only the sandbox
+        // filter keeps it unstamped.
         let PortRun {
             outcome: _,
             frames: _,

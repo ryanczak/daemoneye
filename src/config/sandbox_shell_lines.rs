@@ -164,6 +164,20 @@ mod tests {
     /// A kept profile's panel says the sandbox is stopped and reused, not
     /// removed (M50 13c F2).
     #[test]
+    fn sandbox_run_lines_end_with_the_command_line() {
+        let profile = SandboxProfile::default();
+        assert_eq!(
+            sandbox_run_lines("default", &profile),
+            vec![
+                "profile: default".to_string(),
+                "workload: shell".to_string(),
+                "network: none (no host is reachable)".to_string(),
+                "the sandbox is removed when the command ends".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn a_kept_profile_says_the_sandbox_is_kept() {
         let profile = SandboxProfile {
             keep: true,
