@@ -37,7 +37,7 @@ A new AI tool, `inspect_sandbox(shell)`, in a new **deferred** group `sandboxes`
    1. A ghost: `Error: inspect_sandbox is not available to a Ghost Shell.`
    2. An id the registry does not hold, or a record with `exited_unix.is_some()`: `knowledge::unknown_shell_error(reg, id)`, verbatim. It is `pub(crate)` in `src/daemon/executor/knowledge/shell_watch.rs` and re-exported at `src/daemon/executor/knowledge/mod.rs:61`.
    3. Another owner, meaning `record.owner.key() != caller.key()` and the owner is not `Owner::User`: `Error: shell <id> is not yours (it belongs to <owner key>); inspect_sandbox reads only this session's sandboxes.`
-   3. A record with `sandbox: None`: `Error: shell <id> is not a sandbox shell.`
+   4. A record with `sandbox: None`: `Error: shell <id> is not a sandbox shell.`
 5. **A failed sbx call** (a non-zero exit, or output that does not parse) gives `Error: sbx inspect failed: <first non-empty line of its output>`, or `Error: sbx port ls failed: …` for the second call.
 
 ## You have 1200 turns (max_turns). Use them efficiently.
