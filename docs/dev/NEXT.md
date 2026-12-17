@@ -21,12 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 09a sbx-inspect-ports
-([`phase-09a-sbx-inspect-ports.md`](milestones/M50-live-sandboxes/phase-09a-sbx-inspect-ports.md)),
-todo: `inspect` and `port` argv and parsers pinned to captured output, and
-the profile's `publish`. Phase 09 was split into 09a and 09b.
+**Active phase:** M50 phase 09b sandbox-inspect-tool
+([`phase-09b-sandbox-inspect-tool.md`](milestones/M50-live-sandboxes/phase-09b-sandbox-inspect-tool.md)),
+todo: `inspect_sandbox`, the first tool of a deferred `sandboxes` group.
 
-M50 history: Phase 08 ui-issues
+M50 history: Phase 09a sbx-inspect-ports
+([`phase-09a-sbx-inspect-ports.md`](milestones/M50-live-sandboxes/phase-09a-sbx-inspect-ports.md)),
+done 2026-12-16 (approved first try; `PortSpec` lives in `config::sandbox_ports`
+for the layering gate).
+Phase 08 ui-issues
 ([`phase-08-ui-issues.md`](milestones/M50-live-sandboxes/phase-08-ui-issues.md)),
 done 2026-12-16 (escalated: the executor built it; the bounce — the 8-bit
 SGR flush, an allow-hidden import, an inflated allowlist count — was taken

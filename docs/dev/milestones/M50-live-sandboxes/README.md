@@ -98,7 +98,8 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 07 | input-cursor ([phase-07-input-cursor.md](phase-07-input-cursor.md)): a drawn `_` cursor (reverse video over a character) in the input box, prompts, the approval and credential panels and type-ahead, on the hardware cursor's cell; the full-row clamp fix | done |
 | 08 | ui-issues ([phase-08-ui-issues.md](phase-08-ui-issues.md)): #30 (the escape-parser residue, the parser moved to `render_ansi.rs`) and #32 (the `update_schedule` panel heading and the empty `⚙` line) | done |
 | 09a | sbx-inspect-ports ([phase-09a-sbx-inspect-ports.md](phase-09a-sbx-inspect-ports.md)): `inspect --json` and `port` argv and parsers pinned to v0.56.0 fixtures; `PortSpec` (loopback only); the profile's `publish` | done        |
-| 09b | sandbox-tools: tools to inspect a live sandbox and to publish or unpublish its ports, always asked | todo |
+| 09b | sandbox-inspect-tool ([phase-09b-sandbox-inspect-tool.md](phase-09b-sandbox-inspect-tool.md)): `inspect_sandbox(shell)` in a new deferred `sandboxes` group | todo |
+| 09c | sandbox-port-tools: `publish_port` / `unpublish_port`, always asked | todo |
 | 10 | sbx-env-workdir-user: the profile's non-secret `env` and `env_file` and its `workdir`; `exec -u` for sandbox commands | todo |
 | 11 | sbx-templates-lifecycle: the profile's `template` and `pull`; `keep` (a sandbox that outlives its shell, stopped, in a ledger the sweep spares); `template save`, always asked | todo |
 | 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |
