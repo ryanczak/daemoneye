@@ -2,7 +2,7 @@
 
 **Goal:** The agent and the user can launch a script, a command or a coding agent (`claude`, `codex`, …) in an sbx sandbox built from a named profile, then watch it and drive it live, as they do any PTY shell. The milestone also covers the sbx CLI options profiles lack and polishes the UI around sandboxes.
 
-**Status:** planning. Scoped 2026-12-15 against `adbd8d22` (2.21.0).
+**Status:** done. Scoped 2026-12-15 against `adbd8d22` (2.21.0); closed 2026-12-17 as 2.22.0.
 
 **Release:** 2.22.0
 
@@ -108,10 +108,48 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 12a | sbx-clone ([phase-12a-sbx-clone.md](phase-12a-sbx-clone.md)): the profile's `clone` — a kept sandbox shell on an in-sandbox clone of a host Git repository (`create --clone`), clone needs keep | done |
 | 12b | sbx-cloud-extras ([phase-12b-sbx-cloud-extras.md](phase-12b-sbx-cloud-extras.md)): the cloud profile's `platform` and `volumes` (`--platform`, `-v`), checked at load; the ttl extension is deferred to a follow-up issue | done |
 | 13a | sbx-upgrade-057 ([phase-13a-sbx-upgrade-057.md](phase-13a-sbx-upgrade-057.md)): sbx v0.57.0 (stable, 2026-12-16) installed and captured in `tests/fixtures/sbx/v0.57.0/`; every parser reads the captures; the cloud size sent as `--type <size>` (`included` added); the pin and the version notes | done |
-| 13b | live-close ([phase-13b-live-close.md](phase-13b-live-close.md)): the live session on v0.57.0 (done), both live contracts (cloud fails at egress), the findings, the docs pass, the close (PE gates) | in-progress |
+| 13b | live-close ([phase-13b-live-close.md](phase-13b-live-close.md)): the live session on v0.57.0 (done), both live contracts (cloud fails at egress), the findings, the docs pass, the close (PE gates) | done |
 | 13c | live-findings ([phase-13c-live-findings.md](phase-13c-live-findings.md)): F2 kept-profile wording, F3 shells ended by save_template stamped, F4 the false unused-profile warning dropped (PE, 2026-12-17) | done |
 
 ## Notes
 
 - **Not in M50:** `--page-size`, the governance `--profile`, `--skills`, `--image-ref`, `sbx move`, `sbx env` (sbxenv.yaml), `sbx volume` management, and cloud sandbox shells (proposed decision 1).
 - DaemonEye as an MCP server (M44 decision 2) moves after M50.
+
+## Retrospective (2026-12-17)
+
+**Outcome.** Every exit criterion was met live on pinky (sbx v0.57.0), except one.
+- The agent opened a `claude` sandbox shell, launched Claude Code, read its screen, typed into it, and closed it with the sandbox torn down. The user attached to the same shell and drove it.
+- `run_sandbox` returned its report.
+- A kept sandbox survived a close and a reopen with its files, and saved as a template.
+- `/sandbox`, `/shells`, `top` and the status bar showed sandbox shells.
+- The input cursor sat on the right cell with wide characters.
+- **The exception: the cloud live contract** fails at its egress step on v0.57.0. Three billed probes, two of them PE-approved, plus the three of 13a, isolated the cause: under the account's governed `deny-all` policy, sbx ignores the create-time `--allow-network`.
+  - The PE shipped with it as a known limit (#38).
+  - The local contract passes.
+
+**Phases.** There were 27 phases: 26 executed by GLM-5.3-Flash, plus the live close.
+- Five were approved first try: 01, 03b, 09a, 09b and 11c.
+- One was a session takeover after a hard fail (05a).
+- The rest bounced once, and the architect took each bounce over.
+- No phase exhausted its assist budget.
+- The `/rexymcp:auto` run covered 01 through 13a in one loop of 25 phases.
+
+**What went well.**
+- Building on the existing `SbxBackend` shell substrate made "view and control" nearly free. The engine and the tool were separate phases, an internal API first (02a, 04a), and each was reviewed alone.
+- Fixtures captured at drafting for every new sbx verb (09–12) kept the parsers honest. Recapturing all of them at v0.57.0 (13a) found only additive changes.
+
+**What did not.**
+- Bounces were small but near-universal. The dominant class was missing_spec_test: tests that cannot fail on the thing they name. Examples are 13c's held lock and 13a's non-whole argv asserts. The review mutation checks caught every one.
+- Phase 06a stalled read-only (111 turns) before a refined re-dispatch.
+
+**Calibration to carry.**
+- For a "this other X stays untouched" test, the spec should say: do not make X ineligible some other way. That covers held locks, other owners and an exited stamp.
+- A live session belongs before the close, not at it. F2–F4 were found only live, and cost a whole extra phase (13c).
+
+**Follow-ups.**
+- #38: cloud create-time allow on sbx v0.57.0.
+- The `sbx --cloud ttl` extension.
+- F5: a sandbox shell's foreground reads `running <remote>`.
+- F6: an interactive launch is not the shell's `last`.
+- A shell whose host dies outside `close_shell` / `save_template` stays `live` until the hourly reap.

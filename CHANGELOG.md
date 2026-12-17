@@ -6,6 +6,84 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [2.22.0] — 2026-12-17 — M50 Live sandboxes
+
+M50 Live sandboxes lets the agent and the user launch a script, a command or a
+coding agent (`claude`, `codex`, …) in an sbx sandbox built from a named
+profile, then watch and drive it live like any PTY shell. Profiles gain the sbx
+options they lacked, the UI around sandboxes is polished, and DaemonEye now
+runs on sbx v0.57.0. The retrospective is in
+`docs/dev/milestones/M50-live-sandboxes/README.md`.
+
+### Added
+- **Sandbox shells.** `open_shell` takes `sandbox: "<profile>"` and an
+  optional `agent` (an sbx built-in agent such as `claude` or `codex`).
+  - It opens a PTY shell in a fresh `de-shell-*` sandbox built from the
+    profile.
+  - The agent runs TUIs in it, reads its screen and types into it. You can
+    `/attach` and drive it too.
+  - The open is asked first, through a plain-language panel naming what the
+    sandbox can reach. `[A]pprove for this profile` covers later opens.
+  - The sandbox is torn down, with its egress logged, when its last shell
+    ends.
+  - Ghosts are refused, and cloud profiles too.
+- **`/sandbox [profile] [agent]`** opens a sandbox shell you own and attaches
+  to it. A bare `/sandbox` lists the live sandbox shells and the profiles.
+  `/shells`, `top`, `list_shells` and the status bar (`📦 N sandboxes`) show
+  which shells are sandboxed, and in which profile.
+- **`run_sandbox`** (#37) runs one command in a fresh `de-run-*` sandbox from a
+  named profile. It reports the exit code, blocked hosts, missing commands and
+  paths, and the output, then removes the sandbox. It is asked on every call.
+- **The `sandboxes` tool group** works on a sandbox shell's sandbox.
+  - `inspect_sandbox` shows its state, size, kits, working directory and
+    ports.
+  - `publish_port` and `unpublish_port` publish to `127.0.0.1` only.
+  - `save_template` saves the sandbox as an sbx template, stopping it first.
+  - Each change is asked every time, and never covered by a session grant.
+- **Profile options:**
+  - `publish`;
+  - non-secret `env` and `env_file`;
+  - `workdir` and `user`, used on every exec;
+  - `template` and `pull`;
+  - `keep`: one `de-shell-keep-<profile>` sandbox that is stopped, never
+    removed, when unused, and reused with its files;
+  - `clone`: a kept sandbox's agent works on a private clone of a host Git
+    repository.
+
+  Cloud profiles gain `size = "included"`, `platform` and `volumes`. Every
+  option is checked at load.
+- **Attached mode.**
+  - `[chat] attach_detach_key` (default `ctrl-]`).
+  - `Ctrl-c` and `Ctrl-p` reach a full-screen program.
+  - Shift-PgUp and Shift-PgDn scroll back.
+- **A visible cursor** (`_`) in the chat input, the prompts, the panels and
+  type-ahead. It sits on the right cell for wide characters, wrapped lines and
+  hard newlines.
+
+### Changed
+- **sbx v0.57.0** is the measured contract, with fixtures under
+  `tests/fixtures/sbx/v0.57.0/`. A cloud sandbox's size is sent as `--type`.
+- **The startup gate's wait** runs under the turn's keepalive, after the cheap
+  refusals (#35).
+- **No more false unused warning.** The workspace check no longer calls a
+  profile unused because no agent, runbook, host or job names it. Any profile
+  can open a sandbox shell.
+
+### Fixed
+- The escape-parser residue in the chat transcript (#30).
+- The `update_schedule` panel heading and the empty `⚙` line (#32).
+- The M49 review nits (#36).
+- A kept profile's panel and `open_shell` result no longer say the sandbox is
+  removed.
+- Shells ended by `save_template` are shown as exited at once.
+
+### Known limits
+- **Cloud egress (sbx v0.57.0, #38).** Under a governed `deny-all` cloud
+  account policy, a cloud sandbox's create-time `--allow-network` has no
+  effect, so a cloud profile's `proxy_allow` hosts are unreachable. The cloud
+  live contract fails at its egress step until sbx fixes this.
+- **Local custom secrets** are still not injected on sbx v0.55.0 to v0.57.0.
+
 ## [2.21.0] — 2026-12-15 — M49 Sandbox fitting
 
 M49 Sandbox fitting lets the agent fit an sbx sandbox to one scheduled script

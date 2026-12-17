@@ -21,11 +21,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 13b live-close
-([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
-in-progress: the docs pass, the retrospective and the 2.22.0 release (D1 ship with the cloud known limit, #38; D3 § 2.6 approved).
+**Active phase:** none. M50 closed 2026-12-17 as 2.22.0; the next milestone (DaemonEye as an MCP server) waits on the PE.
 
-M50 history: Phase 13c live-findings
+M50 history: Phase 13b live-close
+([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
+done 2026-12-17 (the live session, the PE's decisions, the docs pass and the 2.22.0 release).
+Phase 13c live-findings
 ([`phase-13c-live-findings.md`](milestones/M50-live-sandboxes/phase-13c-live-findings.md)),
 done 2026-12-17 (escalated: a vacuous stamp test and a deleted test; taken over in 3ad6cbed).
 Phase 13a sbx-upgrade-057

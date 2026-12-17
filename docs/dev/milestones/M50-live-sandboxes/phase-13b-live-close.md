@@ -1,7 +1,7 @@
 # Phase 13b — live-close: the live session on sbx v0.57.0, the findings, and the close
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-17 (at `53e2eb99`)
 **Depends on:** 13a (done)
 **Tags:** language=markdown, kind=live+close, size=m
@@ -118,3 +118,13 @@ The four docs still lack parts of what shipped:
 - Push only on the PE's go-ahead (D4).
 
 ## Update Log
+
+### Update — 2026-12-17 (the PE's decisions and the close)
+
+- **D1, cloud egress.**
+  - Probe 1 (PE-approved, billed): account policy `balanced`, then restored exactly (`reset --force`, then `init deny-all`; the JSON compared equal). A host on the balanced list resolves and returns 200. A post-create per-sandbox allow is refused under Docker governance.
+  - Probe 2 (PE-approved, billed): create-time `--allow-network example.com:443` and `… example.com` both give no DNS and HTTP 000, so the port is not the cause.
+  - The PE shipped with it as a known limit. Filed as #38.
+- **D2, findings F2–F4.** Fixed in phase 13c (done, escalated, `3ad6cbed`).
+- **D3, architecture.md § 2.6.** Approved by the PE. The docs pass landed in CLAUDE.md, the README, `sre.toml` and § 2.6.
+- **The close.** The retrospective is in the README. CHANGELOG `[2.22.0]`, the Cargo bump, the release commit and the tag `v2.22.0` follow. The push waits on the PE (D4).
