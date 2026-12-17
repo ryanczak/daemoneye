@@ -1,5 +1,5 @@
-//! The `[sandbox.profile.<name>]` lifecycle keys — `template`, `pull` and
-//! `keep` — checked lexically before any `sbx` call, the way `sandbox_env`
+//! The `[sandbox.profile.<name>]` lifecycle keys — `template`, `pull`,
+//! `keep` and `clone` — checked lexically before any `sbx` call, the way `sandbox_env`
 //! checks the environment keys. Each problem is one message plus its
 //! severity; the caller decides what to do with it. Pure.
 
@@ -33,9 +33,10 @@ pub fn template_tag_is_valid(tag: &str) -> bool {
 
 const PULL_POLICIES: &[&str] = &["always", "missing", "never"];
 
-/// One profile's template problems, as `(key, message, severity)` triples in
-/// template-then-pull-then-keep order. A cloud profile reports only the
-/// cloud message for each key it sets. Pure.
+/// One profile's lifecycle problems, as `(key, message, severity)` triples
+/// in template, pull, keep, clone order. A cloud profile reports only the
+/// cloud message for each key it sets; a local `clone` reports the missing
+/// `keep` before a bad path. Pure.
 pub fn profile_template_problems(
     name: &str,
     profile: &crate::config::SandboxProfile,
@@ -114,26 +115,28 @@ pub fn profile_template_problems(
                 format!("[sandbox] profile.{name} clone: a cloud sandbox has no host repository"),
                 Severity::Error,
             ));
-        } else if !profile.keep {
-            out.push((
-                "keep".to_string(),
-                format!(
-                    "[sandbox] profile.{name} clone: needs keep = true — the agent's commits live \
-                     only in the sandbox until fetched, and a sandbox that is not kept is removed \
-                     when its shell ends"
-                ),
-                Severity::Error,
-            ));
-        }
-        if !clone_is_a_host_path(clone) {
-            out.push((
-                "clone".to_string(),
-                format!(
-                    "[sandbox] profile.{name} clone \"{clone}\": an absolute path or ~/…, to a \
-                     Git repository"
-                ),
-                Severity::Error,
-            ));
+        } else {
+            if !profile.keep {
+                out.push((
+                    "keep".to_string(),
+                    format!(
+                        "[sandbox] profile.{name} clone: needs keep = true — the agent's commits \
+                         live only in the sandbox until fetched, and a sandbox that is not kept is \
+                         removed when its shell ends"
+                    ),
+                    Severity::Error,
+                ));
+            }
+            if !clone_is_a_host_path(clone) {
+                out.push((
+                    "clone".to_string(),
+                    format!(
+                        "[sandbox] profile.{name} clone \"{clone}\": an absolute path or ~/…, to \
+                         a Git repository"
+                    ),
+                    Severity::Error,
+                ));
+            }
         }
     }
     out
@@ -220,6 +223,25 @@ mod tests {
             profile_template_problems("web", &kept_profile(false)),
             vec![],
             "web is a fine kept name"
+        );
+    }
+
+    /// A cloud profile reports only the cloud message, even with a bad
+    /// clone path (bug-12a-1).
+    #[test]
+    fn a_cloud_clone_reports_only_the_cloud_message() {
+        let cloud_bad_clone = SandboxProfile {
+            cloud: Some(Default::default()),
+            clone: Some("src/x".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_template_problems("p", &cloud_bad_clone),
+            problems(vec![(
+                "clone",
+                "[sandbox] profile.p clone: a cloud sandbox has no host repository".to_string(),
+                Severity::Error,
+            )])
         );
     }
 
