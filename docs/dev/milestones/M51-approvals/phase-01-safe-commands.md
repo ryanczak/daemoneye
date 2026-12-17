@@ -250,3 +250,37 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 ### Update — 2026-12-17 22:00 (started)
 
 Status flipped to `in-progress` (here and in the M51 README phase table). Beginning with edit 1 — the `pub(crate)` visibility changes in `sudo.rs` — then the new `daemon::approval` module and its table-driven tests.
+
+### Update — 2026-12-17 22:40 (end-to-end verification)
+
+All acceptance criteria run from `bash -c`, once each, against the committed tree:
+
+1. Named-test presence check printed nothing (no `missing:` lines).
+2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` →
+   `test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 4755 filtered out; finished in 0.00s`
+3. `grep -c '^pub mod approval;' src/daemon/mod.rs` → `1`
+4. `git diff -U0 d58f15cf -- src/daemon/utils/sudo.rs | grep '^+' | grep -v '^+++' | grep -vc 'pub(crate)'` → `0` (sudo.rs visibility-only)
+5. `cargo test --lib sudo_detect 2>&1 | grep 'test result'` →
+   `test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 4747 filtered out; finished in 0.00s`
+6. `git diff --name-only d58f15cf | grep -vE '…'` printed nothing (closed file list held; a temporary probe example was removed before the check).
+7. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+
+Mutation checks (each run once, then restored):
+
+1. Redirection rule disabled (`if true { return Ok(i) }` before the target check) →
+   `test daemon::approval::safe::tests::unsafe_commands_name_their_reason ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`
+2. `find`'s denied words emptied (`denied_argument(command, args, &[])`) →
+   `test daemon::approval::safe::tests::unsafe_commands_name_their_reason ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`
+3. `add` checked before `remove` →
+   `test daemon::approval::safe::tests::remove_wins_over_add ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`
+4. Final `command_has_sudo` check deleted →
+   `test daemon::approval::safe::tests::unsafe_commands_name_their_reason ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`
+
+Gate commands: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test`
+`grep 'test result' | grep -vc 'ok\.'` → `0`. Hygiene caps: `safe.rs` 754 lines
+(under 800), no function over 150 lines in either new file.
