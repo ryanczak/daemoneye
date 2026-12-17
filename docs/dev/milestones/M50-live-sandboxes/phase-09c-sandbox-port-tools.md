@@ -1,7 +1,7 @@
 # Phase 09c — sandbox-port-tools: `publish_port` / `unpublish_port`, always asked
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-17 (facts checked against `8102e7f4`)
 **Depends on:** phase 09a (`PortSpec`, `port_publish_args`, `port_unpublish_args`), phase 09b (`dispatch_sandboxes.rs`, the `sandboxes` group)
 **Estimated diff:** about +450 lines: two tools through the add-a-tool checklist, one IPC field, one client panel branch, about twelve tests, the docs
@@ -163,3 +163,144 @@ Work on phase 09c has begun: the `action` field on `SandboxShellPrompt`, the `sa
 3. Write the session grant on an action prompt's `a` → `test cli::commands::stream::prompts_sandbox::action_tests::an_action_prompt_never_uses_the_session_grant ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4672 filtered out; finished in 0.00s` (the reply line read `✓ approved — profile web auto-approved for this session`).
 
 After each mutation the change was reverted and the named test passed again. The final full `cargo test` run is all `ok.`; `cargo fmt --all -- --check`, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` are all clean.
+
+### Update — 2026-12-17 03:29 (complete, server-authored)
+
+**Summary:** Implemented phase 09c end to end: two new deferred `sandboxes` tools, `publish_port` / `unpublish_port`, behind the full add-a-tool plumbing (`CallKind` arms in `pending.rs`/`pending_wire.rs`/`pending_summary.rs`, args structs, `dispatch.rs` and `route.rs` arms, two `Category::Write` `ToolDef`s in `APPROVAL_GATED_TOOLS`). The 09b refusals were factored into `sandbox_target` (all 7 inspect tests untouched and green), the ports block into `render_ports`; the seam `port_change_with` checks the spec with `PortSpec::parse(spec, false)` before any prompt and always sends `to_arg()`. `SandboxShellPrompt` gained a `#[serde(default)] action` field (protocol not bumped), `ask_sandbox_shell` an `action` parameter, and the client panel renders the action header via `sandbox_action_prompt_lines` and passes `command.or(action)` so the session grant is neither read nor written. Twelve new tests, all whole-value asserts; CLAUDE.md, README.md and `sre.toml` updated to 66 tools (34 core + 32 deferred).
+
+**Notes for review:** One deviation from the spec's criterion 2: `grep -cE '"(publish|unpublish)_port",' src/ai/tools/defs.rs` prints `4`, not `2`, because the pattern also matches the two `name:` fields of the `ToolDef`s (the `APPROVAL_GATED_TOOLS` entries are lines 40 and 43; the names are lines 935 and 955) — the phase doc's own criterion-1 analogue in 09b counted the `name:` fields too, so the pattern as written double-counts; the gated list itself holds both names exactly once. The hygiene gate named three files (`ipc.rs` 830→835, `args.rs` 816→830, `dispatch_tests.rs` 2059→2063); each was raised to the count the gate reports with a reason comment, as the spec's fact 3 directs. The port tools also needed a row in `mutation_events_tests.rs`'s write-tool event table (an exemption: sbx changes nothing under `~/.daemoneye`), which the spec did not name but the gate requires. E2E verification (Update Log entry `03:20`): all six acceptance criteria pass, all three mutation checks FAILED with their `test result:` lines pasted and were restored, full `cargo test` all-`ok.`, `fmt`/`build`/`clippy -D warnings` clean, `sbx ls --json` `[]` before and after.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.52s
+
+
+LINT
+    Checking daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.58s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (1274870): No such process
+kill: (-1275563): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -1
+- `README.md` — +2 -2
+- `assets/prompts/sre.toml` — +7 -0
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-09c-sandbox-port-tools.md` — +23 -1
+- `src/ai/tools/args.rs` — +14 -0
+- `src/ai/tools/defs.rs` — +42 -0
+- `src/ai/tools/dispatch.rs` — +2 -0
+- `src/ai/tools/dispatch_tests.rs` — +9 -5
+- `src/ai/types/pending.rs` — +16 -0
+- `src/ai/types/pending_summary.rs` — +3 -0
+- `src/ai/types/pending_wire.rs` — +6 -0
+- `src/cli/commands/ask.rs` — +1 -0
+- `src/cli/commands/stream_prompts_sandbox.rs` — +74 -13
+- `src/daemon/executor/dispatch_open_shell.rs` — +3 -2
+- `src/daemon/executor/dispatch_sandboxes.rs` — +587 -31
+- `src/daemon/executor/mutation_events_tests.rs` — +8 -0
+- `src/daemon/executor/route.rs` — +3 -0
+- `src/daemon/executor/shell_sandbox.rs` — +4 -1
+- `src/ipc.rs` — +42 -0
+- `tests/hygiene_allowlist.txt` — +10 -6
+
+**Commit:** 9af79db5db841b2def6541e4938327ddaf9288ca
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
