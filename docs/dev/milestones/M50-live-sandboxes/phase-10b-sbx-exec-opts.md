@@ -1,7 +1,7 @@
 # Phase 10b — sbx-exec-opts: the profile's `workdir` and `user` on every command exec
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `eeb723da`)
 **Depends on:** phase 10a (`SandboxProfile.workdir` / `.user`, `src/shell/sbx_env.rs`)
 **Estimated diff:** about +350 lines: one options type, three argv builders changed, one argv parser widened, six spawn call sites, about nine tests
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — review: bounced (bug-10b-1 a runbook fit trial's ghost shell takes the ghost's cleared profile options, not the draft's; bug-10b-2 a second `run_sandbox_runs_as_the_profiles_user` in `dispatch_open_shell.rs` passes under mutation 3). Status `in-progress`.
+- 2026-12-17 — the bounce taken over by the architect (24755d9e); done.
 
 ## Goal
 
@@ -402,3 +403,20 @@ Bounced on:
 - [bug-10b-2](bugs/bug-10b-2.md) (minor): a second `run_sandbox_runs_as_the_profiles_user` (`dispatch_open_shell.rs:1451`) runs a profile with no user or workdir, so it passes under mutation 3.
 
 Test 10, mutation check 4 and acceptance criteria 7–8 carry the outstanding work.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10b-1, a spec gap; bug-10b-2, a weak duplicate test). Both were small and taken over per the PE's standing rule.
+- **Executor:** GLM-5.3-Flash (227 turns) built the phase; Claude Code (architect) fixed the bounce in 24755d9e.
+- **Scope deviations:** none left. `sbx_tests.rs 2511` is the gate's measured test-line count, with its reason.
+- **Fixes:**
+  - bug-10b-1: `fit_ghost::register` carries the draft's `ExecOpts`, which `TrialGhostStart` passes from `prepared.profile`. `ghost_sandbox::ghost_exec_opts` mirrors `ensure_ghost_sandbox`'s trial short-circuit for the spawn closure in `run_ghost_sandbox_branch`.
+  - bug-10b-2: the duplicate `run_sandbox_runs_as_the_profiles_user` in `dispatch_open_shell.rs` is removed.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4687 passed; 0 failed; 10 ignored`.
+  - Preservation: `sbx ls --json` printed `[]` before and after; the real-HOME leak `find` printed nothing.
+  - Criterion 3 prints `0` six times, criterion 7 prints nothing, and criterion 8 prints `1`.
+  - Mutation 3 (`run_sandbox` back on `exec_args`) gave `run_sandbox_runs_as_the_profiles_user ... FAILED` with `test result: FAILED. 0 passed; 1 failed`.
+  - Mutation 4 (ignore the trial registration) gave `a_trial_ghosts_shell_takes_the_drafts_exec_opts ... FAILED` with `test result: FAILED. 0 passed; 1 failed`.
+- **Calibration:** when a spec names "the profile the sandbox was created from", trace every path that hands back an existing sandbox (here the fit-trial short-circuit), not only the create path.

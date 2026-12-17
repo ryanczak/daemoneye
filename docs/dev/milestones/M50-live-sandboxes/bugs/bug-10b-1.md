@@ -1,7 +1,7 @@
 # Bug 1 on phase-10b: a runbook trial's ghost shell runs with the ghost's profile options, not the draft's, in a sandbox built from the draft
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (24755d9e, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

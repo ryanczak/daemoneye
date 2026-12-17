@@ -1,7 +1,7 @@
 # Bug 2 on phase-10b: a second `run_sandbox_runs_as_the_profiles_user` in dispatch_open_shell.rs passes when run_sandbox ignores the profile
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (24755d9e, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong
