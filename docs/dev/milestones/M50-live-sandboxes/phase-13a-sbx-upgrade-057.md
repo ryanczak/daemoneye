@@ -1,7 +1,7 @@
 # Phase 13a — sbx-upgrade-057: sbx v0.57.0, its captures, and the cloud size sent as `--type`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: [bug-13a-1](bugs/bug-13a-1.md))
 **Drafted:** 2026-12-17 (facts checked against `6e4775fe` plus the new `tests/fixtures/sbx/v0.57.0/`)
 **Depends on:** none
 **Estimated diff:** about +350 lines: about nine capture tests, the `--type` change, the version pin, four doc lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — bounced to in-progress: [bug-13a-1](bugs/bug-13a-1.md) (the v0.56.0 inspect and port-ls tests were moved to v0.57.0; the `--type` test is not a whole-value compare; two allowlist lines not lowered).
 
 ## Goal
 
@@ -132,6 +133,9 @@ The existing cloud create and cloud plan tests change their expected argv and pl
 5. `grep -c 'v0.57.0' README.md` prints at least `3`, and `grep -c 'v0.57.0' assets/prompts/sre.toml` prints at least `1`.
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 7. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+8. (bug-13a-1) `grep -c "fixtures/sbx/v0.56.0/" src/shell/sbx_inspect.rs` prints `5` and `grep -c "m50-probe-ports" src/shell/sbx_inspect.rs` prints `2`: the v0.56.0 inspect and port-ls tests read v0.56.0 again with their f22b16a9 expected values. Both print `0` today. `grep -c "fixtures/sbx/v0.57.0/" src/shell/sbx_inspect.rs` prints at least `5`.
+9. (bug-13a-1) `sed -n "/fn a_cloud_create_sends_the_size_as_type/,/^}/p" src/daemon/executor/sbx_tests.rs | grep -cE "contains|windows|assert!\("` prints `0`, so the test is one whole-argv `assert_eq!`. It prints `4` today. Mutation 1 still fails it.
+10. (bug-13a-1) `grep -c "^file src/shell/sbx.rs 937$" tests/hygiene_allowlist.txt` prints `1` and `grep -c "^file src/config/sandbox.rs 961$" tests/hygiene_allowlist.txt` prints `1`. Both print `0` today. Take each count from the gate (set the line to `1`, run `cargo test --test hygiene`, read the number). Re-measure the `sbx_tests.rs` line the same way.
 
 ## Out of scope
 
