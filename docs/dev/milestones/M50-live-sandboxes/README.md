@@ -106,7 +106,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 11b | sbx-keep ([phase-11b-sbx-keep.md](phase-11b-sbx-keep.md)): the profile's `keep` — a sandbox shell's sandbox `de-shell-keep-<profile>`, stopped (never removed) when no shell uses it, spared by the sweep, reused by the next shell of the profile | done |
 | 11c | sbx-template-save ([phase-11c-sbx-template-save.md](phase-11c-sbx-template-save.md)): `save_template`, always asked — stop the shell's sandbox, `template save`, list it | done |
 | 12a | sbx-clone ([phase-12a-sbx-clone.md](phase-12a-sbx-clone.md)): the profile's `clone` — a kept sandbox shell on an in-sandbox clone of a host Git repository (`create --clone`), clone needs keep | done |
-| 12b | sbx-cloud-extras ([phase-12b-sbx-cloud-extras.md](phase-12b-sbx-cloud-extras.md)): the cloud profile's `platform` and `volumes` (`--platform`, `-v`), checked at load; the ttl extension is deferred to a follow-up issue | review      |
+| 12b | sbx-cloud-extras ([phase-12b-sbx-cloud-extras.md](phase-12b-sbx-cloud-extras.md)): the cloud profile's `platform` and `volumes` (`--platform`, `-v`), checked at load; the ttl extension is deferred to a follow-up issue | in-progress |
 | 13 | live-close: the docs pass, a latest-sbx check, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |
 
 ## Notes

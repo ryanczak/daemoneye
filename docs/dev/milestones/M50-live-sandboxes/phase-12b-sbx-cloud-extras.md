@@ -1,7 +1,7 @@
 # Phase 12b — sbx-cloud-extras: the cloud profile's `platform` and `volumes`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: [bug-12b-1](bugs/bug-12b-1.md))
 **Drafted:** 2026-12-17 (facts checked against `73d0dbfa`)
 **Depends on:** none
 **Estimated diff:** about +220 lines: two cloud keys, their checks, the plan fields, two create flags, about five tests
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — started.
+- 2026-12-17 — bounced to in-progress: [bug-12b-1](bugs/bug-12b-1.md) (a second, shadowing allowlist line for `src/shell/sbx.rs`; stale doc comments in `sandbox_template.rs`).
 
 ### Update — 2026-12-17 (started)
 
@@ -96,9 +97,11 @@ Compare every argv, plan, problem list and `(severity, path, message)` list whol
    for p in "cloud_platform_and_volumes_are_checked:src/config/sandbox_template.rs" "local_profiles_ignore_cloud_only_keys:src/config/sandbox_template.rs" "a_bad_cloud_platform_is_a_config_error_at_its_key:src/config/sandbox.rs" "the_cloud_plan_carries_platform_and_volumes:src/daemon/executor/sbx_tests.rs" "a_cloud_create_sends_platform_and_volumes:src/daemon/executor/sbx_tests.rs"; do t=${p%%:*}; f=${p#*:}; test -f $f && grep -qE "fn $t\b" $f || echo "missing: $t"; done
    ```
 2. `sed -n '/pub struct CloudProfile {/,/^}/p' src/config/sandbox.rs | grep -cE 'pub (platform|volumes): '` prints `2`.
-3. `for f in src/config/sandbox_template.rs src/config/sandbox.rs src/daemon/executor/sbx_tests.rs; do git diff 73d0dbfa -- $f | grep -E '^\+' | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'; done` prints `0` three times.
+3. `for f in src/config/sandbox_template.rs src/config/sandbox.rs src/daemon/executor/sbx_tests.rs; do git diff 73d0dbfa -- $f | grep -E '^\+' | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'; done` prints `1`, `0`, `0` (re-pinned at review). The one `sandbox_template.rs` hit is the production validator `cloud_volume_is_valid`'s `path.starts_with('/') && path != "/" && !path.contains(':')`, which goal 2 asks for. It is not a test assertion, so leave it as it is.
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+6. (bug-12b-1) `grep -c '^file src/shell/sbx.rs ' tests/hygiene_allowlist.txt` prints `1` (prints `2` today). `grep -c '^file src/shell/sbx.rs 950$' tests/hygiene_allowlist.txt` prints `1`. `cargo test --test hygiene 2>&1 | grep 'test result'` shows `0 failed`. Raise the existing line next to the file's comment history and delete the duplicate. Take the count from the gate: set the line to `1`, run `cargo test --test hygiene`, read the number.
+7. (bug-12b-1) `sed -n '1,5p' src/config/sandbox_template.rs | grep -cE 'platform|volumes'` prints at least `1` (prints `0` today). `sed -n '/^\/\/\/ One profile/,/^pub fn profile_template_problems/p' src/config/sandbox_template.rs | grep -cE 'platform|volumes'` prints at least `1` (prints `0` today). Run each from a script file or `bash -c`, so the sed escapes survive.
 
 ## Out of scope
 
@@ -239,3 +242,40 @@ kill: (-2173505): No such process
 **Commit:** 0266b1d32411d7ef380f46dcaef9fd4ab4608115
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-17 (bounced)
+
+The run completed and committed the phase: 68e8e76d is the feature, 0266b1d3 the hygiene caps, and 63d72afe the server-authored bookkeeping. `git status --short` was clean.
+
+Gates were re-run once each at `63d72afe`:
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: exit 0 (`Finished` the dev profile).
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`, no warnings.
+- `cargo test 2>&1 | grep -E "test result|FAILED|panicked"`: 16 `test result:` lines, all `ok`. The lib line is `test result: ok. 4728 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.67s`.
+- `sbx ls --json`: `[]` before and after the test run.
+- The real-HOME leak check (`find /home/matt/.daemoneye -newer /tmp/claude-m50-p12b-marker -type f`, without `var/log`, `var/run` and `var/index`) printed nothing.
+- `cargo test --test sbx_cloud_live --no-run` compiles. The only change to it is the `..Default::default()` in the `CloudProfile` literal.
+
+Criteria:
+- 1 prints nothing.
+- 2 prints `2`.
+- 4 prints `0`, and 5 holds.
+- 3 as worded prints `1`, `0`, `0`, not `0` three times. The one hit is the production validator `cloud_volume_is_valid` (`path.starts_with('/') && path != "/" && !path.contains(':')`), which goal 2 asks for. It is not a test assertion, and every test compares whole values. The criterion was too broad (a spec fault), so it is re-pinned below. It is not a defect of the run.
+
+Mutations were re-run once each and restored with `git checkout`. The executor's Update Log described them but did not paste them.
+1. Drop the `-v` loop from `create_args` → `test daemon::executor::sbx::tests::a_cloud_create_sends_platform_and_volumes ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4737 filtered out; finished in 0.00s`.
+2. `path = path.key(key)` with no split → `test config::sandbox::a_bad_cloud_platform_is_a_config_error_at_its_key ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4737 filtered out; finished in 0.00s`.
+3. Drop `path != "/"` → `test config::sandbox_template::tests::cloud_platform_and_volumes_are_checked ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4737 filtered out; finished in 0.00s`.
+
+Behaviour matches goals 1–5:
+- Both messages are verbatim.
+- The volume grammar splits at the first `:`.
+- The checks run only with a `cloud` table, after `clone`.
+- `cloud_plan` copies both fields.
+- The cloud create puts `--platform` and then each `-v` right after `--memory`, and adds nothing when they are unset. The local creates are untouched.
+
+`src/config/sandbox.rs`: beyond the fields and the new test, the only production change is the template branch's `KeyPath`. It is now built by splitting the key on `.`. The one-segment keys give the same path as before. The mount, publish, env and fallback branches are unchanged, and no existing test was edited or weakened.
+
+`sbx_tests.rs` grew by 114 lines: the two named tests, plus `platform: None, volumes: Vec::new()` in three literals and one `..Default::default()`. Most of it is the two whole argv vectors, which the calibration requires. That is not bloat.
+
+The allowlist counts were measured: with each line set to `1`, the gate reports `file src/config/sandbox.rs 970`, `file src/shell/sbx.rs 950` and `test src/daemon/executor/sbx_tests.rs 2654`, which match the new lines. But `src/shell/sbx.rs` now has **two** lines, the old 947 (line 36, now dead) and the new 950 (line 123). That is [bug-12b-1](bugs/bug-12b-1.md) (minor), together with the stale `sandbox_template.rs` doc comments (nit). Criteria 6–7 carry the work, and criterion 3 is re-pinned. The gates, criteria 1–2 and 4–5, and mutations 1–3 hold.
