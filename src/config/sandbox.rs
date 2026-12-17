@@ -174,6 +174,20 @@ pub struct SandboxProfile {
     /// the primary workspace).
     #[serde(default)]
     pub workdir: Option<String>,
+    /// A local sbx template tag this profile's sandbox is built from, such
+    /// as `my-env:v1`, made with `sbx template save`. Passed as
+    /// `create -t <tag>`; a missing tag fails the create. A cloud sandbox
+    /// takes none. In TOML: `[sandbox.profile.<name>] template = "…"`.
+    /// Default: absent (the image builds from its base).
+    #[serde(default)]
+    pub template: Option<String>,
+    /// The create's image pull policy: `always`, `missing` or `never`.
+    /// Unset means `never` with a `template` and `missing` without one.
+    /// `always` warns: sbx reaches the registry on every create, which
+    /// fails while the OS keychain is locked. A cloud sandbox takes none.
+    /// In TOML: `[sandbox.profile.<name>] pull = "…"`. Default: unset.
+    #[serde(default)]
+    pub pull: Option<String>,
     /// The user commands in this sandbox run as, `<name|uid>[:<group|gid>]`,
     /// passed as `sbx exec -u` (local only — a cloud sandbox runs commands
     /// as its own user). Default: absent (the sandbox's default user).
@@ -258,6 +272,8 @@ impl Default for SandboxProfile {
             env: std::collections::BTreeMap::new(),
             env_file: Vec::new(),
             workdir: None,
+            template: None,
+            pull: None,
             user: None,
             cloud: None,
         }
@@ -534,6 +550,7 @@ impl SandboxConfig {
         let mount_problems = self.mount_warnings();
         let publish_problems = self.publish_warnings();
         let env_problems = self.env_warnings();
+        let template_problems = self.template_warnings();
         self.warnings()
             .into_iter()
             .map(|message| {
@@ -583,6 +600,22 @@ impl SandboxConfig {
                     };
                     return Diagnostic::new(
                         severity,
+                        KeyPath::new()
+                            .key("sandbox")
+                            .key("profile")
+                            .key(profile)
+                            .key(key),
+                        file,
+                        message,
+                    );
+                }
+                // Template problems, the same way: each problem carries its
+                // severity from the producer.
+                if let Some((profile, key, _, severity)) =
+                    template_problems.iter().find(|(_, _, m, _)| *m == message)
+                {
+                    return Diagnostic::new(
+                        *severity,
                         KeyPath::new()
                             .key("sandbox")
                             .key("profile")
@@ -743,6 +776,32 @@ impl SandboxConfig {
             .collect()
     }
 
+    /// Every template/pull problem of this section, as
+    /// `(profile name, key, message, severity)` tuples in [`Self::warnings`]
+    /// order and text. Classification lives here, never in the message text.
+    fn template_warnings(&self) -> Vec<(String, String, String, super::diagnostic::Severity)> {
+        let mut out = Vec::new();
+        let mut names: Vec<&String> = self.profile.keys().collect();
+        names.sort();
+        for name in names {
+            out.extend(self.template_warnings_matching(name, &self.profile[name]));
+        }
+        out
+    }
+
+    /// One profile's template problems, as
+    /// `(profile name, key, message, severity)` tuples.
+    fn template_warnings_matching(
+        &self,
+        name: &str,
+        profile: &crate::config::SandboxProfile,
+    ) -> Vec<(String, String, String, super::diagnostic::Severity)> {
+        crate::config::sandbox_template::profile_template_problems(name, profile)
+            .into_iter()
+            .map(|(key, message, severity)| (name.to_string(), key, message, severity))
+            .collect()
+    }
+
     /// Every warning about this `[sandbox]` section, in a stable order. Pure:
     /// the caller decides what to do with them.
     pub fn warnings(&self) -> Vec<String> {
@@ -801,6 +860,11 @@ impl SandboxConfig {
                 self.env_warnings_matching(name, profile)
                     .into_iter()
                     .map(|(_, _, message)| message),
+            );
+            out.extend(
+                self.template_warnings_matching(name, profile)
+                    .into_iter()
+                    .map(|(_, _, message, _)| message),
             );
             if let Some(cloud) = &profile.cloud
                 && cloud.ttl.get().is_zero()
@@ -1244,6 +1308,64 @@ fn cloud_size_round_trips_as_lowercase_words() {
             "serializes as the lowercase word: {written}"
         );
     }
+}
+
+#[test]
+fn a_bad_template_profile_is_a_config_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "p".into(),
+        crate::config::SandboxProfile {
+            template: Some("Bad Tag".into()),
+            pull: Some("always".into()),
+            ..Default::default()
+        },
+    );
+    let got = cfg.diagnostics("config.toml");
+    let template = got
+        .iter()
+        .find(|d| d.path.to_string() == "sandbox.profile.p.template")
+        .unwrap_or_else(|| {
+            panic!(
+                "the template problem is present: {:?}",
+                got.iter()
+                    .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        (
+            template.severity,
+            template.path.to_string(),
+            template.message.clone()
+        ),
+        (
+            crate::config::Severity::Error,
+            "sandbox.profile.p.template".to_string(),
+            "[sandbox] profile.p template \"Bad Tag\": an image tag, such as my-env:v1".to_string()
+        )
+    );
+    let pull = got
+        .iter()
+        .find(|d| d.path.to_string() == "sandbox.profile.p.pull")
+        .unwrap_or_else(|| {
+            panic!(
+                "the pull problem is present: {:?}",
+                got.iter()
+                    .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        (pull.severity, pull.path.to_string(), pull.message.clone()),
+        (
+            crate::config::Severity::Warning,
+            "sandbox.profile.p.pull".to_string(),
+            "[sandbox] profile.p pull \"always\": sbx reaches the registry on every create, \
+             which fails while the OS keychain is locked"
+                .to_string()
+        )
+    );
 }
 
 #[test]

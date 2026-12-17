@@ -21,6 +21,10 @@ pub use super::sbx_secret::{
     parse_secret_ls, secret_ls_all_args, secret_ls_args, secret_ls_global_args, secret_rm_args,
     secret_set_args,
 };
+pub use super::sbx_template::{
+    TemplateImage, apply_template_args, effective_pull, parse_template_ls_json, template_ls_args,
+    template_rm_args, template_save_args,
+};
 
 /// How the sandbox may reach the network. `None` denies all egress with
 /// `--deny-network '**'`; `Proxy` narrows the operator's global sbx policy

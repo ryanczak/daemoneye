@@ -1578,6 +1578,63 @@ async fn create_with_sets_the_profiles_environment() {
 }
 
 #[tokio::test]
+async fn create_with_builds_from_the_profiles_template() {
+    let (_home, _dir) = crate::test_home();
+    let profile = crate::config::SandboxProfile {
+        template: Some("my-env:v1".to_string()),
+        env: std::collections::BTreeMap::from([("A".to_string(), "1".to_string())]),
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, canned) = fake();
+    canned.lock().unwrap().push(ok_run("")); // the create succeeds
+
+    create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Ghost,
+        "r1",
+        kits,
+        None,
+    )
+    .await
+    .expect("a template profile creates");
+
+    let mut expected = sbx::create_args(
+        "de-ghost-r1",
+        &NetworkPlan::None,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let workload = expected.pop().expect("the workload is the last element");
+    let pull = expected
+        .iter()
+        .position(|a| a == "--pull")
+        .and_then(|i| expected.get_mut(i + 1))
+        .expect("a local create carries --pull");
+    *pull = "never".to_string();
+    expected.extend([
+        "-t".to_string(),
+        "my-env:v1".to_string(),
+        "-e".to_string(),
+        "A=1".to_string(),
+        workload,
+    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![expected],
+        "the create carries -t, then -e, before the workload, and pulls never"
+    );
+}
+
+#[tokio::test]
 async fn create_with_refuses_a_relative_env_file() {
     let (_home, _dir) = crate::test_home();
     let profile = crate::config::SandboxProfile {

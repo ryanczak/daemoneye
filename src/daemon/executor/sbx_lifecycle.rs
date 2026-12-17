@@ -442,6 +442,11 @@ pub async fn create_with(
         .map_err(anyhow::Error::msg)?;
     let mounts = resolve_mounts(profile, &mount_home()).map_err(anyhow::Error::msg)?;
     let mut argv = sbx::create_args(name, &plan, &shape, workload, mixins, &profile.kit_args);
+    sbx::apply_template_args(
+        &mut argv,
+        profile.template.as_deref(),
+        profile.pull.as_deref(),
+    );
     let env_files = crate::config::sandbox_env::expand_env_files(profile, &mount_home())
         .map_err(anyhow::Error::msg)?;
     sbx::insert_env_args(&mut argv, &profile.env, &env_files);

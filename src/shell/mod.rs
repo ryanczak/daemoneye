@@ -24,6 +24,7 @@ mod sbx_inspect;
 mod sbx_kit;
 mod sbx_names;
 mod sbx_secret;
+mod sbx_template;
 mod screen;
 mod session;
 pub mod status;

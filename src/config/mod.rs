@@ -26,6 +26,7 @@ pub mod sandbox_env;
 pub mod sandbox_mount;
 pub mod sandbox_ports;
 pub mod sandbox_shell_lines;
+pub mod sandbox_template;
 pub mod schema;
 pub mod secret;
 mod secret_mask;

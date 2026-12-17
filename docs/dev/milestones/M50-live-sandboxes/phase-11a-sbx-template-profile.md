@@ -127,3 +127,75 @@ In `src/daemon/executor/sbx_lifecycle_tests.rs`:
 - Checking at load that the template exists; the create fails, as measured.
 
 ## Update Log
+
+### Update — 2026-12-17 07:12 (started)
+
+Work has begun: the phase status is `in-progress`. Edit order 1–4 is under
+way — `src/shell/sbx_template.rs` (argv builders, parser, `short_ref`,
+`apply_template_args`, six tests), `src/config/sandbox_template.rs` (the
+`profile_template_problems` producer with per-problem severity, three
+tests), the `template` / `pull` keys on `SandboxProfile`, the
+`template_warnings` / `template_warnings_matching` producer pair on
+`SandboxConfig`, the one-line `apply_template_args` hook in `create_with`,
+and the create test.
+
+### Update — 2026-12-17 07:35 (end-to-end verification)
+
+Baseline recorded before the work (2026-12-17 07:12):
+
+- `grep -c 'contains(' src/config/sandbox.rs` → **29** (before)
+- `sbx ls --json` → `[]` (before)
+
+Acceptance criteria, each run from `bash -c '…'` after all gates:
+
+1. Named files and tests present — command printed nothing (exit 0), so
+   every `fn <name>` the criterion greps for exists.
+2. `sed -n '/pub struct SandboxProfile {/,/^}/p' src/config/sandbox.rs |
+   grep -cE 'pub (template|pull): '` → **2**.
+3. `grep -c 'contains(' src/config/sandbox.rs` → **29** (after), equal to
+   the 29 before: no new message-text classification. The template
+   diagnostics classify by equality with the producer's messages plus the
+   producer's own severity, as phase 10a's bug-10a-2 requires.
+4. `for f in src/shell/sbx_template.rs src/config/sandbox_template.rs; do
+   sed -n '/mod tests/,$p' $f | grep -cE 'starts_with\(|\.contains\(|is_err\(\)'; done`
+   → `0` and `0`.
+5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → **0**
+   (full run: 4876 passed, 0 failed across all targets).
+6. `sbx ls --json` after the full test run → `[]` (unchanged).
+
+Gates:
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo build` — zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — clean.
+- `cargo test` — 4876 passed, 0 failed; the only failing-test count line
+  is `0`.
+- Hygiene: `src/config/sandbox.rs` raised to 936 and
+  `src/daemon/executor/sbx_lifecycle.rs` to 808 in
+  `tests/hygiene_allowlist.txt`, with `# M50 11a — …` comments; both are
+  the counts the gate reported.
+- Config reference: `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib --
+  config::reference::` re-blessed
+  `assets/memory/knowledge/config-reference.md` (two new rows,
+  `sandbox.profile.<name>.template` and `.pull`, no `x-reload` added);
+  the plain run then passed 5/5.
+
+Mutation checks (each run once, then the original line restored):
+
+1. Default the pull to `missing` even with a template
+   (`Some(_) | None if template.is_some() => "missing"`):
+   `test shell::sbx_template::tests::template_args_set_the_pull_policy_and_the_tag ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4707 filtered out; finished in 0.00s`
+2. Insert `-t` after the workload (dropped the pop/re-push around the
+   `-t` insert):
+   `test shell::sbx_template::tests::template_args_set_the_pull_policy_and_the_tag ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4707 filtered out; finished in 0.00s`
+3. Classify the `pull "always"` problem as an Error
+   (`Severity::Warning` → `Severity::Error` in the producer):
+   `test config::sandbox::a_bad_template_profile_is_a_config_error ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4707 filtered out; finished in 0.00s`
+
+Positive control: mutation 1 shows the template-argv test fails when the
+effective-pull line is wrong — the suite can fail, so its pass is
+informative; the `sbx ls --json` `[]` before/after pair shows the daemon
+state was real and unchanged.

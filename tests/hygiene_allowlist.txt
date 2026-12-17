@@ -102,5 +102,9 @@ file src/cli/commands/stream_prompts.rs 811
 # push sandbox.rs past its cap, with the producer-side severity lookup
 # (bug-10a-2); the create-time env hook (the expand_env_files call and the
 # insert_env_args line) pushes sbx_lifecycle.rs past its.
-file src/config/sandbox.rs 871
-file src/daemon/executor/sbx_lifecycle.rs 803
+# M50 11a — the two profile keys (template, pull), their doc lines and the
+# template_warnings / template_warnings_matching pair (severity from the
+# producer) push sandbox.rs past its cap; the one-line apply_template_args
+# hook pushes sbx_lifecycle.rs past its.
+file src/config/sandbox.rs 936
+file src/daemon/executor/sbx_lifecycle.rs 808
