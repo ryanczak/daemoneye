@@ -1,7 +1,7 @@
 # Phase 11b — sbx-keep: a kept sandbox shell, which outlives its shell (stopped) and is reused
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `3a631037`)
 **Depends on:** 11a (done)
 **Estimated diff:** about +350 lines: one profile key, one name helper, one reuse step, one teardown branch, one sweep filter, about nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-17 — the executor hard-failed (CumulativeOutputFlood, turn 247) with the work nearly done and uncommitted; the architect took it over (728b7425); done.
 
 ## Goal
 
@@ -79,7 +80,7 @@ A profile with `keep = true` gives **sandbox shells** (`open_shell` with `sandbo
    - `forget_and_teardown_forgets_then_removes` (in `ghost_sandbox.rs`'s tests) is the teardown test to copy.
    - `reap_tears_down_only_unused_shell_sandboxes` (in `shell_sandbox.rs`'s tests) is the reaper test.
    - The `open_sandbox_shell_with` tests in the same module are the open tests, with their fake runner and their spawn served in-process.
-   - The `stale_daemon_sandboxes` tests in `src/shell/sbx_tests.rs` are the sweep tests.
+   - The `stale_daemon_sandboxes` tests in `src/daemon/executor/sbx_tests.rs` are the sweep tests.
    - The `profile_template_problems` tests are the check tests.
 3. **Caps.**
    - `src/config/sandbox.rs` (936), `src/daemon/executor/sbx_lifecycle.rs` (808) and `src/shell/sbx.rs` (947) are allowlisted.
@@ -137,7 +138,7 @@ Compare every argv, every recorded-call list, every `Teardown`, every `SandboxSh
 
 1. Every named test exists. This prints nothing:
    ```
-   for p in "kept_names_are_shell_sandboxes:src/shell/sbx_names.rs" "the_sweep_spares_kept_sandboxes:src/shell/sbx_tests.rs" "keep_needs_a_local_profile_with_a_sandbox_name:src/config/sandbox_template.rs" "a_kept_sandbox_is_stopped_never_removed:src/daemon/executor/ghost_sandbox.rs" "a_kept_sandbox_that_will_not_stop_is_a_failure:src/daemon/executor/ghost_sandbox.rs" "a_kept_profile_reuses_its_listed_sandbox:src/daemon/executor/shell_sandbox.rs" "a_kept_profile_creates_when_nothing_is_listed:src/daemon/executor/shell_sandbox.rs" "the_reaper_stops_a_kept_sandbox_no_shell_uses:src/daemon/executor/shell_sandbox.rs" "kept_notes_name_the_sandbox:src/daemon/executor/shell_sandbox.rs"; do t=${p%%:*}; f=${p#*:}; grep -qE "fn $t\b" $f || echo "missing: $t"; done
+   for p in "kept_names_are_shell_sandboxes:src/shell/sbx_names.rs" "the_sweep_spares_kept_sandboxes:src/daemon/executor/sbx_tests.rs" "keep_needs_a_local_profile_with_a_sandbox_name:src/config/sandbox_template.rs" "a_kept_sandbox_is_stopped_never_removed:src/daemon/executor/ghost_sandbox.rs" "a_kept_sandbox_that_will_not_stop_is_a_failure:src/daemon/executor/ghost_sandbox.rs" "a_kept_profile_reuses_its_listed_sandbox:src/daemon/executor/shell_sandbox.rs" "a_kept_profile_creates_when_nothing_is_listed:src/daemon/executor/shell_sandbox.rs" "the_reaper_stops_a_kept_sandbox_no_shell_uses:src/daemon/executor/shell_sandbox.rs" "kept_notes_name_the_sandbox:src/daemon/executor/shell_sandbox.rs"; do t=${p%%:*}; f=${p#*:}; grep -qE "fn $t\b" $f || echo "missing: $t"; done
    ```
 2. `sed -n '/pub struct SandboxProfile {/,/^}/p' src/config/sandbox.rs | grep -cE 'pub keep: bool'` prints `1`.
 3. `grep -c 'Kept' src/daemon/executor/sbx_lifecycle.rs` prints at least `1`. This is the enum variant; it prints `0` today.
@@ -153,3 +154,28 @@ Compare every argv, every recorded-call list, every `Teardown`, every `SandboxSh
 - `keep` for ghosts, chats, runs or trials.
 
 ## Update Log
+
+### Update — 2026-12-17 08:12 (started)
+
+Work on phase 11b has begun: the `keep` profile key, the kept-sandbox name helpers, the teardown `Kept` branch, the sweep filter, the reuse step and the result note, with the named tests.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** none. The dispatch hard-failed at turn 247 on `CumulativeOutputFlood` (1,010,024 bytes over a window of 6). It left every goal implemented and uncommitted, with one of the nine named tests failing. Per the PE's standing rule for small remainders, the architect took the phase over.
+- **Executor:** GLM-5.3-Flash built goals 1–8 and nine tests. Claude Code (architect) finished and verified the phase in 728b7425.
+- **Architect fixes:**
+  - `a_kept_profile_creates_when_nothing_is_listed` queued the create path's preflight before the reuse `ls`, so the reuse `ls` read a version string and the open refused. The queue order is fixed, and the expected call list now includes the create path's own preflight.
+  - The reuse and create tests now compare `(sandbox, kept, reused)` and the whole recorded call list, instead of `assert!` and an `.all(…)` scan.
+  - The two kept-teardown tests check `is_created` instead of `.contains` on the set (criterion 4).
+  - The config reference is blessed (the `keep` row).
+  - Allowlist, with reasons, at the gate's measured counts: `sandbox.rs 946`, `sbx_lifecycle.rs 811` and `sbx_tests.rs 2540`.
+- **Spec error (architect's):** criterion 1 and Fact 2 named `src/shell/sbx_tests.rs`; the sweep tests live in `src/daemon/executor/sbx_tests.rs`. Both are corrected in this doc.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4707 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after; the real-HOME leak `find` printed nothing.
+  - Criterion 1 (corrected path) prints nothing, criterion 2 prints `1`, criterion 3 prints `4`, and criterion 4 prints `0` three times.
+  - Mutation 1 (tear a kept name down like any other): `a_kept_sandbox_is_stopped_never_removed ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+  - Mutation 2 (the sweep does not spare kept names): `the_sweep_spares_kept_sandboxes ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+  - Mutation 3 (`reuse_kept` never reuses): `a_kept_profile_reuses_its_listed_sandbox ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+- **Calibration:** check every file path a criterion names with `test -f` at drafting. The output flood came from repeated full `cargo test` runs; the next spec should name `cargo test --lib -- <names>` for iteration and one full run at the end.
