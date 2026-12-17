@@ -21,11 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 11a sbx-template-profile
-([`phase-11a-sbx-template-profile.md`](milestones/M50-live-sandboxes/phase-11a-sbx-template-profile.md)),
-todo: the profile's `template` and `pull`, and the pure `sbx template` argv and parser.
+**Active phase:** M50 phase 11b sbx-keep
+([`phase-11b-sbx-keep.md`](milestones/M50-live-sandboxes/phase-11b-sbx-keep.md)),
+todo: a kept sandbox shell — stopped, never removed, reused by the profile's next shell.
 
-M50 history: Phase 10b sbx-exec-opts
+M50 history: Phase 11a sbx-template-profile
+([`phase-11a-sbx-template-profile.md`](milestones/M50-live-sandboxes/phase-11a-sbx-template-profile.md)),
+done 2026-12-17 (escalated: the tag check was stricter than its regex and a
+test looked diagnostics up with .find; both taken over in 1d6c0733).
+Phase 10b sbx-exec-opts
 ([`phase-10b-sbx-exec-opts.md`](milestones/M50-live-sandboxes/phase-10b-sbx-exec-opts.md)),
 done 2026-12-17 (escalated: the review bounced a spec gap, the trial ghost's
 exec options, and a weak duplicate test; both taken over in 24755d9e).
