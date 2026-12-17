@@ -21,11 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 12a sbx-clone
-([`phase-12a-sbx-clone.md`](milestones/M50-live-sandboxes/phase-12a-sbx-clone.md)),
-todo: a kept sandbox shell on a clone of a host Git repository.
+**Active phase:** M50 phase 12b sbx-cloud-extras
+([`phase-12b-sbx-cloud-extras.md`](milestones/M50-live-sandboxes/phase-12b-sbx-cloud-extras.md)),
+todo: the cloud profile's `platform` and `volumes`.
 
-M50 history: Phase 11c sbx-template-save
+M50 history: Phase 12a sbx-clone
+([`phase-12a-sbx-clone.md`](milestones/M50-live-sandboxes/phase-12a-sbx-clone.md)),
+done 2026-12-17 (escalated: a cloud clone profile also reported the path
+Error; taken over in c6b8e1f5).
+Phase 11c sbx-template-save
 ([`phase-11c-sbx-template-save.md`](milestones/M50-live-sandboxes/phase-11c-sbx-template-save.md)),
 done 2026-12-17 (approved first try).
 Phase 11b sbx-keep
