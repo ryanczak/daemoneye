@@ -1,7 +1,7 @@
 # Phase 13c — live-findings: kept-profile wording, shells ended by save_template, the false unused-profile warning
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: [bug-13c-1](bugs/bug-13c-1.md))
 **Drafted:** 2026-12-17 (at `d81571e8`)
 **Depends on:** 13a (done). 13b (the close) waits on this phase.
 **Tags:** language=rust, kind=fix, size=s
@@ -87,6 +87,9 @@ You have up to 1200 turns (max_turns), so use them efficiently. Read the scoping
 - `grep -c "removed within a minute" src/daemon/executor/dispatch_open_shell.rs` is at least 1 (preservation: the non-kept sentence stays).
 - `cargo test --lib -- a_kept_ save_template_stamps a_failed_save_still_stamps a_declined_save_stamps a_live_host_is_not_stamped a_profile_named_by_nothing workspace_warns_once` passes, and every test named above ran. Run it once; pin only its `test result:` line.
 - `cargo test` prints only `ok` `test result:` lines.
+- (bug-13c-1) `bash -c 'sed -n "/fn save_template_stamps_the_shells_it_ended/,/^    }/p" src/daemon/executor/dispatch_sandboxes.rs | grep -c hold_shell_lock'` prints `0`, so the other sandbox's shell reads dead and only the filter keeps it unstamped. It prints `1` today.
+- (bug-13c-1) Mutation: with `r.sandbox.as_deref() == Some(name) && ` removed from the filter in `stamp_shells_ended_by_stop`, `cargo test --lib -- save_template_stamps_the_shells_it_ended` FAILS. Paste the red. It passes today. Restore the condition by editing it back, not with `git checkout` or a backup (the test is in the same file). Then `grep -c "r.sandbox.as_deref() == Some(name) && r.exited_unix.is_none()" src/daemon/executor/dispatch_sandboxes.rs` prints `1`.
+- (bug-13c-1) `grep -c "fn sandbox_run_lines_end_with_the_command_line" src/config/sandbox_shell_lines.rs` prints `1`, with its 439d55bc body restored beside the new F2 tests (`git show 439d55bc:src/config/sandbox_shell_lines.rs`, lines 157–171). It prints `0` today.
 
 ## Out of scope
 
