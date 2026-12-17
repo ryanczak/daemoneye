@@ -1,6 +1,9 @@
-**Active milestone:** M50 Live sandboxes
-([`README.md`](milestones/M50-live-sandboxes/README.md)), scoped 2026-12-15,
-release 2.22.0. DaemonEye as an MCP server moves after M50.
+**Active milestone:** M51 One approval gate
+([`README.md`](milestones/M51-approvals/README.md)), scoped 2026-12-17,
+release 2.23.0. DaemonEye as an MCP server moves after M51.
+M50 Live sandboxes
+([`README.md`](milestones/M50-live-sandboxes/README.md)) closed 2026-12-17 as
+`2.22.0`.
 M49 Sandbox fitting
 ([`README.md`](milestones/M49-sandbox-fitting/README.md)) closed 2026-12-15 as
 `2.21.0`, pushed 2026-12-15.
@@ -21,7 +24,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. M50 closed 2026-12-17 as 2.22.0; the next milestone (DaemonEye as an MCP server) waits on the PE.
+**Active phase:** none. M51 is scoped (planning); phase 01 safe-commands is drafted on `/rexymcp:architect next`.
 
 M50 history: Phase 13b live-close
 ([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
