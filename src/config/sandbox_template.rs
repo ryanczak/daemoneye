@@ -8,7 +8,6 @@ use crate::config::diagnostic::Severity;
 /// `^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`.
 fn template_tag_is_valid(tag: &str) -> bool {
     let mut name = tag;
-    let mut tag_part = None;
     if let Some(index) = tag.find(':') {
         let (head, tail) = tag.split_at(index);
         if tail.len() < 2 || tail.len() > 129 {
@@ -23,17 +22,13 @@ fn template_tag_is_valid(tag: &str) -> bool {
             return false;
         }
         name = head;
-        tag_part = Some(version);
     }
     let mut chars = name.chars();
     if !matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit()) {
         return false;
     }
-    if !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '/' | '-'))
-    {
-        return false;
-    }
-    tag_part.is_some() || !name.contains('/')
+    chars
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '/' | '-'))
 }
 
 const PULL_POLICIES: &[&str] = &["always", "missing", "never"];
@@ -117,7 +112,14 @@ mod tests {
 
     #[test]
     fn template_tags_are_image_refs() {
-        for tag in ["my-env:v1", "ghcr.io/o/x:v2", "plain"] {
+        for tag in [
+            "my-env:v1",
+            "ghcr.io/o/x:v2",
+            "plain",
+            "my_env:v1",
+            "ghcr.io/o/x",
+            "a/b",
+        ] {
             assert_eq!(
                 profile_template_problems("p", &profile_with(Some(tag), None, false)),
                 vec![],

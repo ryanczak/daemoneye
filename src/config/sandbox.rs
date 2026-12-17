@@ -1321,50 +1321,29 @@ fn a_bad_template_profile_is_a_config_error() {
             ..Default::default()
         },
     );
-    let got = cfg.diagnostics("config.toml");
-    let template = got
+    let got: Vec<(crate::config::Severity, String, String)> = cfg
+        .diagnostics("config.toml")
         .iter()
-        .find(|d| d.path.to_string() == "sandbox.profile.p.template")
-        .unwrap_or_else(|| {
-            panic!(
-                "the template problem is present: {:?}",
-                got.iter()
-                    .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
-                    .collect::<Vec<_>>()
-            )
-        });
+        .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
+        .collect();
     assert_eq!(
-        (
-            template.severity,
-            template.path.to_string(),
-            template.message.clone()
-        ),
-        (
-            crate::config::Severity::Error,
-            "sandbox.profile.p.template".to_string(),
-            "[sandbox] profile.p template \"Bad Tag\": an image tag, such as my-env:v1".to_string()
-        )
-    );
-    let pull = got
-        .iter()
-        .find(|d| d.path.to_string() == "sandbox.profile.p.pull")
-        .unwrap_or_else(|| {
-            panic!(
-                "the pull problem is present: {:?}",
-                got.iter()
-                    .map(|d| (d.severity, d.path.to_string(), d.message.clone()))
-                    .collect::<Vec<_>>()
-            )
-        });
-    assert_eq!(
-        (pull.severity, pull.path.to_string(), pull.message.clone()),
-        (
-            crate::config::Severity::Warning,
-            "sandbox.profile.p.pull".to_string(),
-            "[sandbox] profile.p pull \"always\": sbx reaches the registry on every create, \
-             which fails while the OS keychain is locked"
-                .to_string()
-        )
+        got,
+        vec![
+            (
+                crate::config::Severity::Error,
+                "sandbox.profile.p.template".to_string(),
+                "[sandbox] profile.p template \"Bad Tag\": an image tag, such as my-env:v1"
+                    .to_string()
+            ),
+            (
+                crate::config::Severity::Warning,
+                "sandbox.profile.p.pull".to_string(),
+                "[sandbox] profile.p pull \"always\": sbx reaches the registry on every create, \
+                 which fails while the OS keychain is locked"
+                    .to_string()
+            ),
+        ],
+        "exactly the two problems, in order"
     );
 }
 
