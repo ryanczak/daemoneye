@@ -144,3 +144,22 @@ In `src/ipc_tests.rs` (or the `ipc.rs` wire tests where `a_sandbox_prompt_with_a
 ### Update — 2026-12-17 02:06 (started)
 
 Work on phase 09c has begun: the `action` field on `SandboxShellPrompt`, the `sandbox_target` / `render_ports` factoring in `dispatch_sandboxes.rs`, the two port tools with their plumbing, the client panel branch, the tests and the docs.
+
+### Update — 2026-12-17 03:20 (end-to-end verification)
+
+**Acceptance criteria (each run from `bash -c`, once):**
+
+1. Test-name grep — printed nothing (all 11 named test functions present in their files).
+2. `grep -c '66 tools: 34 core + 32 deferred' CLAUDE.md` → `1`; `grep -cE '"(publish|unpublish)_port",' src/ai/tools/defs.rs` → `4` (the two `APPROVAL_GATED_TOOLS` entries plus the two `name:` fields; the gated entries are lines 40 and 43, the `ToolDef` names lines 935 and 955).
+3. `sed -n '/port tools (M50 09c)/,$p' src/daemon/executor/dispatch_sandboxes.rs | grep -cE 'starts_with\(|\.contains\('` → `0`.
+4. `cargo test --test doc_truth 2>&1 | grep 'test result'` → `test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`.
+5. Full `cargo test` `grep 'test result' | grep -vc 'ok\.'` → `0`.
+6. `sbx ls --json` printed `[]` before the run and `[]` after.
+
+**Mutation checks (each run once, the FAILED name with its `test result:` line pasted, then restored):**
+
+1. Pass the raw `spec` to sbx instead of `to_arg()` → `test daemon::executor::dispatch_sandboxes::tests::publish_port_asks_then_publishes_and_lists ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4672 filtered out; finished in 0.04s` (the frame's `action` read `publish port 08080 …` instead of `publish port 8080 …`).
+2. Skip the prompt → `test daemon::executor::dispatch_sandboxes::tests::a_declined_publish_makes_no_sbx_call ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4672 filtered out; finished in 0.04s` (the declined call went on to run `port publish` and `port ls`).
+3. Write the session grant on an action prompt's `a` → `test cli::commands::stream::prompts_sandbox::action_tests::an_action_prompt_never_uses_the_session_grant ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4672 filtered out; finished in 0.00s` (the reply line read `✓ approved — profile web auto-approved for this session`).
+
+After each mutation the change was reverted and the named test passed again. The final full `cargo test` run is all `ok.`; `cargo fmt --all -- --check`, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` are all clean.
