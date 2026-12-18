@@ -4,6 +4,7 @@
 use super::*;
 use crate::ai::ScheduleCall;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch<C>(
     schedule: &ScheduleCall,
     call: &PendingCall,
@@ -11,6 +12,8 @@ pub(super) async fn dispatch<C>(
     session_id: Option<&str>,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -46,6 +49,8 @@ where
                 session_id,
                 is_ghost,
                 schedule_store,
+                sessions,
+                human,
                 client,
             )
             .await
@@ -60,6 +65,8 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
+                sessions,
+                human,
                 client,
             )
             .await
@@ -72,6 +79,8 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
+                sessions,
+                human,
                 client,
             )
             .await
@@ -85,6 +94,8 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
+                sessions,
+                human,
                 client,
             )
             .await

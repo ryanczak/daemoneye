@@ -205,7 +205,17 @@ where
             .await
         }
         CallKind::Schedule(c) => {
-            dispatch_schedule::dispatch(c, call, client, session_id, is_ghost, schedule_store).await
+            dispatch_schedule::dispatch(
+                c,
+                call,
+                client,
+                session_id,
+                is_ghost,
+                schedule_store,
+                sessions,
+                ctx.human,
+            )
+            .await
         }
         CallKind::Artifact(c) => {
             dispatch_artifacts::dispatch(

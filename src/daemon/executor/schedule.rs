@@ -1,6 +1,7 @@
-use super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
+use super::ToolCallOutcome;
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::session::SessionStore;
 use crate::daemon::utils::log_event;
-use crate::ipc::Response;
 use crate::scheduler::{
     ActionOn, JobSandbox, JobStatus, ScheduleKind, ScheduleStore, ScheduledJob,
 };
@@ -246,6 +247,8 @@ pub(super) async fn run_schedule_command<C>(
     session_id: Option<&str>,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -291,32 +294,36 @@ where
         Some(clause) => format!("{}{clause}", action.describe()),
         None => action.describe(),
     };
-    client
-        .send(Response::ScheduleWritePrompt {
-            id: call_id.to_string(),
-            name: name.to_string(),
-            kind: kind.describe(),
-            action: action_text,
-            change: None,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
+    let mut call = super::knowledge::artifact_gate::gate_call(
+        super::knowledge::artifact_gate::Asker {
+            id: call_id,
+            session_id,
+            human,
+        },
+        "schedule_command",
+        Gate::Schedules,
+        "create",
+        name,
+        "Schedule job",
+        name.to_string(),
+    );
+    call.lines = vec![
+        format!("kind: {}", kind.describe()),
+        format!("action: {action_text}"),
+    ];
+    if let Err(outcome) = super::knowledge::artifact_gate::ask(&call, sessions, client).await? {
+        log_event(
+            "command_approval",
+            serde_json::json!({
+                "session": session_id.unwrap_or("-"),
+                "mode": "schedule",
+                "cmd": command,
+                "decision": "denied",
+            }),
+        );
+        return Ok(outcome);
     }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(call_id, &line, "schedule write"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "schedule reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
-    };
-
-    if approved {
+    {
         let mut job = ScheduledJob::new(name.to_string(), kind.clone(), action, runbook);
         job.sandbox = job_sandbox;
         match schedule_store.add(job) {
@@ -341,19 +348,6 @@ where
                 e
             ))),
         }
-    } else {
-        log_event(
-            "command_approval",
-            serde_json::json!({
-                "session": session_id.unwrap_or("-"),
-                "mode": "schedule",
-                "cmd": command,
-                "decision": "denied",
-            }),
-        );
-        Ok(ToolCallOutcome::Result(
-            "Job scheduling denied by user".to_string(),
-        ))
     }
 }
 
@@ -394,12 +388,15 @@ pub(super) async fn list_schedules(
     Ok(ToolCallOutcome::Result(lines))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn cancel_schedule<C>(
     call_id: &str,
     job_id: &str,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -411,18 +408,23 @@ where
         is_ghost,
         schedule_store,
         session_id,
+        sessions,
+        human,
         false,
         client,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn delete_schedule<C>(
     call_id: &str,
     job_id: &str,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -434,6 +436,8 @@ where
         is_ghost,
         schedule_store,
         session_id,
+        sessions,
+        human,
         true,
         client,
     )
@@ -471,6 +475,7 @@ pub(crate) fn plan_sandbox_change(
 /// else. Refused to ghosts, for an unknown id, a non-script job (a ghost
 /// job's sandbox comes from its agent), an unknown profile, or a value
 /// equal to the job's current one — each before any prompt.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn update_schedule<C>(
     call_id: &str,
     job_id: &str,
@@ -478,6 +483,8 @@ pub(super) async fn update_schedule<C>(
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -499,37 +506,30 @@ where
     };
 
     let clause = sandbox_clause(&job.action, &new_sandbox, &config).unwrap_or_default();
-    client
-        .send(Response::ScheduleWritePrompt {
-            id: call_id.to_string(),
-            name: job.name.clone(),
-            kind: job.kind.describe(),
-            action: job.action.describe(),
-            change: Some(format!(
-                "sandbox {} → {}{}",
-                job.sandbox.as_str(),
-                new_sandbox.as_str(),
-                clause
-            )),
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(call_id, &line, "schedule write"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "schedule reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
-    };
-
-    if !approved {
+    let mut call = super::knowledge::artifact_gate::gate_call(
+        super::knowledge::artifact_gate::Asker {
+            id: call_id,
+            session_id,
+            human,
+        },
+        "update_schedule",
+        Gate::Schedules,
+        "update",
+        &job.name,
+        "Update scheduled job",
+        job.name.clone(),
+    );
+    call.lines = vec![
+        format!("kind: {}", job.kind.describe()),
+        format!("action: {}", job.action.describe()),
+        format!(
+            "change: sandbox {} → {}{}",
+            job.sandbox.as_str(),
+            new_sandbox.as_str(),
+            clause
+        ),
+    ];
+    if let Err(outcome) = super::knowledge::artifact_gate::ask(&call, sessions, client).await? {
         log_event(
             "command_approval",
             serde_json::json!({
@@ -539,9 +539,7 @@ where
                 "decision": "denied",
             }),
         );
-        return Ok(ToolCallOutcome::Result(
-            "Schedule update denied by user; the job is unchanged.".to_string(),
-        ));
+        return Ok(outcome);
     }
 
     match schedule_store.set_sandbox(job_id, new_sandbox.clone()) {
@@ -583,6 +581,8 @@ async fn remove_schedule<C>(
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     delete: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -600,33 +600,30 @@ where
         return Ok(ToolCallOutcome::Result(format!("Job {} not found", job_id)));
     };
     let (name, kind, action) = (job.name.clone(), job.kind.describe(), job.action.describe());
-    client
-        .send(Response::ScheduleRemovePrompt {
-            id: call_id.to_string(),
-            job_id: job_id.to_string(),
-            name,
-            kind,
-            action,
-            delete,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(call_id, &line, "schedule removal"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "schedule removal reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let (scope, title, tool) = if delete {
+        ("delete", "Delete scheduled job", "delete_schedule")
+    } else {
+        ("cancel", "Cancel scheduled job", "cancel_schedule")
     };
-
-    if !approved {
+    let mut call = super::knowledge::artifact_gate::gate_call(
+        super::knowledge::artifact_gate::Asker {
+            id: call_id,
+            session_id,
+            human,
+        },
+        tool,
+        Gate::Schedules,
+        scope,
+        &name,
+        title,
+        name.clone(),
+    );
+    call.lines = vec![
+        format!("kind: {kind}"),
+        format!("action: {action}"),
+        format!("job: {job_id}"),
+    ];
+    if let Err(outcome) = super::knowledge::artifact_gate::ask(&call, sessions, client).await? {
         log_event(
             "command_approval",
             serde_json::json!({
@@ -636,9 +633,7 @@ where
                 "decision": "denied",
             }),
         );
-        return Ok(ToolCallOutcome::Result(
-            "Job removal denied by user".to_string(),
-        ));
+        return Ok(outcome);
     }
 
     let result = if delete {
@@ -679,7 +674,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::Request;
+    use crate::ipc::{ApprovalAnswer, Request, Response};
 
     #[test]
     fn resolve_schedule_action_supports_script_and_ghost_modes() {
@@ -837,6 +832,8 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -866,6 +863,8 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -926,6 +925,8 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -953,6 +954,8 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -988,6 +991,8 @@ mod tests {
                 Some("sess-1"),
                 false,
                 &store,
+                &SessionStore::default(),
+                true,
                 &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
             )
             .await
@@ -1011,22 +1016,28 @@ mod tests {
         let (_home, _dir) = home_with_sandbox_profiles();
         let store = Arc::new(ScheduleStore::new_empty());
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = run_schedule_command(
             schedule_args("c1", "", Some("disk-alert"), None),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("denied approval returns Ok");
-        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
+        let frame = approval_frame(&out);
+        let action = frame
+            .lines
+            .iter()
+            .find(|l| l.starts_with("action: "))
+            .map(|l| l.trim_start_matches("action: ").to_string())
+            .unwrap_or_default();
         assert!(
             !action.contains("sandbox") && !action.contains("unsandboxed"),
             "a ghost job's panel names no sandbox: {action}"
@@ -1038,15 +1049,17 @@ mod tests {
         let (_home, _dir) = home_with_sandbox_profiles();
         let store = Arc::new(ScheduleStore::new_empty());
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let outcome = run_schedule_command(
             schedule_args("c1", "check.sh", None, Some("host")),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1056,9 +1069,13 @@ mod tests {
         };
         assert!(msg.contains("denied"), "denial text: {msg}");
         assert!(store.list().is_empty(), "a denied prompt adds no job");
-        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
+        let frame = approval_frame(&out);
+        let action = frame
+            .lines
+            .iter()
+            .find(|l| l.starts_with("action: "))
+            .map(|l| l.trim_start_matches("action: ").to_string())
+            .unwrap_or_default();
         assert!(
             action.contains("unsandboxed"),
             "the panel names the host case: {action}"
@@ -1071,44 +1088,56 @@ mod tests {
         let store = Arc::new(ScheduleStore::new_empty());
 
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = run_schedule_command(
             schedule_args("c1", "check.sh", None, Some("ci")),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("profile leg returns Ok");
-        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
+        let frame = approval_frame(&out);
+        let action = frame
+            .lines
+            .iter()
+            .find(|l| l.starts_with("action: "))
+            .map(|l| l.trim_start_matches("action: ").to_string())
+            .unwrap_or_default();
         assert!(
             action.contains("runs in sandbox profile 'ci'"),
             "the panel names the chosen profile: {action}"
         );
 
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c2".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = run_schedule_command(
             schedule_args("c2", "check.sh", None, None),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("inherit leg returns Ok");
-        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
+        let frame = approval_frame(&out);
+        let action = frame
+            .lines
+            .iter()
+            .find(|l| l.starts_with("action: "))
+            .map(|l| l.trim_start_matches("action: ").to_string())
+            .unwrap_or_default();
         assert!(
             action.contains("runs in sandbox profile 'ci'"),
             "inherit names the script_profile: {action}"
@@ -1122,22 +1151,28 @@ mod tests {
         std::fs::write(&path, "[sandbox]\nenabled = false\n").expect("write config");
         let store = Arc::new(ScheduleStore::new_empty());
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = run_schedule_command(
             schedule_args("c1", "check.sh", None, Some("host")),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("disabled-sandbox leg returns Ok");
-        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
+        let frame = approval_frame(&out);
+        let action = frame
+            .lines
+            .iter()
+            .find(|l| l.starts_with("action: "))
+            .map(|l| l.trim_start_matches("action: ").to_string())
+            .unwrap_or_default();
         assert!(
             !action.contains("unsandboxed") && !action.contains("sandbox"),
             "no clause when the sandbox is disabled: {action}"
@@ -1193,9 +1228,20 @@ mod tests {
         ))
     }
 
-    fn parse_first_frame(out: &[u8]) -> Response {
-        let end = out.iter().position(|&b| b == b'\n').expect("a frame");
-        serde_json::from_slice(&out[..end]).expect("valid response frame")
+    #[allow(dead_code)]
+    fn approval_frame(out: &[u8]) -> crate::ipc::ApprovalPromptFrame {
+        let frames: Vec<crate::ipc::ApprovalPromptFrame> = String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .filter_map(|l| match serde_json::from_str::<Response>(l) {
+                Ok(Response::ApprovalPrompt(frame)) => Some(frame),
+                _ => None,
+            })
+            .collect();
+        let [frame] = frames.as_slice() else {
+            panic!("expected one ApprovalPrompt frame, got {frames:?}");
+        };
+        frame.clone()
     }
 
     fn test_store() -> (Arc<ScheduleStore>, String) {
@@ -1219,9 +1265,9 @@ mod tests {
         // Denied leg.
         let (store, job_id) = test_store();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleRemoveResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let outcome = delete_schedule(
             "c1",
@@ -1229,6 +1275,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1237,21 +1285,25 @@ mod tests {
             panic!("expected Result");
         };
         assert!(msg.contains("denied"), "denied text: {msg}");
-        match parse_first_frame(&out) {
-            Response::ScheduleRemovePrompt { name, delete, .. } => {
-                assert_eq!(name, "nightly");
-                assert!(delete);
-            }
-            other => panic!("expected ScheduleRemovePrompt, got {:?}", other.kind()),
-        }
+        let frame = approval_frame(&out);
+        assert_eq!(
+            frame.where_label.as_deref(),
+            Some("nightly"),
+            "the panel names the job"
+        );
+        assert_eq!(
+            frame.session_offer.as_deref(),
+            Some("delete"),
+            "the offer is the delete scope"
+        );
         assert_eq!(store.list().len(), 1, "job still listed after denial");
 
         // Approved leg.
         let (store, job_id) = test_store();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleRemoveResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c2".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         });
         let outcome = delete_schedule(
             "c2",
@@ -1259,6 +1311,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1276,9 +1330,9 @@ mod tests {
         // Denied leg.
         let (store, job_id) = test_store();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleRemoveResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let outcome = cancel_schedule(
             "c1",
@@ -1286,6 +1340,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1294,10 +1350,12 @@ mod tests {
             panic!("expected Result");
         };
         assert!(msg.contains("denied"), "denied text: {msg}");
-        match parse_first_frame(&out) {
-            Response::ScheduleRemovePrompt { delete, .. } => assert!(!delete),
-            other => panic!("expected ScheduleRemovePrompt, got {:?}", other.kind()),
-        }
+        let frame = approval_frame(&out);
+        assert_eq!(
+            frame.session_offer.as_deref(),
+            Some("cancel"),
+            "the offer is the cancel scope"
+        );
         assert_eq!(
             store.list()[0].status,
             JobStatus::Pending,
@@ -1307,9 +1365,9 @@ mod tests {
         // Approved leg.
         let (store, job_id) = test_store();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleRemoveResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c2".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         });
         let outcome = cancel_schedule(
             "c2",
@@ -1317,6 +1375,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1345,6 +1405,8 @@ mod tests {
                 true,
                 &store,
                 Some("sess-1"),
+                &SessionStore::default(),
+                true,
                 &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
             )
             .await
@@ -1359,6 +1421,8 @@ mod tests {
                 true,
                 &store,
                 Some("sess-1"),
+                &SessionStore::default(),
+                true,
                 &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
             )
             .await
@@ -1390,9 +1454,9 @@ mod tests {
         let before = store.list()[0].clone();
 
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         });
         let outcome = update_schedule(
             "c1",
@@ -1401,6 +1465,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1438,9 +1504,9 @@ mod tests {
             ))
             .unwrap();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let outcome = update_schedule(
             "c1",
@@ -1449,6 +1515,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1473,6 +1541,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1508,6 +1578,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1553,6 +1625,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1595,6 +1669,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1627,6 +1703,8 @@ mod tests {
             true,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1667,6 +1745,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1697,9 +1777,9 @@ mod tests {
             ))
             .unwrap();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = update_schedule(
             "c1",
@@ -1708,27 +1788,34 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("panel leg returns Ok");
-        let Response::ScheduleWritePrompt {
-            action,
-            change,
-            name,
-            ..
-        } = parse_first_frame(&out)
-        else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
-        assert_eq!(name, "nightly", "the panel names the job");
+        let frame = approval_frame(&out);
         assert_eq!(
-            action, "script: check.sh",
+            frame.where_label.as_deref(),
+            Some("nightly"),
+            "the panel names the job"
+        );
+        let line = |prefix: &str| {
+            frame
+                .lines
+                .iter()
+                .find(|l| l.starts_with(prefix))
+                .map(|l| l[prefix.len()..].to_string())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            line("action: "),
+            "script: check.sh",
             "the action is the job's own action, without the change"
         );
         assert_eq!(
-            change.as_deref(),
-            Some("sandbox inherit → host; runs on the host, unsandboxed"),
+            line("change: "),
+            "sandbox inherit → host; runs on the host, unsandboxed",
             "the change names old and new, with the where-it-runs clause"
         );
     }
@@ -1738,23 +1825,27 @@ mod tests {
         let (_home, _dir) = home_with_sandbox_profiles();
         let store = Arc::new(ScheduleStore::new_empty());
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         });
         let _ = run_schedule_command(
             schedule_args("c1", "check.sh", None, None),
             Some("sess-1"),
             false,
             &store,
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("panel leg returns Ok");
-        let Response::ScheduleWritePrompt { change, .. } = parse_first_frame(&out) else {
-            panic!("expected a ScheduleWritePrompt frame");
-        };
-        assert_eq!(change, None, "a new-job prompt carries no change");
+        let frame = approval_frame(&out);
+        assert!(
+            frame.lines.iter().all(|l| !l.starts_with("change: ")),
+            "a new-job prompt carries no change: {:?}",
+            frame.lines
+        );
     }
 
     #[tokio::test]
@@ -1762,9 +1853,9 @@ mod tests {
         let _guard = crate::test_home();
         let (store, job_id) = test_store();
         let mut out: Vec<u8> = Vec::new();
-        let mut rx = canned_reader(&Request::ScheduleRemoveResponse {
+        let mut rx = canned_reader(&Request::ApprovalResponse {
             id: "other".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         });
         let outcome = delete_schedule(
             "c1",
@@ -1772,6 +1863,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
@@ -1779,7 +1872,10 @@ mod tests {
         let ToolCallOutcome::Result(msg) = outcome else {
             panic!("expected Result");
         };
-        assert!(msg.contains("denied"), "denial text: {msg}");
+        assert!(
+            msg.contains("not approved") && msg.contains("another prompt"),
+            "the mismatched reply is refused: {msg}"
+        );
         assert_eq!(store.list().len(), 1, "job is still in the store");
     }
 
@@ -1794,6 +1890,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1810,6 +1908,8 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
+            &SessionStore::default(),
+            true,
             &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
@@ -1821,3 +1921,7 @@ mod tests {
         assert!(out.is_empty(), "no prompt sent for an unknown id");
     }
 }
+
+#[cfg(test)]
+#[path = "schedule_gate_tests.rs"]
+mod gate_tests;

@@ -1,7 +1,7 @@
 # Phase 05c1 — gate-schedules: the four schedule tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05b2 (its helper `knowledge/artifact_gate.rs` is reused here; its tests file is the model)
 **Estimated diff:** about +450 lines, most of it tests. There are three call sites, two arguments threaded down, and a new tests file.
@@ -161,3 +161,8 @@ Each test drives the **real** function. It uses a client that records every `App
 - Removing the old frames, their responses and the client's arms (phase 06).
 
 ## Update Log
+
+### Update — 2026-12-18 18:20 (started)
+
+Work has begun on phase 05c1: threading `sessions` and `human` into the
+schedule tools and converting the three prompt sites to `gate_call` + `ask`.

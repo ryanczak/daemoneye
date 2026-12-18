@@ -13,7 +13,7 @@ use crate::daemon::session::SessionStore;
 /// Who is asking: the tool call id, its chat session, and whether a person
 /// can answer this turn.
 #[derive(Clone, Copy)]
-pub(super) struct Asker<'a> {
+pub(in crate::daemon::executor) struct Asker<'a> {
     pub id: &'a str,
     pub session_id: Option<&'a str>,
     pub human: bool,
@@ -22,7 +22,7 @@ pub(super) struct Asker<'a> {
 /// One artifact call's gate request and panel. `scope` is what a session
 /// grant is keyed on: the name for a writer, the category for a delete;
 /// `name` is the artifact the call writes or removes.
-pub(super) fn gate_call(
+pub(in crate::daemon::executor) fn gate_call(
     who: Asker<'_>,
     tool: &str,
     gate: Gate,
@@ -50,7 +50,7 @@ pub(super) fn gate_call(
 
 /// Ask the gate. `Ok(())` runs the call; `Err` is the outcome to return
 /// instead — the refusal text, or the user's redirect message.
-pub(super) async fn ask<C: ToolClient>(
+pub(in crate::daemon::executor) async fn ask<C: ToolClient>(
     call: &GateCall,
     sessions: &SessionStore,
     client: &mut C,
