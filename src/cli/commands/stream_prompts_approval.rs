@@ -19,7 +19,7 @@ pub(super) fn approval_panel_body(frame: &crate::ipc::ApprovalPromptFrame) -> St
     }
     if frame.floor {
         body.push_str(
-            "  ⚠ this gate is always asked — [A] approves for this session ([approvals])\n",
+            "  ⚠ this gate is always asked — no [approvals] setting, grant or YOLO allows it\n",
         );
     }
     if let Some(reason) = &frame.not_safe {
@@ -136,6 +136,19 @@ mod tests {
         );
         assert!(body.contains("--- a/src/main.rs"), "diff line 1: {body}");
         assert!(body.contains("+++ b/src/main.rs"), "diff line 2: {body}");
+    }
+
+    /// The frame a floor ask sends carries no offer, and its body promises
+    /// none: it names `[approvals]` and says nothing of `[A]` or a grant.
+    #[test]
+    fn a_floor_body_offers_no_session_grant() {
+        let mut floor = frame(None);
+        floor.not_safe = None;
+        floor.diff = None;
+        let body = approval_panel_body(&floor);
+        assert!(body.contains("[approvals]"), "floor line: {body}");
+        assert!(!body.contains("[A]"), "no [A] on the floor: {body}");
+        assert!(!body.contains("this session"), "no session grant: {body}");
     }
 
     #[test]

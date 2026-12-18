@@ -1,7 +1,7 @@
 # Bug 1 on phase-04b: the floor line tells the user `[A]` grants the session, but a floor prompt never offers a grant
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-18)
 **Filed:** 2026-12-18
 
 ## What's wrong
@@ -48,7 +48,7 @@ The line's wording was written against the test fixture (an offer present on a f
 
 ## Definition of done
 
-- [ ] `grep -c 'approves for this session' src/cli/commands/stream_prompts_approval.rs` prints `0` (today `1`).
-- [ ] `grep -qE "fn a_floor_body_offers_no_session_grant\b" src/cli/commands/stream_prompts_approval.rs || echo missing` prints nothing (today `missing`). The test builds the frame a floor ask sends — `floor: true`, `session_offer: None` — and asserts the body contains `[approvals]` and contains neither `[A]` nor `this session`.
-- [ ] `cargo test --lib cli::commands::stream::prompts_approval 2>&1 | grep 'test result'` prints one line containing `ok. 4 passed`.
-- [ ] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.
+- [x] `grep -c 'approves for this session' src/cli/commands/stream_prompts_approval.rs` prints `0` (today `1`).
+- [x] `grep -qE "fn a_floor_body_offers_no_session_grant\b" src/cli/commands/stream_prompts_approval.rs || echo missing` prints nothing (today `missing`). The test builds the frame a floor ask sends — `floor: true`, `session_offer: None` — and asserts the body contains `[approvals]` and contains neither `[A]` nor `this session`.
+- [x] `cargo test --lib cli::commands::stream::prompts_approval 2>&1 | grep 'test result'` prints one line containing `ok. 4 passed`.
+- [x] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.

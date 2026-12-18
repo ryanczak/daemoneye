@@ -1,7 +1,7 @@
 # Phase 04b — approval-panel: the chat client's one panel for an ApprovalPrompt
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-04b-1](bugs/bug-04b-1.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 04a (the frame and the daemon helper)
 **Estimated diff:** about +300 lines. Most of it is a new `src/cli/commands/stream_prompts_approval.rs` with its tests; the rest is one match arm and the `[A]`-less options line.
@@ -11,6 +11,7 @@
 
 - 2026-12-18 — drafted (todo).
 - 2026-12-18 — reviewed: bounced to in-progress (bug-04b-1 major). Criterion 3 re-pinned, 9–10 added.
+- 2026-12-18 — in-progress → done: architect takeover of bounce 1 (assist 1 of 3), verdict escalated.
 
 ## Goal
 
@@ -324,3 +325,39 @@ Bounced on one finding, measured:
 - [bug-04b-1](bugs/bug-04b-1.md) (major): the floor line says `[A] approves for this session`, but `run_gate`'s `session_offer` is `None` on every floor ask, so the panel promises a grant its own answer line does not offer and `a` returns `Once` — probe on a `floor: true, session_offer: None` frame printed the line and `ANSWER_A=Once`.
 
 Re-dispatch scope: `src/cli/commands/stream_prompts_approval.rs` and this phase doc. Criterion 3 (re-pinned to `ok. 4 passed`) and criteria 9–10 hold the work.
+
+### 2026-12-18 — architect takeover (assist 1 of 3): bug-04b-1
+
+**Executor:** Claude Opus 5.5 (direct, session takeover of a one-line bounce)
+
+**Fix:**
+
+- The floor line now reads `⚠ this gate is always asked — no [approvals] setting, grant or YOLO allows it`. It no longer promises an `[A]` grant.
+- New test `a_floor_body_offers_no_session_grant`. Its frame is `floor: true` with `session_offer: None`, which is what a floor ask sends.
+
+**Red first** (new test on the unfixed line):
+
+- `test cli::commands::stream::prompts_approval::tests::a_floor_body_offers_no_session_grant ... FAILED`
+- `test result: FAILED. 3 passed; 1 failed`
+
+**Criteria:**
+
+- 3: `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4800 filtered out`
+- 9: `0`
+- 10: printed nothing.
+
+**Gates:**
+
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` exits 0.
+- `cargo test`: 0 non-`ok.` result lines.
+
+**HOME leak:** none found.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-04b-1)
+- **Executor:** GLM-5.3-Flash (73 turns), then Claude Opus 5.5 (direct takeover of the bounce)
+- **Scope deviations:** the declined line reads `✗ declined`, not the private `✗ skipped`; accepted at review.
+- **Calibration:** a client fixture must be a frame the daemon can actually send. A spec should name the floor frame's `session_offer: None` beside the floor line.
