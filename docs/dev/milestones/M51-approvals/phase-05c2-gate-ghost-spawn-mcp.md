@@ -180,3 +180,34 @@ Each test drives the **real** function. It uses a client that records every `App
 ### Update — 2026-12-18 11:37 (started)
 
 Work has begun: edit 1 (the `preapproved` engine field) first, then spawn, MCP, test fallout, dead-code deletions and the new tests.
+
+### Update — 2026-12-18 12:40 (end-to-end verification)
+
+All nine named tests exist and drive the real functions (`dispatch`, `mcp_gate`, `decide`, `execute_tool_call`); the missing-name loop printed nothing.
+
+**Acceptance criteria:**
+
+- AC1 (test names present): loop printed nothing (all nine `fn <name>` found under `src/`).
+- AC2 (`grep -rnE 'Response::(GhostSpawnPrompt|McpCallPrompt)|reply_approval|parse_mcp_reply' src/daemon/executor`): 0 matches.
+- AC3 (`test -e src/daemon/executor/prompt_reply.rs`): no `still-there` — the file is deleted.
+- AC4 (`grep -c 'req.preapproved' src/daemon/approval/gate.rs`): `1` (exactly one read, at the allow step: `if mode == ApprovalMode::Allow || req.preapproved {`).
+- AC5 preservation: `grep -c 'fn ghost_gate' src/daemon/executor/dispatch_mcp.rs` → `1`; `grep -c 'fn spawn_ghost_from_a_ghost_sends_no_prompt' src/daemon/executor/dispatch_meta.rs` → `1`.
+- AC6 preservation: `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` → `1`.
+- AC7: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (every suite passed; 4855 lib tests among them).
+
+**Mutation checks** (each run once, file restored and `cmp`-confirmed; the named test FAILED):
+
+1. Spawn scope = message → `a_ghost_spawn_asks_the_ghost_spawn_gate_per_runbook` — `test result: FAILED. 0 passed; 1 failed`.
+2. Spawn `Asker` gets `human: true` → `an_unattended_ghost_spawn_refuses` — `test result: FAILED. 0 passed; 1 failed`.
+3. Route arm passes `true` → `the_spawn_route_carries_the_turns_human` — `test result: FAILED. 0 passed; 1 failed`.
+4. `decide` drops `|| req.preapproved` → `a_preapproved_request_is_a_config_allow` AND `auto_approve_is_a_per_tool_allow` both — `test result: FAILED. 0 passed; 1 failed` each.
+5. `decide` checks `req.preapproved` before the deny step → `a_preapproved_request_is_a_config_allow` — `test result: FAILED. 0 passed; 1 failed`.
+6. MCP scope = server alone → `an_mcp_call_asks_the_mcp_gate_per_server_tool` — `test result: FAILED. 0 passed; 1 failed`.
+7. `mcp_gate` uses `human: true` → `an_unattended_mcp_call_refuses` — `test result: FAILED. 0 passed; 1 failed`.
+8. `mcp_gate` drops the masking → `an_mcp_call_asks_the_mcp_gate_per_server_tool` — `test result: FAILED. 0 passed; 1 failed`.
+
+**Gate commands:** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` all suites `ok.` (16/16 result lines, 0 failures).
+
+**Positive control:** every mutation above is a positive control — the same tests that pass on the real tree fail the moment the guarded line changes, in the same session.
+
+**Notes for review:** the `route.rs` hygiene count moved 216 → 217 (measured after the one-argument change, reason added). `dispatch`'s two internal test clients (background/foreground/open_shell/meta) needed `Request` imports after the `prompt_reply` deletion removed the re-export; no behaviour change.
