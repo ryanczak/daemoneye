@@ -24,8 +24,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — phase 05c2 gate-ghost-spawn-mcp is next to
-draft (`/rexymcp:architect next`).
+**Active phase:** Phase 05c2 gate-ghost-spawn-mcp
+([`phase-05c2-gate-ghost-spawn-mcp.md`](milestones/M51-approvals/phase-05c2-gate-ghost-spawn-mcp.md)),
+todo — drafted 2026-12-18; dispatch with `/rexymcp:dispatch 05c2`.
 Phase 05c1 gate-schedules
 ([`phase-05c1-gate-schedules.md`](milestones/M51-approvals/phase-05c1-gate-schedules.md)),
 done 2026-12-18 (approved_first_try).
