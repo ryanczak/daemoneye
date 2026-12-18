@@ -25,7 +25,7 @@ M44 MCP client
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** [phase 05d1 gate-sandboxes](milestones/M51-approvals/phase-05d1-gate-sandboxes.md)
-(todo) — the five sandbox tools through the one gate.
+(in-progress — bounced 2026-12-18: bug-05d1-1 major, bug-05d1-2 minor; re-dispatch with `/rexymcp:dispatch 05d1`) — the five sandbox tools through the one gate.
 Phase 05c2 gate-ghost-spawn-mcp
 ([`phase-05c2-gate-ghost-spawn-mcp.md`](milestones/M51-approvals/phase-05c2-gate-ghost-spawn-mcp.md)),
 done 2026-12-18 (approved_first_try).

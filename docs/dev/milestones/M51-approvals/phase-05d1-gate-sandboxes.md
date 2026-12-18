@@ -1,7 +1,7 @@
 # Phase 05d1 — gate-sandboxes: the five sandbox tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-05d1-1](bugs/bug-05d1-1.md), [bug-05d1-2](bugs/bug-05d1-2.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c2 (the shared helper `knowledge/artifact_gate.rs` and its `Asker` are visible to the executor)
 **Estimated diff:** about +400 lines, most of it tests. One prompt function is replaced; it has four callers in three files.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress ([bug-05d1-1](bugs/bug-05d1-1.md) major, [bug-05d1-2](bugs/bug-05d1-2.md) minor). Criteria 7–8 and mutations 7–8 added; mutation 6 now names `the_sandbox_change_routes_carry_the_turns_human`.
 
 ## Goal
 
@@ -147,7 +148,9 @@ Next to `dispatch_sandboxes.rs`'s port and template tests:
 3. `ask_sandbox_gate` drops the masking of `command` → `the_sandbox_panel_masks_lines_command_and_action` fails.
 4. `open_shell_sandbox` builds its `Asker` with `human: true` → `an_unattended_open_or_run_refuses` fails.
 5. `run_sandbox` builds its `Asker` with `human: true` → `an_unattended_open_or_run_refuses` fails.
-6. `dispatch_port` builds its `Asker` with `human: true` → `an_unattended_sandbox_change_refuses` fails. This test must therefore drive `dispatch_port` or reach `port_change_with` with an `Asker` built from a `SessionCtx`; check that the mutation fails before claiming it.
+6. `dispatch_port` builds its `Asker` with `human: true` → `an_unattended_sandbox_change_refuses` fails. This test must therefore drive `dispatch_port` or reach `port_change_with` with an `Asker` built from a `SessionCtx`; check that the mutation fails before claiming it. *(Review, [bug-05d1-1](bugs/bug-05d1-1.md): no kept test catches this — at `ad608cb4` the full lib stays `ok. 4851 passed`. The named test is now `the_sandbox_change_routes_carry_the_turns_human`, and it stays in the tree.)*
+7. (Bounce 1, [bug-05d1-1](bugs/bug-05d1-1.md)) `dispatch_save_template` builds its `Asker` with `human: true` → `the_sandbox_change_routes_carry_the_turns_human` fails (today the full lib stays green).
+8. (Bounce 1, [bug-05d1-2](bugs/bug-05d1-2.md)) `src/daemon/approval/ask.rs:252`'s guard `if id == call.id` → `if true` → `a_reply_for_another_id_refuses_the_sandbox_gate` fails (other tests may fail too).
 
 ## Spec
 
@@ -169,6 +172,8 @@ Next to `dispatch_sandboxes.rs`'s port and template tests:
 4. (Preservation) `git diff eb45677f -- src/daemon/executor/route.rs | wc -l` prints `0`.
 5. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1`.
 6. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+7. ([bug-05d1-1](bugs/bug-05d1-1.md)) `grep -rqE "fn the_sandbox_change_routes_carry_the_turns_human\b" src || echo "missing: the_sandbox_change_routes_carry_the_turns_human"` prints nothing (today it prints the `missing:` line). The test calls `execute_tool_call` for `publish_port`, `unpublish_port` and `save_template` with a `SessionCtx` whose `human` is `false`. Mutations 6 and 7 each make it FAIL (paste each `FAILED` name and `test result:` line).
+8. ([bug-05d1-2](bugs/bug-05d1-2.md)) `grep -rqE "fn a_reply_for_another_id_refuses_the_sandbox_gate\b" src || echo "missing: a_reply_for_another_id_refuses_the_sandbox_gate"; grep -c 'let _profile' src/daemon/executor/dispatch_sandboxes.rs` prints `0` and nothing else (today: the `missing:` line, then `1`). Mutation 8 makes the test FAIL.
 
 ## Authorizations
 
@@ -405,3 +410,25 @@ kill: (-1402137): No such process
 **Commit:** ad608cb4b26969bb0a554e306e367f1279c63faf
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+- Gates, re-run independently at `73c429ec`: `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` exit 0, with no non-`ok.` `test result:` line.
+- Acceptance criteria 1–6 re-run from `bash -c`: 1 and 2 print nothing; 3 prints `2`; 4 prints `0`, and `route.rs` is also unchanged against `f5156326`; 5 prints `1`; 6 prints `0`.
+- Mutations re-run by the reviewer. Each was made from a scratchpad copy, restored from it, and confirmed with `cmp`.
+  - 3 (`ask_sandbox_gate` drops the masking of `command`) → `the_sandbox_panel_masks_lines_command_and_action` FAILED (`FAILED. 0 passed; 1 failed`).
+  - 4 (`open_shell_sandbox` `human: true`) → `an_unattended_open_or_run_refuses` FAILED (`FAILED. 0 passed; 1 failed`).
+  - 6, with `dispatch_save_template`'s link mutated too (both `human: ctx.human` → `true` in `dispatch_sandboxes.rs`) → `cargo test --lib` `ok. 4851 passed; 0 failed`. No kept test holds either link. The Update Log's mutation-6 red came from a test it then deleted. Filed as bug-05d1-1.
+- Inline tests at `f5156326`: none removed from `dispatch_open_shell.rs` or `dispatch_sandboxes.rs`.
+  - Accepted as conversions: `SandboxShellPrompt` fields mapped to `ApprovalPrompt` fields, declined texts → the gate's `denied` text, and offers → `None` for the two non-grantable gates.
+  - `shell_sandbox.rs`'s three ask tests were replaced by `shell_sandbox_gate_tests.rs`. The parse-level checks went with `parse_sandbox_shell_reply`, and the engine's `ask_tests.rs` covers them. Redirect is held by the site tests. The "another id refuses" point of Fact 5 is gone (bug-05d1-2).
+- sbx side effects: in all five sites, the code ahead of the gate only refuses or builds the panel. Every sbx call follows the `if let Err(outcome) … return`. The Deny tests assert an empty fake-runner call list.
+- Masking: `ask_sandbox_gate` masks every line, the `command: ` line and the `action: ` line, and mutation 3 confirms the test holds it.
+- `route.rs`: untouched.
+- Real-HOME leak check: `find ~/.daemoneye -newer …/m51-p05d1-marker -type f -not -path '*/var/*'` prints nothing.
+- Allowlist untouched, and no cap is crossed. `dispatch_sandboxes.rs` has 1342 test lines (cap 2000). No new production `unwrap`/`expect`/`panic!`. One new `#[allow(clippy::too_many_arguments)]`, on `ask_sandbox_gate` (11 params), which Fact 4 permits.
+
+**Bugs filed:**
+
+- [bug-05d1-1](bugs/bug-05d1-1.md) (major): no kept test holds `dispatch_port`'s or `dispatch_save_template`'s `human` link; mutation 6 leaves the lib green.
+- [bug-05d1-2](bugs/bug-05d1-2.md) (minor): the "another id refuses" point is dropped from the converted ask tests; a dead `let _profile` in `port_change_with`.
