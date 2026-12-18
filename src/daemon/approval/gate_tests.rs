@@ -351,16 +351,6 @@ fn session_grants_cover_their_scope() {
         ask(false)
     );
 
-    session.revoke_all();
-    assert_eq!(
-        decide(
-            &cfg,
-            &session,
-            &GateRequest::scoped(Gate::FileEdits, "/etc/hosts")
-        ),
-        ask(false)
-    );
-
     session
         .grant(Gate::Commands, None)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -371,6 +361,51 @@ fn session_grants_cover_their_scope() {
             &GateRequest::scoped(Gate::Commands, "web-1")
         ),
         allow(AllowSource::Session)
+    );
+
+    session.revoke(Gate::FileEdits);
+    assert_eq!(
+        decide(
+            &cfg,
+            &session,
+            &GateRequest::scoped(Gate::FileEdits, "/etc/hosts")
+        ),
+        ask(false),
+        "revoking file_edits drops its scoped grant"
+    );
+    assert_eq!(
+        decide(
+            &cfg,
+            &session,
+            &GateRequest::scoped(Gate::Commands, "web-1")
+        ),
+        allow(AllowSource::Session),
+        "revoking one gate leaves another gate's grant"
+    );
+    session.revoke(Gate::Commands);
+    assert_eq!(
+        decide(
+            &cfg,
+            &session,
+            &GateRequest::scoped(Gate::Commands, "web-1")
+        ),
+        ask(false),
+        "revoking commands drops its whole-gate grant"
+    );
+
+    let mut overridden = SessionGrants::default();
+    overridden
+        .set_override(&cfg, Gate::FileEdits, Override::Allow)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decide(&cfg, &overridden, &GateRequest::new(Gate::FileEdits)),
+        allow(AllowSource::Session)
+    );
+    overridden.revoke(Gate::FileEdits);
+    assert_eq!(
+        decide(&cfg, &overridden, &GateRequest::new(Gate::FileEdits)),
+        ask(false),
+        "revoke clears the gate's override too"
     );
 
     let cfg = cfg_with(Gate::Commands, ApprovalMode::Ask);
@@ -414,10 +449,10 @@ fn session_overrides_follow_the_precedence() {
     session
         .set_override(&cfg, Gate::Mcp, Override::Ask)
         .unwrap_or_else(|e| panic!("{e}"));
-    let cfg_ask = cfg_with(Gate::Mcp, ApprovalMode::Ask);
     assert_eq!(
-        decide(&cfg_ask, &session, &GateRequest::new(Gate::Mcp)),
-        ask(false)
+        decide(&cfg, &session, &GateRequest::new(Gate::Mcp)),
+        ask(false),
+        "an ask override beats the config's allow"
     );
 
     let cfg_ask = cfg_with(Gate::Sudo, ApprovalMode::Ask);

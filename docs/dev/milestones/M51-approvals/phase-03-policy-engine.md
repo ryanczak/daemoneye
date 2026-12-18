@@ -1,7 +1,7 @@
 # Phase 03 — policy-engine: one pure `decide()` for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced at review: [bug-03-1](bugs/bug-03-1.md), [bug-03-2](bugs/bug-03-2.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 01 (the classifier), phase 02 (the `[approvals]` config)
 **Estimated diff:** about +550 lines: a new `src/daemon/approval/gate.rs` (~250) and its tests (~300)
@@ -11,6 +11,7 @@
 
 - 2026-12-18 — drafted (todo).
 - 2026-12-18 — review → in-progress: bounce 1, bug-03-1 (the "override to ask on an `allow` gate" case decides against an `ask` config, so it pins nothing) and bug-03-2 (`revoke(gate)` is never tested).
+- 2026-12-18 — in-progress → done: architect takeover of bounce 1 (assist 1 of 3), verdict escalated.
 
 ## Goal
 
@@ -321,3 +322,39 @@ kill: (-3423183): No such process
 **Commit:** 806a0cad7dc222628d9dac6fb0e6bbde2cb05fa6
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### 2026-12-18 — architect takeover (assist 1 of 3): bug-03-1, bug-03-2
+
+**Executor:** Claude Opus 5.5 (direct, session takeover; a tests-only bounce, `gate.rs` untouched)
+
+- **bug-03-1:** `session_overrides_follow_the_precedence`'s second case now records the ask override and decides against the same config, where `mcp` is `allow`.
+- **bug-03-2:** `session_grants_cover_their_scope` now calls `revoke(Gate::FileEdits)` and `revoke(Gate::Commands)`. Revoking one gate leaves the other gate's grant in force, and `revoke` clears that gate's override. The `revoke_all` / YOLO case stays.
+
+**Criteria:**
+
+- 3: `test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 4781 filtered out`
+- 8: printed nothing.
+- 9: mutations 5–7, each run from a copy of `gate.rs` and restored from the copy (`cmp` matched):
+  - mutation 5 (config `allow` above the override):
+    - `test daemon::approval::gate::tests::session_overrides_follow_the_precedence ... FAILED`
+    - `test result: FAILED. 8 passed; 1 failed`
+  - mutation 6 (`revoke` a no-op):
+    - `test daemon::approval::gate::tests::session_grants_cover_their_scope ... FAILED`
+    - `test result: FAILED. 8 passed; 1 failed`
+  - mutation 7 (`revoke` keeps the override):
+    - `test daemon::approval::gate::tests::session_grants_cover_their_scope ... FAILED`
+    - `test result: FAILED. 8 passed; 1 failed`
+
+**Gates:**
+
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` exits 0.
+- `cargo test` has no `test result:` line that is not `ok.`.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-03-1, bug-03-2)
+- **Executor:** GLM-5.3-Flash (175 turns), then Claude Opus 5.5 (direct takeover of a tests-only bounce)
+- **Scope deviations:** none
+- **Calibration:** a precedence test must decide against the same config the session state was built for. Phase docs that pin "X beats Y" should name both settings in one case.
