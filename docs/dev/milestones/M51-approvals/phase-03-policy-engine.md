@@ -1,7 +1,7 @@
 # Phase 03 — policy-engine: one pure `decide()` for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced at review: [bug-03-1](bugs/bug-03-1.md), [bug-03-2](bugs/bug-03-2.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 01 (the classifier), phase 02 (the `[approvals]` config)
 **Estimated diff:** about +550 lines: a new `src/daemon/approval/gate.rs` (~250) and its tests (~300)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — review → in-progress: bounce 1, bug-03-1 (the "override to ask on an `allow` gate" case decides against an `ask` config, so it pins nothing) and bug-03-2 (`revoke(gate)` is never tested).
 
 ## Goal
 
@@ -107,6 +108,9 @@ Phase 01's and phase 02's files are not touched.
 2. Let YOLO apply before the floor → `the_floor_is_always_asked` fails.
 3. Check grants before overrides → `session_overrides_follow_the_precedence` fails.
 4. Make `touches_approvals` a plain `starts_with("approvals")` → `approvals_key_paths_are_the_config_floor` fails.
+5. (Bounce 1, bug-03-1) In `decide`, move the `if mode == ApprovalMode::Allow { return Decision::Allow(AllowSource::Config); }` block to just above the `if let Some(&mode) = session.overrides.get(&gate)` block → `session_overrides_follow_the_precedence` fails. (Survives today.)
+6. (Bounce 1, bug-03-2) Replace `SessionGrants::revoke`'s body with `let _ = gate;` → `session_grants_cover_their_scope` fails. (Survives today.)
+7. (Bounce 1, bug-03-2) In `SessionGrants::revoke`, delete `self.overrides.remove(&gate);` → a named test fails. (Survives today.)
 
 ## Spec
 
@@ -124,6 +128,8 @@ Phase 01's and phase 02's files are not touched.
 5. `grep -cE 'std::(fs|net|process)|tokio|log_event|Mutex' src/daemon/approval/gate.rs 2>/dev/null | grep -qx 0 || echo impure` prints nothing (the engine is pure).
 6. (Preservation) `git diff --name-only e73cceef | grep -vE '^(src/daemon/approval/(mod|gate|gate_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-03-policy-engine|bugs/bug-03-[0-9]+)\.md)$'` prints nothing.
 7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+8. (Bounce 1, bug-03-2) `[ "$(grep -cE '\.revoke\(Gate::' src/daemon/approval/gate_tests.rs)" -ge 2 ] || echo missing` prints nothing. (Prints `missing` today.)
+9. (Bounce 1, bug-03-1 and bug-03-2) Mutations 5, 6 and 7, each run once from a copy of `gate.rs` and restored from the copy, each make `cargo test --lib daemon::approval::gate 2>&1 | grep 'test result'` print a `FAILED` line. (Each prints `ok. 9 passed` today.)
 
 ## Authorizations
 
@@ -135,6 +141,17 @@ Phase 01's and phase 02's files are not touched.
 - Which gate and scope a tool call maps to: each 05 phase decides that for its tools.
 
 ## Update Log
+
+### Notes for executor — 2026-12-18 (bounce 1)
+
+**The four gates are green and the tree is clean. That is expected here, and it is NOT evidence the phase is done.** `gate.rs` is approved as written: `decide()` follows the eight rules, and reviewer probes (floor deny, override vs grant, YOLO over every gate, scope coverage, the eleven refusals, `revoke_all` and YOLO) all passed against it. **Do not edit `gate.rs`** except to run the mutations from a copy. Mutations 1–4 were re-run at review and each failed its named test. The work left is two test fixes, in `src/daemon/approval/gate_tests.rs` only:
+
+1. [bug-03-1](bugs/bug-03-1.md): in `session_overrides_follow_the_precedence`, the "override to ask on an `allow` gate" case decides against `cfg_ask` (lines 412–421). Decide it against a config where the gate is `allow`, the same config the override was set with.
+2. [bug-03-2](bugs/bug-03-2.md): `session_grants_cover_their_scope` never calls `revoke(gate)`. Add the cases the bug doc lists: `revoke(Gate::FileEdits)`, `revoke(Gate::Commands)`, another gate's grant left in force, and an override cleared by `revoke`.
+
+**Make your first edit by turn 8:** fix the bug-03-1 case. Keep both changes inside the two existing tests, so criterion 3 still prints `ok. 9 passed`. `gate_tests.rs` is at 466 lines, far under the 2000-line cap.
+
+The finish condition is falsifiable: criterion 8 prints nothing, and mutations 5, 6 and 7 each print a `FAILED` `test result:` line (criterion 9). Criteria 1–7 still hold. Paste each criterion's output and each mutation's `FAILED` name and `test result:` line, as printed, in a new end-to-end verification entry.
 
 ### Update — 2026-12-18 04:45 (started)
 
