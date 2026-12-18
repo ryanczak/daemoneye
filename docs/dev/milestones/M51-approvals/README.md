@@ -113,12 +113,13 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 04b | approval-panel ([phase-04b-approval-panel.md](phase-04b-approval-panel.md)): the client's one panel for `ApprovalPrompt` (title, where, lines or diff, answer line from the offers) and `ask`'s reply; snapshot tests with must-contain substrings | done (escalated: one bounce, taken over) |
 | 05a1 | gate-commands ([phase-05a1-gate-commands.md](phase-05a1-gate-commands.md)): `run_terminal_command` (fg, `wait: false`, hosts, every classification) and `send_input` through the helper; ghosts untouched; a test-only approvals-config seam | done (escalated: one bounce, taken over) |
 | 05a2 | gate-commands-human ([phase-05a2-gate-commands-human.md](phase-05a2-gate-commands-human.md)): the no-human signal (`ask --raw` sends `Request::Ask.unattended`; it rides the turn to `SessionCtx.human`; an attached chat, auto-turns included, answers), and the `commands` default flips to `"safe"` | done (escalated: one bounce, taken over) |
-| 05b | gate-files: `edit_file` (all operations, sudo, `host`, config guard), scripts, runbooks, agents, deletes | todo |
+| 05b1 | gate-file-edits ([phase-05b1-gate-file-edits.md](phase-05b1-gate-file-edits.md)): `edit_file` (every operation, local or `host`, sudo) through the gate; the `~/.daemoneye` guard stays ahead of it | todo |
+| 05b2 | gate-artifacts: `write_script`, `write_runbook`, `create_agent`, and the three deletes | todo |
 | 05c | gate-schedules-ghosts-mcp: the four schedule tools, `spawn_ghost_shell`, MCP calls (`auto_approve` as a per-tool allow) | todo |
 | 05d | gate-sandbox-fit-restart: `open_shell(sandbox)`, `run_sandbox`, the port and template tools, `trial_sandbox`, `apply_sandbox_fit`, `restart_daemon` | todo |
 | 05e | gate-skills-kits-config: the skill writers, the kit writers, `set_config` / `unset_config` / `set_config_secret`'s plan with the `approvals.*` floor | todo |
 | 06 | retire-old-frames: remove the fourteen frames, their requests and client arms, and `SessionApproval`; bump `PROTOCOL_VERSION`; budget exemption only for a human answer; `APPROVAL_GATED_TOOLS` and `doc_truth` follow | todo |
-| 07 | approvals-surface: `/approvals` over IPC (list with sources, set, revoke, `yolo on|off`), `chat --yolo`, the status bar's grants and YOLO badge from a daemon push, a `SystemMsg` when YOLO turns on | todo |
+| 07 | approvals-surface: the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O); `/approvals` over IPC (list with sources, set, revoke, `yolo on|off`), `chat --yolo`, the status bar's grants and YOLO badge from a daemon push, a `SystemMsg` when YOLO turns on | todo |
 | 08 | doctor-docs: the doctor approvals row; README, CLAUDE.md, `sre.toml`; `architecture.md` § 1 and § 4 (architect, PE-approved wording) | todo |
 | 09 | live-close: a throwaway-HOME session driving each panel shape, `safe`, YOLO and its floor, `deny`, and a reload that changes a gate | todo |
 
