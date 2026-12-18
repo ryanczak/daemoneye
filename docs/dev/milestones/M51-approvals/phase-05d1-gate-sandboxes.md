@@ -1,7 +1,7 @@
 # Phase 05d1 — gate-sandboxes: the five sandbox tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c2 (the shared helper `knowledge/artifact_gate.rs` and its `Asker` are visible to the executor)
 **Estimated diff:** about +400 lines, most of it tests. One prompt function is replaced; it has four callers in three files.
@@ -276,3 +276,132 @@ and criterion 6 above is the full-suite result.
 
 **Hygiene:** `cargo test --test hygiene` passes 16/16 — none of the touched
 files crossed a cap, so no allowlist line was added.
+
+### Update — 2026-12-18 22:02 (complete, server-authored)
+
+**Summary:** Phase 05d1 is implemented and committed (`ad608cb4`), with the phase doc left at `in-progress` for the server's completion tail. `ask_sandbox_gate` now lives in `shell_sandbox.rs` next to where `ask_sandbox_shell` was: it builds one `artifact_gate::gate_call`, masks the lines plus the `command: ` and `action: ` lines, and answers through `artifact_gate::ask`. All four call sites were converted — `open_shell_sandbox` and `run_sandbox` (`Gate::SandboxShells` / `SandboxRuns`), and `port_change_with` / `save_template_with` (both `Gate::SandboxChanges`, now taking `Asker` + `SessionStore` built from `call.id`/`ctx` by `dispatch_port` and `dispatch_save_template`) — and `ask_sandbox_shell`, `SandboxShellReply` and `parse_sandbox_shell_reply` are deleted, along with their inline tests converted to drive `ask_sandbox_gate`. The eight named tests exist and pass (four in the new `shell_sandbox_gate_tests.rs`, two each next to the open-shell and sandboxes harnesses), and every mutation check 1–6 was run once and FAILED the named test — mutation 6 required a temporary route-level test driving `dispatch_port` through `execute_tool_call`, since the unattended seam test builds its own `Asker`; the tree was restored and `cmp`-confirmed byte-identical. All six acceptance criteria were verified from `bash -c` and quoted in the phase's end-to-end Update Log entry: the old prompt machinery is gone from `src/daemon` (criterion 2 greps clean), `Gate::SandboxChanges` appears twice in `dispatch_sandboxes.rs`, `route.rs` has a zero-byte diff against `eb45677f`, `PROTOCOL_VERSION` is unchanged, and `cargo test` shows no non-`ok.` result line.
+
+**Notes for review**
+
+- One deviation from the spec's letter: the inline "declined" assertions now pin the gate's `Error: <tool> was denied by the user.` text (Fact 3 retires the site-specific sentences), and the session-offer assertions assert `None` for `sandbox_runs`/`sandbox_changes` because those gates are not `grantable()` — the spec's Facts 2 and the gate's own table agree, but the old tests asserted an offer.
+- `dispatch_open_shell.rs`'s harness gained a `run_sandbox_call_as`/`run_tool_as` variant with an explicit `human` flag (the existing hard-coded `human: true` stays, per Fact 5); the unattended tests drive that seam.
+- `cargo test --test hygiene` passes 16/16 — no cap was crossed, so `tests/hygiene_allowlist.txt` was not touched. `dispatch_sandboxes.rs` is now 1883 lines and within whatever cap it holds.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.92s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.89s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (1401373): No such process
+kill: (-1402137): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-05d1-gate-sandboxes.md` — +96 -1
+- `src/daemon/executor/dispatch_open_shell.rs` — +340 -98
+- `src/daemon/executor/dispatch_sandboxes.rs` — +431 -175
+- `src/daemon/executor/shell_sandbox.rs` — +27 -198
+- `src/daemon/executor/shell_sandbox_gate_tests.rs` — +279 -0
+
+**Commit:** ad608cb4b26969bb0a554e306e367f1279c63faf
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
