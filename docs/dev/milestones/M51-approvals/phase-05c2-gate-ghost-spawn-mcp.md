@@ -1,7 +1,7 @@
 # Phase 05c2 — gate-ghost-spawn-mcp: `spawn_ghost_shell` and MCP calls through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c1 (the shared helper `knowledge/artifact_gate.rs` is already visible to the executor)
 **Estimated diff:** about +450 lines, most of it tests. Two sites, one engine field, one argument threaded down, and the last `reply_approval` caller removed.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — dispatched: complete (227 turns); reviewed: done (approved_first_try).
 
 ## Goal
 
@@ -352,3 +353,24 @@ kill: (-1260494): No such process
 **Commit:** 8352348da309fd241a959f4c187bbdc6aa3783bd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (227 turns, one run)
+- **Scope deviations:** one, minor, not bounced. Fact 3 asks for the masked arguments "one entry per line"; `mcp_gate` pushes the whole masked, capped pretty JSON as a single `lines` entry (`dispatch_mcp.rs`, after `arguments:`). The panel's only renderer (`approval_panel_body`) splits the body on newlines, so every line shows; only the continuation lines miss the panel's two-space indent. Phase 06, which reworks the client side, can split it.
+- **Independent re-run (reviewer):** `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` every suite `ok.` (lib `4846 passed; 0 failed; 10 ignored`). Acceptance criteria 1–7 re-run: 1–3 print nothing, 4 prints `1`, 5 prints `1` and `1`, 6 prints `1`, 7 prints `0`. Mutation checks 5 (`preapproved` read before the `deny` step), 6 (the MCP scope is the server alone) and 8 (`mcp_gate` drops the masking) re-run from scratchpad copies: each named test FAILED (`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4855 filtered out`), and each file was restored and confirmed identical with `cmp`. The real-HOME leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`) printed nothing.
+- **Checks:**
+  - The inline tests that existed at `a8cc6439` were converted, not deleted: `dispatch_meta.rs` keeps all 11 test items and goes from 15 to 16 assertions (the new one checks `session_offer`); `dispatch_mcp.rs` loses only `a_declined_prompt_and_a_typed_message` (its 6 assertions, 25 → 19), as Fact 7 allows, and `prompt_reply.rs`'s one test went with the file.
+  - The MCP panel masks the arguments with `crate::ai::mask_sensitive` and still cuts them to `PROMPT_ARGUMENT_BYTES` (8192).
+  - Ghost paths are unchanged: `ghost_gate` has no diff, and a ghost caller of `spawn_ghost_shell` still skips the gate (`if ghost_policy.is_none()`); `spawn_ghost_from_a_ghost_sends_no_prompt` passes unchanged.
+  - The edits outside the closed file list are test-only imports: `use crate::ipc::{Request, Response}` in `dispatch_background.rs`'s `mod tests`, and `use crate::ipc::Request` in `dispatch_foreground.rs`'s `approved_path_tests` and `dispatch_open_shell.rs`'s `#[cfg(test)] harness`. All three follow from dropping `Request` from `executor/mod.rs`'s glob-imported `use`.
+  - `ghost_spawn_approval` still logs `decision` `approved` / `denied`, and `mcp_call` still logs `declined` on any refusal; an `auto_approve` call logs no gate event, as before.
+  - Two new production `#[allow(clippy::too_many_arguments)]`: on `mcp_gate`, whose eight parameters the spec dictated, and on `ask_chat_approval`, now nine parameters under Fact 4's "add no grouping type". Both follow the module's existing pattern on `dispatch`, and neither hides a real diagnostic.
+- **Nits (not bounced):**
+  - `an_mcp_call_asks_the_mcp_gate_per_server_tool` checks the `arguments:` header and that `secretpw` is absent, but not that any argument text follows. A mutation that drops the JSON entirely would pass.
+  - `ask_chat_approval` could have taken the existing `Asker` instead of three loose parameters.
+- **Calibration:**
+  - When a spec wants multi-line content split across `lines`, pin it in a test (for example, no entry contains `\n`). Otherwise the executor pushes one entry.
+  - When a panel shows content, have a test assert that some of it appears, not only its header.
