@@ -5,8 +5,8 @@
 //! failed open never leaves a sandbox behind.
 
 use crate::ai::mask_sensitive;
+use crate::daemon::executor::ToolCallOutcome;
 use crate::daemon::executor::client::ToolClient;
-use crate::ipc::{Request, Response};
 use crate::shell::{Owner, SbxRunner, ShellId, ShellRegistry};
 use crate::util::UnpoisonExt;
 
@@ -14,63 +14,37 @@ use crate::util::UnpoisonExt;
 mod run;
 pub use run::{SandboxRunReport, run_in_sandbox};
 
-/// The reply a chat user gave to the sandbox-shell prompt (M50 03a).
-#[derive(Debug, PartialEq)]
-pub enum SandboxShellReply {
-    Approved,
-    Declined,
-    /// A typed message: the open is declined and the turn redirected.
-    Redirect(String),
-}
-
-/// Ask before opening a sandbox shell: send `SandboxShellPrompt` with the
-/// panel's (masked) lines and read one reply under `USER_PROMPT_TIMEOUT`.
-/// EOF ends the turn, as every approval read does; a timeout, a reply for
-/// another prompt's id, another request kind or an unparseable line is a
-/// decline, never an approval.
-pub async fn ask_sandbox_shell<C: ToolClient>(
-    call_id: &str,
-    profile: &str,
+/// Ask the sandbox gate for one of the sandbox tools: build the call with
+/// the gate's scope, title and where-label, mask the panel's lines, command
+/// and action, and answer through the one gate. `Ok(())` runs the call;
+/// `Err` is the outcome to return instead — the refusal text, or the user's
+/// redirect message.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::daemon::executor) async fn ask_sandbox_gate<C: ToolClient>(
+    who: crate::daemon::executor::knowledge::artifact_gate::Asker<'_>,
+    gate: crate::daemon::approval::gate::Gate,
+    tool: &str,
+    scope: &str,
+    title: &str,
+    where_label: String,
     lines: Vec<String>,
     command: Option<&str>,
     action: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
     client: &mut C,
-) -> anyhow::Result<SandboxShellReply> {
-    let masked: Vec<String> = lines.into_iter().map(|l| mask_sensitive(&l)).collect();
-    client
-        .send(Response::SandboxShellPrompt {
-            id: call_id.to_string(),
-            profile: profile.to_string(),
-            lines: masked,
-            command: command.map(mask_sensitive),
-            action: action.map(mask_sensitive),
-        })
-        .await?;
-    let mut line = Vec::new();
-    let read_result =
-        tokio::time::timeout(super::USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    match read_result {
-        Ok(Ok(0)) => Err(anyhow::anyhow!("EOF")),
-        Ok(Ok(_)) => Ok(parse_sandbox_shell_reply(call_id, &line)),
-        _ => Ok(SandboxShellReply::Declined),
-    }
-}
+) -> anyhow::Result<Result<(), ToolCallOutcome>> {
+    use crate::daemon::executor::knowledge::artifact_gate;
 
-/// The reply line to prompt `id`. A reply for another prompt, a reply of
-/// another kind and an unparseable line are all declines, never approvals.
-fn parse_sandbox_shell_reply(id: &str, line: &[u8]) -> SandboxShellReply {
-    match serde_json::from_slice::<Request>(line) {
-        Ok(Request::SandboxShellResponse {
-            id: resp_id,
-            approved,
-            user_message,
-        }) if resp_id == id => match user_message {
-            Some(text) => SandboxShellReply::Redirect(text),
-            None if approved => SandboxShellReply::Approved,
-            None => SandboxShellReply::Declined,
-        },
-        _ => SandboxShellReply::Declined,
+    let masked: Vec<String> = lines.into_iter().map(|l| mask_sensitive(&l)).collect();
+    let mut call = artifact_gate::gate_call(who, tool, gate, scope, title, scope, where_label);
+    call.lines = masked;
+    if let Some(c) = command {
+        call.lines.push(format!("command: {}", mask_sensitive(c)));
     }
+    if let Some(a) = action {
+        call.lines.push(format!("action: {}", mask_sensitive(a)));
+    }
+    artifact_gate::ask(&call, sessions, client).await
 }
 
 /// What an open made: the shell, the sandbox it runs in, and the profile and
@@ -1024,153 +998,8 @@ mod tests {
 }
 
 #[cfg(test)]
-mod ask_tests {
-    use super::parse_sandbox_shell_reply;
-    use super::*;
-    use crate::daemon::executor::client::StreamClient;
-    use std::io::Cursor;
-
-    fn reply(id: &str, approved: bool, msg: Option<&str>) -> Vec<u8> {
-        let line = serde_json::to_string(&Request::SandboxShellResponse {
-            id: id.to_string(),
-            approved,
-            user_message: msg.map(str::to_string),
-        })
-        .expect("reply serialises");
-        format!("{line}\n").into_bytes()
-    }
-
-    /// One ask round trip through the real `StreamClient` over in-memory
-    /// buffers: the sent frame is captured, the canned line is the reply.
-    async fn run_ask(
-        canned: Vec<u8>,
-        lines: Vec<String>,
-    ) -> (Vec<Response>, anyhow::Result<SandboxShellReply>) {
-        let mut reader = tokio::io::BufReader::new(Cursor::new(canned));
-        let mut out: Vec<u8> = Vec::new();
-        let mut client = StreamClient::new(&mut out, &mut reader);
-        let result = ask_sandbox_shell("c1", "p", lines, None, None, &mut client).await;
-        let frames: Vec<Response> = String::from_utf8_lossy(&out)
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        (frames, result)
-    }
-
-    #[tokio::test]
-    async fn a_run_prompt_masks_its_command() {
-        crate::ai::filter::init_masking(&[]);
-        let canned = reply("c1", false, None);
-        let mut reader = tokio::io::BufReader::new(Cursor::new(canned));
-        let mut out: Vec<u8> = Vec::new();
-        let mut client = StreamClient::new(&mut out, &mut reader);
-        let _ = ask_sandbox_shell(
-            "c1",
-            "p",
-            vec!["profile: p".to_string()],
-            Some("echo password=hunter2"),
-            None,
-            &mut client,
-        )
-        .await;
-        let frames: Vec<Response> = String::from_utf8_lossy(&out)
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        let Some(Response::SandboxShellPrompt { command, .. }) = frames.first() else {
-            panic!("expected SandboxShellPrompt, got {frames:?}");
-        };
-        assert_eq!(
-            command,
-            &Some(mask_sensitive("echo password=hunter2")),
-            "the command goes out masked"
-        );
-        let sent = command.as_deref().unwrap_or_default();
-        assert!(sent.contains("<REDACTED>"), "{sent}");
-        assert!(!sent.contains("hunter2"), "{sent}");
-    }
-
-    #[tokio::test]
-    async fn ask_sandbox_shell_reads_approved_declined_and_redirect() {
-        let lines = vec![
-            "profile: p".to_string(),
-            "secret github (an sbx service secret)".to_string(),
-        ];
-        let (frames, got) = run_ask(reply("c1", true, None), lines.clone()).await;
-        assert_eq!(got.expect("approved"), SandboxShellReply::Approved);
-        assert_eq!(frames.len(), 1, "one prompt frame: {frames:?}");
-        let Response::SandboxShellPrompt {
-            id,
-            profile,
-            lines: sent,
-            ..
-        } = &frames[0]
-        else {
-            panic!("expected SandboxShellPrompt, got {:?}", frames[0]);
-        };
-        assert_eq!(id, "c1");
-        assert_eq!(profile, "p");
-        let masked: Vec<String> = lines.iter().map(|l| mask_sensitive(l)).collect();
-        assert_eq!(sent, &masked, "the lines go out masked");
-
-        let (_frames, got) = run_ask(reply("c1", false, None), lines.clone()).await;
-        assert_eq!(got.expect("declined"), SandboxShellReply::Declined);
-
-        let (_frames, got) =
-            run_ask(reply("c1", false, Some("use the default")), lines.clone()).await;
-        assert_eq!(
-            got.expect("redirect"),
-            SandboxShellReply::Redirect("use the default".to_string())
-        );
-
-        let (_frames, got) = run_ask(reply("c-other", true, None), lines.clone()).await;
-        assert_eq!(
-            got.expect("other id declines"),
-            SandboxShellReply::Declined,
-            "an approval for another prompt is a denial"
-        );
-
-        let (_frames, got) = run_ask(b"not json\n".to_vec(), lines.clone()).await;
-        assert_eq!(
-            got.expect("unparseable declines"),
-            SandboxShellReply::Declined
-        );
-
-        let (_frames, got) = run_ask(Vec::new(), lines.clone()).await;
-        assert!(got.is_err(), "EOF ends the turn with an error");
-
-        let wrong_kind = {
-            let line = serde_json::to_string(&Request::TrialResponse {
-                id: "c1".to_string(),
-                approved: true,
-            })
-            .expect("serialises");
-            format!("{line}\n").into_bytes()
-        };
-        let (_frames, got) = run_ask(wrong_kind, lines).await;
-        assert_eq!(
-            got.expect("wrong kind declines"),
-            SandboxShellReply::Declined
-        );
-    }
-
-    #[test]
-    fn a_reply_of_another_kind_or_garbage_is_a_decline() {
-        let wrong = serde_json::to_vec(&Request::GhostSpawnResponse {
-            id: "c1".to_string(),
-            approved: true,
-        })
-        .expect("serialises");
-        assert_eq!(
-            parse_sandbox_shell_reply("c1", &wrong),
-            SandboxShellReply::Declined
-        );
-        assert_eq!(
-            parse_sandbox_shell_reply("c1", b"garbage"),
-            SandboxShellReply::Declined
-        );
-    }
-}
+#[path = "shell_sandbox_gate_tests.rs"]
+mod gate_tests;
 
 #[cfg(test)]
 mod profile_tests {

@@ -1,7 +1,7 @@
 # Phase 05d1 — gate-sandboxes: the five sandbox tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c2 (the shared helper `knowledge/artifact_gate.rs` and its `Asker` are visible to the executor)
 **Estimated diff:** about +400 lines, most of it tests. One prompt function is replaced; it has four callers in three files.
@@ -181,3 +181,98 @@ Next to `dispatch_sandboxes.rs`'s port and template tests:
 - The client's `SandboxShellPrompt` arm and the `Request::SandboxShellResponse` variant (phase 06).
 
 ## Update Log
+
+### Update — 2026-12-18 21:35 (end-to-end verification)
+
+All acceptance criteria were run from `bash -c '…'` against the real tree,
+after `cargo fmt --all` and with the working tree holding the phase's edits.
+
+**Criterion 1 — the eight named tests exist** (grep for `fn <name>` under
+`src/`):
+
+```
+$ for t in a_sandbox_shell_grant_covers_one_profile sandbox_runs_and_changes_are_never_granted the_sandbox_panel_masks_lines_command_and_action an_unattended_sandbox_gate_refuses open_and_run_ask_their_sandbox_gates an_unattended_open_or_run_refuses port_and_template_changes_ask_the_sandbox_changes_gate an_unattended_sandbox_change_refuses; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+(no output)
+```
+
+**Criterion 2 — the old prompt machinery is gone from `src/daemon`:**
+
+```
+$ grep -rnE 'Response::SandboxShellPrompt|ask_sandbox_shell|SandboxShellReply|SandboxShellResponse' src/daemon
+(no output, exit 1)
+```
+
+**Criterion 3 — the port/template file names its gate at least twice:**
+
+```
+$ grep -c 'Gate::SandboxChanges' src/daemon/executor/dispatch_sandboxes.rs
+2
+```
+
+**Criterion 4 — `route.rs` untouched:**
+
+```
+$ git diff eb45677f -- src/daemon/executor/route.rs | wc -l
+0
+```
+
+**Criterion 5 — protocol version unchanged:**
+
+```
+$ grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs
+1
+```
+
+**Criterion 6 — every `test result:` line in `cargo test` is `ok.`:**
+
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+
+The eight named tests themselves were driven live in the same session (they
+are the tests criterion 1 greps for); their `test result:` lines all read
+`ok.` — `shell_sandbox::gate_tests` 4 passed, `dispatch_open_shell`
+`run_tool_tests` 8 passed, `dispatch_sandboxes::tests` 29 passed.
+
+**Mutation checks** (each run once against the real tree; the file was copied
+first and restored from the copy, confirmed with `cmp`; the named test must
+FAIL):
+
+```
+1. open_shell_sandbox uses Gate::SandboxRuns
+   test daemon::executor::dispatch_open_shell::run_tool_tests::open_and_run_ask_their_sandbox_gates ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4860 filtered out; finished in 0.05s
+2. ask_sandbox_gate passes a constant scope "x" instead of scope
+   test daemon::executor::shell_sandbox::gate_tests::a_sandbox_shell_grant_covers_one_profile ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4860 filtered out; finished in 0.04s
+3. ask_sandbox_gate drops the masking of command
+   test daemon::executor::shell_sandbox::gate_tests::the_sandbox_panel_masks_lines_command_and_action ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4860 filtered out; finished in 0.04s
+4. open_shell_sandbox builds its Asker with human: true
+   test daemon::executor::dispatch_open_shell::run_tool_tests::an_unattended_open_or_run_refuses ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4860 filtered out; finished in 0.05s
+5. run_sandbox builds its Asker with human: true
+   test daemon::executor::dispatch_open_shell::run_tool_tests::an_unattended_open_or_run_refuses ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4860 filtered out; finished in 0.05s
+6. dispatch_port builds its Asker with human: true
+   test daemon::executor::dispatch_sandboxes::tests::mutation_dispatch_port_route_refuses_unattended ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4861 filtered out; finished in 0.01s
+```
+
+Mutation 6 needed a test that drives `dispatch_port` itself: the unattended
+test's `port_change_with` call receives its `Asker` from the test, so a
+mutation in `dispatch_port` cannot touch it. A throwaway test drove
+`execute_tool_call` with a `PublishPort` call and `human: false` through the
+real route (a temporary test module appended for the check, then reverted;
+the tree was restored and confirmed byte-identical with `cmp`). The
+unattended test itself stayed green under that mutation, as expected; the
+route test failed.
+
+**Gate commands** (`cargo fmt --all -- --check`, `cargo build`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`):
+all clean — fmt check passes, build has zero warnings, clippy is silent,
+and criterion 6 above is the full-suite result.
+
+**Hygiene:** `cargo test --test hygiene` passes 16/16 — none of the touched
+files crossed a cap, so no allowlist line was added.

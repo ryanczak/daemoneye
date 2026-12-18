@@ -117,7 +117,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 05b2 | gate-artifacts ([phase-05b2-gate-artifacts.md](phase-05b2-gate-artifacts.md)): `write_script`, `write_runbook`, `create_agent`, and the three deletes | done |
 | 05c1 | gate-schedules ([phase-05c1-gate-schedules.md](phase-05c1-gate-schedules.md)): the four schedule tools, a grant per operation | done |
 | 05c2 | gate-ghost-spawn-mcp ([phase-05c2-gate-ghost-spawn-mcp.md](phase-05c2-gate-ghost-spawn-mcp.md)): `spawn_ghost_shell`, MCP calls (`auto_approve` as a per-tool allow); `reply_approval` retired | done |
-| 05d1 | gate-sandboxes ([phase-05d1-gate-sandboxes.md](phase-05d1-gate-sandboxes.md)): `open_shell(sandbox)`, `run_sandbox`, the port and template tools | todo |
+| 05d1 | gate-sandboxes ([phase-05d1-gate-sandboxes.md](phase-05d1-gate-sandboxes.md)): `open_shell(sandbox)`, `run_sandbox`, the port and template tools | in-progress |
 | 05d2 | gate-fit-restart: `trial_sandbox`, `apply_sandbox_fit`, `restart_daemon` | todo |
 | 05e | gate-skills-kits-config: the skill writers, the kit writers, `set_config` / `unset_config` / `set_config_secret`'s plan with the `approvals.*` floor | todo |
 | 06 | retire-old-frames: remove the fourteen frames, their requests and client arms, and `SessionApproval`; bump `PROTOCOL_VERSION`; budget exemption only for a human answer; `APPROVAL_GATED_TOOLS` and `doc_truth` follow | todo |

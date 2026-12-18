@@ -6,7 +6,9 @@ use super::{SessionCtx, ToolCallOutcome, call_owner};
 use crate::ai::filter::mask_sensitive;
 use crate::ai::types::{CallKind, PendingCall};
 use crate::config::sandbox_template::template_tag_is_valid;
-use crate::daemon::executor::shell_sandbox::SandboxShellReply;
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::executor::knowledge::artifact_gate::Asker;
+use crate::daemon::session::SessionStore;
 use crate::shell::sbx::{
     PublishedPort, SandboxInspect, inspect_args, parse_inspect_json, parse_port_ls_json,
     parse_template_ls_json, port_ls_args, port_publish_args, port_unpublish_args, stop_args,
@@ -196,7 +198,8 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     reg: &ShellRegistry,
     run: &SbxRunner,
     client: &mut C,
-    call_id: &str,
+    who: Asker<'_>,
+    sessions: &SessionStore,
     shell: &str,
     spec: &str,
     publish: bool,
@@ -216,7 +219,7 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
         Ok(parsed) => parsed.to_arg(),
         Err(refusal) => return Ok(ToolCallOutcome::Result(format!("Error: {refusal}"))),
     };
-    let profile = profile.unwrap_or_default();
+    let _profile = profile.unwrap_or_default();
     let action = format!(
         "{} port {spec} from sandbox {name} (shell {shell})",
         if publish { "publish" } else { "unpublish" }
@@ -226,57 +229,60 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     } else {
         Vec::new()
     };
-    let reply = super::shell_sandbox::ask_sandbox_shell(
-        call_id,
-        &profile,
+    let title = if publish {
+        "Publish port"
+    } else {
+        "Unpublish port"
+    };
+    if let Err(outcome) = super::shell_sandbox::ask_sandbox_gate(
+        who,
+        Gate::SandboxChanges,
+        tool,
+        &name,
+        title,
+        name.clone(),
         lines,
         None,
         Some(&action),
+        sessions,
         client,
     )
-    .await?;
+    .await?
+    {
+        return Ok(outcome);
+    }
     let verb = if publish { "publish" } else { "unpublish" };
     let direction = if publish { "on" } else { "from" };
-    match reply {
-        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
-            "The user declined to {verb} port {spec} from sandbox {name}. \
-             Nothing was changed."
-        ))),
-        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
-        SandboxShellReply::Approved => {
-            let change_argv = if publish {
-                port_publish_args(&name, std::slice::from_ref(&spec))
-            } else {
-                port_unpublish_args(&name, std::slice::from_ref(&spec))
-            };
-            let change_run = run(change_argv).await;
-            if change_run.code != Some(0) {
-                return Ok(ToolCallOutcome::Result(format!(
-                    "Error: sbx port {verb} failed: {}",
-                    first_error_line(&change_run)
-                )));
-            }
-            let ls_run = run(port_ls_args(&name)).await;
-            let ports_block = if ls_run.code != Some(0) {
-                format!(
-                    "ports: unknown (sbx port ls failed: {})",
-                    first_error_line(&ls_run)
-                )
-            } else {
-                match parse_port_ls_json(&ls_run.stdout) {
-                    Some(ports) => render_ports(&ports),
-                    None => format!(
-                        "ports: unknown (sbx port ls failed: {})",
-                        first_error_line(&ls_run)
-                    ),
-                }
-            };
-            let result = format!(
-                "{verb}ed {spec} {direction} sandbox {name} (shell {shell})\n{ports_block}"
-            );
-            Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
-        }
+    let change_argv = if publish {
+        port_publish_args(&name, std::slice::from_ref(&spec))
+    } else {
+        port_unpublish_args(&name, std::slice::from_ref(&spec))
+    };
+    let change_run = run(change_argv).await;
+    if change_run.code != Some(0) {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Error: sbx port {verb} failed: {}",
+            first_error_line(&change_run)
+        )));
     }
+    let ls_run = run(port_ls_args(&name)).await;
+    let ports_block = if ls_run.code != Some(0) {
+        format!(
+            "ports: unknown (sbx port ls failed: {})",
+            first_error_line(&ls_run)
+        )
+    } else {
+        match parse_port_ls_json(&ls_run.stdout) {
+            Some(ports) => render_ports(&ports),
+            None => format!(
+                "ports: unknown (sbx port ls failed: {})",
+                first_error_line(&ls_run)
+            ),
+        }
+    };
+    let result =
+        format!("{verb}ed {spec} {direction} sandbox {name} (shell {shell})\n{ports_block}");
+    Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
 }
 
 /// Stamp the `exited_unix` of every shell `sbx stop <name>` just ended: the
@@ -327,18 +333,19 @@ async fn stamp_shells_ended_by_stop(reg: &ShellRegistry, name: &str) {
 /// save, template ls — and the masked result. Saving needs a stopped
 /// sandbox, so stopping is the first approved step; it ends every shell in
 /// that sandbox, which the prompt names.
-#[allow(clippy::too_many_arguments)] // 8 params: the seam the spec pins, shaped like `port_change_with`
+#[allow(clippy::too_many_arguments)] // 9 params: the seam the spec pins, shaped like `port_change_with`
 pub(crate) async fn save_template_with<C: super::client::ToolClient>(
     reg: &ShellRegistry,
     run: &SbxRunner,
     client: &mut C,
-    call_id: &str,
+    who: Asker<'_>,
+    sessions: &SessionStore,
     shell: &str,
     tag: &str,
     caller: &Owner,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome> {
-    let (name, profile) = match sandbox_target(reg, shell, caller, is_ghost, "save_template") {
+    let (name, _profile) = match sandbox_target(reg, shell, caller, is_ghost, "save_template") {
         Ok(found) => found,
         Err(refusal) => return Ok(ToolCallOutcome::Result(refusal)),
     };
@@ -364,82 +371,79 @@ pub(crate) async fn save_template_with<C: super::client::ToolClient>(
         format!("stops the sandbox first: its shells end ({shell_list})"),
         format!("a profile builds from it with template = \"{tag}\""),
     ];
-    let reply = super::shell_sandbox::ask_sandbox_shell(
-        call_id,
-        profile.as_deref().unwrap_or(""),
+    if let Err(outcome) = super::shell_sandbox::ask_sandbox_gate(
+        who,
+        Gate::SandboxChanges,
+        "save_template",
+        &name,
+        "Save sandbox template",
+        name.clone(),
         lines,
         None,
         Some(&action),
+        sessions,
         client,
     )
-    .await?;
-    match reply {
-        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
-            "The user declined to save sandbox {name} as template {tag}. \
-             Nothing was changed."
-        ))),
-        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
-        SandboxShellReply::Approved => {
-            let stop_run = run(stop_args(std::slice::from_ref(&name))).await;
-            if stop_run.code != Some(0) {
-                return Ok(ToolCallOutcome::Result(format!(
-                    "Error: sbx stop failed: {}",
-                    first_error_line(&stop_run)
-                )));
-            }
-            stamp_shells_ended_by_stop(reg, &name).await;
-            let save_argv = template_save_args(&name, tag);
-            let save_run = super::client::with_keepalive_client(client, run(save_argv)).await?;
-            if save_run.code != Some(0) {
-                return Ok(ToolCallOutcome::Result(format!(
-                    "Error: sbx template save failed: {}. \
-                     The sandbox {name} is stopped; its shells ended.",
-                    first_error_line(&save_run)
-                )));
-            }
-            let ls_run = run(template_ls_args()).await;
-            let listed = if ls_run.code != Some(0) {
-                Err(format!(
-                    "sbx template ls failed: {}",
-                    first_error_line(&ls_run)
-                ))
-            } else {
-                match parse_template_ls_json(&ls_run.stdout) {
-                    Some(images) => images
-                        .iter()
-                        .find(|image| {
-                            image.short_ref() == tag
-                                || (tag.rsplit_once(':').is_none()
-                                    && image.short_ref() == format!("{tag}:latest"))
-                        })
-                        .map(|image| (image.short_ref(), image.size))
-                        .ok_or_else(|| "no such tag in sbx template ls".to_string()),
-                    None => Err("unrecognised sbx template ls output".to_string()),
-                }
-            };
-            let first = match listed {
-                Ok((short_ref, size)) => {
-                    format!(
-                        "saved sandbox {name} (shell {shell}) as template {short_ref}, \
-                         {:.1} MB",
-                        size as f64 / 1_000_000.0
-                    )
-                }
-                Err(reason) => {
-                    format!(
-                        "saved sandbox {name} (shell {shell}) as template {tag} (not listed: {reason})"
-                    )
-                }
-            };
-            let result = format!(
-                "{first}\n\
-                 The sandbox is stopped and its shells ended ({shell_list}). \
-                 A profile builds from it with template = \"{tag}\" (pull defaults \
-                 to never with a template)."
-            );
-            Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
-        }
+    .await?
+    {
+        return Ok(outcome);
     }
+    let stop_run = run(stop_args(std::slice::from_ref(&name))).await;
+    if stop_run.code != Some(0) {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Error: sbx stop failed: {}",
+            first_error_line(&stop_run)
+        )));
+    }
+    stamp_shells_ended_by_stop(reg, &name).await;
+    let save_argv = template_save_args(&name, tag);
+    let save_run = super::client::with_keepalive_client(client, run(save_argv)).await?;
+    if save_run.code != Some(0) {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Error: sbx template save failed: {}. \
+             The sandbox {name} is stopped; its shells ended.",
+            first_error_line(&save_run)
+        )));
+    }
+    let ls_run = run(template_ls_args()).await;
+    let listed = if ls_run.code != Some(0) {
+        Err(format!(
+            "sbx template ls failed: {}",
+            first_error_line(&ls_run)
+        ))
+    } else {
+        match parse_template_ls_json(&ls_run.stdout) {
+            Some(images) => images
+                .iter()
+                .find(|image| {
+                    image.short_ref() == tag
+                        || (tag.rsplit_once(':').is_none()
+                            && image.short_ref() == format!("{tag}:latest"))
+                })
+                .map(|image| (image.short_ref(), image.size))
+                .ok_or_else(|| "no such tag in sbx template ls".to_string()),
+            None => Err("unrecognised sbx template ls output".to_string()),
+        }
+    };
+    let first = match listed {
+        Ok((short_ref, size)) => {
+            format!(
+                "saved sandbox {name} (shell {shell}) as template {short_ref}, \
+                 {:.1} MB",
+                size as f64 / 1_000_000.0
+            )
+        }
+        Err(reason) => {
+            format!("saved sandbox {name} (shell {shell}) as template {tag} (not listed: {reason})")
+        }
+    };
+    let result = format!(
+        "{first}\n\
+         The sandbox is stopped and its shells ended ({shell_list}). \
+         A profile builds from it with template = \"{tag}\" (pull defaults \
+         to never with a template)."
+    );
+    Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
 }
 
 pub(super) async fn dispatch(
@@ -480,8 +484,22 @@ pub(super) async fn dispatch_port<C: super::client::ToolClient>(
     };
     let caller = call_owner(is_ghost, ctx.session_id);
     let run = ctx.sandboxes.sbx_runner();
+    let who = Asker {
+        id: &call.id,
+        session_id: ctx.session_id,
+        human: ctx.human,
+    };
     port_change_with(
-        ctx.shells, &run, client, &call.id, shell, spec, publish, &caller, is_ghost,
+        ctx.shells,
+        &run,
+        client,
+        who,
+        ctx.sessions,
+        shell,
+        spec,
+        publish,
+        &caller,
+        is_ghost,
     )
     .await
 }
@@ -501,8 +519,21 @@ pub(super) async fn dispatch_save_template<C: super::client::ToolClient>(
     };
     let caller = call_owner(is_ghost, ctx.session_id);
     let run = ctx.sandboxes.sbx_runner();
+    let who = Asker {
+        id: &call.id,
+        session_id: ctx.session_id,
+        human: ctx.human,
+    };
     save_template_with(
-        ctx.shells, &run, client, &call.id, shell, tag, &caller, is_ghost,
+        ctx.shells,
+        &run,
+        client,
+        who,
+        ctx.sessions,
+        shell,
+        tag,
+        &caller,
+        is_ghost,
     )
     .await
 }
@@ -794,11 +825,18 @@ mod tests {
         let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(canned));
         let mut client =
             crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let who = Asker {
+            id: "pc-1",
+            session_id: Some("sess-a"),
+            human: true,
+        };
+        let sessions = SessionStore::default();
         let outcome = port_change_with(
             reg,
             runner,
             &mut client,
-            "pc-1",
+            who,
+            &sessions,
             "s3",
             spec,
             publish,
@@ -815,10 +853,16 @@ mod tests {
     }
 
     fn reply_bytes(approved: bool, msg: Option<&str>) -> Vec<u8> {
-        let line = serde_json::to_string(&crate::ipc::Request::SandboxShellResponse {
+        let answer = match msg {
+            Some(text) => crate::ipc::ApprovalAnswer::Redirect {
+                text: text.to_string(),
+            },
+            None if approved => crate::ipc::ApprovalAnswer::Once,
+            None => crate::ipc::ApprovalAnswer::Deny,
+        };
+        let line = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
             id: "pc-1".to_string(),
-            approved,
-            user_message: msg.map(str::to_string),
+            answer,
         })
         .unwrap();
         format!("{line}\n").into_bytes()
@@ -848,18 +892,26 @@ mod tests {
             false,
         ));
         assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        let crate::ipc::Response::ApprovalPrompt(frame) = &frames[0] else {
+            panic!("expected an ApprovalPrompt, got {:?}", frames[0]);
+        };
+        assert_eq!(frame.id, "pc-1");
+        assert_eq!(frame.gate, "sandbox_changes");
+        assert_eq!(frame.tool, "publish_port");
+        assert_eq!(frame.title, "Publish port");
+        assert_eq!(frame.where_label.as_deref(), Some("m50-probe-ports"));
         assert_eq!(
-            frames[0],
-            crate::ipc::Response::SandboxShellPrompt {
-                id: "pc-1".to_string(),
-                profile: "web".to_string(),
-                lines: vec!["reachable from this machine only (127.0.0.1)".to_string()],
-                command: None,
-                action: Some(
-                    "publish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()
-                ),
-            }
+            frame.session_offer, None,
+            "sandbox_changes is not grantable"
         );
+        assert_eq!(
+            frame.lines,
+            vec![
+                "reachable from this machine only (127.0.0.1)".to_string(),
+                "action: publish port 8080 from sandbox m50-probe-ports (shell s3)".to_string(),
+            ]
+        );
+        assert!(frame.diff.is_none());
         assert_eq!(
             calls.lock().unwrap().clone(),
             vec![
@@ -902,17 +954,18 @@ mod tests {
             false,
         ));
         assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        let crate::ipc::Response::ApprovalPrompt(frame) = &frames[0] else {
+            panic!("expected an ApprovalPrompt, got {:?}", frames[0]);
+        };
+        assert_eq!(frame.id, "pc-1");
+        assert_eq!(frame.gate, "sandbox_changes");
+        assert_eq!(frame.tool, "unpublish_port");
+        assert_eq!(frame.title, "Unpublish port");
+        assert_eq!(frame.where_label.as_deref(), Some("m50-probe-ports"));
         assert_eq!(
-            frames[0],
-            crate::ipc::Response::SandboxShellPrompt {
-                id: "pc-1".to_string(),
-                profile: String::new(),
-                lines: Vec::new(),
-                command: None,
-                action: Some(
-                    "unpublish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()
-                ),
-            }
+            frame.lines,
+            vec!["action: unpublish port 8080 from sandbox m50-probe-ports (shell s3)".to_string()],
+            "only the action line rides the unpublish panel"
         );
         assert_eq!(
             calls.lock().unwrap().clone(),
@@ -950,11 +1003,8 @@ mod tests {
         assert_eq!(frames.len(), 1, "the prompt is still asked: {frames:?}");
         assert_eq!(
             outcome,
-            ToolCallOutcome::Result(
-                "The user declined to publish port 8080 from sandbox m50-probe-ports. \
-                 Nothing was changed."
-                    .to_string()
-            )
+            ToolCallOutcome::Result("Error: publish_port was denied by the user.".to_string()),
+            "the gate's denied text"
         );
         assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
     }
@@ -1161,11 +1211,18 @@ mod tests {
         let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(canned));
         let mut client =
             crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let who = Asker {
+            id: "st-1",
+            session_id: Some("sess-a"),
+            human: true,
+        };
+        let sessions = SessionStore::default();
         let outcome = save_template_with(
             reg,
             runner,
             &mut client,
-            "st-1",
+            who,
+            &sessions,
             "s3",
             tag,
             caller,
@@ -1181,10 +1238,16 @@ mod tests {
     }
 
     fn save_reply_bytes(approved: bool, msg: Option<&str>) -> Vec<u8> {
-        let line = serde_json::to_string(&crate::ipc::Request::SandboxShellResponse {
+        let answer = match msg {
+            Some(text) => crate::ipc::ApprovalAnswer::Redirect {
+                text: text.to_string(),
+            },
+            None if approved => crate::ipc::ApprovalAnswer::Once,
+            None => crate::ipc::ApprovalAnswer::Deny,
+        };
+        let line = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
             id: "st-1".to_string(),
-            approved,
-            user_message: msg.map(str::to_string),
+            answer,
         })
         .unwrap();
         format!("{line}\n").into_bytes()
@@ -1268,20 +1331,25 @@ mod tests {
             false,
         ));
         assert_eq!(frames.len(), 1, "exactly one prompt frame: {frames:?}");
+        let crate::ipc::Response::ApprovalPrompt(frame) = &frames[0] else {
+            panic!("expected an ApprovalPrompt, got {:?}", frames[0]);
+        };
+        assert_eq!(frame.id, "st-1");
+        assert_eq!(frame.gate, "sandbox_changes");
+        assert_eq!(frame.tool, "save_template");
+        assert_eq!(frame.title, "Save sandbox template");
+        assert_eq!(frame.where_label.as_deref(), Some("m50-probe-ports"));
         assert_eq!(
-            frames[0],
-            crate::ipc::Response::SandboxShellPrompt {
-                id: "st-1".to_string(),
-                profile: "web".to_string(),
-                lines: vec![
-                    "stops the sandbox first: its shells end (s3, s10)".to_string(),
-                    "a profile builds from it with template = \"my-env:v1\"".to_string(),
-                ],
-                command: None,
-                action: Some(
-                    "save sandbox m50-probe-ports (shell s3) as template my-env:v1".to_string()
-                ),
-            }
+            frame.session_offer, None,
+            "sandbox_changes is not grantable"
+        );
+        assert_eq!(
+            frame.lines,
+            vec![
+                "stops the sandbox first: its shells end (s3, s10)".to_string(),
+                "a profile builds from it with template = \"my-env:v1\"".to_string(),
+                "action: save sandbox m50-probe-ports (shell s3) as template my-env:v1".to_string(),
+            ]
         );
         assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
     }
@@ -1402,9 +1470,10 @@ mod tests {
             false,
         )
         .await;
-        assert!(
-            matches!(outcome, ToolCallOutcome::Result(ref t) if t.contains("declined")),
-            "{outcome:?}"
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result("Error: save_template was denied by the user.".to_string()),
+            "the gate's denied text"
         );
         assert_eq!(
             calls.lock().unwrap().clone(),
@@ -1504,11 +1573,8 @@ mod tests {
         assert_eq!(frames.len(), 1, "the prompt is still asked: {frames:?}");
         assert_eq!(
             outcome,
-            ToolCallOutcome::Result(
-                "The user declined to save sandbox m50-probe-ports as template \
-                 my-env:v1. Nothing was changed."
-                    .to_string()
-            )
+            ToolCallOutcome::Result("Error: save_template was denied by the user.".to_string()),
+            "the gate's denied text"
         );
         assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
     }
@@ -1623,5 +1689,195 @@ mod tests {
         );
         assert_eq!(frames.len(), 0, "no prompt: {frames:?}");
         assert_eq!(calls.lock().unwrap().clone(), Vec::<Vec<String>>::new());
+    }
+
+    /// Each change tool sends exactly one `sandbox_changes` frame with an
+    /// `action: ` line; a `Deny` answer makes no change `sbx` call.
+    #[test]
+    fn port_and_template_changes_ask_the_sandbox_changes_gate() {
+        let _guard = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                sandbox_changes: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let owner = Owner::Chat("sess-a".to_string());
+
+        for (publish, tool, title) in [
+            (true, "publish_port", "Publish port"),
+            (false, "unpublish_port", "Unpublish port"),
+        ] {
+            let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+            let (runner, calls, _canned) = fake();
+            let caller = call_owner(false, Some("sess-a"));
+            let PortRun { outcome, frames } = tokio_block(run_port_change(
+                &reg,
+                &runner,
+                reply_bytes(false, None),
+                publish,
+                &caller,
+                "8080",
+                false,
+            ));
+            assert_eq!(frames.len(), 1, "{tool}: one frame: {frames:?}");
+            let crate::ipc::Response::ApprovalPrompt(frame) = &frames[0] else {
+                panic!("{tool}: expected an ApprovalPrompt, got {:?}", frames[0]);
+            };
+            assert_eq!(frame.gate, "sandbox_changes", "{tool}");
+            assert_eq!(frame.tool, tool, "{tool}");
+            assert_eq!(frame.title, title, "{tool}");
+            assert!(
+                frame.lines.iter().any(|l| l.starts_with("action: ")),
+                "{tool}: the action rides as a line: {:?}",
+                frame.lines
+            );
+            assert_eq!(
+                outcome,
+                ToolCallOutcome::Result(format!("Error: {tool} was denied by the user.")),
+                "{tool}: the gate's denied text"
+            );
+            assert_eq!(
+                calls.lock().unwrap().clone(),
+                Vec::<Vec<String>>::new(),
+                "{tool}: a deny makes no sbx call"
+            );
+        }
+
+        let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+        let (runner, calls, _canned) = fake();
+        let caller = call_owner(false, Some("sess-a"));
+        let PortRun { outcome, frames } = tokio_block(run_save_template(
+            &reg,
+            &runner,
+            save_reply_bytes(false, None),
+            &caller,
+            "my-env:v1",
+            false,
+        ));
+        assert_eq!(frames.len(), 1, "one frame: {frames:?}");
+        let crate::ipc::Response::ApprovalPrompt(frame) = &frames[0] else {
+            panic!("expected an ApprovalPrompt, got {:?}", frames[0]);
+        };
+        assert_eq!(frame.gate, "sandbox_changes");
+        assert_eq!(frame.tool, "save_template");
+        assert_eq!(frame.title, "Save sandbox template");
+        assert!(
+            frame.lines.iter().any(|l| l.starts_with("action: ")),
+            "the action rides as a line: {:?}",
+            frame.lines
+        );
+        assert_eq!(
+            outcome,
+            ToolCallOutcome::Result("Error: save_template was denied by the user.".to_string()),
+            "the gate's denied text"
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            Vec::<Vec<String>>::new(),
+            "a deny makes no sbx call"
+        );
+    }
+
+    /// An unattended port change or template save is refused with no frame
+    /// and no change `sbx` call.
+    #[test]
+    fn an_unattended_sandbox_change_refuses() {
+        let _guard = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                sandbox_changes: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let owner = Owner::Chat("sess-a".to_string());
+        let caller = call_owner(false, Some("sess-a"));
+
+        for (publish, tool) in [(true, "publish_port"), (false, "unpublish_port")] {
+            let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+            let (runner, calls, _canned) = fake();
+            let mut writer = PortWriter(Vec::new());
+            let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+            let who = Asker {
+                id: "pc-un",
+                session_id: Some("sess-a"),
+                human: false,
+            };
+            let sessions = SessionStore::default();
+            let outcome = tokio_block(port_change_with(
+                &reg,
+                &runner,
+                &mut client,
+                who,
+                &sessions,
+                "s3",
+                "8080",
+                publish,
+                &caller,
+                false,
+            ))
+            .expect("the refusal must not error");
+            let text = match &outcome {
+                ToolCallOutcome::Result(t) => t.clone(),
+                other => panic!("{tool}: expected a refusal, got {other:?}"),
+            };
+            assert!(text.contains("/approvals"), "{tool}: {text}");
+            assert!(
+                String::from_utf8_lossy(&writer.0).trim().is_empty(),
+                "{tool}: no frame: {:?}",
+                writer.0
+            );
+            assert_eq!(
+                calls.lock().unwrap().clone(),
+                Vec::<Vec<String>>::new(),
+                "{tool}: no sbx call"
+            );
+        }
+
+        let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+        let (runner, calls, _canned) = fake();
+        let mut writer = PortWriter(Vec::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let who = Asker {
+            id: "st-un",
+            session_id: Some("sess-a"),
+            human: false,
+        };
+        let sessions = SessionStore::default();
+        let outcome = tokio_block(save_template_with(
+            &reg,
+            &runner,
+            &mut client,
+            who,
+            &sessions,
+            "s3",
+            "my-env:v1",
+            &caller,
+            false,
+        ))
+        .expect("the refusal must not error");
+        let text = match &outcome {
+            ToolCallOutcome::Result(t) => t.clone(),
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(text.contains("/approvals"), "{text}");
+        assert!(
+            String::from_utf8_lossy(&writer.0).trim().is_empty(),
+            "no frame: {:?}",
+            writer.0
+        );
+        assert_eq!(
+            calls.lock().unwrap().clone(),
+            Vec::<Vec<String>>::new(),
+            "no sbx call"
+        );
     }
 }

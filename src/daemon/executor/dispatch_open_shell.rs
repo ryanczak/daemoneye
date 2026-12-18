@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::ai::CallKind;
-use crate::daemon::executor::shell_sandbox::{SandboxShellReply, ask_sandbox_shell};
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::executor::knowledge::artifact_gate::Asker;
+use crate::daemon::executor::shell_sandbox::ask_sandbox_gate;
 
 /// The sandbox branch of the `open_shell` arm, entered before the ordinary
 /// gates whenever the call names `sandbox`. Each refusal is a result the
@@ -57,37 +59,51 @@ where
     let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
     let lines =
         crate::config::sandbox_shell_lines::sandbox_shell_lines(profile, &resolved_profile, agent);
-    let reply = ask_sandbox_shell(&call.id, profile, lines, None, None, client).await?;
-    match reply {
-        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
-            "The user declined opening a sandbox shell with profile {profile}. \
-             Nothing was created."
-        ))),
-        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
-        SandboxShellReply::Approved => {
-            let owner = call_owner(is_ghost, *session_id);
-            let size = knowledge::resolve_size(rows, cols, crate::shell::spawn_size());
-            let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg.sandbox, Some(profile));
-            let outcome = open_approved_sandbox_shell_with(
-                sandboxes,
-                shells,
-                owner,
-                &cfg.sandbox,
-                profile,
-                agent,
-                size,
-                cfg.shells.max_per_owner,
-                |id, sandbox| async move {
-                    crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), &exec, size.0, size.1)
-                        .await
-                },
-            );
-            let sentence = super::client::with_keepalive_client(client, outcome).await;
-            match sentence {
-                Ok(Ok(text)) => Ok(ToolCallOutcome::Result(text)),
-                Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {e}"))),
-                Err(e) => Err(e),
-            }
+    let who = Asker {
+        id: &call.id,
+        session_id: *session_id,
+        human: ctx.human,
+    };
+    if let Err(outcome) = ask_sandbox_gate(
+        who,
+        Gate::SandboxShells,
+        "open_shell",
+        profile,
+        "Open sandbox shell",
+        profile.to_string(),
+        lines,
+        None,
+        None,
+        ctx.sessions,
+        client,
+    )
+    .await?
+    {
+        return Ok(outcome);
+    }
+    {
+        let owner = call_owner(is_ghost, *session_id);
+        let size = knowledge::resolve_size(rows, cols, crate::shell::spawn_size());
+        let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg.sandbox, Some(profile));
+        let outcome = open_approved_sandbox_shell_with(
+            sandboxes,
+            shells,
+            owner,
+            &cfg.sandbox,
+            profile,
+            agent,
+            size,
+            cfg.shells.max_per_owner,
+            |id, sandbox| async move {
+                crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), &exec, size.0, size.1)
+                    .await
+            },
+        );
+        let sentence = super::client::with_keepalive_client(client, outcome).await;
+        match sentence {
+            Ok(Ok(text)) => Ok(ToolCallOutcome::Result(text)),
+            Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {e}"))),
+            Err(e) => Err(e),
         }
     }
 }
@@ -309,30 +325,42 @@ where
     }
     let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
     let lines = crate::config::sandbox_shell_lines::sandbox_run_lines(profile, &resolved_profile);
-    let reply = ask_sandbox_shell(&call.id, profile, lines, Some(command), None, client).await?;
-    match reply {
-        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
-            "The user declined running the command in a sandbox with profile \
-             {profile}. Nothing was created."
-        ))),
-        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
-        SandboxShellReply::Approved => {
-            let run = sandboxes.sbx_runner();
-            let report = super::client::with_keepalive_client(
-                client,
-                super::shell_sandbox::run_in_sandbox(
-                    sandboxes,
-                    &run,
-                    &cfg.sandbox,
-                    profile,
-                    command,
-                    timeout_secs.unwrap_or(120),
-                ),
-            )
-            .await?;
-            Ok(ToolCallOutcome::Result(report.render()))
-        }
+    let who = Asker {
+        id: &call.id,
+        session_id: ctx.session_id,
+        human: ctx.human,
+    };
+    if let Err(outcome) = ask_sandbox_gate(
+        who,
+        Gate::SandboxRuns,
+        "run_sandbox",
+        profile,
+        "Run in sandbox",
+        profile.to_string(),
+        lines,
+        Some(command),
+        None,
+        ctx.sessions,
+        client,
+    )
+    .await?
+    {
+        return Ok(outcome);
     }
+    let run = sandboxes.sbx_runner();
+    let report = super::client::with_keepalive_client(
+        client,
+        super::shell_sandbox::run_in_sandbox(
+            sandboxes,
+            &run,
+            &cfg.sandbox,
+            profile,
+            command,
+            timeout_secs.unwrap_or(120),
+        ),
+    )
+    .await?;
+    Ok(ToolCallOutcome::Result(report.render()))
 }
 
 #[cfg(test)]
@@ -476,7 +504,7 @@ pub(super) mod harness {
     }
 
     /// The sandbox variant of `run_call`: the client's frames are captured
-    /// (so a test counts the `SandboxShellPrompt`s) and the canned bytes are
+    /// (so a test counts the `ApprovalPrompt`s) and the canned bytes are
     /// the reply the prompt read. `is_ghost` decides the session's kind.
     #[derive(Debug)]
     pub(super) struct SandboxRun {
@@ -487,6 +515,20 @@ pub(super) mod harness {
     pub(super) async fn run_sandbox_call(
         call: &PendingCall,
         session_id: &str,
+        store: &SessionStore,
+        reg: &crate::shell::ShellRegistry,
+        sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+        canned: Vec<u8>,
+    ) -> SandboxRun {
+        run_sandbox_call_as(call, session_id, true, store, reg, sandboxes, canned).await
+    }
+
+    /// `run_sandbox_call` with an explicit `human` flag on the `SessionCtx`:
+    /// the unattended-refusal tests drive this one.
+    pub(super) async fn run_sandbox_call_as(
+        call: &PendingCall,
+        session_id: &str,
+        human: bool,
         store: &SessionStore,
         reg: &crate::shell::ShellRegistry,
         sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
@@ -509,7 +551,7 @@ pub(super) mod harness {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
-                human: true,
+                human,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -569,10 +611,16 @@ pub(super) mod harness {
     }
 
     pub(super) fn sandbox_reply(id: &str, approved: bool, msg: Option<&str>) -> Vec<u8> {
-        let line = serde_json::to_string(&Request::SandboxShellResponse {
+        let answer = match msg {
+            Some(text) => crate::ipc::ApprovalAnswer::Redirect {
+                text: text.to_string(),
+            },
+            None if approved => crate::ipc::ApprovalAnswer::Once,
+            None => crate::ipc::ApprovalAnswer::Deny,
+        };
+        let line = serde_json::to_string(&Request::ApprovalResponse {
             id: id.to_string(),
-            approved,
-            user_message: msg.map(str::to_string),
+            answer,
         })
         .expect("reply serialises");
         format!("{line}\n").into_bytes()
@@ -617,10 +665,10 @@ mod sandbox_tests {
     };
     use super::*;
 
-    fn prompt_frames(frames: &[Response]) -> Vec<&Response> {
+    pub(super) fn prompt_frames(frames: &[Response]) -> Vec<&Response> {
         frames
             .iter()
-            .filter(|f| matches!(f, Response::SandboxShellPrompt { .. }))
+            .filter(|f| matches!(f, Response::ApprovalPrompt(_)))
             .collect()
     }
 
@@ -739,7 +787,7 @@ mod sandbox_tests {
     }
 
     /// An unknown profile is refused before the user is asked: no
-    /// `SandboxShellPrompt` frame, no sbx call.
+    /// `ApprovalPrompt` frame, no sbx call.
     #[tokio::test]
     async fn an_unknown_profile_is_refused_before_the_prompt() {
         let (_guard, _home) = crate::test_home();
@@ -774,8 +822,8 @@ mod sandbox_tests {
         assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
     }
 
-    /// A decline makes no sbx call: exactly one prompt frame, whose lines
-    /// are what `sandbox_shell_lines` builds, and the exact sentence back.
+    /// A decline is the gate's refusal text: exactly one prompt frame,
+    /// whose lines are what `sandbox_shell_lines` builds, and no sbx call.
     #[tokio::test]
     async fn a_declined_sandbox_open_makes_no_sbx_call() {
         let (_guard, _home) = crate::test_home();
@@ -797,22 +845,19 @@ mod sandbox_tests {
 
         assert_eq!(
             run.outcome,
-            ToolCallOutcome::Result(
-                "The user declined opening a sandbox shell with profile \
-                 default. Nothing was created."
-                    .to_string()
-            )
+            ToolCallOutcome::Result("Error: open_shell was denied by the user.".to_string()),
+            "the gate's denied text"
         );
         let prompts = prompt_frames(&run.frames);
         assert_eq!(prompts.len(), 1, "exactly one prompt: {run:?}");
-        let Response::SandboxShellPrompt {
-            id, profile, lines, ..
-        } = prompts[0]
-        else {
-            panic!("expected a SandboxShellPrompt, got {run:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
+            panic!("expected an ApprovalPrompt, got {run:?}");
         };
-        assert_eq!(id, "sb-1");
-        assert_eq!(profile, "default");
+        assert_eq!(frame.id, "sb-1");
+        assert_eq!(frame.gate, "sandbox_shells");
+        assert_eq!(frame.where_label.as_deref(), Some("default"));
+        assert_eq!(frame.session_offer.as_deref(), Some("default"));
+        let lines = &frame.lines;
         let expected = crate::config::sandbox_shell_lines::sandbox_shell_lines(
             "default",
             &crate::config::SandboxProfile::default(),
@@ -1228,13 +1273,17 @@ mod owner_tests {
 #[cfg(test)]
 mod run_tool_tests {
     use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
-    use super::harness::{SandboxRun, fake_runner_in, run_sandbox_call, sandbox_reply};
+    use super::harness::{
+        SandboxRun, fake_runner_in, run_sandbox_call, run_sandbox_call_as, sandbox_reply,
+        sandbox_shell_call,
+    };
     use super::*;
+    use crate::shell::with_shells;
 
     fn prompt_frames(frames: &[Response]) -> Vec<&Response> {
         frames
             .iter()
-            .filter(|f| matches!(f, Response::SandboxShellPrompt { .. }))
+            .filter(|f| matches!(f, Response::ApprovalPrompt(_)))
             .collect()
     }
 
@@ -1247,6 +1296,20 @@ mod run_tool_tests {
         canned: Vec<u8>,
     ) -> SandboxRun {
         run_sandbox_call(call, session_id, store, reg, sandboxes, canned).await
+    }
+
+    /// The `run_tool` variant with an explicit `human` flag on the
+    /// `SessionCtx`: an unattended turn must refuse without a frame.
+    async fn run_tool_as(
+        call: &PendingCall,
+        session_id: &str,
+        human: bool,
+        store: &SessionStore,
+        reg: &crate::shell::ShellRegistry,
+        sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+        canned: Vec<u8>,
+    ) -> SandboxRun {
+        run_sandbox_call_as(call, session_id, human, store, reg, sandboxes, canned).await
     }
 
     #[tokio::test]
@@ -1401,33 +1464,39 @@ mod run_tool_tests {
 
         assert_eq!(
             run.outcome,
-            ToolCallOutcome::Result(
-                "The user declined running the command in a sandbox with \
-                 profile default. Nothing was created."
-                    .to_string()
-            ),
-            "the exact declined sentence"
+            ToolCallOutcome::Result("Error: run_sandbox was denied by the user.".to_string()),
+            "the gate's denied sentence"
         );
         let prompts = prompt_frames(&run.frames);
         assert_eq!(prompts.len(), 1, "exactly one prompt: {:?}", run.frames);
-        let Response::SandboxShellPrompt {
-            id,
-            profile,
-            lines,
-            command,
-            ..
-        } = prompts[0]
-        else {
-            panic!("expected a SandboxShellPrompt, got {run:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
+            panic!("expected an ApprovalPrompt, got {run:?}");
         };
-        assert_eq!(id, "rs-4");
-        assert_eq!(profile, "default");
-        assert_eq!(command.as_deref(), Some("echo hi"), "the command rides");
+        assert_eq!(frame.id, "rs-4");
+        assert_eq!(frame.gate, "sandbox_runs");
+        assert_eq!(frame.where_label.as_deref(), Some("default"));
+        assert_eq!(frame.session_offer, None, "sandbox_runs is not grantable");
+        assert_eq!(
+            frame
+                .lines
+                .iter()
+                .find(|l| l.starts_with("command: "))
+                .map(String::as_str),
+            Some("command: echo hi"),
+            "the command rides as a masked line"
+        );
         let expected = crate::config::sandbox_shell_lines::sandbox_run_lines(
             "default",
             &crate::config::SandboxProfile::default(),
         );
-        assert_eq!(lines, &expected, "the lines are the run panel's");
+        let command_line = frame
+            .lines
+            .iter()
+            .position(|l| l.starts_with("command: "))
+            .expect("a command line exists");
+        let mut sent = frame.lines.clone();
+        sent.remove(command_line);
+        assert_eq!(&sent, &expected, "the lines are the run panel's");
         assert!(
             calls.lock().unwrap().is_empty(),
             "a decline makes no sbx call: {:?}",
@@ -1532,6 +1601,179 @@ mod run_tool_tests {
                  \n"
             ),
             "the rendered report is the result"
+        );
+    }
+
+    /// Both sandbox asks name their gate; a `Deny` answer makes no sbx call
+    /// and creates no shell.
+    #[tokio::test]
+    async fn open_and_run_ask_their_sandbox_gates() {
+        let (_guard, _home) = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                sandbox_shells: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                sandbox_runs: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                sandbox_changes: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        super::harness::enable_sandbox_config();
+        let store = SessionStore::default();
+        let reg = crate::shell::registry();
+        with_shells(reg, |shells| shells.clear());
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let open_call = PendingCall {
+            id: "sb-og-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::OpenShell {
+                host: None,
+                rows: None,
+                cols: None,
+                sandbox: Some("default".to_string()),
+                agent: None,
+            },
+        };
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+        let open = run_tool(
+            &open_call,
+            "sess-og-1",
+            &store,
+            reg,
+            &sandboxes,
+            sandbox_reply("sb-og-1", false, None),
+        )
+        .await;
+        assert_eq!(
+            open.outcome,
+            ToolCallOutcome::Result("Error: open_shell was denied by the user.".to_string()),
+            "the gate's denied text"
+        );
+        let frames = prompt_frames(&open.frames);
+        let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+            panic!("expected one frame, got {:?}", open.frames);
+        };
+        assert_eq!(frame.id, "sb-og-1");
+        assert_eq!(frame.gate, "sandbox_shells");
+        assert_eq!(frame.where_label.as_deref(), Some("default"));
+        assert!(calls.lock().unwrap().is_empty(), "a deny makes no sbx call");
+        let shells_left = with_shells(reg, |shells| shells.len());
+        assert_eq!(shells_left, 0, "no shell is created");
+        let run_call = PendingCall {
+            id: "rs-og-2".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+        let run = run_tool(
+            &run_call,
+            "sess-og-2",
+            &store,
+            reg,
+            &sandboxes,
+            sandbox_reply("rs-og-2", false, None),
+        )
+        .await;
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result("Error: run_sandbox was denied by the user.".to_string()),
+            "the gate's denied text"
+        );
+        let frames = prompt_frames(&run.frames);
+        let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+            panic!("expected one frame, got {:?}", run.frames);
+        };
+        assert_eq!(frame.id, "rs-og-2");
+        assert_eq!(frame.gate, "sandbox_runs");
+        assert!(
+            frame.lines.iter().any(|l| l.starts_with("command: ")),
+            "the command rides as a line: {:?}",
+            frame.lines
+        );
+        assert!(calls.lock().unwrap().is_empty(), "a deny makes no sbx call");
+    }
+
+    /// An unattended open or run is refused with no frame at all.
+    #[tokio::test]
+    async fn an_unattended_open_or_run_refuses() {
+        let (_guard, _home) = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                sandbox_shells: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                sandbox_runs: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                sandbox_changes: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        super::harness::enable_sandbox_config();
+        let store = SessionStore::default();
+        let reg = crate::shell::registry();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let open_call = sandbox_shell_call("default", None, None);
+        let open = run_tool_as(
+            &open_call,
+            "sess-un-1",
+            false,
+            &store,
+            reg,
+            &sandboxes,
+            Vec::new(),
+        )
+        .await;
+        let ToolCallOutcome::Result(text) = &open.outcome else {
+            panic!("expected a refusal, got {:?}", open.outcome);
+        };
+        assert!(text.contains("/approvals"), "{text}");
+        assert!(
+            prompt_frames(&open.frames).is_empty(),
+            "no human, no prompt: {:?}",
+            open.frames
+        );
+
+        let run_call = PendingCall {
+            id: "rs-un-2".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool_as(
+            &run_call,
+            "sess-un-2",
+            false,
+            &store,
+            reg,
+            &sandboxes,
+            Vec::new(),
+        )
+        .await;
+        let ToolCallOutcome::Result(text) = &run.outcome else {
+            panic!("expected a refusal, got {:?}", run.outcome);
+        };
+        assert!(text.contains("/approvals"), "{text}");
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no human, no prompt: {:?}",
+            run.frames
         );
     }
 }
