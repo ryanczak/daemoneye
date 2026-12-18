@@ -1,0 +1,163 @@
+# Phase 05c1 — gate-schedules: the four schedule tools through the one gate
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-18
+**Depends on:** phase 05b2 (its helper `knowledge/artifact_gate.rs` is reused here; its tests file is the model)
+**Estimated diff:** about +450 lines, most of it tests. There are three call sites, two arguments threaded down, and a new tests file.
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-18 — drafted (todo).
+
+## Goal
+
+Four tools ask through the daemon's one gate and show the one `ApprovalPrompt` panel instead of `ScheduleWritePrompt` / `ScheduleRemovePrompt`: `schedule_command`, `update_schedule`, `cancel_schedule` and `delete_schedule`.
+
+- `[approvals] schedules` decides them.
+- A session grant covers one operation: `create`, `update`, `cancel` or `delete`.
+- An unattended turn is refused instead of asked.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Every fact below is already verified, so do not re-derive any of it. Do not read `src/cli/`: the client already shows `ApprovalPrompt`. **Make the three edits below first, in order, before reading anything they do not name. Make edit 1 by turn 5.**
+
+**Edit 1.**
+- Add `sessions: &crate::daemon::session::SessionStore` and `human: bool` as the last two parameters of `dispatch_schedule::dispatch` (`src/daemon/executor/dispatch_schedule.rs`).
+- In `route.rs`'s `CallKind::Schedule` arm, pass `sessions,` and `ctx.human,` after `schedule_store`. Its `Artifact` neighbour already passes the same two.
+- Run `cargo build`.
+
+**Edit 2.**
+- In `src/daemon/executor/knowledge/mod.rs`, declare the helper module as `pub(in crate::daemon::executor) mod artifact_gate;`.
+- In `knowledge/artifact_gate.rs`, widen `Asker` (and its fields), `gate_call` and `ask` to `pub(in crate::daemon::executor)`.
+- Change nothing else in that file. **Write no new gate helper:** `schedule.rs` calls `gate_call` and `ask`.
+
+**Edit 3.**
+- Convert `run_schedule_command` (`src/daemon/executor/schedule.rs`): replace its send-prompt-and-read-reply block with `gate_call` + `ask`, in the 05b2 shape: `if let Err(outcome) = ask(&call, sessions, client).await? { …denied event…; return Ok(outcome); }`.
+- Then thread `sessions` and `human` from `dispatch_schedule`.
+- Run `cargo test --lib daemon::executor::schedule` and fix its inline tests (Fact 6).
+
+Then do `update_schedule` and `remove_schedule` the same way, then write the new tests.
+
+## Facts (checked at drafting against `f86a600a`)
+
+1. **The three sites, all in `src/daemon/executor/schedule.rs`.** Each sends a frame, reads one line and judges it with `reply_approval`:
+   - `run_schedule_command` sends `ScheduleWritePrompt`.
+   - `update_schedule` sends `ScheduleWritePrompt` with `change`.
+   - `remove_schedule` sends `ScheduleRemovePrompt`. It serves both `cancel_schedule` and `delete_schedule` through its `delete: bool`.
+   - Replace each send-and-read with one `gate_call` + `ask`. The engine decides the mode, the offer and the floor; never compute them.
+   - **Keep `reply_approval`.** `dispatch_meta.rs` (`spawn_ghost_shell`) still uses it until phase 05c2.
+2. **The request.** The gate is `Gate::Schedules` for all four. The scope is the operation:
+
+   | Tool | Scope | Title |
+   |---|---|---|
+   | `schedule_command` | `"create"` | `"Schedule job"` |
+   | `update_schedule` | `"update"` | `"Update scheduled job"` |
+   | `cancel_schedule` | `"cancel"` | `"Cancel scheduled job"` |
+   | `delete_schedule` | `"delete"` | `"Delete scheduled job"` |
+3. **The panel.** Every fact the old frame carried appears in the panel:
+   - `where_label`: the job's name.
+   - `name` (`gate_call`'s subject): the job's name.
+   - `lines` (push onto `call.lines`):
+     - `kind: <the kind's describe()>`;
+     - `action: <the action text the old frame sent>`, with the sandbox clause for a create, as today;
+     - for an update, `change: <the old frame's change text>`;
+     - for a cancel or delete, `job: <job id>`.
+4. **Outcomes.**
+   - On `Ok(())` the site runs exactly as an approval does today.
+   - On `Err(outcome)`, log the site's denied `command_approval` event as today, then return the outcome. `ask` already maps `Refused` to `Result` and `Redirect` to `UserMessage`.
+   - Keep every success event (`job_scheduled`, `schedule_updated`, `job_deleted`, `job_canceled`) on the approved path only.
+5. **`human` and the store.** Add exactly two parameters, `sessions` and `human`, as plain parameters:
+   - to `dispatch_schedule::dispatch`;
+   - to `run_schedule_command`, `update_schedule`, `cancel_schedule`, `delete_schedule` and `remove_schedule`.
+
+   `gate_call`'s `Asker` takes `session_id` and `human` from them.
+   - **Add no other struct or argument-grouping type, and move no other arm.**
+   - One `#[allow(clippy::too_many_arguments)]` per function that crosses clippy's limit of 7 is acceptable.
+   - `route.rs`'s `route` grows when `cargo fmt` splits the `Schedule` arm. Set its `tests/hygiene_allowlist.txt` count to the measured length, and add an M51 phase-05c1 reason to the comment above it.
+6. **Inline-test fallout.** `schedule.rs`'s inline tests answer with `ScheduleWriteResponse` / `ScheduleRemoveResponse` and match the old frames.
+   - Switch each to answer `Response::ApprovalPrompt(frame)` with `Request::ApprovalResponse { id, answer }`, where `answer` is `crate::ipc::ApprovalAnswer::{Once, Session, Deny, Redirect { text }}`.
+   - Map what each assertion read to the frame's fields: `action`, `kind`, `change` and `name` become `lines` and `subject`; `delete` becomes the scope (`frame.session_offer`).
+   - **Never weaken or delete an assertion.**
+7. **Test seam.**
+   - `crate::daemon::executor::command_gate::approvals_guard(cfg)` sets the `[approvals]` config for the test thread. Call it inside the test after `crate::test_home()`.
+   - The `schedules` field of `ApprovalsConfig` is a `GateSetting`; build one with `GateSetting::new(ApprovalMode::Ask)` (`crate::config::approvals`).
+   - A Session grant needs the session in the store: `with_sessions(&store, |s| { s.insert("sess".into(), SessionEntry::new_interactive()); })`.
+   - The model to copy is `src/daemon/executor/knowledge/artifact_gate_tests.rs`, including its `run` helper (a `Cursor` client with one scripted reply, frames read back from the written bytes) and its route test.
+8. **Caps.**
+   - `schedule.rs` is 1823 lines, of which about 1140 are inline tests.
+   - Put the new tests in a new file, `src/daemon/executor/schedule_gate_tests.rs`, declared from `schedule.rs` as `#[cfg(test)] #[path = "schedule_gate_tests.rs"] mod gate_tests;`.
+9. **The lint-fix hook** deletes imports that only tests use. Import test-only items inside the test module.
+10. **Timing.** `cargo test --lib daemon::executor` takes about 95 s; the full lib suite takes about 175 s.
+
+## Closed file list
+
+- `src/daemon/executor/schedule.rs`, `dispatch_schedule.rs`, `route.rs` (the `Schedule` arm's two arguments only), `schedule_gate_tests.rs` (new)
+- `src/daemon/executor/knowledge/mod.rs` and `knowledge/artifact_gate.rs` (visibility only)
+- `tests/hygiene_allowlist.txt` (`route`'s count, measured, with a reason)
+- this phase doc, and the M51 README row
+
+## Tests (named; none exists today; in `schedule_gate_tests.rs`)
+
+Each test drives the **real** function. It uses a client that records every `ApprovalPrompt` frame and answers with the test's scripted reply. It sets its mode through `approvals_guard`, and moves HOME first (`crate::test_home()`).
+
+- `a_schedule_create_asks_the_schedules_gate_by_operation`: under `schedules = "ask"`, `schedule_command` sends one frame.
+  - The frame has gate `schedules`, offer `create`, and a `lines` entry naming the action.
+  - A `Session` answer creates the job.
+  - A second `schedule_command` creates a job with no frame.
+  - A `cancel_schedule` of a job sends a frame with offer `cancel`.
+- `an_update_panel_names_its_change`: `update_schedule` of a script job from `inherit` to `host` sends one frame.
+  - The frame has offer `update` and a `lines` entry containing `inherit` and `host`.
+  - A `Deny` answer leaves the job's sandbox unchanged.
+- `cancel_and_delete_ask_by_operation`: `cancel_schedule` and `delete_schedule` each send one frame.
+  - The offers are `cancel` and `delete`, and `lines` names the job id.
+  - A `Once` answer cancels or deletes as today.
+  - A `Session` answer on a cancel covers the next cancel with no frame, and does not cover a delete.
+- `schedule_gates_follow_allow_and_deny`:
+  - Under `schedules = "allow"`, `schedule_command` creates with no frame.
+  - Under `"deny"`, it is refused with no frame and the text contains `schedules`, and no job is added.
+- `an_unattended_schedule_call_refuses`: each of the four tools, with `human = false` under `ask`, is refused with no frame. Nothing is added, changed, cancelled or deleted, and the text contains `/approvals`.
+- `a_schedule_redirect_becomes_a_user_message`: a `Redirect { text }` answer to `schedule_command` returns `ToolCallOutcome::UserMessage(text)` and adds no job.
+- `the_schedule_route_carries_the_turns_human`: each of the four tools through `execute_tool_call`, with a `SessionCtx` whose `human` is `false` under `ask`, is refused with no frame. Model it on `the_artifact_route_carries_the_turns_human`.
+
+## Mutation checks (run each once; copy the file first, restore from the copy, and confirm with `cmp`; the named test must FAIL)
+
+1. `run_schedule_command` uses scope `"update"` → `a_schedule_create_asks_the_schedules_gate_by_operation` fails.
+2. `remove_schedule` uses `"cancel"` for a delete → `cancel_and_delete_ask_by_operation` fails.
+3. At each of the three sites in turn, the `Asker` gets `human: true` → `an_unattended_schedule_call_refuses` fails, all three times.
+4. `route.rs` passes `true` instead of `ctx.human` → `the_schedule_route_carries_the_turns_human` fails.
+5. In each of `dispatch_schedule.rs`'s four gated arms in turn, pass `true` instead of `human` → `the_schedule_route_carries_the_turns_human` fails, all four times.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 5, then seed your tasks from the Facts in order.
+2. **Implement.**
+   - The two arguments.
+   - The three sites.
+   - The inline-test fallout.
+   - The new tests.
+3. **DoD.** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run every mutation check.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `for t in a_schedule_create_asks_the_schedules_gate_by_operation an_update_panel_names_its_change cancel_and_delete_ask_by_operation schedule_gates_follow_allow_and_deny an_unattended_schedule_call_refuses a_schedule_redirect_becomes_a_user_message the_schedule_route_carries_the_turns_human; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing.
+2. `grep -cE 'Response::Schedule(Write|Remove)Prompt|reply_approval\(' src/daemon/executor/schedule.rs | grep -v '^0$'` prints nothing.
+3. `grep -c 'Gate::Schedules' src/daemon/executor/schedule.rs` prints a number of at least `3`.
+4. `git diff f86a600a -- src/daemon/executor/knowledge/artifact_gate.rs | grep '^[+-][^+-]' | grep -v 'pub(in crate::daemon::executor)\|^-.*pub(super)\|^-    pub \|^+    pub(in'` prints nothing (visibility only).
+5. (Preservation) `grep -rl 'reply_approval(' src/daemon/executor | sort` still lists `dispatch_meta.rs` and `prompt_reply.rs`.
+6. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1`.
+7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- `spawn_ghost_shell` and MCP calls (phase 05c2).
+- `list_schedules` (never asked).
+- Removing the old frames, their responses and the client's arms (phase 06).
+
+## Update Log
