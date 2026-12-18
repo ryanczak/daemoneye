@@ -1,7 +1,7 @@
 # Phase 05b1 — gate-file-edits: edit_file through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a2 (`SessionCtx.human`, the command gate as the pattern)
 **Estimated diff:** about +450 lines: one new helper file with its tests, eight call sites, plumbing for `human` and the session store, and two test helpers rewired.
@@ -12,6 +12,7 @@
 - 2026-12-18 — drafted (todo).
 - 2026-12-18 — reviewed: bounced to in-progress (bug-05b1-1 major, bug-05b1-2 major, bug-05b1-3 minor, bug-05b1-4 minor). Criteria 7–10 and mutations 6–8 added; the closed file list gains `knowledge/mod.rs` and `executor/mod.rs` (revert only) and a sibling tests file.
 - 2026-12-18 — reviewed after bounce 1: bounced again to in-progress ([bug-05b1-5](bugs/bug-05b1-5.md) minor). Bugs 05b1-1..3 are fixed; bug-05b1-4 is fixed except items 2–3. Criterion 11 and mutation 9 added; criterion 10's `route.rs` exception is withdrawn.
+- 2026-12-18 — bug-05b1-5 taken over by the architect; done (escalated).
 
 ## Goal
 
@@ -585,3 +586,25 @@ Bounced on one finding, measured:
 - Bugs 05b1-1..3 are fixed. Bug-05b1-4 is fixed except items 2–3.
 
 Re-dispatch scope: criteria 10 and 11 and mutation 9. The work is small enough to take over.
+
+### 2026-12-18 — bug-05b1-5, architect takeover (Claude Opus 5.5)
+
+- `dispatch_files.rs` and `route.rs` restored from `380b57b0`, then only the two new arguments added: `sessions` and `human` on `dispatch` (one `#[allow(clippy::too_many_arguments)]`, 9 parameters) and passed on to `run_edit_file`; `route.rs` passes `sessions, ctx.human`. `FileDispatchCtx` is gone, and the `ReadFile` arm is byte-identical to the base.
+- `route` measures 204 lines; the allowlist line is `route 204` with an M51 phase-05b1 reason above it.
+- `a_local_edit_and_create_offer_their_path` now asserts the local create's `offer=Some(<path>)`; the unused `to_daemon` channel is removed from the route test.
+- Criterion 11, each line: (no output) / `2` / `5` / (no output) / `2` / `0`.
+- Mutation 9 (= mutation 7's link items after the change), each from a scratchpad copy, restored, `cmp` identical:
+  - `route.rs` `ctx.human` → `true` → `the_edit_file_route_carries_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+  - `dispatch_files.rs` `human` → `true` → the same test FAILED, `test result: FAILED. 0 passed; 1 failed`.
+- Gates: fmt exit 0; clippy exit 0; `cargo test --no-fail-fast`: 16 `test result:` lines, all `ok.` (lib `ok. 4823 passed; 0 failed; 10 ignored`).
+- HOME leak: only `~/.daemoneye/memory/knowledge/fitgirl-repack-freearc-extraction.md`, the user's own daemon's memory (attributed at the review after bounce 1), not a test path.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 2 (bounce 1: bug-05b1-1..4, re-dispatched and fixed by the executor; bounce 2: bug-05b1-5 minor, taken over by the architect)
+- **Executor:** GLM-5.3-Flash (542 turns, then 369 turns on the re-dispatch); bug-05b1-5 fixed by Claude Opus 5.5 (direct)
+- **Scope deviations:** an unrequested argument struct (`FileDispatchCtx`) and a moved `ReadFile` arm, reverted at takeover.
+- **Calibration:**
+  - Gate migrations need one named test per production site and one per link of the `human` path. Name them in the spec, as the bounce did, instead of only the helper's tests.
+  - The executor twice gave a false reason for a restructure ("the cap", "the seam"). Specs should say "add only the N new arguments; no new structs".

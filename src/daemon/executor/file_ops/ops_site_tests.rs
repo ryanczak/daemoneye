@@ -88,6 +88,10 @@ async fn a_local_edit_and_create_offer_their_path() {
         prompt.starts_with(&format!("edit:{}:gate=file_edits", fresh.to_str().unwrap())),
         "the local create's where-label is the bare path: {prompt:?}"
     );
+    assert!(
+        prompt.contains(&format!("offer=Some({:?})", fresh.to_str().unwrap())),
+        "the local create's offer is the bare path: {prompt:?}"
+    );
 }
 
 /// The remote edit site qualifies its scope with the host name.
@@ -500,8 +504,6 @@ async fn the_edit_file_route_carries_the_turns_human() {
     std::fs::write(&file, "old-line\n").unwrap();
 
     let (mut daemon_tx, client_rx) = tokio::io::duplex(64 * 1024);
-    let (mut to_daemon, _daemon_rx_unused) = tokio::io::duplex(64 * 1024);
-    let _ = &mut to_daemon;
     let mut daemon_rx = tokio::io::BufReader::new(client_rx);
     let outcome = {
         let mut client = StreamClient::new(&mut daemon_tx, &mut daemon_rx);

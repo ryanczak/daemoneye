@@ -4,36 +4,59 @@
 use super::*;
 use crate::ai::FileCall;
 
-/// The facts the `File` arm needs, in one struct: the route arm builds it
-/// from `ctx`, so the arm's call site stays two arguments, not nine.
-pub(super) struct FileDispatchCtx<'a> {
-    pub session_id: Option<&'a str>,
-    pub sessions: &'a crate::daemon::session::SessionStore,
-    pub human: bool,
-    pub shells: &'a crate::shell::ShellRegistry,
-    pub ghost_policy: &'a Option<GhostPolicy>,
-    pub is_ghost: bool,
-}
-
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch<C>(
     files: &FileCall,
     call: &PendingCall,
     client: &mut C,
-    ctx: FileDispatchCtx<'_>,
+    session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
+    shells: &crate::shell::ShellRegistry,
+    ghost_policy: &Option<GhostPolicy>,
+    is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
 {
-    let FileDispatchCtx {
-        session_id,
-        sessions,
-        human,
-        shells,
-        ghost_policy,
-        is_ghost,
-    } = ctx;
     let id = &call.id;
     match files {
+        FileCall::ReadFile {
+            path,
+            offset,
+            limit,
+            pattern,
+            host,
+            ..
+        } => 'arm: {
+            // A ghost reaching a host its runbook does not name is refused
+            // before the run — the same boundary the foreground arm enforces.
+            let host_id = match resolve_host(host.as_deref()) {
+                Ok(parsed) => parsed,
+                Err(msg) => break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}"))),
+            };
+            if let Some(policy) = ghost_policy.as_ref()
+                && let Some(msg) = refuse_ghost_host(policy, &host_id, "read_file", session_id)
+            {
+                break 'arm Ok(ToolCallOutcome::Result(msg));
+            }
+            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
+            {
+                log_connect_failure("read_file", session_id, host_id.as_str(), &msg);
+                let outcome = format!("Error: {msg}");
+                break 'arm Ok(ToolCallOutcome::Result(outcome));
+            }
+            file_ops::run_read_file(
+                shells,
+                path,
+                *offset,
+                *limit,
+                pattern.as_deref(),
+                host.as_deref(),
+            )
+            .await
+        }
+
         FileCall::EditFile {
             path,
             operation,
@@ -91,41 +114,6 @@ where
                     is_ghost,
                 },
                 client,
-            )
-            .await
-        }
-
-        FileCall::ReadFile {
-            path,
-            offset,
-            limit,
-            pattern,
-            host,
-            ..
-        } => {
-            // A ghost reaching a host its runbook does not name is refused
-            // before the run — the same boundary the foreground arm enforces.
-            let host_id = match resolve_host(host.as_deref()) {
-                Ok(parsed) => parsed,
-                Err(msg) => return Ok(ToolCallOutcome::Result(format!("Error: {msg}"))),
-            };
-            if let Some(policy) = ghost_policy.as_ref()
-                && let Some(msg) = refuse_ghost_host(policy, &host_id, "read_file", session_id)
-            {
-                return Ok(ToolCallOutcome::Result(msg));
-            }
-            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
-            {
-                log_connect_failure("read_file", session_id, host_id.as_str(), &msg);
-                return Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
-            }
-            file_ops::run_read_file(
-                shells,
-                path,
-                *offset,
-                *limit,
-                pattern.as_deref(),
-                host.as_deref(),
             )
             .await
         }

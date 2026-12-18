@@ -219,15 +219,18 @@ where
             .await
         }
         CallKind::File(c) => {
-            let file_ctx = dispatch_files::FileDispatchCtx {
+            dispatch_files::dispatch(
+                c,
+                call,
+                client,
                 session_id,
                 sessions,
-                human: ctx.human,
-                shells: ctx.shells,
-                ghost_policy: &snap.ghost_policy,
+                ctx.human,
+                ctx.shells,
+                &snap.ghost_policy,
                 is_ghost,
-            };
-            dispatch_files::dispatch(c, call, client, file_ctx).await
+            )
+            .await
         }
         CallKind::Memory(c) => {
             dispatch_memory::dispatch(c, client, session_id, &artifact_ctx, &memory_namespaces)
