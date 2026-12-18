@@ -1,7 +1,7 @@
 # Phase 03 — policy-engine: one pure `decide()` for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 01 (the classifier), phase 02 (the `[approvals]` config)
 **Estimated diff:** about +550 lines: a new `src/daemon/approval/gate.rs` (~250) and its tests (~300)
@@ -135,3 +135,45 @@ Phase 01's and phase 02's files are not touched.
 - Which gate and scope a tool call maps to: each 05 phase decides that for its tools.
 
 ## Update Log
+
+### Update — 2026-12-18 04:45 (started)
+
+Work on the policy engine has begun: `Gate`, `GateRequest`, `SessionGrants`,
+`touches_approvals`, `Decision` and `decide()` in `src/daemon/approval/gate.rs`,
+with the named table-driven tests in `src/daemon/approval/gate_tests.rs`.
+
+### Update — 2026-12-18 05:30 (end-to-end verification)
+
+All acceptance criteria run from `bash -c`, once, against the real tree:
+
+- **AC1** — `test -f src/daemon/approval/gate.rs && test -f src/daemon/approval/gate_tests.rs || echo missing` → printed nothing (both files exist).
+- **AC2** — the nine named-test grep loop → printed nothing (all nine `fn <name>` present in `gate_tests.rs`).
+- **AC3** — `cargo test --lib daemon::approval::gate 2>&1 | grep 'test result'`:
+  `test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 4781 filtered out; finished in 0.00s`
+- **AC4** — `grep -c '^pub mod gate;' src/daemon/approval/mod.rs` → `1`.
+- **AC5** — `grep -cE 'std::(fs|net|process)|tokio|log_event|Mutex' src/daemon/approval/gate.rs | grep -qx 0 || echo impure` → printed nothing (engine is pure).
+- **AC6** (preservation) — `git diff --name-only e73cceef | grep -vE '^(src/daemon/approval/(mod|gate|gate_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-03-policy-engine|bugs/bug-03-[0-9]+)\.md)$'` → printed nothing.
+- **AC7** (preservation) — `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+
+Positive control: AC3's `9 passed` is a count that can only come from the
+nine named tests existing and passing; mutation checks below show the suite
+fails when `decide()` is wrong, so a green run is live, not vacuous.
+
+Mutation checks (each run once, then restored from a copy of `gate.rs`):
+
+1. Floor checked before `deny` (rules 1 and 2 swapped) —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4789 filtered out; finished in 0.00s`
+   (`the_floor_is_always_asked` failed, its `restart = "deny"` case).
+2. YOLO applied before the floor —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4789 filtered out; finished in 0.00s`
+   (`the_floor_is_always_asked` failed).
+3. Grants checked before overrides —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4789 filtered out; finished in 0.00s`
+   (`session_overrides_follow_the_precedence` failed).
+4. `touches_approvals` as a plain `starts_with("approvals")` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4789 filtered out; finished in 0.00s`
+   (`approvals_key_paths_are_the_config_floor` failed).
+
+Gate set after the final restore: `cargo fmt --all` clean; `cargo build`
+finished with no warnings; `cargo clippy --all-targets --all-features -- -D
+warnings` finished clean; `cargo test` all suites `ok.` (`grep -vc 'ok\.'` → `0`).

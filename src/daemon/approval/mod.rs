@@ -2,8 +2,10 @@
 //!
 //! Everything DaemonEye asks the user about is decided here. The gate's
 //! inputs arrive one piece at a time: this phase ships the read-only
-//! command classifier ([`safe`]), later phases add the `[approvals]`
-//! config table, the policy engine and the prompt frame.
+//! command classifier ([`safe`]), the `[approvals]` config table landed in
+//! phase 02, and the policy engine ([`gate`]) in phase 03; later phases
+//! add the prompt frame and route the tools through it.
 
+pub mod gate;
 pub mod safe;
 mod safe_words;
