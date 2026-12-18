@@ -1,0 +1,430 @@
+//! Tests for the approval gate's daemon helper. Every test that reaches
+//! `log_event` holds `crate::test_home_guard()` once; the guard is not
+//! reentrant, so it is taken at the top of the test body.
+
+use super::{ApprovedBy, GateCall, GateOutcome, audit_fields, run_gate};
+use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
+use crate::daemon::approval::gate::{Gate, GateRequest};
+use crate::daemon::executor::client::StreamClient;
+use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
+use crate::ipc::{ApprovalAnswer, Response};
+use serde_json::json;
+use std::io::Cursor;
+
+fn cfg_with(gate: Gate, mode: ApprovalMode) -> ApprovalsConfig {
+    let mut cfg = ApprovalsConfig::default();
+    match gate {
+        Gate::Commands => cfg.commands = GateSetting::new(mode),
+        Gate::FileEdits => cfg.file_edits = GateSetting::new(mode),
+        Gate::UserShell => cfg.user_shell = GateSetting::new(mode),
+        Gate::Restart => cfg.restart = GateSetting::new(mode),
+        _ => unreachable!("the tests use four gates"),
+    }
+    cfg
+}
+
+fn call(gate: Gate, scope: Option<&str>, command: Option<&str>, human: bool) -> GateCall {
+    let mut request = match scope {
+        Some(s) => GateRequest::scoped(gate, s),
+        None => GateRequest::new(gate),
+    };
+    request.command = command.map(str::to_string);
+    GateCall {
+        id: "call-1".to_string(),
+        tool: "edit_file".to_string(),
+        session_id: Some("sess-1".to_string()),
+        request,
+        title: "edit a file".to_string(),
+        where_label: scope.map(str::to_string),
+        lines: vec!["edit /etc/hosts".to_string()],
+        diff: None,
+        subject: command.unwrap_or("/etc/hosts").to_string(),
+        human,
+    }
+}
+
+/// A client whose writer records every frame and whose reader serves one
+/// scripted reply line (or EOF on an empty script).
+struct Scripted {
+    tx: Cursor<Vec<u8>>,
+    rx: tokio::io::BufReader<Cursor<Vec<u8>>>,
+}
+
+impl Scripted {
+    fn with_reply(line: &str) -> Self {
+        Scripted {
+            tx: Cursor::new(Vec::new()),
+            rx: tokio::io::BufReader::new(Cursor::new(format!("{line}\n").into_bytes())),
+        }
+    }
+
+    fn empty() -> Self {
+        Scripted {
+            tx: Cursor::new(Vec::new()),
+            rx: tokio::io::BufReader::new(Cursor::new(Vec::new())),
+        }
+    }
+
+    fn client(
+        &mut self,
+    ) -> StreamClient<'_, Cursor<Vec<u8>>, tokio::io::BufReader<Cursor<Vec<u8>>>> {
+        StreamClient::new(&mut self.tx, &mut self.rx)
+    }
+
+    fn frames(&self) -> Vec<Response> {
+        std::io::BufRead::split(self.tx.get_ref().clone().as_slice(), b'\n')
+            .map_while(|r| r.ok())
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_slice(&l).ok())
+            .collect()
+    }
+}
+
+/// The `ApprovalPrompt` frames the writer captured, for the "exactly one
+/// frame with the call's id and gate" assertions.
+fn prompts(frames: &[Response]) -> Vec<&crate::ipc::ApprovalPromptFrame> {
+    frames
+        .iter()
+        .filter_map(|f| match f {
+            Response::ApprovalPrompt(p) => Some(p),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_allow_is_returned_without_a_frame() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::FileEdits, ApprovalMode::Allow);
+    let sessions = SessionStore::new();
+    let mut scripted = Scripted::empty();
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("an allow returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::Config));
+    assert!(scripted.frames().is_empty(), "no frame is sent on an allow");
+}
+
+#[tokio::test]
+async fn a_deny_is_refused_without_a_frame() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::FileEdits, ApprovalMode::Deny);
+    let sessions = SessionStore::new();
+    let mut scripted = Scripted::empty();
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("a deny returns");
+    let GateOutcome::Refused(text) = out else {
+        panic!("a deny refuses, got {out:?}")
+    };
+    assert!(
+        text.contains("file_edits") && text.contains("deny"),
+        "{text}"
+    );
+    assert!(scripted.frames().is_empty(), "no frame is sent on a deny");
+}
+
+#[tokio::test]
+async fn no_human_turns_ask_into_a_refusal() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::FileEdits, ApprovalMode::Ask);
+    let sessions = SessionStore::new();
+    let mut scripted = Scripted::empty();
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, false),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("a no-human ask returns");
+    let GateOutcome::Refused(text) = out else {
+        panic!("a no-human ask refuses, got {out:?}")
+    };
+    assert!(
+        text.contains("/approvals file_edits on"),
+        "the refusal says how to allow it: {text}"
+    );
+    assert!(scripted.frames().is_empty(), "no frame without a human");
+
+    let floor_cfg = cfg_with(Gate::Restart, ApprovalMode::Ask);
+    let mut scripted = Scripted::empty();
+    let out = run_gate(
+        &floor_cfg,
+        &sessions,
+        &call(Gate::Restart, None, None, false),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("a floor ask returns");
+    let GateOutcome::Refused(text) = out else {
+        panic!("a floor ask refuses, got {out:?}")
+    };
+    assert!(
+        !text.contains("/approvals"),
+        "a floor ask carries no allow hint: {text}"
+    );
+}
+
+#[tokio::test]
+async fn a_human_answer_decides() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::FileEdits, ApprovalMode::Ask);
+    let sessions = SessionStore::new();
+
+    for (answer, expected) in [
+        (json!({"kind": "once"}), "approved"),
+        (json!({"kind": "deny"}), "refused"),
+        (json!({"kind": "redirect", "text": "use ls"}), "redirect"),
+        (json!({"kind": "once", "id_of": "other"}), "refused-other"),
+    ] {
+        let reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+            id: if answer.get("id_of").is_some() {
+                "other".to_string()
+            } else {
+                "call-1".to_string()
+            },
+            answer: serde_json::from_value(answer.clone()).unwrap_or(ApprovalAnswer::Deny),
+        })
+        .expect("the reply serialises");
+        let mut scripted = Scripted::with_reply(&reply);
+        let out = run_gate(
+            &cfg,
+            &sessions,
+            &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+            &mut scripted.client(),
+        )
+        .await
+        .expect("a prompted call returns");
+        match (expected, out) {
+            ("approved", GateOutcome::Approved(ApprovedBy::User)) => {}
+            ("refused", GateOutcome::Refused(_)) => {}
+            ("redirect", GateOutcome::Redirect(text)) => assert_eq!(text, "use ls"),
+            ("refused-other", GateOutcome::Refused(_)) => {}
+            (want, got) => panic!("expected {want}, got {got:?}"),
+        }
+        let frames = scripted.frames();
+        let got = prompts(&frames);
+        assert_eq!(got.len(), 1, "exactly one prompt frame: {frames:?}");
+        assert_eq!(got[0].id, "call-1");
+        assert_eq!(got[0].gate, "file_edits");
+    }
+
+    let mut scripted = Scripted::empty();
+    let err = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect_err("an empty reader is an Err");
+    assert!(
+        err.to_string().to_lowercase().contains("closed"),
+        "EOF names the closed client: {err:#}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_answer_records_a_grant() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::FileEdits, ApprovalMode::Ask);
+    let sessions = SessionStore::new();
+    with_sessions(&sessions, |store| {
+        store.insert("sess-1".to_string(), SessionEntry::new_interactive());
+    });
+
+    let reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+        id: "call-1".to_string(),
+        answer: ApprovalAnswer::Session,
+    })
+    .expect("the reply serialises");
+    let mut scripted = Scripted::with_reply(&reply);
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the prompted call returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::User));
+
+    // The same scope is now granted: allowed with no frame.
+    let mut scripted = Scripted::empty();
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the granted call returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::Session));
+    assert!(
+        scripted.frames().is_empty(),
+        "a grant answers with no frame"
+    );
+
+    // A different scope still prompts.
+    let mut scripted = Scripted::with_reply(&reply);
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/passwd"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the ungranted scope prompts");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::User));
+
+    // A `user_shell` request offers no grant, so a `Session` answer records
+    // nothing: the next one prompts again.
+    let shell_cfg = cfg_with(Gate::UserShell, ApprovalMode::Ask);
+    let mut scripted = Scripted::with_reply(&reply);
+    let out = run_gate(
+        &shell_cfg,
+        &sessions,
+        &call(Gate::UserShell, Some("s0"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the user-shell call returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::User));
+    let mut scripted = Scripted::with_reply(&reply);
+    let out = run_gate(
+        &shell_cfg,
+        &sessions,
+        &call(Gate::UserShell, Some("s0"), None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the second user-shell call prompts again");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::User));
+    assert_eq!(prompts(&scripted.frames()).len(), 1);
+}
+
+#[tokio::test]
+async fn the_session_offer_follows_the_gate() {
+    let (_home, _dir) = crate::test_home();
+    let sessions = SessionStore::new();
+    let reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+        id: "call-1".to_string(),
+        answer: ApprovalAnswer::Deny,
+    })
+    .expect("the reply serialises");
+
+    let mut scripted = Scripted::with_reply(&reply);
+    let _ = run_gate(
+        &cfg_with(Gate::FileEdits, ApprovalMode::Ask),
+        &sessions,
+        &call(Gate::FileEdits, Some("/etc/hosts"), None, true),
+        &mut scripted.client(),
+    )
+    .await;
+    let frames = scripted.frames();
+    let prompt = &prompts(&frames)[0];
+    assert_eq!(prompt.session_offer.as_deref(), Some("/etc/hosts"));
+
+    let mut scripted = Scripted::with_reply(&reply);
+    let _ = run_gate(
+        &cfg_with(Gate::Commands, ApprovalMode::Ask),
+        &sessions,
+        &call(Gate::Commands, None, None, true),
+        &mut scripted.client(),
+    )
+    .await;
+    let frames = scripted.frames();
+    let prompt = &prompts(&frames)[0];
+    assert_eq!(prompt.session_offer.as_deref(), Some("this session"));
+
+    let mut scripted = Scripted::with_reply(&reply);
+    let _ = run_gate(
+        &cfg_with(Gate::UserShell, ApprovalMode::Ask),
+        &sessions,
+        &call(Gate::UserShell, Some("s0"), None, true),
+        &mut scripted.client(),
+    )
+    .await;
+    let frames = scripted.frames();
+    let prompt = &prompts(&frames)[0];
+    assert_eq!(prompt.session_offer, None);
+
+    let mut scripted = Scripted::with_reply(&reply);
+    let _ = run_gate(
+        &cfg_with(Gate::Restart, ApprovalMode::Ask),
+        &sessions,
+        &call(Gate::Restart, None, None, true),
+        &mut scripted.client(),
+    )
+    .await;
+    let frames = scripted.frames();
+    let prompt = &prompts(&frames)[0];
+    assert_eq!(prompt.session_offer, None);
+    assert!(prompt.floor, "a restart prompt is the floor");
+
+    let mut scripted = Scripted::with_reply(&reply);
+    let _ = run_gate(
+        &cfg_with(Gate::Commands, ApprovalMode::Safe),
+        &sessions,
+        &call(Gate::Commands, None, Some("rm -rf x"), true),
+        &mut scripted.client(),
+    )
+    .await;
+    let frames = scripted.frames();
+    let prompt = &prompts(&frames)[0];
+    let not_safe = prompt
+        .not_safe
+        .as_deref()
+        .expect("a safe gate's ask names why");
+    assert!(not_safe.contains("rm"), "{not_safe}");
+}
+
+#[test]
+fn audit_fields_are_one_masked_line() {
+    let secret = GateCall {
+        subject: "pull https://user:pass@host/path\nsecond line".to_string(),
+        ..call(Gate::FileEdits, Some("/etc/hosts"), None, true)
+    };
+    let fields = audit_fields(&secret, "allow", "config");
+    let subject = fields["subject"].as_str().expect("subject is a string");
+    assert!(!subject.contains('\n'), "one line only: {subject}");
+    assert!(
+        subject.len() <= 200 + 40,
+        "cut to 200 before masking: {subject}"
+    );
+    assert!(
+        !subject.contains("pass"),
+        "the credential is masked: {subject}"
+    );
+    assert_eq!(fields["gate"], "file_edits");
+    assert_eq!(fields["tool"], "edit_file");
+    assert_eq!(fields["session"], "sess-1");
+    assert_eq!(fields["decision"], "allow");
+    assert_eq!(fields["source"], "config");
+
+    let long = "x".repeat(400);
+    let long_call = GateCall {
+        subject: format!("{long}\ntail"),
+        ..call(Gate::FileEdits, Some("/etc/hosts"), None, true)
+    };
+    let fields = audit_fields(&long_call, "deny", "no_human");
+    let subject = fields["subject"].as_str().expect("subject is a string");
+    assert!(
+        subject.chars().count() <= 260,
+        "the first line is cut to 200: {}",
+        subject.chars().count()
+    );
+    assert_eq!(fields["decision"], "deny");
+    assert_eq!(fields["source"], "no_human");
+}

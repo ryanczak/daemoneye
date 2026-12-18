@@ -3,6 +3,57 @@
 
 use super::*;
 
+/// What kind of approval a `ToolCallPrompt` is asking for, so the client can
+/// render the stakes rather than showing every command identically.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(Default)]
+pub enum Classification {
+    /// An ordinary command on the daemon host.
+    #[default]
+    Command,
+    /// A command on a configured `[hosts.<name>]` host.
+    RemoteShell { host: String },
+    /// A command naming a host that `[hosts]` does not configure.
+    NewHost { host: String },
+    /// A ghost shell reaching outside its sandbox.
+    EscapeHatch,
+    /// A command or input aimed at a shell the user opened with `/shell`.
+    /// Always asked: no session grant covers the user's own shell.
+    UserShell { shell: String },
+}
+
+/// Classify a tool-call approval from its destination and origin — pure, so
+/// the classifier is unit-testable with no config on disk.
+///
+/// The rules, in order:
+/// 1. a ghost reaching a shell is the escape-hatch case, whatever the host —
+///    it outranks the host question;
+/// 2. no host, or `"local"` in any case, is an ordinary command on the daemon
+///    host (`HostId::parse` maps `"local"` to `HostId::Local`; this matches
+///    it rather than diverging);
+/// 3. a name `[hosts]` configures is a remote shell;
+/// 4. anything else is a new host.
+pub fn classify(host: Option<&str>, is_ghost: bool, known_hosts: &[String]) -> Classification {
+    if is_ghost {
+        return Classification::EscapeHatch;
+    }
+    let named = match host {
+        None => return Classification::Command,
+        Some(name) if name.eq_ignore_ascii_case("local") => return Classification::Command,
+        Some(name) => name,
+    };
+    if known_hosts.iter().any(|k| k == named) {
+        Classification::RemoteShell {
+            host: named.to_string(),
+        }
+    } else {
+        Classification::NewHost {
+            host: named.to_string(),
+        }
+    }
+}
+
 /// One sbx sandbox this daemon owns, as `daemoneye status` lists it. The
 /// type kept its docker-era name; the fields are filled by
 /// `sbx_lifecycle::sandbox_rows` from `sbx ls --json`.
@@ -451,6 +502,7 @@ impl Response {
             Response::SystemMsg(_) => "SystemMsg",
             Response::Wake { .. } => "Wake",
             Response::ToolCallPrompt { .. } => "ToolCallPrompt",
+            Response::ApprovalPrompt(_) => "ApprovalPrompt",
             Response::CredentialPrompt { .. } => "CredentialPrompt",
             Response::ToolResult { .. } => "ToolResult",
             Response::ToolStarted { .. } => "ToolStarted",
@@ -547,4 +599,53 @@ impl PartialEq<&str> for Credential {
     fn eq(&self, other: &&str) -> bool {
         self.0 == *other
     }
+}
+
+/// One panel's prompt from the approval gate (M51 04a): the decision the
+/// caller wants, where it applies and what the gate says about it. Every
+/// optional and repeated field is defaulted so an older client's JSON still
+/// deserialises.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalPromptFrame {
+    /// The tool call id the reply echoes back.
+    pub id: String,
+    /// The gate's config key, e.g. `"file_edits"`.
+    pub gate: String,
+    /// The tool asking.
+    pub tool: String,
+    /// One line naming what is wanted.
+    pub title: String,
+    /// Where it applies: `user@host:sN`, a host, or a path.
+    #[serde(default)]
+    pub where_label: Option<String>,
+    /// Body lines: the command, a summary.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// A diff, when the call edits.
+    #[serde(default)]
+    pub diff: Option<String>,
+    /// The gate sits on the approval floor: always asked.
+    #[serde(default)]
+    pub floor: bool,
+    /// Why a `"safe"` gate asked: the classifier's reason.
+    #[serde(default)]
+    pub not_safe: Option<String>,
+    /// The `[A]` session grant the panel offers, as the answer line names
+    /// it; `None` when the gate offers no grant.
+    #[serde(default)]
+    pub session_offer: Option<String>,
+}
+
+/// The answer a panel sends for one `ApprovalPromptFrame`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ApprovalAnswer {
+    /// Approve this call only.
+    Once,
+    /// Approve and grant the session offer for the rest of the session.
+    Session,
+    /// Refuse the call.
+    Deny,
+    /// Refuse and give the model a corrective message instead of an error.
+    Redirect { text: String },
 }

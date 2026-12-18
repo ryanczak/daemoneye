@@ -1,7 +1,7 @@
 # Phase 04a — approval-frame: one prompt frame and the daemon helper that decides
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 03 (the policy engine)
 **Estimated diff:** about +600 lines: the two IPC frames, `SessionGrants` on the session entry, a new `src/daemon/approval/ask.rs` (~250) and its tests (~300)
@@ -172,3 +172,88 @@ Every `ask_tests` test that reaches `log_event` takes `crate::test_home_guard()`
 - The client panel (phase 04b). Routing any tool through `run_gate` (phases 05a–05e). Removing the old frames, the protocol bump, the budget exemption (phase 06). `/approvals` (phase 07).
 
 ## Update Log
+
+### Update — 2026-12-18 05:55 (started)
+
+Work begun on phase 04a. Plan, from the edit order: (1) move
+`Classification` and `classify` from `src/ipc.rs` into `src/ipc_types.rs`;
+(2) add `Response::ApprovalPrompt` / `Request::ApprovalResponse` with
+`ApprovalAnswer`, plus the client match arms Fact 4 names; (3) add
+`SessionEntry.approvals: SessionGrants` and seed every constructor; (4)
+write `src/daemon/approval/ask.rs` — the audit-field builder, the refusal
+texts, then `run_gate`; (5) the named tests in `src/ipc_tests.rs` and
+`src/daemon/approval/ask_tests.rs`, the mutation checks, the hygiene
+allowlist line for `src/ipc.rs`, and the DoD gates.
+
+### Update — 2026-12-18 06:55 (end-to-end verification)
+
+All acceptance criteria run from `bash -c`, once each, against the real
+tree after `cargo fmt --all`:
+
+1. `test -f src/daemon/approval/ask.rs && test -f src/daemon/approval/ask_tests.rs || echo missing` — printed nothing.
+2. The named-test grep loop — printed nothing (all 7 `ask_tests` names plus
+   `approval_frames_round_trip` in `src/ipc_tests.rs` present).
+3. `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` →
+   `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 4791 filtered out; finished in 0.08s`.
+4. `grep -c 'pub enum Classification' src/ipc_types.rs` → `1`;
+   `grep -c 'pub enum Classification' src/ipc.rs` → `0`.
+5. `grep -cE '^\s*pub approvals: ' src/daemon/session.rs` → `1`.
+6. `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` → `1` (no bump).
+7. `cargo test --test hygiene 2>&1 | grep 'test result'` →
+   `test result: ok. 16 passed; 0 failed; ...` — the `file src/ipc.rs 835`
+   allowlist line is deleted (the move brought the file to 793 production
+   lines, within the cap), and the `test src/ipc_tests.rs` line follows the
+   round-trip test's growth (2033 → 2110).
+8. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (16 test
+   binaries, all `ok.`; lib total 4788 passed, 0 failed).
+
+Mutation checks (each run once; file restored from `/tmp/ask.rs.bak` after
+each; the named test must FAIL):
+
+1. Offer the session grant on every gate (`session_offer` returns
+   unconditionally) → `the_session_offer_follows_the_gate` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ...`.
+2. Ignore `human` (`if false {` instead of `if !call.human`) →
+   `no_human_turns_ask_into_a_refusal` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ...`.
+3. Record the grant on a `Session` answer even with no offer (grant a
+   whole-gate `None` scope, bypassing the offer) →
+   `a_session_answer_records_a_grant` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ...`.
+4. Skip the masking in the audit builder (`cut.clone()` instead of
+   `mask_sensitive(&cut)`) → `audit_fields_are_one_masked_line` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ...`.
+
+Positive control for the audit-builder test: the test's subject carries a
+`https://user:pass@host/path` credential on its first line and the
+assertion `!subject.contains("pass")` — it can only pass when the masking
+runs; the probe `mask_sensitive("https://user:pass@host/path")` returns
+`<URL_CREDENTIALS>host/path`, confirming the built-in masking is live.
+
+Gate runs (§4), after `cargo fmt --all`:
+
+- `cargo fmt --all -- --check` — passes.
+- `cargo build` — `Finished dev profile ... in 8.15s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — passes.
+- `cargo test` — 16 `test result:` lines, every one `ok.`;
+  `grep -vc 'ok\.'` → `0`.
+
+### Notes for review
+
+- The audit-subject masking test initially put the secret URL on the
+  subject's second line; the builder keeps only the first line, so the
+  secret was cut before masking and mutation 4 passed spuriously. The test
+  now carries the credential on the first line and the mutation fails as
+  required.
+- Mutation 3 needed the right shape: granting with the offer present (a
+  no-op) or an empty-string scope both leave the test green because
+  `user_shell` is not `grantable()` and `grant()` refuses. The mutation
+  that fails the test is granting a whole-gate `None` scope regardless of
+  the offer — recorded above as run.
+- `run_gate` treats an unanswered/mismatched reply as `Refused` naming the
+  reason, a timeout as `Refused`, an oversized line as `Refused` inside the
+  byte budget (mirroring `approval_reply`'s `InvalidData` branch), and EOF
+  as `Err`.
+- The `Reply`-reading path mirrors `executor::approval_reply` per Fact 2;
+  the old path is untouched. Client arms added in `ask.rs` and
+  `stream_ask.rs` answer an early `ApprovalPrompt` with `Deny` (Fact 4).

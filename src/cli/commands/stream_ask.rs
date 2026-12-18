@@ -93,6 +93,18 @@ async fn handle_tool_or_cred_prompt(
             )
             .await?;
         }
+        // The one gate's panel is phase 04b; until then an `ApprovalPrompt`
+        // is refused the way a stray `ToolCallResponse` is.
+        Response::ApprovalPrompt(frame) => {
+            send_request(
+                tx,
+                Request::ApprovalResponse {
+                    id: frame.id,
+                    answer: crate::ipc::ApprovalAnswer::Deny,
+                },
+            )
+            .await?;
+        }
         Response::CredentialPrompt { id, prompt } => {
             let credential = prompt_credential_ratatui(renderer, stdin, sb, &prompt).await;
             send_request(

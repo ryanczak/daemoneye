@@ -159,6 +159,12 @@ pub enum Request {
         id: String,
         credential: Credential,
     },
+    /// The one approval gate's reply to a `Response::ApprovalPrompt` (M51
+    /// 04a). The old per-tool responses keep working until phase 06.
+    ApprovalResponse {
+        id: String,
+        answer: ApprovalAnswer,
+    },
     /// Re-collect the system context (OS info, memory, processes, history).
     /// Daemon responds with Response::Ok when done.
     Refresh,
@@ -359,57 +365,6 @@ pub struct RecentCommand {
     pub status: String,
 }
 
-/// What kind of approval a `ToolCallPrompt` is asking for, so the client can
-/// render the stakes rather than showing every command identically.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[derive(Default)]
-pub enum Classification {
-    /// An ordinary command on the daemon host.
-    #[default]
-    Command,
-    /// A command on a configured `[hosts.<name>]` host.
-    RemoteShell { host: String },
-    /// A command naming a host that `[hosts]` does not configure.
-    NewHost { host: String },
-    /// A ghost shell reaching outside its sandbox.
-    EscapeHatch,
-    /// A command or input aimed at a shell the user opened with `/shell`.
-    /// Always asked: no session grant covers the user's own shell.
-    UserShell { shell: String },
-}
-
-/// Classify a tool-call approval from its destination and origin — pure, so
-/// the classifier is unit-testable with no config on disk.
-///
-/// The rules, in order:
-/// 1. a ghost reaching a shell is the escape-hatch case, whatever the host —
-///    it outranks the host question;
-/// 2. no host, or `"local"` in any case, is an ordinary command on the daemon
-///    host (`HostId::parse` maps `"local"` to `HostId::Local`; this matches
-///    it rather than diverging);
-/// 3. a name `[hosts]` configures is a remote shell;
-/// 4. anything else is a new host.
-pub fn classify(host: Option<&str>, is_ghost: bool, known_hosts: &[String]) -> Classification {
-    if is_ghost {
-        return Classification::EscapeHatch;
-    }
-    let named = match host {
-        None => return Classification::Command,
-        Some(name) if name.eq_ignore_ascii_case("local") => return Classification::Command,
-        Some(name) => name,
-    };
-    if known_hosts.iter().any(|k| k == named) {
-        Classification::RemoteShell {
-            host: named.to_string(),
-        }
-    } else {
-        Classification::NewHost {
-            host: named.to_string(),
-        }
-    }
-}
-
 /// Messages sent from the daemon back to the CLI client.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[allow(clippy::large_enum_variant)] // DaemonStatus is large by design; boxing would add indirection to every IPC response match
@@ -520,6 +475,9 @@ pub enum Response {
         #[serde(default)]
         sudo: bool,
     },
+    /// The one approval gate's prompt (M51 04a). The client's panel is
+    /// phase 04b; until then a client answers it `Deny`.
+    ApprovalPrompt(ApprovalPromptFrame),
     /// The approved background command requires a credential (sudo password, etc.).
     /// The client MUST prompt the user with echo disabled and return a `CredentialResponse`.
     CredentialPrompt { id: String, prompt: String },

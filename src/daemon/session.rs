@@ -162,6 +162,9 @@ pub struct SessionEntry {
     /// (M49 10e0), so the apply can say the credential is unproven.
     /// In memory only.
     pub fit_unbound: std::collections::HashMap<String, Vec<String>>,
+    /// The session's approval state: grants, overrides and YOLO (M51 04a).
+    /// In memory only, never persisted.
+    pub approvals: crate::daemon::approval::gate::SessionGrants,
 }
 
 /// Shared registry of live sessions.
@@ -423,6 +426,7 @@ impl SessionEntry {
             fit_trials: std::collections::HashMap::new(),
             fit_passed: std::collections::HashMap::new(),
             fit_unbound: std::collections::HashMap::new(),
+            approvals: crate::daemon::approval::gate::SessionGrants::default(),
         }
     }
 

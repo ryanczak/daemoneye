@@ -2031,3 +2031,80 @@ fn ask_with_skill_round_trips_and_defaults_to_none() {
         _ => panic!("wrong variant"),
     }
 }
+
+#[test]
+fn approval_frames_round_trip() {
+    let prompt = Response::ApprovalPrompt(ApprovalPromptFrame {
+        id: "call-9".to_string(),
+        gate: "file_edits".to_string(),
+        tool: "edit_file".to_string(),
+        title: "edit /etc/hosts".to_string(),
+        where_label: Some("matt@host:s0".to_string()),
+        lines: vec!["sudoedit /etc/hosts".to_string(), "3 lines".to_string()],
+        diff: Some("--- a\n+++ b".to_string()),
+        floor: true,
+        not_safe: Some("rm is not read-only".to_string()),
+        session_offer: Some("/etc/hosts".to_string()),
+    });
+    let line = serde_json::to_string(&prompt).expect("serialize");
+    match serde_json::from_str::<Response>(&line).expect("deserialize") {
+        Response::ApprovalPrompt(back) => assert_eq!(
+            back,
+            ApprovalPromptFrame {
+                id: "call-9".to_string(),
+                gate: "file_edits".to_string(),
+                tool: "edit_file".to_string(),
+                title: "edit /etc/hosts".to_string(),
+                where_label: Some("matt@host:s0".to_string()),
+                lines: vec!["sudoedit /etc/hosts".to_string(), "3 lines".to_string()],
+                diff: Some("--- a\n+++ b".to_string()),
+                floor: true,
+                not_safe: Some("rm is not read-only".to_string()),
+                session_offer: Some("/etc/hosts".to_string()),
+            }
+        ),
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    for (answer, tag) in [
+        (ApprovalAnswer::Once, "once"),
+        (ApprovalAnswer::Session, "session"),
+        (ApprovalAnswer::Deny, "deny"),
+        (
+            ApprovalAnswer::Redirect {
+                text: "use ls".to_string(),
+            },
+            "redirect",
+        ),
+    ] {
+        let req = Request::ApprovalResponse {
+            id: "call-9".to_string(),
+            answer: answer.clone(),
+        };
+        let line = serde_json::to_string(&req).expect("serialize");
+        match serde_json::from_str::<Request>(&line).expect("deserialize") {
+            Request::ApprovalResponse { id, answer: back } => {
+                assert_eq!(id, "call-9");
+                assert_eq!(back, answer, "{tag} survives the round trip");
+            }
+            other => panic!("wrong variant for {tag}: {other:?}"),
+        }
+    }
+
+    // A prompt JSON missing every optional field deserializes empty.
+    let sparse: Response = serde_json::from_str(
+        r#"{"ApprovalPrompt":{"id":"c","gate":"commands","tool":"run_terminal_command","title":"t"}}"#,
+    )
+    .expect("a sparse prompt parses");
+    match sparse {
+        Response::ApprovalPrompt(frame) => {
+            assert_eq!(frame.where_label, None);
+            assert!(frame.lines.is_empty());
+            assert_eq!(frame.diff, None);
+            assert!(!frame.floor);
+            assert_eq!(frame.not_safe, None);
+            assert_eq!(frame.session_offer, None);
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
