@@ -1,7 +1,7 @@
 # Phase 05a1 — gate-commands: run_terminal_command and send_input through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-05a1-1](bugs/bug-05a1-1.md), [bug-05a1-2](bugs/bug-05a1-2.md), [bug-05a1-3](bugs/bug-05a1-3.md))
 **Drafted:** 2026-12-18
 **Depends on:** phases 03, 04a, 04b (the engine, `run_gate`, the panel)
 **Estimated diff:** about +350 / −250. It adds a new `src/daemon/executor/command_gate.rs` with its tests, shrinks `prompt_and_await_approval`, and moves the scripted replies in existing tests from `ToolCallResponse` to `ApprovalResponse`.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress (bug-05a1-1 major, bug-05a1-2 major, bug-05a1-3 minor). Criterion 3 re-pinned, 9–15 added, mutation 4 moved to the caller, mutations 5–7 added.
 
 ## Goal
 
@@ -117,7 +118,10 @@ In `command_gate.rs`'s tests:
 1. In `gate_request_for`, map a sudo `Command` to `commands` → `the_classification_picks_the_gate` fails.
 2. In `gate_request_for`, drop the host scope on `remote_commands` → `a_remote_grant_covers_only_its_host` fails.
 3. In `prompt_and_await_approval`, map `Redirect` to `Result` → `a_command_is_decided_by_the_gate` fails.
-4. In `gate_request_for`, pass the text as the command for `send_input` → `the_classification_picks_the_gate` fails.
+4. In `ask_command_gate`, replace `let command = (!req.is_send_input).then_some(req.cmd);` with `let command = Some(req.cmd);` → `typed_input_is_never_a_safe_command` fails. (Moved at bounce 1: `gate_request_for` never sees whether the call is `send_input`, so the original placement could not fail.)
+5. In `ask_command_gate`, replace the `command_has_sudo` fallback with `.unwrap_or(false)` → `a_sudo_command_with_no_sudo_flag_goes_through_sudo` fails.
+6. In `ask_command_gate`, replace `match req.user_shell {` with `match None::<&str> {` → `prompt_classification_marks_the_users_shell` fails.
+7. Remove the `inc_commands_*` calls from the `Approved` and `Refused` arms → `a_gate_decision_bumps_the_command_counters` fails.
 
 ## Spec
 
@@ -134,13 +138,23 @@ In `command_gate.rs`'s tests:
 
 1. `test -f src/daemon/executor/command_gate.rs || echo missing` prints nothing.
 2. `for t in the_classification_picks_the_gate the_command_panel_names_what_runs_and_where a_command_is_decided_by_the_gate a_remote_grant_covers_only_its_host; do grep -rqE "fn $t\b" src/daemon/executor || echo "missing: $t"; done ` prints nothing.
-3. `cargo test --lib daemon::executor::command_gate 2>&1 | grep 'test result'` prints one line containing `ok. 4 passed`.
+3. `cargo test --lib daemon::executor::command_gate 2>&1 | grep 'test result'` prints one line containing `ok. 8 passed` (re-pinned at bounce 1: the five tests there today plus bug-05a1-1's and bug-05a1-2's three, if they live in `command_gate_tests.rs`; if one lives elsewhere, the count drops by one for each and the Update Log says where).
 4. `grep -rn 'Response::ToolCallPrompt' src/daemon --include=*.rs | grep -v '_tests.rs' | grep -vc '^\s*//'` prints `0`: nothing in `src/daemon` sends or matches the old frame. Today it prints 13: the sender in `mod.rs` plus inline tests in `dispatch_foreground.rs` and `dispatch_send_input.rs`.
 5. `grep -c 'fn approval_reply\|fn tool_call_prompt_frame' src/daemon/executor/mod.rs` prints `0`.
 6. (Preservation) `git diff 9c0802a7 --stat -- src/daemon/executor | grep -c '_tests.rs.*-[0-9]* *$'` is informational. Instead, check that every `#[test]` / `#[tokio::test]` name in the five call-site files at `9c0802a7` still exists:
    `for f in src/daemon/executor/mod.rs src/daemon/executor/dispatch_foreground.rs src/daemon/executor/dispatch_background.rs src/daemon/executor/dispatch_send_input.rs src/daemon/executor/ghost_exec.rs; do git show 9c0802a7:$f | grep -A1 -E '#\[(tokio::)?test' | grep -oE 'fn [a-z0-9_]+' ; done | sort -u | while read -r _ n; do grep -rqE "fn $n\b" src/daemon/executor || echo "gone: $n"; done ` prints nothing.
 7. (Preservation) `cargo test --test hygiene 2>&1 | grep 'test result'` contains `ok.`
 8. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+Added at bounce 1 (2026-12-18); each was run against `d34c4551` and fails there:
+
+9. ([bug-05a1-1](bugs/bug-05a1-1.md)) `grep -rqE "fn a_gate_decision_bumps_the_command_counters\b" src/daemon/executor || echo missing` prints nothing (today `missing`). The gate's `Approved` and `Refused` arms bump `commands_{fg,bg}_{approved,denied}` as the old path did; the test reads them through `stats::get_commands_*` and asserts a rise of at least one (the counters are process-global).
+10. ([bug-05a1-2](bugs/bug-05a1-2.md)) `for t in typed_input_is_never_a_safe_command a_sudo_command_with_no_sudo_flag_goes_through_sudo; do grep -rqE "fn $t\b" src/daemon/executor || echo "missing: $t"; done` prints nothing (today both `missing`). Both drive `prompt_and_await_approval`: `send_input` text `ls` under `commands = "safe"` writes one `ApprovalPrompt` with gate `commands`; `run_terminal_command` `sudo ls` with `sudo: None` under `commands = "allow"` writes one `ApprovalPrompt` with gate `sudo`.
+11. ([bug-05a1-3](bugs/bug-05a1-3.md)) `awk '/fn prompt_classification_marks_the_users_shell/,/^    }$/' src/daemon/executor/mod.rs | grep -c 'prompt_and_await_approval'` prints at least `1` (today `0`).
+12. ([bug-05a1-3](bugs/bug-05a1-3.md)) `grep -c 'wait: false — runs in a dedicated shell' src/daemon/executor/dispatch_foreground.rs` prints at least `1` (today `0`).
+13. ([bug-05a1-3](bugs/bug-05a1-3.md)) `grep -c 'grant(Gate::RemoteCommands' src/daemon/executor/command_gate_tests.rs` prints `0` (today `1`): `a_remote_grant_covers_only_its_host` earns the grant through the scripted `Session` answer on a first call that prompts once.
+14. ([bug-05a1-3](bugs/bug-05a1-3.md)) `grep -c 'let _ = (&call, &shells)' src/daemon/executor/command_gate_tests.rs` prints `0` (today `1`).
+15. Mutations 4–7 each make their named test FAIL (paste each `FAILED` name and its `test result:` line).
 
 ## Authorizations
 
@@ -361,3 +375,21 @@ kill: (-3851318): No such process
 **Commit:** a3bd6b0474c24a884862b9174103dd58a97b866c
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+Reviewer re-run against `d34c4551`:
+
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, every `test result:` line `ok.` (lib `ok. 4798 passed; 0 failed; 10 ignored … finished in 168.50s`; no test printed "has been running for over 60 seconds", so none waits out `APPROVAL_TIMEOUT`; `cargo test --lib daemon::executor` alone takes 92.9 s).
+- Criteria: 1, 2 print nothing; 3 `test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4803 filtered out` (the criterion pinned `4 passed`; the fifth is `the_approval_log_line_speaks_2_0`, moved with `approval_log_line` — accepted); 4 `0`; 5 `0`; 6 prints nothing (and a per-file test-name diff against `b91f6e00` shows only `the_approval_log_line_speaks_2_0` leaving `mod.rs`, present in `command_gate_tests.rs`); 7 `ok. 16 passed`; 8 `0`.
+- Mutations (each from a scratch copy, restored, `cmp` identical): 1 → `the_classification_picks_the_gate` FAILED; 2 → `a_remote_grant_covers_only_its_host` FAILED; 3 → `a_command_is_decided_by_the_gate` FAILED (each `test result: FAILED. 0 passed; 1 failed`); 4, placed in the caller (`let command = Some(req.cmd);`) → `the_classification_picks_the_gate` `ok. 1 passed`, and the whole executor suite `ok. 1002 passed` — not caught.
+- Confirmed beyond the spec: `ghost_auto_outcome` still runs first and returns before `ask_command_gate`, so ghosts never reach `run_gate`; the sudo fact is `req.sudo` else `command_has_sudo(cmd)`; `send_input` sets `is_send_input: true` and the caller passes `None`; `Approved` calls `start_command`, returns its id and logs `command_approval` with `decision: "approved"` and `source`; `Refused` logs `command_approval` and calls `log_command`; `Redirect` returns `ToolCallOutcome::UserMessage`; EOF propagates as `Err` (`run_gate`'s "client closed"); `approvals_config()` reads `config::current()` only when no thread-local override is set, every gate test sets its own guard, and the tests that reach the fallback run under `test_home()`; `tool_call_prompt_frame`, `approval_reply`, `ApprovalReply`, `prompt_classification` are gone; the hygiene allowlist lost only the `executor/mod.rs 812` entry and its comment (10 lines; `mod.rs` is now under the cap); files stay inside the closed list; no new `unwrap`/`expect`/`panic!` in production, no `#[allow]`; no HOME leak (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` empty); `sbx ls --json` lists only the user's `de-shell-8f5ba0d983ee`.
+- Noted, not a bug: a reply timeout is now `run_gate`'s "the reply never arrived" refusal logged as `denied`; the old path logged `timeout` and sent a `SystemMsg`. That is phase 04a's gate behaviour.
+
+Bounced on three findings, measured:
+
+- [bug-05a1-1](bugs/bug-05a1-1.md) (major): the gate's `Approved` / `Refused` arms never bump `commands_{fg,bg}_{approved,denied}`; after the phase only `ghost_auto_outcome` calls `inc_commands_*`. The approved and redirect daemon.log lines were dropped too.
+- [bug-05a1-2](bugs/bug-05a1-2.md) (major): mutating send_input's `None` command to `Some(req.cmd)`, or the sudo fallback to `unwrap_or(false)`, leaves the executor suite at `ok. 1002 passed` — neither safety fact is tested. Mutation 4's placement in the spec was wrong (spec bug); it now names the caller.
+- [bug-05a1-3](bugs/bug-05a1-3.md) (minor): `prompt_classification_marks_the_users_shell` no longer tests the classification (the `user_shell` derivation mutated away still passes the suite), the foreground tests dropped their `background: false` check, `a_remote_grant_covers_only_its_host` pre-grants instead of reading the `Session` answer (its comment says the opposite of its assertion), and `run_gate_once` builds two values only to discard them.
+
+Re-dispatch scope: the closed file list unchanged. Criterion 3 (re-pinned), criteria 9–15 and mutations 4–7 hold the work.
