@@ -1,7 +1,7 @@
 # Phase 05c1 — gate-schedules: the four schedule tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05b2 (its helper `knowledge/artifact_gate.rs` is reused here; its tests file is the model)
 **Estimated diff:** about +450 lines, most of it tests. There are three call sites, two arguments threaded down, and a new tests file.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — dispatched: complete (214 turns); reviewed: done (approved_first_try).
 
 ## Goal
 
@@ -351,3 +352,19 @@ kill: (-1022142): No such process
 **Commit:** bdb35a0ec46608576d9140404e86dfbd940774dc
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (214 turns, one run)
+- **Scope deviations:** none
+- **Independent re-run (reviewer):** `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` every suite `ok.` (lib `4839 passed; 0 failed; 10 ignored`). Acceptance criteria 1–7 re-run: as the Update Log records. Mutation checks 1, 2, 3 (the `update_schedule` site), 4 and 5 (the first arm) re-run from scratchpad copies: each named test FAILED (`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4848 filtered out`), and each file was restored and confirmed identical with `cmp`. The real-HOME leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`) printed nothing.
+- **Checks:** the inline tests keep all 97 assertions (97 before, 97 after); the old frames' fields map to `where_label`, `lines` (`kind:`, `action:`, `change:`, `job:`) and `session_offer`. The mismatched-id delete test now asserts the gate's own refusal text (`not approved`, `another prompt`) instead of `denied`. `artifact_gate.rs` changed by visibility only (three `pub(super)` → `pub(in crate::daemon::executor)`). The panels carry every fact `ScheduleWritePrompt` / `ScheduleRemovePrompt` carried. The production `#[allow]`s are the four `clippy::too_many_arguments` Fact 5 authorizes (`dispatch`, `cancel_schedule`, `delete_schedule`, `update_schedule`).
+- **Nits (not bounced):**
+  - The inline test helper `approval_frame` carries a leftover `#[allow(dead_code)]`. The helper is used, and clippy is clean without the attribute, so it masks nothing.
+  - Two negative inline assertions (a ghost job names no sandbox; no clause when the sandbox is disabled) read the `action:` line through `.unwrap_or_default()`, so they would pass vacuously if that line went missing. The positive `action:` assertions elsewhere would catch a dropped line.
+  - `an_unattended_schedule_call_refuses` asserts the `/approvals` text on the cancel, delete and update legs, but not on the create leg. That leg is checked by its frame and store assertions.
+- **Calibration:**
+  - A gate migration that dictates the helper's return shape and the first three edits went through in one run, with no stall. 05c2–05e should keep that shape.
+  - When test fallout reads a panel line, say it must fail when the line is missing (`line_of` panics; `unwrap_or_default` does not).
