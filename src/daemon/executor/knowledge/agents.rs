@@ -1,7 +1,9 @@
-use super::super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
+use super::super::ToolCallOutcome;
+use super::artifact_gate::{Asker, ask, gate_call, writer_diff};
 use super::{ArtifactCtx, track_artifact};
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::session::SessionStore;
 use crate::daemon::utils::log_event;
-use crate::ipc::Response;
 use anyhow::Context as _;
 
 // ---------------------------------------------------------------------------
@@ -28,6 +30,8 @@ pub struct CreateAgentArgs<'a> {
 pub async fn create_agent<C>(
     args: CreateAgentArgs<'_>,
     artifact_ctx: &ArtifactCtx<'_>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -65,36 +69,24 @@ where
         Err(refusal) => return Ok(ToolCallOutcome::Result(refusal)),
     };
 
-    client
-        .send(Response::ScriptWritePrompt {
-            id: id.to_string(),
-            script_name: format!("agents/{}", name),
-            content: plan.text().to_string(),
-            existing_content: existing_text,
-            agent: true,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "agent write"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "agent reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let label = format!("~/.daemoneye/agents/{name}/config.toml");
+    let who = Asker {
+        id,
+        session_id: artifact_ctx.session_id,
+        human,
     };
-
-    if !approved {
-        return Ok(ToolCallOutcome::Result(match plan {
-            AgentPlan::Update { .. } => format!("Agent '{}' update denied by user", name),
-            AgentPlan::Create { .. } => "Agent creation denied by user".to_string(),
-        }));
+    let mut call = gate_call(
+        who,
+        "create_agent",
+        Gate::Agents,
+        name,
+        "Write agent",
+        name,
+        label.clone(),
+    );
+    call.diff = writer_diff(&label, existing_text.as_deref(), plan.text());
+    if let Err(outcome) = ask(&call, sessions, client).await? {
+        return Ok(outcome);
     }
 
     let write_result = match &plan {
@@ -337,6 +329,8 @@ pub async fn delete_agent<C>(
     name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -347,48 +341,37 @@ where
             "Error: cannot delete agents in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    client
-        .send(Response::ScriptDeletePrompt {
-            id: id.to_string(),
-            script_name: format!("agent: {}", name),
-            agent: true,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "agent delete"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "agent reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let who = Asker {
+        id,
+        session_id,
+        human,
     };
-
-    if approved {
-        match crate::agents::delete_agent(name) {
-            Ok(()) => {
-                log::info!("Agent '{}' deleted", name);
-                log_event(
-                    "agent_delete",
-                    serde_json::json!({ "session": session_id.unwrap_or("-"), "agent": name }),
-                );
-                Ok(ToolCallOutcome::Result(format!("Agent '{}' deleted", name)))
-            }
-            Err(e) => Ok(ToolCallOutcome::Result(format!(
-                "Failed to delete agent '{}': {}",
-                name, e
-            ))),
+    let label = format!("~/.daemoneye/agents/{name}/config.toml");
+    let call = gate_call(
+        who,
+        "delete_agent",
+        Gate::Deletes,
+        "agent",
+        "Delete agent",
+        name,
+        label,
+    );
+    if let Err(outcome) = ask(&call, sessions, client).await? {
+        return Ok(outcome);
+    }
+    match crate::agents::delete_agent(name) {
+        Ok(()) => {
+            log::info!("Agent '{}' deleted", name);
+            log_event(
+                "agent_delete",
+                serde_json::json!({ "session": session_id.unwrap_or("-"), "agent": name }),
+            );
+            Ok(ToolCallOutcome::Result(format!("Agent '{}' deleted", name)))
         }
-    } else {
-        Ok(ToolCallOutcome::Result(
-            "Agent deletion denied by user".to_string(),
-        ))
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to delete agent '{}': {}",
+            name, e
+        ))),
     }
 }
 
@@ -456,7 +439,7 @@ pub async fn await_agent_result(
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
     use super::*;
-    use crate::ipc::Request;
+    use crate::ipc::{ApprovalAnswer, Request, Response};
 
     #[test]
     fn read_agent_missing_reports_error() {
@@ -525,6 +508,8 @@ mod tests {
                 "some-agent",
                 true,
                 None,
+                &crate::daemon::session::SessionStore::new(),
+                true,
                 &mut crate::daemon::executor::client::NoClient,
             )
             .await
@@ -622,16 +607,16 @@ mod tests {
             tools_allow: None,
             tools_deny: None,
         };
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        create_agent(args, &ctx, &mut client)
+        create_agent(args, &ctx, ctx.sessions, true, &mut client)
             .await
             .expect("approved create returns Ok")
     }
@@ -704,16 +689,16 @@ mod tests {
             tools_allow: None,
             tools_deny: None,
         };
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        let out = create_agent(args, &ctx, &mut client)
+        let out = create_agent(args, &ctx, ctx.sessions, true, &mut client)
             .await
             .expect("denied create returns Ok");
         let ToolCallOutcome::Result(msg) = out else {
@@ -770,15 +755,19 @@ allow = [\"read_agent\"]
         out: &mut Vec<u8>,
     ) -> ToolCallOutcome {
         let ctx = ctx_with_session(Some("sess-9"));
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved,
+            answer: if approved {
+                ApprovalAnswer::Once
+            } else {
+                ApprovalAnswer::Deny
+            },
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut client = crate::daemon::executor::client::StreamClient::new(out, &mut reader);
-        create_agent(args, &ctx, &mut client)
+        create_agent(args, &ctx, ctx.sessions, true, &mut client)
             .await
             .expect("create_agent returns Ok")
     }
@@ -865,29 +854,22 @@ allow = [\"read_agent\"]
         };
         let _ = run_create_agent(args, false, &mut out).await;
         let frames = sent_frames(&out);
-        let [
-            Response::ScriptWritePrompt {
-                existing_content,
-                content,
-                ..
-            },
-        ] = frames.as_slice()
-        else {
-            panic!("one ScriptWritePrompt frame was sent; frames: {frames:?}");
+        let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+            panic!("one ApprovalPrompt frame was sent; frames: {frames:?}");
         };
-        assert_eq!(
-            existing_content.as_deref(),
-            Some(on_disk.as_str()),
-            "the panel shows the file's real current text"
-        );
-        let content = content.as_str();
+        assert_eq!(frame.gate, "agents", "the agents gate asks");
+        let diff = frame.diff.as_deref().expect("the panel carries a diff");
         assert!(
-            content.contains("# A rich agent"),
-            "the candidate keeps the comment: {content}"
+            diff.contains("-model = \"haiku\"") && diff.contains("+model = \"sonnet\""),
+            "the diff runs from the file's real text to the candidate: {diff}"
         );
         assert!(
-            content.contains("model = \"sonnet\""),
-            "the candidate has the new model: {content}"
+            !diff.contains("+# A rich agent") && !diff.contains("-# A rich agent"),
+            "the comment is kept, not rewritten: {diff}"
+        );
+        assert!(
+            on_disk.contains("model = \"haiku\""),
+            "a denied update leaves the file alone"
         );
     }
 

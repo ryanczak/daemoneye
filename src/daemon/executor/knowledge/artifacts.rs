@@ -1,7 +1,9 @@
-use super::super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
+use super::super::ToolCallOutcome;
+use super::artifact_gate::{Asker, ask, gate_call, writer_diff};
 use super::{ArtifactCtx, track_artifact};
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::session::SessionStore;
 use crate::daemon::utils::log_event;
-use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
 use crate::scripts;
 use std::sync::Arc;
@@ -15,6 +17,8 @@ pub async fn write_script<C>(
     script_name: &str,
     content: &str,
     artifact_ctx: &ArtifactCtx<'_>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -26,73 +30,61 @@ where
         ));
     }
     let existing_content = scripts::read_script(script_name).ok();
-    client
-        .send(Response::ScriptWritePrompt {
-            id: id.to_string(),
-            script_name: script_name.to_string(),
-            content: content.to_string(),
-            existing_content,
-            agent: false,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "script write"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "script reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let label = format!("~/.daemoneye/scripts/{script_name}");
+    let who = Asker {
+        id,
+        session_id: artifact_ctx.session_id,
+        human,
     };
-
-    if approved {
-        crate::daemon::stats::inc_scripts_approved();
-        let stamped = match artifact_ctx.saved_name {
-            Some(origin) => crate::header::inject_comment_session_origin(content, origin),
-            None => content.to_string(),
-        };
-        match scripts::write_script(script_name, &stamped) {
-            Ok(()) => {
-                track_artifact(artifact_ctx, "script", script_name);
-                let run_with_sudo = crate::header::parse_comment_header(&stamped)
-                    .0
-                    .extras
-                    .get("run_with_sudo")
-                    .map(|v| v == "true")
-                    .unwrap_or(false);
-                log_event(
-                    "script_write",
-                    serde_json::json!({
-                        "session": artifact_ctx.session_id.unwrap_or("-"),
-                        "script": script_name,
-                        "run_with_sudo": run_with_sudo,
-                    }),
-                );
-                let copy = scripts::root_script_path(script_name);
-                let drift = scripts::copy_drift(&copy, &scripts::scripts_dir().join(script_name));
-                let note = sudo_copy_note(script_name, drift).unwrap_or_default();
-                Ok(ToolCallOutcome::Result(format!(
-                    "Script '{}' written successfully{sep}{note}",
-                    script_name,
-                    sep = if note.is_empty() { "" } else { "\n" }
-                )))
-            }
-            Err(e) => Ok(ToolCallOutcome::Result(format!(
-                "Failed to write script: {}",
-                e
-            ))),
-        }
-    } else {
+    let mut call = gate_call(
+        who,
+        "write_script",
+        Gate::Scripts,
+        script_name,
+        "Write script",
+        script_name,
+        label.clone(),
+    );
+    call.diff = writer_diff(&label, existing_content.as_deref(), content);
+    if let Err(outcome) = ask(&call, sessions, client).await? {
         crate::daemon::stats::inc_scripts_denied();
-        Ok(ToolCallOutcome::Result(
-            "Script write denied by user".to_string(),
-        ))
+        return Ok(outcome);
+    }
+    crate::daemon::stats::inc_scripts_approved();
+    let stamped = match artifact_ctx.saved_name {
+        Some(origin) => crate::header::inject_comment_session_origin(content, origin),
+        None => content.to_string(),
+    };
+    match scripts::write_script(script_name, &stamped) {
+        Ok(()) => {
+            track_artifact(artifact_ctx, "script", script_name);
+            let run_with_sudo = crate::header::parse_comment_header(&stamped)
+                .0
+                .extras
+                .get("run_with_sudo")
+                .map(|v| v == "true")
+                .unwrap_or(false);
+            log_event(
+                "script_write",
+                serde_json::json!({
+                    "session": artifact_ctx.session_id.unwrap_or("-"),
+                    "script": script_name,
+                    "run_with_sudo": run_with_sudo,
+                }),
+            );
+            let copy = scripts::root_script_path(script_name);
+            let drift = scripts::copy_drift(&copy, &scripts::scripts_dir().join(script_name));
+            let note = sudo_copy_note(script_name, drift).unwrap_or_default();
+            Ok(ToolCallOutcome::Result(format!(
+                "Script '{}' written successfully{sep}{note}",
+                script_name,
+                sep = if note.is_empty() { "" } else { "\n" }
+            )))
+        }
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to write script: {}",
+            e
+        ))),
     }
 }
 
@@ -136,6 +128,8 @@ pub async fn delete_script<C>(
     script_name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -146,51 +140,40 @@ where
             "Error: cannot delete scripts in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    client
-        .send(Response::ScriptDeletePrompt {
-            id: id.to_string(),
-            script_name: script_name.to_string(),
-            agent: false,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "script delete"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "script reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let who = Asker {
+        id,
+        session_id,
+        human,
     };
-
-    if approved {
-        match scripts::delete_script(script_name) {
-            Ok(()) => {
-                log::info!("Script '{}' deleted", script_name);
-                log_event(
-                    "script_delete",
-                    serde_json::json!({ "session": session_id.unwrap_or("-"), "script": script_name }),
-                );
-                Ok(ToolCallOutcome::Result(format!(
-                    "Script '{}' deleted",
-                    script_name
-                )))
-            }
-            Err(e) => Ok(ToolCallOutcome::Result(format!(
-                "Failed to delete script '{}': {}",
-                script_name, e
-            ))),
+    let label = format!("~/.daemoneye/scripts/{script_name}");
+    let call = gate_call(
+        who,
+        "delete_script",
+        Gate::Deletes,
+        "script",
+        "Delete script",
+        script_name,
+        label,
+    );
+    if let Err(outcome) = ask(&call, sessions, client).await? {
+        return Ok(outcome);
+    }
+    match scripts::delete_script(script_name) {
+        Ok(()) => {
+            log::info!("Script '{}' deleted", script_name);
+            log_event(
+                "script_delete",
+                serde_json::json!({ "session": session_id.unwrap_or("-"), "script": script_name }),
+            );
+            Ok(ToolCallOutcome::Result(format!(
+                "Script '{}' deleted",
+                script_name
+            )))
         }
-    } else {
-        Ok(ToolCallOutcome::Result(
-            "Script deletion denied by user".to_string(),
-        ))
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to delete script '{}': {}",
+            script_name, e
+        ))),
     }
 }
 
@@ -203,6 +186,8 @@ pub async fn write_runbook<C>(
     name: &str,
     content: &str,
     artifact_ctx: &ArtifactCtx<'_>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -216,68 +201,60 @@ where
     // The whole file, frontmatter included: the new `content` is a whole
     // file, so a body-only old side shows an unchanged frontmatter as added.
     let existing_content = crate::runbook::read_runbook_file(name).ok();
-    client
-        .send(Response::RunbookWritePrompt {
-            id: id.to_string(),
-            runbook_name: name.to_string(),
-            content: content.to_string(),
-            existing_content,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "runbook write"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "runbook reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let label = format!("~/.daemoneye/runbooks/{name}.md");
+    let who = Asker {
+        id,
+        session_id: artifact_ctx.session_id,
+        human,
     };
-
-    if approved {
-        crate::daemon::stats::inc_runbooks_approved();
-        let stamped = match artifact_ctx.saved_name {
-            Some(origin) => crate::header::inject_yaml_session_origin(content, origin),
-            None => content.to_string(),
-        };
-        match crate::runbook::write_runbook(name, &stamped) {
-            Ok(()) => {
-                log::info!("Runbook '{}' written", name);
-                log_event(
-                    "runbook_write",
-                    serde_json::json!({ "session": artifact_ctx.session_id.unwrap_or("-"), "runbook": name }),
-                );
-                track_artifact(artifact_ctx, "runbook", name);
-                Ok(ToolCallOutcome::Result(format!(
-                    "Runbook '{}' written to ~/.daemoneye/runbooks/{}.md",
-                    name, name
-                )))
-            }
-            Err(e) => Ok(ToolCallOutcome::Result(format!(
-                "Failed to write runbook: {}",
-                e
-            ))),
-        }
-    } else {
+    let mut call = gate_call(
+        who,
+        "write_runbook",
+        Gate::Runbooks,
+        name,
+        "Write runbook",
+        name,
+        label.clone(),
+    );
+    call.diff = writer_diff(&label, existing_content.as_deref(), content);
+    if let Err(outcome) = ask(&call, sessions, client).await? {
         crate::daemon::stats::inc_runbooks_denied();
-        Ok(ToolCallOutcome::Result(
-            "Runbook write denied by user".to_string(),
-        ))
+        return Ok(outcome);
+    }
+    crate::daemon::stats::inc_runbooks_approved();
+    let stamped = match artifact_ctx.saved_name {
+        Some(origin) => crate::header::inject_yaml_session_origin(content, origin),
+        None => content.to_string(),
+    };
+    match crate::runbook::write_runbook(name, &stamped) {
+        Ok(()) => {
+            log::info!("Runbook '{}' written", name);
+            log_event(
+                "runbook_write",
+                serde_json::json!({ "session": artifact_ctx.session_id.unwrap_or("-"), "runbook": name }),
+            );
+            track_artifact(artifact_ctx, "runbook", name);
+            Ok(ToolCallOutcome::Result(format!(
+                "Runbook '{}' written to ~/.daemoneye/runbooks/{}.md",
+                name, name
+            )))
+        }
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to write runbook: {}",
+            e
+        ))),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn delete_runbook<C>(
     id: &str,
     name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
     schedule_store: &Arc<ScheduleStore>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -295,51 +272,46 @@ where
             "Error: cannot delete runbooks in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    client
-        .send(Response::RunbookDeletePrompt {
-            id: id.to_string(),
-            runbook_name: name.to_string(),
-            active_jobs,
-        })
-        .await?;
-
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-    let approved = match read_result {
-        Ok(Ok(_)) => reply_approval(id, &line, "runbook delete"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "runbook reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => false,
+    let who = Asker {
+        id,
+        session_id,
+        human,
     };
-
-    if approved {
-        match crate::runbook::delete_runbook(name) {
-            Ok(()) => {
-                log::info!("Runbook '{}' deleted", name);
-                log_event(
-                    "runbook_delete",
-                    serde_json::json!({ "session": session_id.unwrap_or("-"), "runbook": name }),
-                );
-                Ok(ToolCallOutcome::Result(format!(
-                    "Runbook '{}' deleted",
-                    name
-                )))
-            }
-            Err(e) => Ok(ToolCallOutcome::Result(format!(
-                "Failed to delete runbook: {}",
-                e
-            ))),
+    let label = format!("~/.daemoneye/runbooks/{name}.md");
+    let mut call = gate_call(
+        who,
+        "delete_runbook",
+        Gate::Deletes,
+        "runbook",
+        "Delete runbook",
+        name,
+        label,
+    );
+    if !active_jobs.is_empty() {
+        call.lines.push(format!(
+            "used by scheduled jobs: {}",
+            active_jobs.join(", ")
+        ));
+    }
+    if let Err(outcome) = ask(&call, sessions, client).await? {
+        return Ok(outcome);
+    }
+    match crate::runbook::delete_runbook(name) {
+        Ok(()) => {
+            log::info!("Runbook '{}' deleted", name);
+            log_event(
+                "runbook_delete",
+                serde_json::json!({ "session": session_id.unwrap_or("-"), "runbook": name }),
+            );
+            Ok(ToolCallOutcome::Result(format!(
+                "Runbook '{}' deleted",
+                name
+            )))
         }
-    } else {
-        Ok(ToolCallOutcome::Result(
-            "Runbook delete denied by user".to_string(),
-        ))
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to delete runbook: {}",
+            e
+        ))),
     }
 }
 
@@ -407,7 +379,7 @@ pub async fn list_kits() -> anyhow::Result<ToolCallOutcome> {
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
     use super::*;
-    use crate::ipc::Request;
+    use crate::ipc::{ApprovalAnswer, Request, Response};
 
     #[test]
     fn read_script_missing_reports_error() {
@@ -437,22 +409,22 @@ mod tests {
             is_ghost: false,
             namespaces: ns,
         };
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "other".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        let outcome = write_script("c1", "x.sh", "echo hi", &ctx, &mut client)
+        let outcome = write_script("c1", "x.sh", "echo hi", &ctx, store, true, &mut client)
             .await
             .expect("mismatched-id reply returns Ok");
         let ToolCallOutcome::Result(msg) = outcome else {
             panic!("expected Result, got {outcome:?}");
         };
-        assert!(msg.contains("denied"), "denial text: {msg}");
+        assert!(msg.contains("not approved"), "refusal text: {msg}");
         assert!(
             crate::scripts::read_script("x.sh").is_err(),
             "no script file is written for a mismatched-id reply"
@@ -482,23 +454,24 @@ mod tests {
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
         let new = old.replace("1. one\n", "1. two\n");
-        let _ = write_runbook("w1", "probe", &new, &ctx, &mut client).await;
+        let _ = write_runbook("w1", "probe", &new, &ctx, store, true, &mut client).await;
 
         let first = String::from_utf8_lossy(&out)
             .lines()
             .find(|l| !l.trim().is_empty())
             .map(|l| serde_json::from_str::<Response>(l).expect("a Response frame"))
             .expect("the prompt frame");
-        let Response::RunbookWritePrompt {
-            existing_content, ..
-        } = first
-        else {
-            panic!("expected RunbookWritePrompt, got {first:?}");
+        let Response::ApprovalPrompt(frame) = first else {
+            panic!("expected ApprovalPrompt, got {first:?}");
         };
-        assert_eq!(
-            existing_content.as_deref(),
-            Some(old),
-            "the old side is the whole file, frontmatter included"
+        let diff = frame.diff.as_deref().expect("the panel carries a diff");
+        assert!(
+            diff.contains("-1. one") && diff.contains("+1. two"),
+            "the diff shows the changed step: {diff}"
+        );
+        assert!(
+            !diff.contains("+tags: [probe]") && !diff.contains("+---"),
+            "the unchanged frontmatter is not shown as added: {diff}"
         );
     }
 
@@ -516,16 +489,16 @@ mod tests {
             is_ghost: false,
             namespaces: ns,
         };
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        let outcome = write_script("c1", "ev.sh", "echo hi", &ctx, &mut client)
+        let outcome = write_script("c1", "ev.sh", "echo hi", &ctx, store, true, &mut client)
             .await
             .expect("approved write returns Ok");
         let ToolCallOutcome::Result(msg) = outcome else {
@@ -576,16 +549,16 @@ mod tests {
                        # run_with_sudo: true\n\
                        # --- /daemoneye ---\n\
                        echo hi\n";
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: true,
+            answer: ApprovalAnswer::Once,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        let outcome = write_script("c1", "sudo.sh", content, &ctx, &mut client)
+        let outcome = write_script("c1", "sudo.sh", content, &ctx, store, true, &mut client)
             .await
             .expect("approved write returns Ok");
         let ToolCallOutcome::Result(msg) = outcome else {
@@ -631,16 +604,16 @@ mod tests {
             is_ghost: false,
             namespaces: ns,
         };
-        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+        let reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "c1".to_string(),
-            approved: false,
+            answer: ApprovalAnswer::Deny,
         })
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
         let mut out = Vec::new();
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-        let outcome = write_script("c1", "denied.sh", "echo hi", &ctx, &mut client)
+        let outcome = write_script("c1", "denied.sh", "echo hi", &ctx, store, true, &mut client)
             .await
             .expect("denied write returns Ok");
         let ToolCallOutcome::Result(msg) = outcome else {
@@ -799,6 +772,8 @@ mod tests {
                 "some-script",
                 true,
                 None,
+                &crate::daemon::session::SessionStore::new(),
+                true,
                 &mut crate::daemon::executor::client::NoClient,
             )
             .await

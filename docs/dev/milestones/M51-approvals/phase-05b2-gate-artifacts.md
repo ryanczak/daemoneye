@@ -1,7 +1,7 @@
 # Phase 05b2 — gate-artifacts: scripts, runbooks, agents and their deletes through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05b1 (the file-edit gate is the pattern; the site and route tests it ended with are the model)
 **Estimated diff:** about +500 lines, most of it tests: six call sites, two arguments threaded down, and a new tests file.
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — dispatched: hard_fail (`NoProgressStall`, 100 read-only turns, no edit). Refined with a re-dispatch section.
+- 2026-12-18 — re-dispatched: hard_fail at turn 79 (`VerifierFailurePersistent` on `artifacts.rs`, one site of six half-converted). Taken over by the architect; done (escalated).
 - 2026-12-18 — first run hard_fail (no-progress stall at turn 100, no edits); refined for re-dispatch: an exact first-three-edit order and the facts that run searched for.
 
 ## Goal
@@ -188,3 +190,75 @@ Each test calls the **real** function, never a copy of its logic. It drives the 
 - Removing the old frames, their responses and the client's `SessionApproval` state (phase 06).
 
 ## Update Log
+
+### 2026-12-18 — architect takeover (Claude Opus 5.5)
+
+Two executor runs ended in hard_fail. The first made no edit in 100 turns. The re-dispatch converted half of `write_script` and stopped on a non-exhaustive match. Its partial tree was set aside, and the phase was implemented directly from `9c94a7b0`.
+
+- **The helper.** `knowledge/artifact_gate.rs` holds three pieces:
+  - `gate_call` builds one `GateCall`: the gate, the scope, the title, the subject (the artifact's name) and the `where_label`.
+  - `ask` calls `run_gate` and maps `Refused` → `Result` and `Redirect` → `UserMessage`.
+  - `writer_diff` builds the unified diff with `similar::TextDiff`, as `file_gate.rs` does. `file_gate.rs` itself is not touched.
+- **Deviation.** A small `Asker { id, session_id, human }` value is passed to `gate_call` so that it stays under clippy's argument limit. It lives inside the helper and threads nothing. The two new arguments (`sessions`, `human`) are passed as plain parameters everywhere, as the spec says.
+- **The six sites.**
+  - Each ghost refusal still runs first.
+  - `delete_runbook` puts `used by scheduled jobs: …` in `lines`.
+  - The scripts and runbooks counters count `Refused` and `Redirect` as denied.
+  - The events and logs fire only on the approved path.
+- **The inline tests** now answer with `ApprovalResponse`.
+  - `write_runbook_prompt_diffs_against_the_whole_file` and `create_agent_preview_shows_the_file_text` assert on the frame's diff. The removed and added lines show; the unchanged frontmatter or comment is not shown as added.
+  - `write_script_refuses_a_reply_for_another_prompt` now expects the gate's "not approved" text.
+- **The nine named tests** are in `knowledge/artifact_gate_tests.rs`.
+- **The allowlist.** `route` is 206, with an M51 phase-05b2 reason.
+
+**Acceptance criteria** (run from `bash -c`, once):
+
+- 1–3: print nothing.
+- 4: `2`.
+- 5: prints nothing (run from a script file; the inline quoting of the awk program broke under `bash -c` in the REPL).
+- 6: `dispatch_meta.rs`, `prompt_reply.rs`, `schedule.rs`.
+- 7: `1`.
+- 8: every `test result:` line is `ok.` (16 binaries; lib `4832 passed; 0 failed; 10 ignored`).
+
+**Gates.**
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+- `cargo test --no-fail-fast` is all `ok.`.
+- `cargo test --test hygiene` gives `test result: ok. 16 passed`.
+
+**Mutations.** Each was run once from a scratchpad copy and restored, and `cmp` confirmed every restore.
+
+| Mutation | Failed test | Result | Restore |
+|---|---|---|---|
+| m1 Gate::Runbooks | `a_script_write_asks_the_scripts_gate_per_name` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.05s` | cmp ok |
+| m2 runbook scope script | `each_delete_asks_the_deletes_gate_by_category` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m3 write_script | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.01s` | cmp ok |
+| m3 delete_script | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m3 write_runbook | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m3 delete_runbook | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m3 create_agent | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.05s` | cmp ok |
+| m3 delete_agent | `an_unattended_artifact_call_refuses` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m4 route | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.01s` | cmp ok |
+| m5 write_script arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.01s` | cmp ok |
+| m5 delete_script arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m5 write_runbook arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.05s` | cmp ok |
+| m5 delete_runbook arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m5 create_agent arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.06s` | cmp ok |
+| m5 delete_agent arm | `the_artifact_route_carries_the_turns_human` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.07s` | cmp ok |
+| m6 drop approved | `artifact_gates_follow_allow_and_deny` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.05s` | cmp ok |
+| m7 drop denied | `a_redirect_answer_becomes_a_user_message` | `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4841 filtered out; finished in 0.01s` | cmp ok |
+
+**HOME leak.** `find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` prints nothing.
+
+**sbx.** `sbx ls --json` shows `de-shell-8f5ba0d983ee` and `de-chat-9e6c18979ef2ea3c`, both owned by the user's running daemon (`shell-host s7`); the tests reached no sbx.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** none (two hard_fail runs; the phase was taken over at assist 2 of 3)
+- **Executor:** GLM-5.3-Flash (100 turns with no edit, then 79 turns ending in a verify hard_fail); implemented by Claude Opus 5.5 (direct)
+- **Scope deviations:** `Asker`, a helper-local value that keeps `gate_call` under clippy's argument limit (see the Update Log).
+- **Calibration:**
+  - Read paralysis came back on a six-site migration even with dictated first edits.
+  - The re-dispatch's one real failure was converting a site in place, which made an exhaustive match over `ToolCallOutcome` non-exhaustive.
+  - For the remaining gate phases (05c–05e), dictate the helper's return shape as `Result<(), ToolCallOutcome>`, with `if let Err(o) = …` at each site.

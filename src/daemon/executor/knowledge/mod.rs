@@ -1,4 +1,7 @@
 mod agents;
+mod artifact_gate;
+#[cfg(test)]
+mod artifact_gate_tests;
 mod artifacts;
 mod ghost;
 mod kit_writes;

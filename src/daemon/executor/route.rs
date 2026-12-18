@@ -215,6 +215,8 @@ where
                 is_ghost,
                 schedule_store,
                 &artifact_ctx,
+                sessions,
+                ctx.human,
             )
             .await
         }

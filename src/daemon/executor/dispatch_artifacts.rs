@@ -4,6 +4,7 @@
 use super::*;
 use crate::ai::ArtifactCall;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch<C>(
     call: &ArtifactCall,
     id: &str,
@@ -11,6 +12,8 @@ pub(super) async fn dispatch<C>(
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     artifact_ctx: &knowledge::ArtifactCtx<'_>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -20,7 +23,18 @@ where
         ArtifactCall::WriteScript {
             script_name,
             content,
-        } => knowledge::write_script(id, script_name, content, artifact_ctx, client).await,
+        } => {
+            knowledge::write_script(
+                id,
+                script_name,
+                content,
+                artifact_ctx,
+                sessions,
+                human,
+                client,
+            )
+            .await
+        }
 
         ArtifactCall::ListScripts {} => knowledge::list_scripts().await,
 
@@ -29,15 +43,34 @@ where
         }
 
         ArtifactCall::DeleteScript { script_name } => {
-            knowledge::delete_script(id, script_name, is_ghost, session_id, client).await
+            knowledge::delete_script(
+                id,
+                script_name,
+                is_ghost,
+                session_id,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
 
         ArtifactCall::WriteRunbook { name, content } => {
-            knowledge::write_runbook(id, name, content, artifact_ctx, client).await
+            knowledge::write_runbook(id, name, content, artifact_ctx, sessions, human, client).await
         }
 
         ArtifactCall::DeleteRunbook { name } => {
-            knowledge::delete_runbook(id, name, is_ghost, session_id, schedule_store, client).await
+            knowledge::delete_runbook(
+                id,
+                name,
+                is_ghost,
+                session_id,
+                schedule_store,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
 
         ArtifactCall::ReadRunbook { name } => {
@@ -81,6 +114,8 @@ where
                     tools_deny: call.tools_deny.as_deref(),
                 },
                 artifact_ctx,
+                sessions,
+                human,
                 client,
             )
             .await
@@ -93,7 +128,7 @@ where
         ArtifactCall::ListAgents {} => knowledge::list_agents_tool().await,
 
         ArtifactCall::DeleteAgent { name } => {
-            knowledge::delete_agent(id, name, is_ghost, session_id, client).await
+            knowledge::delete_agent(id, name, is_ghost, session_id, sessions, human, client).await
         }
     }
 }
