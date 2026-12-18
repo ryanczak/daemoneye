@@ -1,7 +1,7 @@
 # Phase 05a2 — gate-commands-human: the no-human signal, and commands defaults to "safe"
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-05a2-1](bugs/bug-05a2-1.md), [bug-05a2-2](bugs/bug-05a2-2.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a1 (commands go through the gate)
 **Estimated diff:** about +250 lines: one wire field, one `SessionCtx` field threaded to the command gate, the default flip, a reference regen, and test guards.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress (bug-05a2-1 major, bug-05a2-2 minor). Criteria 8–9 and mutations 4–5 added; the closed file list gains the two link sites and their tests.
 
 ## Goal
 
@@ -54,6 +55,7 @@ Read only the files the Facts name; widen only if a fact proves wrong, and log w
 - any test file the default flip breaks (Fact 5), for its guard only
 - `tests/hygiene_allowlist.txt` (only if a cap is crossed, with a reason)
 - this phase doc, and the M51 README row
+- Added at bounce 1: `src/daemon/stream/conversation_helpers.rs` and `src/daemon/server/ask.rs` (the two link sites, for bug-05a2-1's tests and any narrow seam they need), and a sibling `*_tests.rs` for either if the file has one or its cap needs it
 
 ## Tests (named; none exists today)
 
@@ -70,6 +72,8 @@ Read only the files the Facts name; widen only if a fact proves wrong, and log w
 1. In `ask_command_gate`, set `human: true` again (ignore the parameter) → `an_unattended_turn_refuses_instead_of_asking` fails.
 2. In `raw_ask_request`, send `unattended: false` → `raw_ask_is_unattended` fails.
 3. Restore `default_gate_allow` for `commands` → `the_commands_default_is_safe` fails.
+4. (Bounce 1, [bug-05a2-1](bugs/bug-05a2-1.md)) In the chat tool batch (`conversation_helpers.rs`), give the tool call's `SessionCtx` `true` instead of the turn's `human` → `the_chat_tool_call_carries_the_turns_human` fails. Today this mutation leaves the whole `cargo test` green.
+5. (Bounce 1, [bug-05a2-1](bugs/bug-05a2-1.md)) In `handle_ask`, set the turn's `human` to `true` instead of `!req.unattended` → `an_unattended_request_makes_a_turn_without_a_human` fails. If a seam moves either site, mutate it at the new site and say where.
 
 ## Spec
 
@@ -92,6 +96,11 @@ Read only the files the Facts name; widen only if a fact proves wrong, and log w
 5. `grep -E '^\| .approvals\.commands.' assets/memory/knowledge/config-reference.md | grep -c 'safe'` prints `1`.
 6. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1`.
 7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+Added at bounce 1 (2026-12-18); each was run against `bf7b0364` and fails there:
+
+8. ([bug-05a2-1](bugs/bug-05a2-1.md)) `for t in an_unattended_request_makes_a_turn_without_a_human the_chat_tool_call_carries_the_turns_human; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing (today both `missing:` lines). The tests need no live model; mutations 4 and 5 each make their test FAIL (paste each `FAILED` name and its `test result:` line).
+9. ([bug-05a2-2](bugs/bug-05a2-2.md)) `a=$(awk '/^test src\/ipc_tests.rs /{print $3}' tests/hygiene_allowlist.txt); b=$(wc -l < src/ipc_tests.rs); [ "$a" = "$b" ] && echo equal || echo "allowlist $a file $b"` prints `equal` (today `allowlist 2160 file 2145`).
 
 ## Authorizations
 
@@ -316,3 +325,23 @@ kill: (-4027754): No such process
 **Commit:** bf7b0364eeed07c3f92cfa5f1e1724c2e3a8c772
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+Reviewer re-run against `bf7b0364` (+ `7db732d4`, docs only):
+
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, every `test result:` line `ok.` (lib `ok. 4805 passed; 0 failed; 10 ignored … finished in 170.86s`, integration `ok. 45 passed`, hygiene `ok. 16 passed`).
+- Criteria (each once from `bash -c`): 1 prints nothing; 2 `1`; 3 `1`; 4 `0`; 5 `1`; 6 `1`; 7 `0`.
+- Mutations (each from a scratchpad copy, restored, `cmp` identical): 1 → `an_unattended_turn_refuses_instead_of_asking` FAILED; 2 → `raw_ask_is_unattended` FAILED; 3 → `the_commands_default_is_safe` FAILED (each `test result: FAILED. 0 passed; 1 failed`).
+- Wiring mutation (beyond the spec): `conversation_helpers.rs:511` `ctx.human,` → `true,` → full `cargo test` green (lib `ok. 4805 passed`). Filed as bug-05a2-1.
+- Confirmed beyond the spec: `server/mod.rs` destructures `unattended` into `AskRequest`, `handle_ask` sets `ConversationLoopCtx.human = !req.unattended`, the chat tool batch passes `ctx.human` to `SessionCtx::new`, and the three command callers (`dispatch_foreground`, `dispatch_background`, `dispatch_send_input`) and `ghost_exec` pass `ctx.human` into `prompt_and_await_approval`; only `raw_ask_request` sends `unattended: true` and `initial_ask_request` (chat, plain `ask`, auto turns) sends `false` — those are the only two production `Request::Ask` builders; the wire field is `#[serde(default)]` and `PROTOCOL_VERSION` is still `1`; `config-reference.md` matches the generator (`cargo test --lib -- config::reference::` with `DAEMONEYE_BLESS_REFERENCE` unset: `ok. 5 passed`); no test assertion removed (the only removed assert lines are `ApprovalMode::Allow` expectations re-pinned to `Safe` as Fact 4 asked); no new `unwrap`/`expect`/`panic!` in production; no HOME leak (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` empty); `sbx ls --json` lists only the user's `de-shell-8f5ba0d983ee`.
+- Files outside the closed list, judged: `src/cli/commands/approval.rs` and `src/cli/commands/stream.rs` change only tests that pinned `SessionApproval::from_config` against the shipped default — re-pinned with an explicit `commands = allow` config, assertions kept, `from_config` itself untouched: needed (Fact 5's "any test file the default flip breaks"), no behaviour change. `src/daemon/server/ask_helpers.rs` and `tests/integration.rs` add `unattended: false` to test literals the compiler names: needed. `src/daemon/stream/conversation_helpers.rs` is the chat turn's `SessionCtx` site Fact 2 describes: needed. `raw_ask_is_unattended` lives in `stream_ask.rs`'s tests rather than `ask.rs`'s, because `initial_ask_request` is private there: accepted.
+- `#[allow(clippy::too_many_arguments)]` on `SessionCtx::new` (`route.rs`), with a stated reason: accepted. The lint is a style count, the executor module has precedent (`dispatch_background.rs`, `dispatch_config_restart.rs`), and a required constructor argument is safer than a builder whose forgotten call would default to a human.
+- Noted for the architect, not filed against this phase: a ghost's `send_input` (when its `ToolPolicy` allows it) passes `ghost_policy: None` to `prompt_and_await_approval` on purpose (05a1), so `ghost_auto_outcome` returns `None` and the call reaches `run_gate` — with `human: true`, the value Fact 2 told the ghost turn (`turn_helpers.rs`) to pass. A ghost's `run_terminal_command` never reaches `run_gate` (`ghost_auto_outcome` returns on both branches when the policy is `Some`). Unchanged by this phase; decide in 05b–05e or phase 06 whether a ghost's `send_input` should be decided before the gate or carry `human: false`.
+
+Bounced on two findings, measured:
+
+- [bug-05a2-1](bugs/bug-05a2-1.md) (major): the server → turn → `SessionCtx` links of the no-human signal are untested; cutting the chat tool batch's link leaves `cargo test` green.
+- [bug-05a2-2](bugs/bug-05a2-2.md) (minor): `test src/ipc_tests.rs 2160` while the file is 2145 lines; the raise must be to the measured count.
+
+Re-dispatch scope: criteria 8–9 and mutations 4–5 hold the work; the closed file list gains the two link sites.

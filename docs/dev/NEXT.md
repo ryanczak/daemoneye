@@ -26,7 +26,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** Phase 05a2 gate-commands-human
 ([`phase-05a2-gate-commands-human.md`](milestones/M51-approvals/phase-05a2-gate-commands-human.md)),
-todo — drafted 2026-12-18; dispatch with `/rexymcp:dispatch 05a2`.
+in-progress — bounced 2026-12-18 (bug-05a2-1 major; bug-05a2-2 minor); re-dispatch with `/rexymcp:dispatch 05a2`.
 Phase 05a1 gate-commands
 ([`phase-05a1-gate-commands.md`](milestones/M51-approvals/phase-05a1-gate-commands.md)),
 done 2026-12-18 (escalated: one bounce, taken over).
