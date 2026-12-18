@@ -6,29 +6,38 @@ use super::*;
 // operation = "delete"
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub(in super::super) async fn run_delete<C>(
     shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_delete_with_spawn(shells, id, path, host, session_id, client, spawn).await
+    run_delete_with_spawn(
+        shells, id, path, host, session_id, sessions, human, client, spawn,
+    )
+    .await
 }
 
 /// `run_delete` with the spawn seam explicit — tests inject an in-process
 /// PTY host here instead of the production ssh spawn.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_delete_with_spawn<C>(
     shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -40,21 +49,13 @@ where
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
             // We can't read the remote file locally, so show the path only.
-            client
-                .send(Response::EditFilePrompt {
-                    id: id.to_string(),
-                    path: format!("{} (remote via host {})", path, name),
-                    operation: "delete".to_string(),
-                    existing_content: None,
-                    new_content: None,
-                    dest_path: None,
-                    sudo: false,
-                    always_asked: false,
-                    takes_effect: None,
-                })
-                .await?;
-
-            if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
+            let panel =
+                super::file_gate::file_op_panel(host, "Delete file", path, None, false, None);
+            if let Err(outcome) = super::file_gate::ask_file_gate(
+                id, session_id, host, false, panel, sessions, human, client,
+            )
+            .await?
+            {
                 return Ok(outcome);
             }
             let safe_path = super::super::sq_escape(path);
@@ -107,21 +108,11 @@ where
         }
     };
 
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: path.to_string(),
-            operation: "delete".to_string(),
-            existing_content: Some(existing.clone()),
-            new_content: None,
-            dest_path: None,
-            sudo: false,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
+    let panel = file_gate::file_op_panel(host, "Delete file", path, None, false, None);
+    if let Err(outcome) =
+        file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 

@@ -52,15 +52,31 @@ pub(super) async fn spawn_in_process_host(id: crate::shell::ShellId) -> anyhow::
 }
 
 /// A two-pipe pump standing in for the client: the daemon's write half
-/// feeds the pump the `EditFilePrompt`, the pump records it and writes an
-/// approval back on the daemon's read half. Returns `(daemon_tx,
-/// daemon_rx, prompts)`; the record is what test 10 reads — a host write
-/// must open `EditFilePrompt`, not run unapproved.
-pub(super) async fn auto_approve_channel() -> anyhow::Result<(
+/// feeds the pump the `ApprovalPrompt`, the pump records it and writes a
+/// `Once` approval back on the daemon's read half. Returns `(daemon_tx,
+/// daemon_rx, prompts)`; the record is what the tests read — a file write
+/// must open one `ApprovalPrompt`, not run unapproved.
+pub(super) async fn auto_approve_channel() -> anyhow::Result<Channel> {
+    prompt_pump(None).await
+}
+
+/// `approve_and_answer_channel`: the same pump, but the client also handles
+/// a `CredentialPrompt` — it records `"cred"` and then either writes the
+/// credential back or, with `None`, drops its write half so the daemon
+/// reads EOF (the "nobody is attached" case).
+pub(super) async fn approve_and_answer_channel(
+    credential: Option<&'static str>,
+) -> anyhow::Result<Channel> {
+    prompt_pump(credential).await
+}
+
+type Channel = (
     tokio::io::DuplexStream,
     tokio::io::BufReader<tokio::io::DuplexStream>,
     Arc<std::sync::Mutex<Vec<String>>>,
-)> {
+);
+
+async fn prompt_pump(credential: Option<&'static str>) -> anyhow::Result<Channel> {
     let (mut to_pump, daemon_tx) = tokio::io::duplex(64 * 1024);
     let (pump_out, daemon_rx) = tokio::io::duplex(64 * 1024);
     let prompts: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
@@ -69,8 +85,8 @@ pub(super) async fn auto_approve_channel() -> anyhow::Result<(
         use tokio::io::AsyncWriteExt;
         let mut pump_out = pump_out;
         let mut buf = vec![0u8; 64 * 1024];
-        // A frame can span many reads (an `EditFilePrompt` carrying a
-        // large file): keep the unfinished tail and parse whole lines only.
+        // A frame can span many reads (an `ApprovalPrompt` carrying a large
+        // diff): keep the unfinished tail and parse whole lines only.
         let mut pending: Vec<u8> = Vec::new();
         loop {
             match tokio::io::AsyncReadExt::read(&mut to_pump, &mut buf).await {
@@ -83,86 +99,37 @@ pub(super) async fn auto_approve_channel() -> anyhow::Result<(
                     let whole: Vec<u8> = pending.drain(..=last_nl).collect();
                     let text = String::from_utf8_lossy(&whole).to_string();
                     for line in text.lines() {
-                        if let Ok(Response::EditFilePrompt {
-                            id,
-                            path,
-                            sudo,
-                            always_asked,
-                            existing_content,
-                            new_content,
-                            ..
-                        }) = serde_json::from_str::<Response>(line)
+                        // The config/skill/kit writers keep the old frame
+                        // until phases 05d–05e; answer both prompts.
+                        if let Ok(Response::EditFilePrompt { id, .. }) =
+                            serde_json::from_str::<Response>(line)
                         {
+                            prompt_ref.lock().unwrap().push(format!("edit:{id}"));
                             let reply = Request::EditFileResponse {
                                 id,
                                 approved: true,
                                 user_message: None,
                             };
-                            prompt_ref.lock().unwrap().push(format!(
-                                "edit:{path}:sudo={sudo}:always_asked={always_asked}\
-                                 \nexisting:{existing_content:?}\nnew:{new_content:?}"
-                            ));
                             let mut wire = serde_json::to_string(&reply).unwrap();
                             wire.push('\n');
                             let _ = pump_out.write_all(wire.as_bytes()).await;
                             continue;
                         }
-                    }
-                }
-            }
-        }
-    });
-    Ok((daemon_tx, tokio::io::BufReader::new(daemon_rx), prompts))
-}
-
-/// `approve_and_answer_channel`: the same two-pipe pump, but the client
-/// also handles a `CredentialPrompt` — it records `"cred"` and then either
-/// writes the credential back or, with `None`, drops its write half so the
-/// daemon reads EOF (the "nobody is attached" case).
-pub(super) async fn approve_and_answer_channel(
-    credential: Option<&'static str>,
-) -> anyhow::Result<(
-    tokio::io::DuplexStream,
-    tokio::io::BufReader<tokio::io::DuplexStream>,
-    Arc<std::sync::Mutex<Vec<String>>>,
-)> {
-    let (mut to_pump, daemon_tx) = tokio::io::duplex(64 * 1024);
-    let (pump_out, daemon_rx) = tokio::io::duplex(64 * 1024);
-    let prompts: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-    let prompt_ref = Arc::clone(&prompts);
-    tokio::spawn(async move {
-        use tokio::io::AsyncWriteExt;
-        let mut pump_out = pump_out;
-        let mut buf = vec![0u8; 64 * 1024];
-        // A frame can span many reads (an `EditFilePrompt` carrying a
-        // large file): keep the unfinished tail and parse whole lines only.
-        let mut pending: Vec<u8> = Vec::new();
-        loop {
-            match tokio::io::AsyncReadExt::read(&mut to_pump, &mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    pending.extend_from_slice(&buf[..n]);
-                    let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') else {
-                        continue;
-                    };
-                    let whole: Vec<u8> = pending.drain(..=last_nl).collect();
-                    let text = String::from_utf8_lossy(&whole).to_string();
-                    for line in text.lines() {
-                        if let Ok(Response::EditFilePrompt {
-                            id,
-                            path,
-                            sudo,
-                            always_asked,
-                            ..
-                        }) = serde_json::from_str::<Response>(line)
+                        if let Ok(Response::ApprovalPrompt(frame)) =
+                            serde_json::from_str::<Response>(line)
                         {
-                            let reply = Request::EditFileResponse {
-                                id,
-                                approved: true,
-                                user_message: None,
+                            let reply = Request::ApprovalResponse {
+                                id: frame.id.clone(),
+                                answer: crate::ipc::ApprovalAnswer::Once,
                             };
                             prompt_ref.lock().unwrap().push(format!(
-                                "edit:{path}:sudo={sudo}:always_asked={always_asked}"
+                                "edit:{}:gate={}:title={}\
+                                 \nlines:{:?}\ndiff:{:?}",
+                                frame.where_label.clone().unwrap_or_default(),
+                                frame.gate,
+                                frame.title,
+                                frame.lines,
+                                frame.diff,
                             ));
                             let mut wire = serde_json::to_string(&reply).unwrap();
                             wire.push('\n');
@@ -397,6 +364,8 @@ async fn a_local_edit_keeps_the_files_mode() {
                 sudo: false,
             },
             Some("sess-09a"),
+            &crate::daemon::session::SessionStore::default(),
+            true,
             &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|_id| Box::pin(async { Ok(()) })),
         )
@@ -438,6 +407,8 @@ async fn a_remote_edit_keeps_the_files_mode() {
                 sudo: false,
             },
             Some("sess-09a"),
+            &crate::daemon::session::SessionStore::default(),
+            true,
             &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|id| Box::pin(spawn_in_process_host(id))),
         )
@@ -954,6 +925,8 @@ async fn a_remote_write_still_prompts_for_approval() {
         Some("approved only\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -966,7 +939,7 @@ async fn a_remote_write_still_prompts_for_approval() {
         "exactly one EditFilePrompt must fire before the host run: {got:?}"
     );
     assert!(
-        got[0].contains("(remote via host web01)"),
+        got[0].starts_with("edit:web01:"),
         "the prompt names the host: {:?}",
         got[0]
     );
@@ -1004,6 +977,8 @@ async fn the_local_write_path_is_unchanged() {
         Some("hello local\n"),
         &crate::host::HostId::Local,
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
     )
     .await
@@ -1017,7 +992,7 @@ async fn the_local_write_path_is_unchanged() {
         "a local create must not name a host: {s:?}"
     );
     assert!(
-        !prompt.contains("(remote via host"),
+        !prompt.contains("edit:web01:") && !prompt.contains("edit:pinky:"),
         "a local create's prompt must not name a remote host: {prompt:?}"
     );
     assert!(
@@ -1043,6 +1018,8 @@ async fn create_on_a_named_host_runs_through_the_shell() {
         Some("through the shell\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1081,6 +1058,8 @@ async fn delete_on_a_named_host_runs_through_the_shell() {
         probe.to_str().unwrap(),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1154,6 +1133,8 @@ async fn copy_on_a_named_host_reports_an_existing_destination_like_local() {
         Some(dst.to_str().unwrap()),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1193,6 +1174,8 @@ async fn copy_on_a_named_host_runs_through_the_shell() {
         Some(dst.to_str().unwrap()),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1241,6 +1224,8 @@ async fn edit_on_a_named_host_runs_through_the_shell() {
             sudo: false,
         },
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1280,6 +1265,8 @@ async fn a_failed_create_on_a_sentinel_path_is_an_error() {
         Some("new content\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1314,6 +1301,8 @@ async fn a_failed_edit_on_a_sentinel_path_is_an_error() {
             sudo: false,
         },
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1346,6 +1335,8 @@ async fn a_remote_write_names_the_host_not_a_pane() {
         Some("host named\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
@@ -1362,7 +1353,7 @@ async fn a_remote_write_names_the_host_not_a_pane() {
     );
     assert!(!s.contains("pane"), "the sentence must not say pane: {s:?}");
     assert!(
-        prompt.contains("(remote via host web01)"),
+        prompt.contains("edit:web01:"),
         "the prompt names the host: {prompt:?}"
     );
     assert!(
@@ -1393,6 +1384,8 @@ async fn a_malformed_host_is_refused_by_edit_file() {
             sudo: false,
         },
         Some("sess-1"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,
@@ -1440,6 +1433,8 @@ async fn resolve_edit_host_consults_the_self_host_refusal() {
             sudo: false,
         },
         Some("sess-06"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,
@@ -1487,6 +1482,8 @@ async fn edit_file_on_pinky_end_to_end() {
         Some("wrote-through-daemoneye\n"),
         &crate::host::HostId::Named("pinky".to_string()),
         Some("live07b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
@@ -1499,7 +1496,7 @@ async fn edit_file_on_pinky_end_to_end() {
         "exactly one EditFilePrompt fired before the remote run: {got:?}"
     );
     assert!(
-        got[0].contains("(remote via host pinky)"),
+        got[0].starts_with("edit:pinky:"),
         "the prompt names the host: {:?}",
         got[0]
     );
@@ -1594,6 +1591,8 @@ async fn a_remote_edit_keeps_mode_on_pinky() {
             sudo: false,
         },
         Some("live09a"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
@@ -1679,6 +1678,8 @@ async fn a_local_edit_refuses_a_file_over_the_read_cap() {
                 sudo: false,
             },
             Some("sess-p6"),
+            &crate::daemon::session::SessionStore::default(),
+            true,
             &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|_id| Box::pin(async { Ok(()) })),
         ),

@@ -91,17 +91,17 @@ where
         ..
     } = ctx;
     let is_ghost = snap.ghost_policy.is_some();
-    let memory_namespaces_owned =
-        build_memory_namespaces(session_id, sessions, snap.is_ghost_shell);
-    let memory_namespaces: Vec<&str> = memory_namespaces_owned.iter().map(|s| s.as_str()).collect();
-    let artifact_ctx = knowledge::ArtifactCtx {
+    let ns_owned = super::build_memory_namespaces(session_id, sessions, snap.is_ghost_shell);
+    let memory_namespaces: Vec<&str> = ns_owned.iter().map(String::as_str).collect();
+    let saved_name = snap.saved_name.as_deref();
+    let artifact_ctx = knowledge::ArtifactCtx::build(
         session_id,
         sessions,
-        saved_name: snap.saved_name.as_deref(),
-        turn_count: snap.turn_count,
+        saved_name,
+        snap.turn_count,
         is_ghost,
-        namespaces: &memory_namespaces,
-    };
+        &memory_namespaces,
+    );
     match &call.kind {
         CallKind::InvalidArgs { .. } | CallKind::LoadTools { .. } | CallKind::SpawnGhost { .. } => {
             dispatch_meta::dispatch(
@@ -224,6 +224,8 @@ where
                 call,
                 client,
                 session_id,
+                sessions,
+                ctx.human,
                 ctx.shells,
                 &snap.ghost_policy,
                 is_ghost,

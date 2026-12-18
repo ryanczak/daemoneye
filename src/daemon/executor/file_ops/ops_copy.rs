@@ -6,6 +6,7 @@ use super::*;
 // operation = "copy"
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub(in super::super) async fn run_copy<C>(
     shells: &crate::shell::ShellRegistry,
     id: &str,
@@ -13,6 +14,8 @@ pub(in super::super) async fn run_copy<C>(
     dest_path: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -20,7 +23,7 @@ where
 {
     let spawn = production_spawn_for(host);
     run_copy_with_spawn(
-        shells, id, src_path, dest_path, host, session_id, client, spawn,
+        shells, id, src_path, dest_path, host, session_id, sessions, human, client, spawn,
     )
     .await
 }
@@ -45,6 +48,8 @@ pub(super) async fn run_copy_with_spawn<C>(
     dest_path: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -71,7 +76,7 @@ where
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
             return run_remote_copy(
-                shells, id, src_path, dest, host, name, session_id, client, spawn,
+                shells, id, src_path, dest, host, name, session_id, sessions, human, client, spawn,
             )
             .await;
         }
@@ -113,21 +118,12 @@ where
         }
     };
 
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: src_path.to_string(),
-            operation: "copy".to_string(),
-            existing_content: None,
-            new_content: Some(source_content.clone()),
-            dest_path: Some(dest.to_string()),
-            sudo: false,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
+    let panel =
+        file_gate::file_op_panel(host, "Copy file", dest, Some((src_path, dest)), false, None);
+    if let Err(outcome) =
+        file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 
@@ -149,27 +145,20 @@ async fn run_remote_copy<C>(
     host: &crate::host::HostId,
     name: &str,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::super::super::client::ToolClient,
 {
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: format!("{} (remote via host {})", src_path, name),
-            operation: "copy".to_string(),
-            existing_content: None,
-            new_content: None,
-            dest_path: Some(format!("{} (remote via host {})", dest, name)),
-            sudo: false,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
+    let panel =
+        file_gate::file_op_panel(host, "Copy file", dest, Some((src_path, dest)), false, None);
+    if let Err(outcome) =
+        file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 

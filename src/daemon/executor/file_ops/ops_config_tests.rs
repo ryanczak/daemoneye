@@ -70,6 +70,8 @@ async fn a_root_edit_on_a_host_answers_the_password_prompt() {
             sudo: true,
         },
         Some("sess-09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
@@ -94,7 +96,7 @@ async fn a_root_edit_on_a_host_answers_the_password_prompt() {
     let creds: Vec<_> = got.iter().filter(|l| l == &"cred").collect();
     assert_eq!(edits.len(), 1, "exactly one edit prompt fired: {got:?}");
     assert!(
-        edits[0].contains("sudo=true") && edits[0].contains("as root via sudo"),
+        edits[0].contains("gate=sudo_file_edits") && edits[0].contains("as root via sudo"),
         "the prompt carries the root signal: {:?}",
         edits[0]
     );
@@ -128,6 +130,8 @@ async fn an_unanswered_root_edit_leaves_the_file_unedited() {
             sudo: true,
         },
         Some("sess-09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
@@ -176,6 +180,8 @@ async fn a_wrong_password_root_edit_leaves_the_file_unedited() {
             sudo: true,
         },
         Some("sess-09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
@@ -222,6 +228,8 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
             sudo: true,
         },
         Some("sess-09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,
@@ -251,6 +259,8 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
             sudo: true,
         },
         Some("sess-09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,
@@ -420,6 +430,8 @@ async fn a_root_edit_on_pinky_with_nobody_attached_fails_cleanly() {
             sudo: true,
         },
         Some("live09b"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
@@ -575,6 +587,8 @@ async fn edit_file_still_refuses_other_daemoneye_paths() {
                 sudo: false,
             },
             Some("sess-20a"),
+            &crate::daemon::session::SessionStore::default(),
+            true,
             super::super::super::GhostCtx {
                 policy: None,
                 is_ghost: false,
@@ -610,6 +624,8 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
             sudo: false,
         },
         Some("sess-20a"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
@@ -630,7 +646,7 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
         "nothing in the diff was masked: {got:?}"
     );
     assert!(
-        got[0].contains("always_asked=false"),
+        got[0].contains("gate=file_edits"),
         "the ordinary edit still follows the normal approval rules: {got:?}"
     );
     let written = std::fs::read_to_string(&file).unwrap();
@@ -742,6 +758,8 @@ async fn config_refusal(
         crate::shell::registry(),
         args,
         Some("sess-08c2"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,

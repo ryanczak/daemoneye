@@ -1,4 +1,6 @@
 use super::super::ToolCallOutcome;
+use super::file_gate;
+#[cfg(test)]
 use crate::ipc::Response;
 use crate::shell::Owner;
 
@@ -141,13 +143,15 @@ pub(super) async fn run_edit<C>(
     shells: &crate::shell::ShellRegistry,
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(args.host);
-    run_edit_with_spawn(shells, args, session_id, client, spawn).await
+    run_edit_with_spawn(shells, args, session_id, sessions, human, client, spawn).await
 }
 
 /// `run_edit` with the spawn seam explicit — tests inject an in-process PTY
@@ -156,6 +160,8 @@ pub(super) async fn run_edit_with_spawn<C>(
     shells: &crate::shell::ShellRegistry,
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -163,18 +169,26 @@ where
     C: super::super::client::ToolClient,
 {
     match args.host {
-        crate::host::HostId::Local => run_local_edit(args, session_id, client).await,
+        crate::host::HostId::Local => {
+            run_local_edit(args, session_id, sessions, human, client).await
+        }
         crate::host::HostId::Named(name) => {
-            run_remote_edit(shells, &args, name, session_id, client, spawn).await
+            run_remote_edit(
+                shells, &args, name, session_id, sessions, human, client, spawn,
+            )
+            .await
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_remote_edit<C>(
     shells: &crate::shell::ShellRegistry,
     args: &RunEditArgs<'_>,
     name: &str,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -189,26 +203,18 @@ where
         host,
         sudo,
     } = args;
-    let prompt_path = if sudo {
-        format!("{} (remote via host {}, as root via sudo)", path, name)
-    } else {
-        format!("{} (remote via host {})", path, name)
-    };
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: prompt_path,
-            operation: "edit".to_string(),
-            existing_content: Some(old_string.to_string()),
-            new_content: Some(new_string.to_string()),
-            dest_path: None,
-            sudo,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
+    let panel = super::file_gate::file_op_panel(
+        host,
+        "Edit file",
+        path,
+        None,
+        sudo,
+        super::file_gate::edit_diff(path, old_string, new_string),
+    );
+    if let Err(outcome) =
+        super::file_gate::ask_file_gate(id, session_id, host, sudo, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 
@@ -294,6 +300,8 @@ where
 async fn run_local_edit<C>(
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -304,6 +312,8 @@ where
         path,
         old_string,
         new_string,
+        host,
+        sudo,
         ..
     } = args;
     let std_path = match std::fs::canonicalize(path) {
@@ -342,21 +352,18 @@ where
 
     let updated = original.replacen(old_string, new_string, 1);
 
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: path.to_string(),
-            operation: "edit".to_string(),
-            existing_content: Some(original.clone()),
-            new_content: Some(updated.clone()),
-            dest_path: None,
-            sudo: false,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
+    let panel = super::file_gate::file_op_panel(
+        host,
+        "Edit file",
+        path,
+        None,
+        sudo,
+        super::file_gate::edit_diff(path, old_string, new_string),
+    );
+    if let Err(outcome) =
+        super::file_gate::ask_file_gate(id, session_id, host, sudo, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 
@@ -486,6 +493,7 @@ fn build_remote_create_cmd(path: &str, content: &str) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_create<C>(
     shells: &crate::shell::ShellRegistry,
     id: &str,
@@ -493,13 +501,18 @@ pub(super) async fn run_create<C>(
     content: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_create_with_spawn(shells, id, path, content, host, session_id, client, spawn).await
+    run_create_with_spawn(
+        shells, id, path, content, host, session_id, sessions, human, client, spawn,
+    )
+    .await
 }
 
 /// `run_create` with the spawn seam explicit — tests inject an in-process
@@ -512,6 +525,8 @@ pub(super) async fn run_create_with_spawn<C>(
     content: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -531,21 +546,19 @@ where
     match host {
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
-            client
-                .send(Response::EditFilePrompt {
-                    id: id.to_string(),
-                    path: format!("{} (remote via host {})", path, name),
-                    operation: "create".to_string(),
-                    existing_content: None,
-                    new_content: Some(content.to_string()),
-                    dest_path: None,
-                    sudo: false,
-                    always_asked: false,
-                    takes_effect: None,
-                })
-                .await?;
-
-            if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
+            let panel = super::file_gate::file_op_panel(
+                host,
+                "Create file",
+                path,
+                None,
+                false,
+                super::file_gate::create_diff(path, content),
+            );
+            if let Err(outcome) = super::file_gate::ask_file_gate(
+                id, session_id, host, false, panel, sessions, human, client,
+            )
+            .await?
+            {
                 return Ok(outcome);
             }
             return Ok(execute_remote_host_write(
@@ -583,21 +596,18 @@ where
         )));
     }
 
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: path.to_string(),
-            operation: "create".to_string(),
-            existing_content: None,
-            new_content: Some(content.to_string()),
-            dest_path: None,
-            sudo: false,
-            always_asked: false,
-            takes_effect: None,
-        })
-        .await?;
-
-    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
+    let panel = super::file_gate::file_op_panel(
+        host,
+        "Create file",
+        path,
+        None,
+        false,
+        super::file_gate::create_diff(path, content),
+    );
+    if let Err(outcome) =
+        super::file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
+            .await?
+    {
         return Ok(outcome);
     }
 

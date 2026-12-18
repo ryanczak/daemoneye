@@ -1,3 +1,4 @@
+pub(in super::super) mod file_gate;
 mod ops;
 mod read;
 mod write;

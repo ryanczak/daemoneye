@@ -117,6 +117,8 @@ pub async fn run_edit_file<C>(
     shells: &crate::shell::ShellRegistry,
     args: EditArgs<'_>,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     ghost_ctx: GhostCtx<'_>,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -141,11 +143,22 @@ where
 
     match operation {
         "create" => {
-            super::ops::run_create(shells, id, path, content, &host_id, session_id, client).await
+            super::ops::run_create(
+                shells, id, path, content, &host_id, session_id, sessions, human, client,
+            )
+            .await
         }
-        "delete" => super::ops::run_delete(shells, id, path, &host_id, session_id, client).await,
+        "delete" => {
+            super::ops::run_delete(
+                shells, id, path, &host_id, session_id, sessions, human, client,
+            )
+            .await
+        }
         "copy" => {
-            super::ops::run_copy(shells, id, path, dest_path, &host_id, session_id, client).await
+            super::ops::run_copy(
+                shells, id, path, dest_path, &host_id, session_id, sessions, human, client,
+            )
+            .await
         }
         _ => {
             let old =
@@ -168,6 +181,8 @@ where
                     sudo,
                 },
                 session_id,
+                sessions,
+                human,
                 client,
             )
             .await

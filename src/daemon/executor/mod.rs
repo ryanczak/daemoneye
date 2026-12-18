@@ -20,7 +20,7 @@ mod dispatch_send_input;
 mod dispatch_shells;
 mod dispatch_skills;
 mod dispatch_skills_write;
-mod file_ops;
+pub(crate) mod file_ops;
 pub mod fit_apply_commit;
 pub mod fit_ghost;
 pub mod fit_trial_ghost;
@@ -49,7 +49,7 @@ pub(crate) mod shell_exec;
 pub mod shell_label;
 pub mod shell_sandbox;
 
-mod command_gate;
+pub(crate) mod command_gate;
 mod prompt_reply;
 use command_gate::ask_command_gate;
 pub(crate) use prompt_reply::reply_approval;
@@ -88,36 +88,36 @@ pub(super) struct GhostCtx<'a> {
     pub is_ghost: bool,
 }
 
-struct ApprovalRequest<'a> {
-    id: &'a str,
-    cmd: &'a str,
-    background: bool,
+pub(crate) struct ApprovalRequest<'a> {
+    pub id: &'a str,
+    pub cmd: &'a str,
+    pub background: bool,
     /// The `host` argument the call names, verbatim — `None` means the daemon
     /// host. Carried only so the prompt can classify and name the
     /// destination; the call's own host resolution is untouched.
-    host: Option<&'a str>,
+    pub host: Option<&'a str>,
     /// The user-owned shell (`/shell`) the call is aimed at, if any. Such a
     /// prompt is classified `UserShell`, which no session grant covers.
-    user_shell: Option<&'a str>,
+    pub user_shell: Option<&'a str>,
     /// The command is a launch (`interactive: true` or an auto-upgraded
     /// recognised interactive command): it keeps the shell and nothing waits
     /// for it. Display-only — the panel names the fact; classification and
     /// the ghost `is_safe` check read the command string alone.
-    interactive: bool,
+    pub interactive: bool,
     /// Where the command runs, as `user@host:sN` — the shell picked before
     /// the prompt and pinned for the run. `None` for a background prompt,
     /// which names no shell.
-    shell_label: Option<String>,
+    pub shell_label: Option<String>,
     /// The chat session the approval is for, as the log lines name it.
-    session_id: Option<&'a str>,
+    pub session_id: Option<&'a str>,
     /// The prompt's own sudo fact, from the call's fields, not the panel
     /// string: `send_input` sets it from the text the shell receives; other
     /// arms leave it `None` and the client decides from the command text.
-    sudo: Option<bool>,
+    pub sudo: Option<bool>,
     /// The call is `send_input` (typing text into a shell), not
     /// `run_terminal_command`: the panel titles it differently and the text
     /// must never reach the gate as an auto-approvable command.
-    is_send_input: bool,
+    pub is_send_input: bool,
 }
 
 /// The outcome of a single tool call execution.

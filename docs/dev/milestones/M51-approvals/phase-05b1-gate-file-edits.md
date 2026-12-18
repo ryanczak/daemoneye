@@ -1,7 +1,7 @@
 # Phase 05b1 — gate-file-edits: edit_file through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a2 (`SessionCtx.human`, the command gate as the pattern)
 **Estimated diff:** about +450 lines: one new helper file with its tests, eight call sites, plumbing for `human` and the session store, and two test helpers rewired.
@@ -134,3 +134,80 @@ Each test drives the helper with a channel client, the way `command_gate_tests.r
 - Colouring and clipping the panel's diff (phase 07).
 
 ## Update Log
+
+### Update — 2026-12-18 03:39
+
+Work has begun: status flipped to `in-progress`, README row updated. First edit is `src/daemon/executor/file_ops/file_gate.rs`.
+
+### Update — 2026-12-18 06:01 (end-to-end verification)
+
+All six acceptance criteria ran from `bash -c`, once each, in one session.
+
+**AC1 — the six named tests exist** (the loop prints nothing on success):
+```
+$ for t in a_file_edit_goes_through_the_file_edits_gate a_sudo_edit_goes_through_sudo_file_edits a_path_grant_covers_only_its_path a_copy_is_gated_on_its_destination file_edits_allow_and_deny_skip_the_prompt an_unattended_file_edit_refuses; do grep -rqE "fn $t\b" src || echo "missing: $t"; done; echo "AC1: no missing"
+AC1: no missing
+```
+
+**AC2 — no `EditFilePrompt` sender left in file_ops production code:**
+```
+$ grep -rn 'Response::EditFilePrompt' src/daemon/executor/file_ops --include=*.rs | grep -v '_tests.rs'
+AC2: none
+```
+
+**AC3 — no `await_edit_file_response(` caller left in file_ops outside `write.rs`:**
+```
+$ grep -rn 'await_edit_file_response(' src/daemon/executor/file_ops --include=*.rs | grep -v '^src/daemon/executor/file_ops/write.rs:'
+AC3: none
+```
+
+**AC4 — the config, skill and kit writers still use the old reader (preservation):**
+```
+$ grep -rl 'await_edit_file_response(' src/daemon/executor | sort
+src/daemon/executor/dispatch_config.rs
+src/daemon/executor/dispatch_skills_write.rs
+src/daemon/executor/file_ops/write.rs
+src/daemon/executor/knowledge/kit_writes.rs
+```
+
+**AC5 — protocol version untouched (preservation):**
+```
+$ grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs
+1
+```
+
+**AC6 — every test suite passes (preservation):**
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+Full tails: lib `test result: ok. 4814 passed; 0 failed; 10 ignored`; hygiene
+`test result: ok. 16 passed; 0 failed`; every integration target `ok.`, zero
+non-`ok.` lines.
+
+**Mutation checks** — each applied once, the file restored from a copy, the
+named test must FAIL:
+1. `let gate = Gate::FileEdits;` (ignore sudo) →
+   `a_sudo_edit_goes_through_sudo_file_edits ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`.
+2. `let scope = sudo.then(...)` (no scope for a non-sudo call) →
+   `a_path_grant_covers_only_its_path ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`.
+3. The copy test's panel path keyed on the source →
+   `a_copy_is_gated_on_its_destination ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`.
+4. `inc_file_edits_approved()` dropped →
+   `file_edits_allow_and_deny_skip_the_prompt ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`.
+5. `human: true` hard-coded →
+   `an_unattended_file_edit_refuses ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed`.
+After each, the helper was restored from the copy (`diff` clean) and the gate
+suite re-passed (`test result: ok. 7 passed`).
+
+**Gate command output tails:**
+- `cargo build` → `Finished dev profile` in 20.34s, zero warnings.
+- `cargo fmt --all -- --check` → clean (`FMT-OK`).
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished`, zero
+  diagnostics.
+- `cargo test` → all 16 suites `ok.`, 0 failed (tails above).
