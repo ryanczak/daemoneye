@@ -1,7 +1,7 @@
 # Phase 02 — approvals-config: the `[approvals]` schema for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced at review: [bug-02-1](bugs/bug-02-1.md), [bug-02-2](bugs/bug-02-2.md))
 **Drafted:** 2026-12-17
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 / −90 lines: a new `src/config/approvals.rs` (~250) and its tests (~200), `ApprovalsConfig` moved out of `types.rs`, the client seed, the regenerated reference
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-17 — drafted (todo).
+- 2026-12-18 — review → in-progress: bounce 1, bug-02-1 (the four existing approvals tests were deleted, not moved) and bug-02-2 (an unrelated test rename and an unused `gates_mut`).
 
 ## Goal
 
@@ -120,18 +121,23 @@ In `src/cli/commands/approval.rs`'s tests:
 1. Drop the floor check → `allow_on_a_floor_gate_is_an_error` fails.
 2. Map a legacy `true` to `ask` → `a_legacy_boolean_loads_with_a_warning` fails.
 3. Accept `"safe"` on every gate → `safe_is_refused_outside_the_command_gates` fails.
+4. (Bounce 1) In `impl Default for ApprovalsConfig`, set `commands: default_gate_ask()` → `default_approvals_match_current_behavior` fails.
 
 ## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
 
 1. `test -f src/config/approvals.rs && test -f src/config/approvals_tests.rs || echo missing` prints nothing.
 2. `for t in every_gate_has_its_table_default a_legacy_boolean_loads_with_a_warning safe_is_refused_outside_the_command_gates allow_on_a_floor_gate_is_an_error an_unknown_mode_is_refused ignored_safe_commands_entries_warn a_gate_setting_round_trips_as_written; do grep -qE "fn $t\b" src/config/approvals_tests.rs 2>/dev/null || echo "missing: $t"; done; grep -qE "fn from_config_auto_approves_only_allow\b" src/cli/commands/approval.rs || echo "missing: from_config"` prints nothing.
-3. `cargo test --lib config::approvals 2>&1 | grep 'test result' | grep -cE 'ok\. ([7-9]|[1-9][0-9]) passed'` prints `1`.
+3. `cargo test --lib config::approvals 2>&1 | grep 'test result' | grep -c 'ok\. 11 passed'` prints `1`. (Re-pinned at bounce 1: the seven new tests plus the four moved ones. Prints `0` today.)
 4. `grep -c 'pub struct ApprovalsConfig' src/config/types.rs` prints `0`.
 5. `grep -c 'ApprovalsConfig ──' src/config/tests.rs` prints `0`.
 6. `grep -cE 'pub (commands|sudo|scripts|runbooks|file_edits|restart|new_hosts): ' src/config/approvals.rs 2>/dev/null | grep -qx 7 || echo wrong` prints nothing.
 7. `grep -q 'approvals.restart' assets/memory/knowledge/config-reference.md || echo missing` prints nothing.
 8. (Preservation) `git diff --name-only 80206b32 | grep -vE '^(src/config/(approvals|approvals_tests|types|mod|load|tests|schema|reference)\.rs|src/cli/commands/approval\.rs|assets/memory/knowledge/config-reference\.md|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-02-approvals-config|bugs/bug-02-[0-9]+)\.md)$'` prints nothing.
 9. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+10. (Bounce 1, bug-02-1) `for t in default_approvals_match_current_behavior approvals_config_parses_all_fields missing_approvals_section_uses_defaults partial_approvals_section_fills_remaining_defaults; do grep -qE "fn $t\b" src/config/approvals_tests.rs || echo "missing: $t"; done` prints nothing. (Prints four `missing:` lines today.)
+11. (Bounce 1, bug-02-1; preservation) `grep -c 'toml::from_str' src/config/approvals_tests.rs` prints `0`.
+12. (Bounce 1, bug-02-2) `grep -c 'fn default_limits_match_current_hardcoded_constants' src/config/tests.rs` prints `1`. (Prints `0` today.)
+13. (Bounce 1, bug-02-2) `grep -c 'gates_mut' src/config/approvals.rs` prints `0`. (Prints `1` today.)
 
 ## Authorizations
 
@@ -143,6 +149,17 @@ In `src/cli/commands/approval.rs`'s tests:
 - `ghost_commands` and its readers. The README, `CLAUDE.md` and `sre.toml` (phase 08).
 
 ## Update Log
+
+### Notes for executor — 2026-12-18 (bounce 1)
+
+**The four gates are green and the tree is clean. That is expected here, and it is NOT evidence the phase is done.** The new section, the gate setting, the diagnostics, the seven new tests, `from_config` and the blessed reference are approved; do not redo them. Mutations 1–3 were re-run at review and each failed its named test. The work left is exactly two bugs:
+
+1. [bug-02-1](bugs/bug-02-1.md): the `// ── ApprovalsConfig` block of `src/config/tests.rs` (four tests) was deleted, not moved. Add the four tests to `src/config/approvals_tests.rs` under their old names, rewritten for modes and read through `check_config_text`; the bug doc says what each asserts. Your completion entry said they had moved; they had not.
+2. [bug-02-2](bugs/bug-02-2.md): restore the old name `default_limits_match_current_hardcoded_constants` in `src/config/tests.rs`, and delete the unused `gates_mut` from `src/config/approvals.rs`.
+
+**Make your first edit by turn 8:** add the four tests to `approvals_tests.rs`. The base versions are in `git show 54d78fe7:src/config/tests.rs`, lines 266–329, if you want them for reference. The finish condition is falsifiable: criterion 3 prints `1` (`ok. 11 passed`), criteria 10 and 13 print nothing or `0` as stated, criterion 12 prints `1`, and criterion 8 still prints nothing. Run mutation 4 once and paste its `FAILED` name and `test result:` line.
+
+**Paste each criterion's output as printed** in a new end-to-end verification entry. `approvals_tests.rs` is at 232 lines; `approvals.rs` drops about 60 lines with `gates_mut` gone.
 
 ### Update — 2026-12-18 03:20 (started)
 
