@@ -1,7 +1,7 @@
 # Phase 05d1 — gate-sandboxes: the five sandbox tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-05d1-1](bugs/bug-05d1-1.md), [bug-05d1-2](bugs/bug-05d1-2.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c2 (the shared helper `knowledge/artifact_gate.rs` and its `Asker` are visible to the executor)
 **Estimated diff:** about +400 lines, most of it tests. One prompt function is replaced; it has four callers in three files.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — bounce taken over by the architect; done (escalated).
 - 2026-12-18 — reviewed: bounced to in-progress ([bug-05d1-1](bugs/bug-05d1-1.md) major, [bug-05d1-2](bugs/bug-05d1-2.md) minor). Criteria 7–8 and mutations 7–8 added; mutation 6 now names `the_sandbox_change_routes_carry_the_turns_human`.
 
 ## Goal
@@ -432,3 +433,41 @@ kill: (-1402137): No such process
 
 - [bug-05d1-1](bugs/bug-05d1-1.md) (major): no kept test holds `dispatch_port`'s or `dispatch_save_template`'s `human` link; mutation 6 leaves the lib green.
 - [bug-05d1-2](bugs/bug-05d1-2.md) (minor): the "another id refuses" point is dropped from the converted ask tests; a dead `let _profile` in `port_change_with`.
+
+### Update — 2026-12-18 22:25 (architect takeover of the bounce: bug-05d1-1, bug-05d1-2)
+
+The bounce was taken over directly (assist 1 of 3), because the fix is two tests and one deleted line.
+
+- **bug-05d1-1.** Added `the_sandbox_change_routes_carry_the_turns_human` to `dispatch_sandboxes.rs`'s tests.
+  - It drives `execute_tool_call` for `publish_port`, `unpublish_port` and `save_template`, each with `SessionCtx.human = false`, a registry holding a sandbox shell `sess-a` owns, and a `SandboxState` whose `sbx_runner` is the fake.
+  - Each call is refused with `/approvals`. No `ApprovalPrompt` frame is sent; the route's own `ToolStarted`/`ToolFinished` frames still go. The fake runner records no call.
+- **bug-05d1-2.**
+  - Added `a_reply_for_another_id_refuses_the_sandbox_gate` to `shell_sandbox_gate_tests.rs`. An `Once` answer for `c-other` to prompt `c1` is refused with `answered another prompt`, after exactly one frame.
+  - Removed the dead `let _profile = profile.unwrap_or_default();`; the destructure now binds `_profile`.
+
+**Mutations** (each run once from a scratchpad copy, restored, `cmp` identical):
+
+- 6: `dispatch_port` `human: ctx.human` → `human: true` → `the_sandbox_change_routes_carry_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4862 filtered out`.
+- 7: `dispatch_save_template` `human: ctx.human` → `human: true` → `the_sandbox_change_routes_carry_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4862 filtered out`.
+- 8: `ask.rs:252` `if id == call.id` → `if true` → `a_reply_for_another_id_refuses_the_sandbox_gate ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4862 filtered out`.
+
+**Criteria:**
+
+- `grep -c 'let _profile' src/daemon/executor/dispatch_sandboxes.rs` → `0`.
+- `git diff eb45677f -- src/daemon/executor/route.rs | wc -l` → `0`.
+
+**Gates:**
+
+- `cargo fmt --all -- --check` is clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+- `cargo test --no-fail-fast`: 16 `test result:` lines, all `ok.`; lib `ok. 4853 passed; 0 failed; 10 ignored`.
+- The real-HOME leak check (`find ~/.daemoneye -newer m51-p05d1-marker -type f -not -path '*/var/*'`) prints nothing.
+- `sbx ls` shows only the user's two sandboxes.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05d1-1 major, bug-05d1-2 minor; failure class missing_spec_test)
+- **Executor:** GLM-5.3-Flash. The bounce fix was an architect takeover (Claude Code, direct).
+- **Scope deviations:** none.
+- **Calibration:** when a mutation's named test cannot reach the mutated line, say so in the spec and name the route-level test that must stay in the tree. "A throwaway test proved it" is not a kept test. A route test reads only `ApprovalPrompt` frames, because the route sends `ToolStarted`/`ToolFinished` itself.

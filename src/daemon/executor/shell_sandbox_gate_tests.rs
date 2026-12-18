@@ -277,3 +277,29 @@ async fn an_unattended_sandbox_gate_refuses() {
         frames_of(&tx)
     );
 }
+
+/// An approval whose id answers another prompt is a refusal, never an
+/// approval (the point `ask_sandbox_shell`'s own test held before 05d1).
+#[tokio::test]
+async fn a_reply_for_another_id_refuses_the_sandbox_gate() {
+    let _home = crate::test_home();
+    let _guard = approvals_guard(all_ask());
+    let sessions = store_with_session();
+
+    let line = serde_json::to_string(&Request::ApprovalResponse {
+        id: "c-other".to_string(),
+        answer: ApprovalAnswer::Once,
+    })
+    .expect("ApprovalResponse serialises");
+    let mut rx = tokio::io::BufReader::new(Cursor::new(format!("{line}\n").into_bytes()));
+    let mut tx = Cursor::new(Vec::new());
+    let got = {
+        let mut client = StreamClient::new(&mut tx, &mut rx);
+        ask(Gate::SandboxShells, "p", &sessions, &mut client)
+            .await
+            .expect("the gate ask must not error")
+    };
+    let text = outcome_text(got.expect_err("another prompt's approval must not approve"));
+    assert!(text.contains("answered another prompt"), "{text}");
+    assert_eq!(frames_of(&tx).len(), 1, "exactly one frame is sent");
+}

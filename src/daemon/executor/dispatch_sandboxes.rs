@@ -211,7 +211,7 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
     } else {
         "unpublish_port"
     };
-    let (name, profile) = match sandbox_target(reg, shell, caller, is_ghost, tool) {
+    let (name, _profile) = match sandbox_target(reg, shell, caller, is_ghost, tool) {
         Ok(found) => found,
         Err(refusal) => return Ok(ToolCallOutcome::Result(refusal)),
     };
@@ -219,7 +219,6 @@ pub(crate) async fn port_change_with<C: super::client::ToolClient>(
         Ok(parsed) => parsed.to_arg(),
         Err(refusal) => return Ok(ToolCallOutcome::Result(format!("Error: {refusal}"))),
     };
-    let _profile = profile.unwrap_or_default();
     let action = format!(
         "{} port {spec} from sandbox {name} (shell {shell})",
         if publish { "publish" } else { "unpublish" }
@@ -1879,5 +1878,95 @@ mod tests {
             Vec::<Vec<String>>::new(),
             "no sbx call"
         );
+    }
+
+    /// The three change tools' dispatch arms carry the turn's `human` into
+    /// the gate (M51 05d1 bug-05d1-1): driven through `execute_tool_call`
+    /// with a `SessionCtx` whose `human` is `false`, each is refused with
+    /// the `/approvals` hint, sends no frame and makes no sbx call.
+    #[test]
+    fn the_sandbox_change_routes_carry_the_turns_human() {
+        let _guard = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                sandbox_changes: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let owner = Owner::Chat("sess-a".to_string());
+        let calls_of = [
+            (
+                "publish_port",
+                CallKind::PublishPort {
+                    shell: "s3".to_string(),
+                    spec: "8080".to_string(),
+                },
+            ),
+            (
+                "unpublish_port",
+                CallKind::UnpublishPort {
+                    shell: "s3".to_string(),
+                    spec: "8080".to_string(),
+                },
+            ),
+            (
+                "save_template",
+                CallKind::SaveTemplate {
+                    shell: "s3".to_string(),
+                    tag: "my-env:v1".to_string(),
+                },
+            ),
+        ];
+        for (tool, kind) in calls_of {
+            let reg = registry_with(vec![profiled_sandbox_record(3, owner.clone(), Some("web"))]);
+            let (runner, calls, _canned) = fake();
+            let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+            *sandboxes.sbx_runner.lock().unwrap() = Some(runner);
+            let sessions = SessionStore::default();
+            let mut writer = PortWriter(Vec::new());
+            let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+            let outcome = {
+                let mut client =
+                    crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+                tokio_block(crate::daemon::executor::execute_tool_call(
+                    &PendingCall {
+                        id: format!("rh-{tool}"),
+                        thought_signature: None,
+                        kind,
+                    },
+                    &mut client,
+                    SessionCtx {
+                        session_id: Some("sess-a"),
+                        sessions: &sessions,
+                        shells: &reg,
+                        bus: crate::bus::global(),
+                        sandboxes: &sandboxes,
+                        mcp: &crate::mcp::McpSupervisor::new(),
+                        cancel: None,
+                        runs: &crate::daemon::run::RunRegistry::default(),
+                        human: false,
+                    },
+                    &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                ))
+                .expect("the route must not error")
+            };
+            let text = match &outcome {
+                ToolCallOutcome::Result(t) => t.clone(),
+                other => panic!("{tool}: expected a refusal, got {other:?}"),
+            };
+            assert!(text.contains("/approvals"), "{tool}: {text}");
+            let sent = String::from_utf8_lossy(&writer.0).to_string();
+            assert!(
+                !sent.contains("ApprovalPrompt"),
+                "{tool}: no approval prompt is sent: {sent}"
+            );
+            assert_eq!(
+                calls.lock().unwrap().clone(),
+                Vec::<Vec<String>>::new(),
+                "{tool}: no sbx call"
+            );
+        }
     }
 }
