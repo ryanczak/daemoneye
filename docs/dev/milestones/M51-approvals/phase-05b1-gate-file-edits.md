@@ -1,7 +1,7 @@
 # Phase 05b1 — gate-file-edits: edit_file through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-05b1-1](bugs/bug-05b1-1.md), [bug-05b1-2](bugs/bug-05b1-2.md), [bug-05b1-3](bugs/bug-05b1-3.md), [bug-05b1-4](bugs/bug-05b1-4.md))
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a2 (`SessionCtx.human`, the command gate as the pattern)
 **Estimated diff:** about +450 lines: one new helper file with its tests, eight call sites, plumbing for `human` and the session store, and two test helpers rewired.
@@ -387,3 +387,133 @@ Bounced on four findings, measured:
 - [bug-05b1-4](bugs/bug-05b1-4.md) (minor): off-list changes with false reasons, a dead `_host` parameter, one weakened assertion.
 
 Re-dispatch scope: criteria 7–10 and mutations 6–8 hold the work.
+
+### Update — 2026-12-18 16:39 (complete, server-authored)
+
+**Summary:** The bounce's four bugs are closed in commit `b679f613`. Bug-05b1-1: a new `ops_site_tests.rs` (551 lines, under the 2000-line test cap; `ops_tests.rs` untouched at 1711) drives the eight production sites through `run_*`/`run_*_with_spawn`, asserting each `ApprovalPrompt`'s `session_offer` and `where_label` — the pump now records `offer=` — and reaching local delete and local copy through the gate for the first time; all nine mutation-6 items (each applied once and restored, `cmp`-verified) make one test FAIL with `test result: FAILED. 7 passed; 1 failed` (remote create's host mutation is caught by the pre-existing `a_remote_write_*` tests, `FAILED. 0 passed; 2 failed`, as at review). Bug-05b1-2: `an_unattended_edit_file_refuses_every_operation` covers edit/create/delete/copy, local and host, plus sudo, asserting refusal text, no frame and untouched files; `the_edit_file_route_carries_the_turns_human` drives `execute_tool_call` with `human = false`, and each of the ten mutation-7 items (route link, dispatch link, eight sites) makes its named test FAIL. Bug-05b1-3: `a_redirect_counts_as_a_denied_file_edit` pins the Redirect denial counter (mutation 8 FAILs it), and the allow/deny test now carries two `is_empty()` no-frame assertions (AC9's awk count is 2). Bug-05b1-4: `knowledge/mod.rs` and `executor/mod.rs` are back to base (diff 0), the `dispatch_files` split is reverted to one `dispatch` with a `FileDispatchCtx` argument struct (no unreachable fallback strings; the `route.rs` diff is the criterion-10-permitted seam, 15 lines, pasted in the Update Log), the dead `_host` parameter is gone, `the_local_write_path_is_unchanged` asserts the exact host-free `edit:<path>:gate=` record, and the route allowlist line is restored to its measured 202.
+
+**Notes for review:** All acceptance criteria re-ran from `bash -c` in one session and are quoted above: AC1–AC3, AC7–AC9 print nothing, AC4 lists the four preserved old-reader files, AC5 `1`, AC6 `0` non-`ok.` result lines across all 16 suites (lib `ok. 4823 passed; 0 failed; 10 ignored`), AC10 prints `0, 15, 0, 0, 0`. Mutations 1–5 of the original spec were also re-run against the helper and each FAILs its named test. `route` measures 201 and stays allowlisted at 202 (the FileDispatchCtx struct costs lines but the seam is what criterion 10 and bug-05b1-2 allow); final gates: `cargo fmt --all -- --check` clean, `cargo build` zero warnings, clippy clean, working tree clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+TEST
+ropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (523356): No such process
+kill: (-524090): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `src/daemon/executor/dispatch_files.rs` — +78 -133
+- `src/daemon/executor/file_ops/file_gate.rs` — +0 -1
+- `src/daemon/executor/file_ops/file_gate_tests.rs` — +42 -2
+- `src/daemon/executor/file_ops/ops.rs` — +3 -4
+- `src/daemon/executor/file_ops/ops_copy.rs` — +2 -4
+- `src/daemon/executor/file_ops/ops_delete.rs` — +2 -3
+- `src/daemon/executor/file_ops/ops_site_tests.rs` — +551 -0
+- `src/daemon/executor/file_ops/ops_tests.rs` — +7 -3
+- `src/daemon/executor/knowledge/mod.rs` — +0 -22
+- `src/daemon/executor/mod.rs` — +13 -13
+- `src/daemon/executor/route.rs` — +14 -17
+- `tests/hygiene_allowlist.txt` — +1 -3
+
+**Commit:** b679f61393532608190782a99f93a266221f03f6
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
