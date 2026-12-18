@@ -1,0 +1,174 @@
+# Phase 04a — approval-frame: one prompt frame and the daemon helper that decides
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-18
+**Depends on:** phase 03 (the policy engine)
+**Estimated diff:** about +600 lines: the two IPC frames, `SessionGrants` on the session entry, a new `src/daemon/approval/ask.rs` (~250) and its tests (~300)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-18 — drafted (todo).
+
+## Goal
+
+Every gated tool will call **one daemon helper**. The helper:
+
+1. runs phase 03's `decide()`;
+2. audits every decision that does not ask;
+3. refuses when no human can answer;
+4. otherwise sends one `ApprovalPrompt` frame and reads one `ApprovalResponse` reply;
+5. records a session grant on an `[A]` answer;
+6. returns the outcome.
+
+This phase builds the frames and the helper. **Nothing calls it yet:** the client panel is phase 04b, and the tools move in phases 05a–05e. The old frames keep working until phase 06.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 moves `Classification` and `classify` out of `src/ipc.rs` (see Fact 1).
+
+## Facts (checked at drafting against `8919272a`)
+
+1. **`src/ipc.rs` is at its hygiene allowlist count** (`tests/hygiene_allowlist.txt`: `file src/ipc.rs 835`, and the gate says "never raise an allowlist count"). Make room first by moving `pub enum Classification` and `pub fn classify`, with their doc comments, from `ipc.rs` into `src/ipc_types.rs`.
+   - `ipc_types.rs` is glob re-exported from `ipc.rs`, so every `crate::ipc::Classification` / `crate::ipc::classify` path keeps working. Change no caller.
+   - Then put the new variants in. Set the allowlist line to the file's new production count, or delete it when the count is 800 or less. The hygiene gate prints which.
+2. **Today's approval round trip**: `prompt_and_await_approval` and `approval_reply` in `src/daemon/executor/mod.rs`.
+   - The prompt is `Response::ToolCallPrompt` and the reply `Request::ToolCallResponse { id, approved, user_message }`. The wait lasts `crate::ipc::APPROVAL_TIMEOUT` (60 s).
+   - The reply is read through `ToolClient::read_reply` (`src/daemon/executor/client.rs`), capped at `MAX_IPC_MESSAGE_BYTES`.
+   - Mirror `approval_reply`'s reading:
+     - EOF is an `Err`;
+     - a timeout, an unparseable line or a reply for another id is a refusal;
+     - an oversized line is refused within the byte budget.
+   - Do not change the old path.
+3. **Adding a frame does not bump `PROTOCOL_VERSION`.** Adding a `Request` / `Response` variant, or a `#[serde(default)]` field, keeps the version (CLAUDE.md, Important Invariants). Phase 06 bumps it once.
+4. **Exhaustive matches.**
+   - A new `Request` variant may hit exhaustive matches: the daemon's request dispatch and the client's replies (`src/cli/commands/ask.rs`, `stream_ask.rs`). Where the compiler flags one, add an arm that treats an `ApprovalResponse` outside a prompt the way that match treats a stray `ToolCallResponse`.
+   - A new `Response` variant may hit the client's frame matches. There, an `ApprovalPrompt` is answered `Deny` for now, until phase 04b draws the panel.
+5. **The session entry**: `SessionEntry` in `src/daemon/session.rs`. Add `pub approvals: crate::daemon::approval::gate::SessionGrants`, which is in memory and never persisted. `new_interactive`, `new_ghost` and `from_disk` start it empty, and so does every struct literal the compiler names (several test helpers build one).
+   - Reach the store through `with_sessions`. Never hold its lock across an `.await`.
+6. **Events**: `crate::events::log_event(name, fields)` (or the `daemon::utils` re-export). Masking is `crate::ai::filter::mask_sensitive`. In tests, `log_event` needs `crate::test_home_guard()` held. The guard is not reentrant, so take it once per test. `test_home_guard` does not move `HOME`, so never call `config::current()` or `Config::load()` from code a test runs. The helper takes the `ApprovalsConfig` as an argument.
+7. **Fake client for tests**: `StreamClient::new(&mut tx, &mut rx)` over a `std::io::Cursor<Vec<u8>>` writer and a `tokio::io::BufReader` reader holding scripted reply lines. `approval_refuses_an_oversized_reply_within_budget` in `executor/mod.rs` is the analogue.
+8. **The lint-fix hook** deletes imports only tests use. Import test-only items inside the test module.
+
+## What to build
+
+- **`Response::ApprovalPrompt(ApprovalPromptFrame)`.** The struct lives in `ipc_types.rs`, and its fields are:
+  - `id`, the tool call id;
+  - `gate`, the config key, e.g. `"file_edits"`;
+  - `tool`, the tool name;
+  - `title`, one line;
+  - `where_label`, an `Option<String>` (`user@host:sN`, a host, a path);
+  - `lines`, a `Vec<String>` of body lines (the command, a summary);
+  - `diff`, an `Option<String>`;
+  - `floor`, a bool: always asked;
+  - `not_safe`, an `Option<String>`: why `"safe"` asked;
+  - `session_offer`, an `Option<String>`: the label of the `[A]` grant offered, `None` when no grant is offered.
+
+  Every `Option` and `Vec` field is `#[serde(default)]`.
+- **`Request::ApprovalResponse { id, answer: ApprovalAnswer }`**, with `ApprovalAnswer` in `ipc_types.rs`: `Once`, `Session`, `Deny`, `Redirect { text: String }`.
+- **`src/daemon/approval/ask.rs`** (`pub mod ask;` in the approval `mod.rs`):
+  - **The call.** A call description carries:
+    - the call id, the tool name, the session id and the phase 03 `GateRequest`;
+    - the panel's title, where-label, lines and diff;
+    - a one-line **subject** for the audit (the command or path);
+    - **`human`**, a bool: whether a person can answer now. The caller decides it; phase 05a passes false for an auto-turn nobody is watching and for `daemoneye ask`.
+  - **The function.** `pub async fn run_gate<C: ToolClient>(cfg: &ApprovalsConfig, sessions: &SessionStore, call: …, client: &mut C) -> anyhow::Result<GateOutcome>`.
+  - **`GateOutcome`** is one of:
+    - `Approved(ApprovedBy)`, where `ApprovedBy` is `Config`, `Session`, `Safe`, `Yolo` or `User`. `ApprovedBy::is_human()` is true only for `User`, which phase 06's budget exemption reads.
+    - `Refused(String)`, the tool result text.
+    - `Redirect(String)`, the user's typed message.
+  - **The flow.** It reads the session's `SessionGrants` (cloned out of the store; an unknown session reads as empty), calls `decide`, then:
+    - **allow** → audit, then `Approved` with the matching source. No frame is sent.
+    - **deny** → audit, then `Refused`. The text names the tool and `[approvals] <key> = "deny"`. No frame is sent.
+    - **ask without a human** → audit with source `no_human`, then `Refused`. No frame is sent.
+      - The text names the tool and the key, says nobody is there to answer, and says how to allow it: `/approvals <key> on` in a chat, or `[approvals] <key> = "allow"`.
+      - A floor ask's text says instead that the gate is always asked, with no allow hint.
+    - **ask with a human** → one `ApprovalPrompt` frame, built from the call and the decision.
+      - `floor` and `not_safe` come from the decision; `not_safe` is the `NotSafe` reason's `Display`.
+      - `session_offer` is `Some` only when the gate is `grantable()` and the ask is not the floor. Its label is "this session" for a whole-gate request, else the scope.
+      - Then it reads one reply:
+        - `Once` → `Approved(User)`;
+        - `Session` → record the grant (gate, scope) in the session under the lock, then `Approved(User)`. A `Session` answer when no offer was made counts as `Once`, with no grant.
+        - `Deny` → `Refused` "denied by the user";
+        - `Redirect` → `Redirect(text)`;
+        - timeout or a bad reply → `Refused`; EOF → `Err`.
+  - **The audit.** One `log_event("approval", …)` per decision that does not open a prompt. Its fields are `gate`, `tool`, `session`, `decision` (`allow` / `deny` / `refused`) and `source` (`config` / `session` / `safe` / `yolo` / `no_human`), plus `subject`: the subject's first line, cut to 200 characters, then masked.
+    - A pure function builds the fields, so it is tested without the event log. `run_gate` calls `log_event` with them.
+    - A human's answer is not audited here; the tools' own logs stay.
+
+## Closed file list
+
+- `src/ipc.rs`, `src/ipc_types.rs`, `tests/hygiene_allowlist.txt` (the `ipc.rs` line only)
+- `src/daemon/session.rs`, and any file the compiler names for a `SessionEntry` struct literal or an exhaustive `Request` / `Response` match (one line or one arm each)
+- new: `src/daemon/approval/ask.rs`, `src/daemon/approval/ask_tests.rs`; `src/daemon/approval/mod.rs` (one `pub mod` line and the doc sentence)
+- `src/ipc_tests.rs` (the frame round-trip test)
+- this phase doc, and the M51 README row
+
+## Edit order
+
+1. Move `Classification` and `classify` to `ipc_types.rs`. Build.
+2. The two frames and `ApprovalAnswer`, then fix whatever the compiler names. Build.
+3. `SessionEntry.approvals`, then fix whatever the compiler names. Build.
+4. `ask.rs`: the audit-field builder, the refusal texts, then `run_gate`.
+5. The named tests, the mutations, the allowlist line, the gates.
+
+## Tests (named; none exists today)
+
+In `src/ipc_tests.rs`:
+
+- `approval_frames_round_trip`: an `ApprovalPrompt` with every field set, and an `ApprovalResponse` with each of the four answers, survive `serde_json` both ways. A prompt JSON missing every optional field deserializes with them empty.
+
+In `src/daemon/approval/ask_tests.rs`:
+
+- `an_allow_is_returned_without_a_frame`: with `file_edits = "allow"`, `run_gate` returns `Approved(Config)` and writes nothing to the client.
+- `a_deny_is_refused_without_a_frame`: with `file_edits = "deny"`, it returns `Refused` naming `file_edits` and `deny`, and writes nothing.
+- `no_human_turns_ask_into_a_refusal`: with `human: false`, an `ask` gate returns `Refused` whose text contains `/approvals file_edits on` and writes nothing. A floor gate (`restart`) refuses with text that does not contain `/approvals`.
+- `a_human_answer_decides`: with scripted replies:
+  - `Once` → `Approved(User)`;
+  - `Deny` → `Refused`;
+  - `Redirect { text: "use ls" }` → `Redirect("use ls")`;
+  - a reply for another id → `Refused`;
+  - an empty reader (EOF) → `Err`.
+
+  Each prompted case wrote exactly one frame, an `ApprovalPrompt` with the call's id and gate.
+- `a_session_answer_records_a_grant`: a `Session` answer to a `file_edits` request scoped `/etc/hosts` returns `Approved(User)`. A second `run_gate` for the same scope then returns `Approved(Session)` and writes no frame, while one for `/etc/passwd` prompts. A `Session` answer to a `user_shell` request (no offer) records nothing: the next one prompts again.
+- `the_session_offer_follows_the_gate`: the prompt for a `file_edits` request has `session_offer` `Some("/etc/hosts")`, and a whole-gate `commands` request has `Some("this session")`. A `user_shell` request and a `restart` request have `None`, and the `restart` prompt has `floor: true`. A `commands = "safe"` request for `rm -rf x` carries a `not_safe` naming `rm`.
+- `audit_fields_are_one_masked_line`: the builder's `subject` keeps only the first line, cuts it to 200 characters, and masks a secret (use a value the built-in masking catches, e.g. an `https://user:pass@host` URL). `gate`, `tool`, `session`, `decision` and `source` hold what was passed.
+
+Every `ask_tests` test that reaches `log_event` takes `crate::test_home_guard()` once, and builds its `ApprovalsConfig` in code.
+
+## Mutation checks (run each once; copy the file first and restore from the copy; the named test must FAIL)
+
+1. Offer the session grant on every gate → `the_session_offer_follows_the_gate` fails.
+2. Ignore `human` (always prompt) → `no_human_turns_ask_into_a_refusal` fails.
+3. Record the grant on a `Session` answer even with no offer → `a_session_answer_records_a_grant` fails.
+4. Skip the masking in the audit builder → `audit_fields_are_one_masked_line` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–5 in order, with the named tests.
+3. **DoD.** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass (`cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`). Run each mutation check once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `test -f src/daemon/approval/ask.rs && test -f src/daemon/approval/ask_tests.rs || echo missing` prints nothing.
+2. `for t in an_allow_is_returned_without_a_frame a_deny_is_refused_without_a_frame no_human_turns_ask_into_a_refusal a_human_answer_decides a_session_answer_records_a_grant the_session_offer_follows_the_gate audit_fields_are_one_masked_line; do grep -qE "fn $t\b" src/daemon/approval/ask_tests.rs 2>/dev/null || echo "missing: $t"; done; grep -qE "fn approval_frames_round_trip\b" src/ipc_tests.rs || echo "missing: round_trip"` prints nothing.
+3. `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` prints one line containing `ok. 7 passed`.
+4. `grep -c 'pub enum Classification' src/ipc_types.rs` prints `1`, and `grep -c 'pub enum Classification' src/ipc.rs` prints `0`.
+5. `grep -cE '^\s*pub approvals: ' src/daemon/session.rs` prints `1`.
+6. `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1` (preservation: no bump).
+7. `cargo test --test hygiene 2>&1 | grep 'test result'` contains `ok.` (preservation; the allowlist follows the move).
+8. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- The client panel (phase 04b). Routing any tool through `run_gate` (phases 05a–05e). Removing the old frames, the protocol bump, the budget exemption (phase 06). `/approvals` (phase 07).
+
+## Update Log

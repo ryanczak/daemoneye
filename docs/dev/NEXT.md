@@ -24,7 +24,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none — Phase 04a approval-frame is next to draft.
+**Active phase:** Phase 04a approval-frame
+([`phase-04a-approval-frame.md`](milestones/M51-approvals/phase-04a-approval-frame.md)),
+todo — drafted 2026-12-18; dispatch with `/rexymcp:dispatch 04a`.
 Phase 03 policy-engine
 ([`phase-03-policy-engine.md`](milestones/M51-approvals/phase-03-policy-engine.md)),
 done 2026-12-18 (escalated: one tests-only bounce, taken over).
