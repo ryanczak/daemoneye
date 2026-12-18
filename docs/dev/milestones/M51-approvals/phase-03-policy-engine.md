@@ -1,0 +1,137 @@
+# Phase 03 — policy-engine: one pure `decide()` for every gate
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-18
+**Depends on:** phase 01 (the classifier), phase 02 (the `[approvals]` config)
+**Estimated diff:** about +550 lines: a new `src/daemon/approval/gate.rs` (~250) and its tests (~300)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-18 — drafted (todo).
+
+## Goal
+
+There is one function that decides every approval: given the `[approvals]` config, the session's approval state and one request, it says **allow**, **ask** or **deny**, and why. It applies the README's precedence and the fixed floor.
+
+It is **pure**: no I/O, no IPC, no locks, no events. Phase 04a calls it from the daemon, phases 05a–05e route the tools through it, and phase 07 drives the session state from `/approvals`. Nothing calls it yet.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is `gate.rs` with the `Gate` enum, plus the `pub mod gate;` line in `src/daemon/approval/mod.rs`.
+
+## Facts (checked at drafting against `e73cceef`)
+
+1. **The config** (`src/config/approvals.rs`, reached as `crate::config::…`):
+   - `ApprovalsConfig` has one `GateSetting` field per gate, plus `yolo: bool`, `safe_commands: SafeCommandsConfig` (`add: Vec<String>`, `remove: Vec<String>`) and `ghost_commands`.
+   - `GateSetting::mode() -> ApprovalMode`, where `ApprovalMode` is `Allow | Ask | Deny | Safe`. `GateSetting::new(mode)` builds one.
+   - `ApprovalsConfig::gates()` walks `(key, &GateSetting)` in table order, and `GATE_NAMES` holds the 24 keys in that order.
+2. **The classifier** (`src/daemon/approval/safe.rs`): `classify_command(cmd, add, remove) -> Result<(), NotSafe>`. Phase 01 built it; do not change it.
+3. **Placement.** Create `src/daemon/approval/gate.rs` and its tests in `src/daemon/approval/gate_tests.rs`. Declare the tests the way `safe.rs` declares `safe_tests.rs`. Add `pub mod gate;` to `src/daemon/approval/mod.rs`, and update that module doc's sentence about what later phases add.
+   - The name is `gate`, not `policy`, because `src/daemon/policy.rs` (the ghost policy) already exists.
+4. **The lint-fix hook** runs `cargo clippy --fix` on the lib after every write and deletes imports that only tests use. Import test-only items inside the test module.
+5. **Hygiene caps:** 800 production lines, 2000 test lines, 150 lines per function. Use table-driven tests: a slice of cases walked in one test.
+6. **Ghosts are not this phase's concern.** A ghost session never reaches `decide` (PE decision 4); the callers refuse first.
+
+## The engine (behaviour to build)
+
+- **`Gate`**: one variant per config key, 24 in all.
+  - `Gate::ALL` holds them in table order, and `key()` returns the config key (equal to `GATE_NAMES`, position by position).
+  - `setting(&ApprovalsConfig)` returns that gate's `GateSetting`.
+  - `is_floor()` is true for exactly `Restart`, `NewHosts` and `SandboxEscape`.
+  - `grantable()` is false for the gates whose README `[A]` scope is "none": `user_shell`, `new_hosts`, `sandbox_escape`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config` and `restart`. It is true for the other 13.
+- **`GateRequest`** carries:
+  - the gate;
+  - an optional **scope** (the host, path, name, server/tool or profile a grant is keyed on; `None` for a whole-gate request);
+  - an optional **command** (the command text, read only when the mode is `safe`);
+  - the **config key paths** a config edit touches (read only for `Gate::Config`).
+- **`touches_approvals(key_path)`** is true when the dotted path is `approvals` or starts with `approvals.` or `approvals[`. It is false for `approvalsx`, `chat.glyphs` and `sandbox.profile.approvals`. A `Config` request any of whose key paths touches `approvals` is on the floor, like the three floor gates.
+- **`SessionGrants`**: the session's approval state, in memory, cheap to clone, `Default` empty.
+  - **Grants** of a gate, whole or for one scope. A whole-gate grant covers every scope of that gate, and a scoped grant covers only its own scope. `grant(gate, scope)` refuses (returns an error naming why) on a gate that is not `grantable()`.
+  - **Overrides** of a gate's mode for this session, allow or ask. `set_override(&cfg, gate, mode)` refuses on a floor gate, and refuses to allow a gate the config sets to `deny`. Each refusal is an error whose `Display` names the gate and the reason.
+  - **YOLO** for this session: unset (follow `cfg.yolo`), on, or off.
+  - **Revoke** one gate's grants and override, or everything (YOLO back to unset too).
+- **`decide(&ApprovalsConfig, &SessionGrants, &GateRequest) -> Decision`** applies the README's precedence; the first rule that applies wins:
+  1. The config mode is `deny` → **deny**, source config.
+  2. The request is on the floor (a floor gate, or a `Config` request that touches `approvals`) → **ask**, marked as the floor. Floor requests are never granted, overridden or YOLO'd, and nothing set in the config allows them.
+  3. A session override → its mode (allow: source session; ask → **ask**).
+  4. A session grant covering the request → **allow**, source session.
+  5. The config mode is `allow` → **allow**, source config.
+  6. The config mode is `safe` and the request has a command that `classify_command` (with `safe_commands`' `add` / `remove`) finds safe → **allow**, source safe. A command that is not safe goes on to rule 7, and the decision then carries the `NotSafe` reason. `safe` with no command goes on to rule 7.
+  7. YOLO is in effect (the session's setting, else `cfg.yolo`) → **allow**, source yolo.
+  8. Otherwise → **ask**.
+- **`Decision`** says allow, ask or deny. An allow names its source (`config`, `session`, `safe` or `yolo`), which phase 04a's audit event writes. An ask says whether it is the floor and carries the classifier's `NotSafe` reason when rule 6 sent it on.
+
+## Closed file list
+
+- new: `src/daemon/approval/gate.rs`, `src/daemon/approval/gate_tests.rs`
+- `src/daemon/approval/mod.rs` (one `pub mod` line and the doc sentence)
+- this phase doc, and the M51 README row
+
+Phase 01's and phase 02's files are not touched.
+
+## Edit order
+
+1. `Gate` with its five methods, plus `mod.rs`. Build.
+2. `GateRequest`, `touches_approvals` and `SessionGrants`. Build.
+3. `Decision` and `decide`.
+4. `gate_tests.rs` with the named tests, then the mutations, then the gates.
+
+## Tests (named; none exists today; all in `gate_tests.rs`)
+
+- `every_gate_is_named_by_its_config_key`: `Gate::ALL`'s keys equal `GATE_NAMES` in order. `is_floor()` holds for exactly the three, and `grantable()` is false for exactly the eleven named above. `setting()` returns the field: set one gate to `deny` in a `ApprovalsConfig` and only that gate's `setting` reads `deny`.
+- `config_modes_decide_with_an_empty_session`: for every non-floor gate, a request under the config mode `allow` / `ask` / `deny`, with YOLO off and no session state, decides allow (source config) / ask / deny.
+- `deny_beats_every_session_setting`: a gate set to `deny`, with a whole-gate grant recorded before the config changed (build the session state first, then the config), with session YOLO on, still decides deny. An override to allow on it is refused.
+- `the_floor_is_always_asked`: each floor gate, with YOLO on in both config and session, decides ask marked floor. So do a floor gate whose setting is built as `allow` in code, and a `Config` request touching `approvals.yolo` under `config = "allow"`. A `Config` request touching only `chat.glyphs` under `config = "allow"` decides allow. Granting or overriding a floor gate is refused. `restart = "deny"` decides deny: a floor gate may be denied.
+- `yolo_allows_only_what_would_ask`: with session YOLO on, an `ask` gate decides allow (source yolo), a `deny` gate decides deny, and a floor gate decides ask. With config `yolo = true` and session YOLO off, an `ask` gate decides ask.
+- `safe_mode_runs_the_classifier`: with `commands = "safe"`:
+  - `ls -la` decides allow (source safe);
+  - `rm -rf x` decides ask carrying `NotSafe::NotListed("rm")`;
+  - `htop -d 5` decides allow when `safe_commands.add` holds `htop`;
+  - `cat f` decides ask when `remove` holds `cat`;
+  - `rm -rf x` with session YOLO on decides allow (source yolo).
+
+  The same holds for `remote_commands = "safe"`, and a `safe` request with no command decides ask.
+- `session_grants_cover_their_scope`:
+  - A grant of `file_edits` for `/etc/hosts` allows that path (source session), and `/etc/passwd` asks.
+  - A whole-gate `commands` grant allows any `commands` request.
+  - Revoking the gate makes both ask again, and revoking everything clears YOLO too.
+  - Granting `user_shell` is refused.
+- `session_overrides_follow_the_precedence`: an override to allow on an `ask` gate decides allow (source session), and an override to ask on an `allow` gate decides ask. An override to ask beats a grant on the same gate. Each refused override's error text names the gate.
+- `approvals_key_paths_are_the_config_floor`: `touches_approvals` is true for `approvals`, `approvals.commands` and `approvals.safe_commands.add[0]`, and false for `approvalsx`, `chat.glyphs` and `sandbox.profile.approvals`.
+
+## Mutation checks (run each once; copy the file first and restore from the copy; the named test must FAIL)
+
+1. Check the floor before `deny` (swap rules 1 and 2) → `the_floor_is_always_asked` fails (its `restart = "deny"` case).
+2. Let YOLO apply before the floor → `the_floor_is_always_asked` fails.
+3. Check grants before overrides → `session_overrides_follow_the_precedence` fails.
+4. Make `touches_approvals` a plain `starts_with("approvals")` → `approvals_key_paths_are_the_config_floor` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–4 in order, with the named tests.
+3. **DoD.** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass (`cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`). Run each mutation check once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `test -f src/daemon/approval/gate.rs && test -f src/daemon/approval/gate_tests.rs || echo missing` prints nothing.
+2. `for t in every_gate_is_named_by_its_config_key config_modes_decide_with_an_empty_session deny_beats_every_session_setting the_floor_is_always_asked yolo_allows_only_what_would_ask safe_mode_runs_the_classifier session_grants_cover_their_scope session_overrides_follow_the_precedence approvals_key_paths_are_the_config_floor; do grep -qE "fn $t\b" src/daemon/approval/gate_tests.rs 2>/dev/null || echo "missing: $t"; done ` prints nothing.
+3. `cargo test --lib daemon::approval::gate 2>&1 | grep 'test result'` prints one line that contains `ok. 9 passed`.
+4. `grep -c '^pub mod gate;' src/daemon/approval/mod.rs` prints `1`.
+5. `grep -cE 'std::(fs|net|process)|tokio|log_event|Mutex' src/daemon/approval/gate.rs 2>/dev/null | grep -qx 0 || echo impure` prints nothing (the engine is pure).
+6. (Preservation) `git diff --name-only e73cceef | grep -vE '^(src/daemon/approval/(mod|gate|gate_tests)\.rs|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-03-policy-engine|bugs/bug-03-[0-9]+)\.md)$'` prints nothing.
+7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- Prompting, the frame, the audit event, budgets (phases 04a and 06); any caller (phases 05a–05e); `/approvals` and the status bar (phase 07).
+- Which gate and scope a tool call maps to: each 05 phase decides that for its tools.
+
+## Update Log
