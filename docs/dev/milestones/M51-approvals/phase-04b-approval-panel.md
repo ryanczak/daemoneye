@@ -1,7 +1,7 @@
 # Phase 04b — approval-panel: the chat client's one panel for an ApprovalPrompt
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-04b-1](bugs/bug-04b-1.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 04a (the frame and the daemon helper)
 **Estimated diff:** about +300 lines. Most of it is a new `src/cli/commands/stream_prompts_approval.rs` with its tests; the rest is one match arm and the `[A]`-less options line.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress (bug-04b-1 major). Criterion 3 re-pinned, 9–10 added.
 
 ## Goal
 
@@ -125,12 +126,17 @@ In `render_ratatui_layout_tests.rs` (or wherever `draw_approval_panel` is tested
 
 1. `test -f src/cli/commands/stream_prompts_approval.rs || echo missing` prints nothing.
 2. `for t in the_panel_body_carries_every_part the_answer_follows_the_offer an_empty_session_label_drops_the_approve_for_option; do grep -rqE "fn $t\b" src/cli || echo "missing: $t"; done; grep -q 'pub(super) async fn prompt_approval_ratatui' src/cli/commands/stream_prompts_approval.rs || echo "missing: prompt_approval_ratatui"` prints nothing.
-3. `cargo test --lib cli::commands::stream::prompts_approval 2>&1 | grep 'test result'` prints one line containing `ok. 2 passed`.
+3. `cargo test --lib cli::commands::stream::prompts_approval 2>&1 | grep 'test result'` prints one line containing `ok. 4 passed` (re-pinned at bounce 1: the module's three tests plus bug-04b-1's).
 4. `cargo test --lib an_empty_session_label_drops_the_approve_for_option 2>&1 | grep 'test result'` prints one line containing `ok. 1 passed`.
 5. `awk '/^async fn handle_tool_or_cred_prompt\(/,/^}$/' src/cli/commands/stream_ask.rs | grep -c 'prompt_approval_ratatui'` prints `1`.
 6. `grep -c 'phase 04b' src/cli/commands/ask.rs src/cli/commands/stream_ask.rs` prints `0` for each file.
 7. (Preservation) `git diff 74a19ea2 -- src/cli/commands/stream_prompts.rs | grep -E '^[-+][^-+]' | grep -vcE 'read_approval_input_panel'` prints `0`.
 8. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+Added at bounce 1 (2026-12-18); each was run against `e56f2d60` and fails there:
+
+9. ([bug-04b-1](bugs/bug-04b-1.md)) `grep -c 'approves for this session' src/cli/commands/stream_prompts_approval.rs` prints `0` (today `1`). The floor line says the gate is always asked and names `[approvals]`; it says nothing about `[A]` or a session grant, because `run_gate` never offers one on a floor ask.
+10. ([bug-04b-1](bugs/bug-04b-1.md)) `grep -qE "fn a_floor_body_offers_no_session_grant\b" src/cli/commands/stream_prompts_approval.rs || echo missing` prints nothing (today `missing`). The test builds the frame a floor ask sends — `floor: true`, `session_offer: None` — and asserts the body contains `[approvals]` and contains neither `[A]` nor `this session`.
 
 ## Authorizations
 
@@ -302,3 +308,19 @@ kill: (-3679583): No such process
 **Commit:** 6307da35695d3b0448164f1de57539e9b116492f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+Reviewer re-run against `e56f2d60`:
+
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, 16 `test result:` lines, all `ok.`.
+- Criteria: 1 and 2 print nothing; 3 `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4800 filtered out` (the criterion pinned `2 passed`: the executor split the plain-frame half of `the_panel_body_carries_every_part` into its own test, `a_plain_frame_body_has_no_floor_or_not_safe_line` — accepted, not a bug); 4 `ok. 1 passed`; 5 `1`; 6 `0` / `0`; 7 `0`; 8 `0`.
+- Mutations (each from a scratch copy, restored, `cmp` identical): 1 → `the_answer_follows_the_offer` FAILED; 2 → `the_answer_follows_the_offer` FAILED; 3 → `an_empty_session_label_drops_the_approve_for_option` FAILED; 4 → `the_panel_body_carries_every_part` FAILED (each `test result: FAILED. 0 passed; 1 failed`).
+- Beyond the spec, confirmed: `handle_stream_frame` still routes `Response::ApprovalPrompt(_)` to `handle_tool_or_cred_prompt`, whose arm calls `prompt_approval_ratatui` and sends `Request::ApprovalResponse` with the frame's `id` (bookkeeping untouched); `--raw` (`auto_deny_raw_prompt`) still answers `Deny`; `prompt_approval_ratatui` holds no session state and has no auto-approve path; `a` with no offer → `Once`, timeout → `Deny`; every existing `draw_approval_panel` / `read_approval_input_panel` caller passes a non-empty label (`"session"`, `"1 of 2"`, `approval_session_label(…)`), and the short-terminal fallback drops `[A]pprove` only on an empty label; `stream_prompts.rs` changed only the `read_approval_input_panel` visibility line; files stay inside the closed list; no new `unwrap`/`expect`/`panic!` in production, no `#[allow]`; no test calls `config::current()` / `Config::load()`; no HOME leak (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` empty).
+- Accepted deviation (not a bug): the `Deny` outcome line is `✗ declined`, where the spec said "the existing declined line" (`commit_declined`'s `✗ skipped`, private to `stream_prompts.rs`); `declined` reads correctly for every gate.
+
+Bounced on one finding, measured:
+
+- [bug-04b-1](bugs/bug-04b-1.md) (major): the floor line says `[A] approves for this session`, but `run_gate`'s `session_offer` is `None` on every floor ask, so the panel promises a grant its own answer line does not offer and `a` returns `Once` — probe on a `floor: true, session_offer: None` frame printed the line and `ANSWER_A=Once`.
+
+Re-dispatch scope: `src/cli/commands/stream_prompts_approval.rs` and this phase doc. Criterion 3 (re-pinned to `ok. 4 passed`) and criteria 9–10 hold the work.

@@ -26,7 +26,8 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** Phase 04b approval-panel
 ([`phase-04b-approval-panel.md`](milestones/M51-approvals/phase-04b-approval-panel.md)),
-todo — drafted 2026-12-18; dispatch with `/rexymcp:dispatch 04b`.
+in-progress — bounced at review 2026-12-18 (bug-04b-1 major); re-dispatch
+with `/rexymcp:dispatch 04b`.
 Phase 04a approval-frame
 ([`phase-04a-approval-frame.md`](milestones/M51-approvals/phase-04a-approval-frame.md)),
 done 2026-12-18 (escalated: one bounce, taken over).
