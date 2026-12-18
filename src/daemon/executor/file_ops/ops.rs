@@ -204,7 +204,6 @@ where
         sudo,
     } = args;
     let panel = super::file_gate::file_op_panel(
-        host,
         "Edit file",
         path,
         None,
@@ -353,7 +352,6 @@ where
     let updated = original.replacen(old_string, new_string, 1);
 
     let panel = super::file_gate::file_op_panel(
-        host,
         "Edit file",
         path,
         None,
@@ -547,7 +545,6 @@ where
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
             let panel = super::file_gate::file_op_panel(
-                host,
                 "Create file",
                 path,
                 None,
@@ -597,7 +594,6 @@ where
     }
 
     let panel = super::file_gate::file_op_panel(
-        host,
         "Create file",
         path,
         None,
@@ -668,6 +664,9 @@ use delete::run_delete_with_spawn;
 #[cfg(test)]
 #[path = "ops_config_tests.rs"]
 mod config_tests;
+#[cfg(test)]
+#[path = "ops_site_tests.rs"]
+mod site_tests;
 #[cfg(test)]
 #[path = "ops_tests.rs"]
 mod tests;

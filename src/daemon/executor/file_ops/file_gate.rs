@@ -61,7 +61,6 @@ pub(super) struct FileOpPanel {
 /// writes; `transfer` is the copy's `(source, destination)` pair, shown as
 /// one line; a sudo call adds its root line.
 pub(super) fn file_op_panel(
-    _host: &crate::host::HostId,
     title: &'static str,
     path: &str,
     transfer: Option<(&str, &str)>,

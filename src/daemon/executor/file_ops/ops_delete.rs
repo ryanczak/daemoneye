@@ -49,8 +49,7 @@ where
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
             // We can't read the remote file locally, so show the path only.
-            let panel =
-                super::file_gate::file_op_panel(host, "Delete file", path, None, false, None);
+            let panel = super::file_gate::file_op_panel("Delete file", path, None, false, None);
             if let Err(outcome) = super::file_gate::ask_file_gate(
                 id, session_id, host, false, panel, sessions, human, client,
             )
@@ -108,7 +107,7 @@ where
         }
     };
 
-    let panel = file_gate::file_op_panel(host, "Delete file", path, None, false, None);
+    let panel = file_gate::file_op_panel("Delete file", path, None, false, None);
     if let Err(outcome) =
         file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
             .await?

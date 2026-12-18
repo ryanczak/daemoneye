@@ -50,7 +50,6 @@ async fn drive(
     let mut tx = std::io::Cursor::new(Vec::new());
     let mut client = StreamClient::new(&mut tx, &mut rx);
     let panel = file_op_panel(
-        host,
         "Edit file",
         path,
         None,
@@ -90,7 +89,7 @@ async fn drive_copy(
     };
     let mut tx = std::io::Cursor::new(Vec::new());
     let mut client = StreamClient::new(&mut tx, &mut rx);
-    let panel = file_op_panel(host, "Copy file", dst, Some((src, dst)), false, None);
+    let panel = file_op_panel("Copy file", dst, Some((src, dst)), false, None);
     let outcome = ask_file_gate(
         "t-1",
         Some("sess"),
@@ -333,6 +332,11 @@ async fn file_edits_allow_and_deny_skip_the_prompt() {
         run.outcome
             .expect("the gate call must not error")
             .expect("allow approves");
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "an allow never opens a panel: {:?}",
+            run.frames
+        );
     }
     assert!(
         get_file_edits_approved() > before,
@@ -350,6 +354,11 @@ async fn file_edits_allow_and_deny_skip_the_prompt() {
         assert!(
             text.contains("file_edits"),
             "the refusal names the gate: {text}"
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "a deny never opens a panel: {:?}",
+            run.frames
         );
     }
     assert!(
@@ -390,5 +399,36 @@ fn a_create_diff_shows_the_new_content() {
     assert!(
         create_diff("/tmp/new.txt", "").is_none(),
         "an empty content has no diff"
+    );
+}
+
+/// A redirect — the user typed a corrective message instead of answering —
+/// is a denied edit as far as the counters go: denied +1, and the outcome
+/// is the `UserMessage` the caller injects as a new turn.
+#[tokio::test]
+async fn a_redirect_counts_as_a_denied_file_edit() {
+    let (_guard, _home) = crate::test_home();
+    let _guard = approvals_guard(cfg(ApprovalMode::Ask));
+    let before = crate::daemon::stats::get_file_edits_denied();
+    let redirect = ApprovalAnswer::Redirect {
+        text: "edit the other file instead".to_string(),
+    };
+    let run = drive(
+        &one_session(),
+        &HostId::Local,
+        false,
+        "/tmp/a",
+        Some(&redirect),
+        true,
+    )
+    .await;
+    let outcome = run.outcome.expect("the gate call must not error");
+    let Err(crate::daemon::executor::ToolCallOutcome::UserMessage(text)) = outcome else {
+        panic!("a redirect is a UserMessage outcome");
+    };
+    assert_eq!(text, "edit the other file instead");
+    assert!(
+        crate::daemon::stats::get_file_edits_denied() > before,
+        "a redirect raises file_edits_denied"
     );
 }

@@ -124,12 +124,13 @@ async fn prompt_pump(credential: Option<&'static str>) -> anyhow::Result<Channel
                             };
                             prompt_ref.lock().unwrap().push(format!(
                                 "edit:{}:gate={}:title={}\
-                                 \nlines:{:?}\ndiff:{:?}",
+                                 \nlines:{:?}\ndiff:{:?}\noffer={:?}",
                                 frame.where_label.clone().unwrap_or_default(),
                                 frame.gate,
                                 frame.title,
                                 frame.lines,
                                 frame.diff,
+                                frame.session_offer,
                             ));
                             let mut wire = serde_json::to_string(&reply).unwrap();
                             wire.push('\n');
@@ -992,8 +993,11 @@ async fn the_local_write_path_is_unchanged() {
         "a local create must not name a host: {s:?}"
     );
     assert!(
-        !prompt.contains("edit:web01:") && !prompt.contains("edit:pinky:"),
-        "a local create's prompt must not name a remote host: {prompt:?}"
+        prompt
+            .lines()
+            .any(|l| l.starts_with(&format!("edit:{}:gate=file_edits", path.to_str().unwrap()))),
+        "the recorded prompt starts with edit:<path>:gate= — the host-free \
+         where-label, no remote host named anywhere: {prompt:?}"
     );
     assert!(
         prompt.contains(path.to_str().unwrap()),

@@ -118,8 +118,7 @@ where
         }
     };
 
-    let panel =
-        file_gate::file_op_panel(host, "Copy file", dest, Some((src_path, dest)), false, None);
+    let panel = file_gate::file_op_panel("Copy file", dest, Some((src_path, dest)), false, None);
     if let Err(outcome) =
         file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
             .await?
@@ -153,8 +152,7 @@ async fn run_remote_copy<C>(
 where
     C: super::super::super::client::ToolClient,
 {
-    let panel =
-        file_gate::file_op_panel(host, "Copy file", dest, Some((src_path, dest)), false, None);
+    let panel = file_gate::file_op_panel("Copy file", dest, Some((src_path, dest)), false, None);
     if let Err(outcome) =
         file_gate::ask_file_gate(id, session_id, host, false, panel, sessions, human, client)
             .await?

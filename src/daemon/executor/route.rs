@@ -91,17 +91,17 @@ where
         ..
     } = ctx;
     let is_ghost = snap.ghost_policy.is_some();
-    let ns_owned = super::build_memory_namespaces(session_id, sessions, snap.is_ghost_shell);
-    let memory_namespaces: Vec<&str> = ns_owned.iter().map(String::as_str).collect();
-    let saved_name = snap.saved_name.as_deref();
-    let artifact_ctx = knowledge::ArtifactCtx::build(
+    let memory_namespaces_owned =
+        build_memory_namespaces(session_id, sessions, snap.is_ghost_shell);
+    let memory_namespaces: Vec<&str> = memory_namespaces_owned.iter().map(|s| s.as_str()).collect();
+    let artifact_ctx = knowledge::ArtifactCtx {
         session_id,
         sessions,
-        saved_name,
-        snap.turn_count,
+        saved_name: snap.saved_name.as_deref(),
+        turn_count: snap.turn_count,
         is_ghost,
-        &memory_namespaces,
-    );
+        namespaces: &memory_namespaces,
+    };
     match &call.kind {
         CallKind::InvalidArgs { .. } | CallKind::LoadTools { .. } | CallKind::SpawnGhost { .. } => {
             dispatch_meta::dispatch(
@@ -219,18 +219,15 @@ where
             .await
         }
         CallKind::File(c) => {
-            dispatch_files::dispatch(
-                c,
-                call,
-                client,
+            let file_ctx = dispatch_files::FileDispatchCtx {
                 session_id,
                 sessions,
-                ctx.human,
-                ctx.shells,
-                &snap.ghost_policy,
+                human: ctx.human,
+                shells: ctx.shells,
+                ghost_policy: &snap.ghost_policy,
                 is_ghost,
-            )
-            .await
+            };
+            dispatch_files::dispatch(c, call, client, file_ctx).await
         }
         CallKind::Memory(c) => {
             dispatch_memory::dispatch(c, client, session_id, &artifact_ctx, &memory_namespaces)

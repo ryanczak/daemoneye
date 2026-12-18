@@ -4,148 +4,97 @@
 use super::*;
 use crate::ai::FileCall;
 
-#[allow(clippy::too_many_arguments)] // 9 params: the arm's seam, shaped like the dispatch_ arms
+/// The facts the `File` arm needs, in one struct: the route arm builds it
+/// from `ctx`, so the arm's call site stays two arguments, not nine.
+pub(super) struct FileDispatchCtx<'a> {
+    pub session_id: Option<&'a str>,
+    pub sessions: &'a crate::daemon::session::SessionStore,
+    pub human: bool,
+    pub shells: &'a crate::shell::ShellRegistry,
+    pub ghost_policy: &'a Option<GhostPolicy>,
+    pub is_ghost: bool,
+}
+
 pub(super) async fn dispatch<C>(
     files: &FileCall,
     call: &PendingCall,
     client: &mut C,
-    session_id: Option<&str>,
-    sessions: &crate::daemon::session::SessionStore,
-    human: bool,
-    shells: &crate::shell::ShellRegistry,
-    ghost_policy: &Option<GhostPolicy>,
-    is_ghost: bool,
+    ctx: FileDispatchCtx<'_>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
 {
-    match files {
-        FileCall::EditFile { .. } => {
-            dispatch_file(
-                files,
-                call,
-                client,
-                session_id,
-                sessions,
-                human,
-                shells,
-                ghost_policy,
-                is_ghost,
-            )
-            .await
-        }
-        _ => {
-            dispatch_read(
-                files,
-                call,
-                client,
-                session_id,
-                shells,
-                ghost_policy,
-                is_ghost,
-            )
-            .await
-        }
-    }
-}
-
-/// The `edit_file` arm: connect first on a chat session, then the gate.
-#[allow(clippy::too_many_arguments)] // 9 params: the arm's seam, shaped like the dispatch_ arms
-pub(super) async fn dispatch_file<C>(
-    files: &FileCall,
-    call: &PendingCall,
-    client: &mut C,
-    session_id: Option<&str>,
-    sessions: &crate::daemon::session::SessionStore,
-    human: bool,
-    shells: &crate::shell::ShellRegistry,
-    ghost_policy: &Option<GhostPolicy>,
-    is_ghost: bool,
-) -> anyhow::Result<ToolCallOutcome>
-where
-    C: super::client::ToolClient,
-{
-    let id = &call.id;
-    let ghost_ctx = GhostCtx {
-        policy: ghost_policy.as_ref(),
-        is_ghost,
-    };
-    let FileCall::EditFile {
-        path,
-        operation,
-        old_string,
-        new_string,
-        content,
-        dest_path,
-        host,
-        sudo,
-        ..
-    } = files
-    else {
-        return Ok(ToolCallOutcome::Result(format!(
-            "Error: {id} is not an edit_file call."
-        )));
-    };
-    // The ghost refusal lives inside `run_edit_file`, so the connect
-    // step must not run ahead of it: a ghost's `edit_file` would
-    // otherwise open a BatchMode ControlMaster to any host, listed
-    // or not, before being told file operations are refused (08d's
-    // fence must not be tunnelled through a tool the ghost cannot
-    // even use). Only a chat session connects first.
-    if edit_file_connects_first(is_ghost, host.as_deref())
-        && let Err(msg) = connect_named_host(host.as_deref(), false, id.as_str(), client).await
-    {
-        log_connect_failure(
-            "edit_file",
-            session_id,
-            host.as_deref().unwrap_or("local"),
-            &msg,
-        );
-        let outcome = format!("Error: {msg}");
-        client
-            .send(Response::ToolResult {
-                tool_call_id: id.to_string(),
-                output: outcome.clone(),
-            })
-            .await?;
-        return Ok(ToolCallOutcome::Result(outcome));
-    }
-    file_ops::run_edit_file(
-        shells,
-        file_ops::EditArgs {
-            id,
-            path,
-            operation,
-            old_string: old_string.as_deref(),
-            new_string: new_string.as_deref(),
-            content: content.as_deref(),
-            dest_path: dest_path.as_deref(),
-            host: host.as_deref(),
-            sudo: sudo.unwrap_or(false),
-        },
+    let FileDispatchCtx {
         session_id,
         sessions,
         human,
-        ghost_ctx,
-        client,
-    )
-    .await
-}
-
-async fn dispatch_read<C>(
-    files: &FileCall,
-    call: &PendingCall,
-    client: &mut C,
-    session_id: Option<&str>,
-    shells: &crate::shell::ShellRegistry,
-    ghost_policy: &Option<GhostPolicy>,
-    is_ghost: bool,
-) -> anyhow::Result<ToolCallOutcome>
-where
-    C: super::client::ToolClient,
-{
+        shells,
+        ghost_policy,
+        is_ghost,
+    } = ctx;
     let id = &call.id;
     match files {
+        FileCall::EditFile {
+            path,
+            operation,
+            old_string,
+            new_string,
+            content,
+            dest_path,
+            host,
+            sudo,
+            ..
+        } => {
+            // The ghost refusal lives inside `run_edit_file`, so the connect
+            // step must not run ahead of it: a ghost's `edit_file` would
+            // otherwise open a BatchMode ControlMaster to any host, listed
+            // or not, before being told file operations are refused (08d's
+            // fence must not be tunnelled through a tool the ghost cannot
+            // even use). Only a chat session connects first.
+            if edit_file_connects_first(is_ghost, host.as_deref())
+                && let Err(msg) =
+                    connect_named_host(host.as_deref(), false, id.as_str(), client).await
+            {
+                log_connect_failure(
+                    "edit_file",
+                    session_id,
+                    host.as_deref().unwrap_or("local"),
+                    &msg,
+                );
+                let outcome = format!("Error: {msg}");
+                client
+                    .send(Response::ToolResult {
+                        tool_call_id: id.to_string(),
+                        output: outcome.clone(),
+                    })
+                    .await?;
+                return Ok(ToolCallOutcome::Result(outcome));
+            }
+            file_ops::run_edit_file(
+                shells,
+                file_ops::EditArgs {
+                    id,
+                    path,
+                    operation,
+                    old_string: old_string.as_deref(),
+                    new_string: new_string.as_deref(),
+                    content: content.as_deref(),
+                    dest_path: dest_path.as_deref(),
+                    host: host.as_deref(),
+                    sudo: sudo.unwrap_or(false),
+                },
+                session_id,
+                sessions,
+                human,
+                GhostCtx {
+                    policy: ghost_policy.as_ref(),
+                    is_ghost,
+                },
+                client,
+            )
+            .await
+        }
+
         FileCall::ReadFile {
             path,
             offset,
@@ -153,23 +102,22 @@ where
             pattern,
             host,
             ..
-        } => 'arm: {
+        } => {
             // A ghost reaching a host its runbook does not name is refused
             // before the run — the same boundary the foreground arm enforces.
             let host_id = match resolve_host(host.as_deref()) {
                 Ok(parsed) => parsed,
-                Err(msg) => break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}"))),
+                Err(msg) => return Ok(ToolCallOutcome::Result(format!("Error: {msg}"))),
             };
             if let Some(policy) = ghost_policy.as_ref()
                 && let Some(msg) = refuse_ghost_host(policy, &host_id, "read_file", session_id)
             {
-                break 'arm Ok(ToolCallOutcome::Result(msg));
+                return Ok(ToolCallOutcome::Result(msg));
             }
             if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
             {
                 log_connect_failure("read_file", session_id, host_id.as_str(), &msg);
-                let outcome = format!("Error: {msg}");
-                break 'arm Ok(ToolCallOutcome::Result(outcome));
+                return Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
             }
             file_ops::run_read_file(
                 shells,
@@ -181,9 +129,6 @@ where
             )
             .await
         }
-        _ => Ok(ToolCallOutcome::Result(format!(
-            "Error: {id} is not a read_file call."
-        ))),
     }
 }
 

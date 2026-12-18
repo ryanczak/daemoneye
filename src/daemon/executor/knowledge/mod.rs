@@ -94,28 +94,6 @@ pub(super) struct ArtifactCtx<'a> {
     pub namespaces: &'a [&'a str],
 }
 
-impl<'a> ArtifactCtx<'a> {
-    /// The one construction site, so route's dispatch body stays at its cap.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn build(
-        session_id: Option<&'a str>,
-        sessions: &'a SessionStore,
-        snap_saved_name: Option<&'a str>,
-        snap_turn_count: usize,
-        is_ghost: bool,
-        namespaces: &'a [&'a str],
-    ) -> Self {
-        Self {
-            session_id,
-            sessions,
-            saved_name: snap_saved_name,
-            turn_count: snap_turn_count,
-            is_ghost,
-            namespaces,
-        }
-    }
-}
-
 fn track_artifact(ctx: &ArtifactCtx<'_>, kind: &str, name: &str) {
     if ctx.is_ghost {
         return;
