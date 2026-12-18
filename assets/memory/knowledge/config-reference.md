@@ -47,23 +47,54 @@ Provider and model configuration has moved to `[models.<name>]` entries.
 
 ## `[approvals]`
 
-Default approval state for each action class at the start of every chat session.
+Default approval mode for every action DaemonEye can ask about, one key
+per gate.
 
-All defaults preserve current behaviour — only `commands` starts as `true` because
-non-sudo commands are bounded by OS permissions and require no additional trust grant.
-Set any field to `true` to skip the per-call approval prompt for that class from the
-moment a new session opens.  Individual approvals can always be revoked at runtime
-with `/approvals revoke [class]`; `revoke` always gates everything regardless of
-these defaults.
+Each gate takes `"allow"` (skip the prompt for that class from the moment
+a new session opens), `"ask"` (the default: the user decides every call)
+or `"deny"` (refuse without asking). `commands` and `remote_commands`
+also take `"safe"`, which auto-approves only what the read-only command
+classifier calls safe, adjusted by `safe_commands`. The legacy boolean
+form still loads — `true` meaning `"allow"`, `false` meaning `"ask"` —
+with a warning naming the string to write. `allow` on a floor gate
+(`new_hosts`, `sandbox_escape`, `restart`) is a load error: a floor gate
+takes only `"ask"` or `"deny"`.
+
+`yolo`, `deny` and `safe` take effect as the gates move to the policy
+engine in M51; until then only `commands`, `sudo`, `scripts`, `runbooks`
+and `file_edits` set as `"allow"` skip a prompt, and everything else
+still asks exactly as it did.
 
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `approvals.commands` | boolean | `true` | reload | Non-sudo terminal commands auto-approve at session start. Default: `true` — non-sudo commands run as the daemon user and are bounded by OS file permissions, the same trust model used by ghost shells. |
-| `approvals.file_edits` | boolean | `false` | reload | All `edit_file` calls auto-approve at session start.  Default: `false`. |
+| `approvals.agents` | `GateSetting` | `ask` | reload | `create_agent`. |
+| `approvals.commands` | `GateSetting` | `allow` | reload | `run_terminal_command` on the daemon host, non-sudo (foreground and `wait: false`). |
+| `approvals.config` | `GateSetting` | `ask` | reload | `set_config`, `unset_config`, `set_config_secret`'s file plan, config edits. |
+| `approvals.deletes` | `GateSetting` | `ask` | reload | `delete_script`, `delete_runbook`, `delete_agent`. |
+| `approvals.file_edits` | `GateSetting` | `ask` | reload | `edit_file` (every operation, local or `host`), not sudo, not config. |
+| `approvals.fit` | `GateSetting` | `ask` | reload | `trial_sandbox` (first trial of a target), `apply_sandbox_fit`. |
 | `approvals.ghost_commands` | boolean | `false` | reload | Ghost shells: allow non-sudo commands without requiring the script to be listed in `auto_approve_scripts`.  Can also be set per-runbook via the `auto_approve_commands: true` frontmatter field.  Default: `false`. |
-| `approvals.runbooks` | boolean | `false` | reload | All `write_runbook` calls auto-approve at session start.  Default: `false`. |
-| `approvals.scripts` | boolean | `false` | reload | All `write_script` calls auto-approve at session start.  Default: `false`. |
-| `approvals.sudo` | boolean | `false` | reload | Sudo terminal commands auto-approve at session start.  Default: `false`. |
+| `approvals.ghost_spawn` | `GateSetting` | `ask` | reload | `spawn_ghost_shell` from chat. |
+| `approvals.kits` | `GateSetting` | `ask` | reload | `write_kit`, `delete_kit`. |
+| `approvals.mcp` | `GateSetting` | `ask` | reload | MCP tool calls (`[mcp.servers.<n>] auto_approve` stays as a per-tool `allow`). |
+| `approvals.new_hosts` | `GateSetting` | `ask` | reload | A command to an unconfigured destination. |
+| `approvals.remote_commands` | `GateSetting` | `ask` | reload | Non-sudo commands on a configured `[hosts.*]` host. |
+| `approvals.remote_sudo` | `GateSetting` | `ask` | reload | Sudo commands on a configured host. |
+| `approvals.restart` | `GateSetting` | `ask` | reload | `restart_daemon`. |
+| `approvals.runbooks` | `GateSetting` | `ask` | reload | `write_runbook`. |
+| `approvals.safe_commands.add` | array of string | `[]` | reload | Commands (one or more words each) that are safe with any arguments, on top of the built-in table. Default: none. |
+| `approvals.safe_commands.remove` | array of string | `[]` | reload | Commands or `command subcommand` prefixes taken out of the safe set; `remove` wins over `add` and over the built-in table. Default: none. |
+| `approvals.sandbox_changes` | `GateSetting` | `ask` | reload | `publish_port`, `unpublish_port`, `save_template`. |
+| `approvals.sandbox_escape` | `GateSetting` | `ask` | reload | A ghost reaching outside its sandbox. |
+| `approvals.sandbox_runs` | `GateSetting` | `ask` | reload | `run_sandbox`. |
+| `approvals.sandbox_shells` | `GateSetting` | `ask` | reload | `open_shell` with `sandbox`. |
+| `approvals.schedules` | `GateSetting` | `ask` | reload | `schedule_command`, `update_schedule`, `cancel_schedule`, `delete_schedule`. |
+| `approvals.scripts` | `GateSetting` | `ask` | reload | `write_script`. |
+| `approvals.skills` | `GateSetting` | `ask` | reload | `install_skill`, `update_skill`, `remove_skill`, `write_skill`. |
+| `approvals.sudo` | `GateSetting` | `ask` | reload | Sudo commands on the daemon host. |
+| `approvals.sudo_file_edits` | `GateSetting` | `ask` | reload | `edit_file` with `sudo: true`. |
+| `approvals.user_shell` | `GateSetting` | `ask` | reload | A command or `send_input` into the user's own `/shell` shell. |
+| `approvals.yolo` | boolean | `false` | reload | Approve every gate set to `"ask"` without prompting (the floor gates stay asked, and `deny` still refuses). Takes effect when the gates move to the policy engine in M51. Default: `false`. |
 
 ## `[budget]`
 
@@ -436,6 +467,10 @@ detaches at once, and `Ctrl-d` is an ordinary byte.
 ### `Environment`
 
 The deployment environment (`[context] environment`).
+
+### `GateSetting`
+
+A gate's mode: "allow" (skip the prompt), "ask" (the user decides every call), "deny" (refuse without asking) — or "safe" on commands and remote_commands only, which auto-approves what the read-only classifier calls safe. The legacy boolean form still loads: true means "allow", false means "ask".
 
 ### `GlyphDialect`
 

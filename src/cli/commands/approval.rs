@@ -111,12 +111,13 @@ impl SessionApproval {
     /// mid-session: runtime state (`/approvals`, prompt answers) must win —
     /// a turn-end re-derive was the 2026-08-11 approval-persistence bug.
     pub(super) fn from_config(cfg: &crate::config::ApprovalsConfig) -> Self {
+        let mode = |gate: &crate::config::GateSetting| gate.mode();
         Self {
-            regular: cfg.commands,
-            sudo: cfg.sudo,
-            scripts_all: cfg.scripts,
-            runbooks_all: cfg.runbooks,
-            file_edits_all: cfg.file_edits,
+            regular: mode(&cfg.commands) == crate::config::ApprovalMode::Allow,
+            sudo: mode(&cfg.sudo) == crate::config::ApprovalMode::Allow,
+            scripts_all: mode(&cfg.scripts) == crate::config::ApprovalMode::Allow,
+            runbooks_all: mode(&cfg.runbooks) == crate::config::ApprovalMode::Allow,
+            file_edits_all: mode(&cfg.file_edits) == crate::config::ApprovalMode::Allow,
             ..Self::default()
         }
     }
@@ -511,31 +512,50 @@ mod tests {
     use super::*;
     use crate::cli::status_bar::{CmdGrant, Scope};
     use crate::config::ApprovalsConfig;
+    use crate::config::GateSetting;
     use crate::ipc::Response;
 
     fn approvals_all() -> ApprovalsConfig {
         ApprovalsConfig {
-            commands: true,
-            sudo: true,
-            scripts: true,
-            runbooks: true,
-            file_edits: true,
+            commands: GateSetting::from(true),
+            sudo: GateSetting::from(true),
+            scripts: GateSetting::from(true),
+            runbooks: GateSetting::from(true),
+            file_edits: GateSetting::from(true),
             ghost_commands: true,
+            ..ApprovalsConfig::default()
         }
     }
 
     fn approvals_none() -> ApprovalsConfig {
         ApprovalsConfig {
-            commands: false,
-            sudo: false,
-            scripts: false,
-            runbooks: false,
-            file_edits: false,
+            commands: GateSetting::from(false),
+            sudo: GateSetting::from(false),
+            scripts: GateSetting::from(false),
+            runbooks: GateSetting::from(false),
+            file_edits: GateSetting::from(false),
             ghost_commands: false,
+            ..ApprovalsConfig::default()
         }
     }
 
     // ── from_config ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn from_config_auto_approves_only_allow() {
+        let a = SessionApproval::from_config(&approvals_all());
+        assert!(a.regular && a.sudo && a.scripts_all && a.runbooks_all && a.file_edits_all);
+        for mode in ["ask", "deny", "safe"] {
+            let mut cfg = approvals_none();
+            cfg.commands = GateSetting::new(match mode {
+                "ask" => crate::config::ApprovalMode::Ask,
+                "deny" => crate::config::ApprovalMode::Deny,
+                _ => crate::config::ApprovalMode::Safe,
+            });
+            let a = SessionApproval::from_config(&cfg);
+            assert!(!a.regular, "commands = \"{mode}\" must not auto-approve");
+        }
+    }
 
     #[test]
     fn from_config_default_matches_commands_true_others_false() {

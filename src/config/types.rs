@@ -453,54 +453,6 @@ impl Default for CompactionConfig {
     }
 }
 
-/// Default approval state for each action class at the start of every chat session.
-///
-/// All defaults preserve current behaviour — only `commands` starts as `true` because
-/// non-sudo commands are bounded by OS permissions and require no additional trust grant.
-/// Set any field to `true` to skip the per-call approval prompt for that class from the
-/// moment a new session opens.  Individual approvals can always be revoked at runtime
-/// with `/approvals revoke [class]`; `revoke` always gates everything regardless of
-/// these defaults.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct ApprovalsConfig {
-    /// Non-sudo terminal commands auto-approve at session start.
-    /// Default: `true` — non-sudo commands run as the daemon user and are bounded
-    /// by OS file permissions, the same trust model used by ghost shells.
-    #[serde(default = "default_true")]
-    pub commands: bool,
-    /// Sudo terminal commands auto-approve at session start.  Default: `false`.
-    #[serde(default)]
-    pub sudo: bool,
-    /// All `write_script` calls auto-approve at session start.  Default: `false`.
-    #[serde(default)]
-    pub scripts: bool,
-    /// All `write_runbook` calls auto-approve at session start.  Default: `false`.
-    #[serde(default)]
-    pub runbooks: bool,
-    /// All `edit_file` calls auto-approve at session start.  Default: `false`.
-    #[serde(default)]
-    pub file_edits: bool,
-    /// Ghost shells: allow non-sudo commands without requiring the script to be
-    /// listed in `auto_approve_scripts`.  Can also be set per-runbook via the
-    /// `auto_approve_commands: true` frontmatter field.  Default: `false`.
-    #[serde(default)]
-    pub ghost_commands: bool,
-}
-
-impl Default for ApprovalsConfig {
-    fn default() -> Self {
-        Self {
-            commands: default_true(),
-            sudo: false,
-            scripts: false,
-            runbooks: false,
-            file_edits: false,
-            ghost_commands: false,
-        }
-    }
-}
-
 /// Daemon startup configuration.
 ///
 /// No keys. Daemon behaviour is configured in the other sections.

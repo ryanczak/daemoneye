@@ -263,73 +263,10 @@ fn load_named_prompt_falls_back_to_a_nonempty_system_prompt() {
     assert!(!unknown.system.is_empty());
 }
 
-// ── ApprovalsConfig ──────────────────────────────────────────────────────
-
-#[test]
-fn default_approvals_match_current_behavior() {
-    let cfg = ApprovalsConfig::default();
-    assert!(
-        cfg.commands,
-        "non-sudo commands must default to auto-approved"
-    );
-    assert!(!cfg.sudo);
-    assert!(!cfg.scripts);
-    assert!(!cfg.runbooks);
-    assert!(!cfg.file_edits);
-    assert!(!cfg.ghost_commands);
-}
-
-#[test]
-fn approvals_config_parses_all_fields() {
-    let toml = r#"
-            [approvals]
-            commands      = true
-            sudo          = true
-            scripts       = true
-            runbooks      = true
-            file_edits    = true
-            ghost_commands = true
-        "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    assert!(cfg.approvals.commands);
-    assert!(cfg.approvals.sudo);
-    assert!(cfg.approvals.scripts);
-    assert!(cfg.approvals.runbooks);
-    assert!(cfg.approvals.file_edits);
-    assert!(cfg.approvals.ghost_commands);
-}
-
-#[test]
-fn missing_approvals_section_uses_defaults() {
-    let cfg: Config = toml::from_str("").unwrap();
-    assert!(cfg.approvals.commands);
-    assert!(!cfg.approvals.sudo);
-    assert!(!cfg.approvals.scripts);
-    assert!(!cfg.approvals.runbooks);
-    assert!(!cfg.approvals.file_edits);
-    assert!(!cfg.approvals.ghost_commands);
-}
-
-#[test]
-fn partial_approvals_section_fills_remaining_defaults() {
-    let toml = r#"
-            [approvals]
-            sudo = true
-        "#;
-    let cfg: Config = toml::from_str(toml).unwrap();
-    assert!(
-        cfg.approvals.commands,
-        "commands must still default to true"
-    );
-    assert!(cfg.approvals.sudo);
-    assert!(!cfg.approvals.scripts);
-    assert!(!cfg.approvals.ghost_commands);
-}
-
 // ── LimitsConfig ─────────────────────────────────────────────────────────
 
 #[test]
-fn default_limits_match_current_hardcoded_constants() {
+fn default_limits_match_source_constants() {
     let limits = LimitsConfig::default();
     assert_eq!(
         limits.per_tool_batch, 100,

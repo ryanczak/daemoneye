@@ -1,7 +1,7 @@
 # Phase 02 — approvals-config: the `[approvals]` schema for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 / −90 lines: a new `src/config/approvals.rs` (~250) and its tests (~200), `ApprovalsConfig` moved out of `types.rs`, the client seed, the regenerated reference
@@ -143,3 +143,66 @@ In `src/cli/commands/approval.rs`'s tests:
 - `ghost_commands` and its readers. The README, `CLAUDE.md` and `sre.toml` (phase 08).
 
 ## Update Log
+
+### Update — 2026-12-18 03:20 (started)
+
+Work begun: facts read against the tree (`ApprovalsConfig` in `src/config/types.rs:466`, the client seed in `src/cli/commands/approval.rs:113`, the diagnostics analogue in `src/config/shells.rs:233`, the wiring point in `src/config/load.rs:268`), phase status flipped to `in-progress`, and the M51 README row updated. Following the edit order: approvals.rs first.
+
+
+### Update — 2026-12-18 03:55 (end-to-end verification)
+
+Every acceptance criterion was run against the real tree; each command's captured output follows.
+
+**AC1 — the two new files exist** (`test -f src/config/approvals.rs && test -f src/config/approvals_tests.rs || echo missing`): no output — both exist.
+
+**AC2 — every named test is present** (`for t in …; do grep -qE "fn $t\b" … || echo "missing: $t"; done; grep -qE "fn from_config_auto_approves_only_allow\b" … || echo "missing: from_config"`): no output — all seven `approvals_tests.rs` tests plus `from_config_auto_approves_only_allow` found.
+
+**AC3 — the approvals suite passes** (`cargo test --lib config::approvals 2>&1 | grep 'test result'`):
+```
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 4770 filtered out; finished in 0.00s
+```
+`grep -cE 'ok\. ([7-9]|[1-9][0-9]) passed'` → `1`.
+
+**AC4 — the struct left types.rs** (`grep -c 'pub struct ApprovalsConfig' src/config/types.rs`): `0`.
+
+**AC5 — the five tests left tests.rs** (`grep -c 'ApprovalsConfig ──' src/config/tests.rs`): `0`.
+
+**AC6 — the seven pinned fields are pub in approvals.rs** (`grep -E 'pub (commands|sudo|scripts|runbooks|file_edits|restart|new_hosts): ' src/config/approvals.rs`): 7 lines — `commands` (:30), `sudo` (:33), `new_hosts` (:45), `file_edits` (:51), `scripts` (:57), `runbooks` (:60), `restart` (:102); `grep -qx 7` passes.
+
+**AC7 — the blessed reference names every gate** (`grep -c 'approvals.restart' assets/memory/knowledge/config-reference.md`): `1` (blessed with `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`, never hand-edited; the diff also adds all 24 gates, `yolo`, `safe_commands.add/remove` and the `GateSetting` value type).
+
+**AC8 — preservation** (`git diff --name-only 80206b32` filtered against the closed file list): prints nothing — no file outside the list was touched.
+
+**AC9 — whole test suite** (`cargo test 2>&1 | awk '/test result/ {ok+=$4; fail+=$6} END {print "passed:",ok,"failed:",fail}'`):
+```
+passed: 4945 failed: 0
+```
+and `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+
+**Positive control.** AC3's suite is not a vacuous pass: the three mutation checks below each made a named test fail while the code compiled, proving the tests exercise the production checks — and restoring the file returns the suite to green (`test result: ok. 7 passed`).
+
+**Mutation checks** (each run once; `src/config/approvals.rs` restored from a copy taken first, in `/tmp`, before the next):
+
+1. Dropped the floor check (`ApprovalMode::Allow if FLOOR_GATES.contains(&name) =>` → `if false`):
+```
+test config::approvals::tests::allow_on_a_floor_gate_is_an_error ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4776 filtered out; finished in 0.00s
+```
+2. Mapped a legacy `true` to `ask` (`visit_bool` returns `ApprovalMode::Ask` for both):
+```
+test config::approvals::tests::a_legacy_boolean_loads_with_a_warning ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4776 filtered out; finished in 0.00s
+```
+3. Accepted `"safe"` on every gate (`ApprovalMode::Safe if !SAFE_GATES.contains(&name) =>` → `if false`):
+```
+test config::approvals::tests::safe_is_refused_outside_the_command_gates ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4776 filtered out; finished in 0.00s
+```
+
+**Gate commands** (§4, output tails):
+- `cargo fmt --all -- --check` — clean.
+- `cargo build` — no warnings, no errors.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished 'dev' profile … in 46.20s`, no diagnostics.
+- `cargo test` — `passed: 4945 failed: 0` (AC9 above).
+
+One fact correction against the phase doc: `check_config_text` lives at `src/config/load.rs:213` (the doc said "load.rs", correct) but `LimitsConfig::diagnostics` sits in `src/config/shells.rs:233`, as the doc says — no drift found. The one adaptation: the doc's fact 2 said `from_config`'s tests build `ApprovalsConfig` literals `approvals_all` / `approvals_none`; those helpers kept their names and now construct `GateSetting`s via `From<bool>`.

@@ -269,6 +269,12 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
             diagnostics.push(at_path(d, text));
         }
         diagnostics.extend(limits_diagnostics(&cfg.limits, &file, text));
+        diagnostics.extend(
+            cfg.approvals
+                .diagnostics(&file)
+                .into_iter()
+                .map(|d| at_path(d, text)),
+        );
         diagnostics.extend(route_diagnostics(cfg, &file, text));
     }
 
