@@ -16,6 +16,13 @@ use crate::daemon::utils::{
     ShellWord, is_assignment, is_elevator, is_word_delimiter, read_shell_word,
 };
 
+#[path = "table.rs"]
+mod table;
+use table::{
+    DMESG_DENIED, DOCKER_SUBCOMMANDS, FIND_DENIED, GIT_SUBCOMMANDS, IP_OBJECTS, IP_VALUELESS,
+    JOURNALCTL_DENIED, KUBECTL_SUBCOMMANDS, PLAIN, SYSTEMCTL_SUBCOMMANDS, SYSTEMCTL_VALUELESS,
+};
+
 /// Why a command is not safe to run without asking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotSafe {
@@ -149,7 +156,8 @@ fn has_background(cmd: &str) -> bool {
         }
         if chars[i] == '&' {
             let doubled = i + 1 < chars.len() && chars[i + 1] == '&';
-            let redirect = matches!(prev_sep, Some('<' | '>'));
+            let next_is_redirect = i + 1 < chars.len() && matches!(chars[i + 1], '<' | '>');
+            let redirect = matches!(prev_sep, Some('<' | '>')) || next_is_redirect;
             if doubled {
                 i += 1;
             } else if !redirect {
@@ -224,40 +232,36 @@ fn split_stages(cmd: &str) -> Vec<String> {
     stages
 }
 
-/// The characters that end a shell word plus the redirection operators
-/// that can follow one.
-fn is_word_boundary(c: char) -> bool {
-    is_word_delimiter(c)
-}
-
-/// Check one stage: redirections, then the command word against `remove`,
-/// `add` and the built-in table.
-fn check_stage(stage: &str, add: &[String], remove: &[String]) -> Result<(), NotSafe> {
-    if stage.trim_start().starts_with('<') || stage.trim_start().starts_with('>') {
-        return Err(NotSafe::Redirection);
-    }
-    check_redirections(stage)?;
-
+/// Read a stage's words the way bash passes them to the command: quoted
+/// words dequoted, redirection operators and targets left out, and any
+/// unquoted parenthesis a compound the classifier refuses.
+fn scan_stage(stage: &str) -> Result<Vec<ShellWord>, NotSafe> {
     let chars: Vec<char> = stage.chars().collect();
     let mut words: Vec<ShellWord> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '(' || chars[i] == ')' {
-            // A grouping parenthesis is never part of a word: `(ls)` is
-            // the compound `( ls )`, not the command `ls` in a subshell
-            // that `read_shell_word` would dequote away.
-            if chars[i] == '(' {
-                words.push(ShellWord {
-                    text: "(".to_string(),
-                    unresolvable: false,
-                    expansion: false,
-                    quoted: String::new(),
-                });
+        let c = chars[i];
+        if c == '(' || c == ')' {
+            return Err(NotSafe::Compound);
+        }
+        if c.is_ascii_digit() {
+            let after = skip_fd_digit(&chars, i);
+            if after != i {
+                if words.is_empty() {
+                    return Err(NotSafe::Redirection);
+                }
+                i = check_redirection(&chars, after)?;
+                continue;
             }
-            i += 1;
+        }
+        if c == '<' || c == '>' {
+            if words.is_empty() {
+                return Err(NotSafe::Redirection);
+            }
+            i = check_redirection(&chars, i)?;
             continue;
         }
-        if is_word_boundary(chars[i]) {
+        if is_word_delimiter(c) {
             i += 1;
             continue;
         }
@@ -265,6 +269,13 @@ fn check_stage(stage: &str, add: &[String], remove: &[String]) -> Result<(), Not
         words.push(word);
         i = next;
     }
+    Ok(words)
+}
+
+/// Check one stage: redirections, then the command word against `remove`,
+/// `add` and the built-in table.
+fn check_stage(stage: &str, add: &[String], remove: &[String]) -> Result<(), NotSafe> {
+    let words = scan_stage(stage)?;
 
     let command_word = match words.first() {
         Some(w) if !is_assignment(&w.text) => w,
@@ -356,46 +367,16 @@ fn is_added(words: &[&str], add: &[String]) -> bool {
     })
 }
 
-/// The redirection forms a read-only command may use. Only these, and only
-/// after the command word; anything else fails closed.
-fn check_redirections(stage: &str) -> Result<(), NotSafe> {
-    let chars: Vec<char> = stage.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\'' || c == '"' || c == '\\' {
-            let (_, next) = read_shell_word(&chars, i);
-            i = next;
-            continue;
-        }
-        if c == '<' || c == '>' {
-            i = check_redirection(&chars, i)?;
-            continue;
-        }
-        if is_word_delimiter(c) {
-            i += 1;
-            continue;
-        }
-        let (_, next) = read_shell_word(&chars, i);
-        i = next;
-    }
-    Ok(())
-}
-
-/// Check one redirection starting at `chars[start]` (a `<` or `>`).
+/// Check one redirection starting at `chars[start]` (a `<` or `>`, after
+/// any file-descriptor digit, which the caller has already identified).
 /// Returns the index of the first character after it.
 fn check_redirection(chars: &[char], start: usize) -> Result<usize, NotSafe> {
-    let mut i = start;
-    let mut fd_in: Option<u8> = None;
-    if chars[i].is_ascii_digit() {
-        fd_in = chars[i].to_digit(10).map(|d| d as u8);
-        i += 1;
-    }
-    let input = chars[i] == '<';
-    i += 1;
+    let input = chars[start] == '<';
+    let amp = start > 0 && chars[start - 1] == '&';
+    let mut i = start + 1;
     let mut append = false;
     let mut dup_target: Option<char> = None;
-    if i < chars.len() {
+    if !amp && i < chars.len() {
         if chars[i] == if input { '<' } else { '>' } {
             append = true;
             i += 1;
@@ -416,9 +397,9 @@ fn check_redirection(chars: &[char], start: usize) -> Result<usize, NotSafe> {
     }
     if let Some(target) = dup_target {
         // Only `2>&1` and `>&2` merge streams; anything else fails closed.
-        let ok = match (fd_in, target) {
-            (None | Some(1), '1') => !input,
-            (None | Some(2), '2') => !input,
+        let ok = match (input, target) {
+            (false, '1') => start > 0 && chars[start - 1].is_ascii_digit(),
+            (false, '2') => start == 0 || !chars[start - 1].is_ascii_digit(),
             _ => false,
         };
         return if ok { Ok(i) } else { Err(NotSafe::Redirection) };
@@ -429,23 +410,18 @@ fn check_redirection(chars: &[char], start: usize) -> Result<usize, NotSafe> {
         skip_redirection_target(chars, &mut i);
         return Ok(i);
     }
-    let target_start = i;
-    let mut target = String::new();
-    while i < chars.len() && !is_word_delimiter(chars[i]) {
-        target.push(chars[i]);
-        i += 1;
-    }
-    let spaced_ok = target.is_empty()
-        && target_start < chars.len()
-        && chars[target_start..]
-            .iter()
-            .collect::<String>()
-            .trim_start()
-            .starts_with("/dev/null");
-    if !append && !spaced_ok && target != "/dev/null" {
+    if append {
+        // No append redirection is read-only: `>>` always writes.
         return Err(NotSafe::Redirection);
     }
-    if target.is_empty() && !spaced_ok {
+    skip_redirection_target(chars, &mut i);
+    let target: String = chars[start + 1..i].iter().collect::<String>();
+    let target = target.replace(' ', "");
+    if amp && target != "/dev/null" {
+        // `&>` redirects both streams; only /dev/null is read-only.
+        return Err(NotSafe::Redirection);
+    }
+    if !amp && target != "/dev/null" {
         return Err(NotSafe::Redirection);
     }
     Ok(i)
@@ -462,44 +438,34 @@ fn skip_redirection_target(chars: &[char], i: &mut usize) {
     }
 }
 
+/// Consume a file-descriptor digit that belongs to a following `<` or `>`
+/// (`2>/dev/null`): the digit is part of the redirection, not the command.
+fn skip_fd_digit(chars: &[char], i: usize) -> usize {
+    let mut j = i;
+    while j < chars.len() && chars[j].is_ascii_digit() {
+        j += 1;
+    }
+    if j < chars.len() && (chars[j] == '<' || chars[j] == '>') {
+        j
+    } else {
+        i
+    }
+}
+
 /// The built-in read-only table. A command not in it is `NotListed`; a
 /// subcommand table's unlisted subcommand is `NotListed("<command>
 /// <subcommand>")`.
 fn check_builtin(command: &str, args: &[&str]) -> Result<(), NotSafe> {
+    if PLAIN.contains(&command) {
+        return Ok(());
+    }
     match command {
-        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "egrep" | "fgrep" | "stat"
-        | "basename" | "dirname" | "realpath" | "readlink" | "cut" | "tr" | "column" | "diff"
-        | "cmp" | "md5sum" | "sha1sum" | "sha256sum" | "jq" | "echo" | "printf" | "pwd" | "cd"
-        | "which" | "du" | "df" | "whoami" | "id" | "groups" | "uname" | "uptime" | "free"
-        | "nproc" | "ps" | "pgrep" | "w" | "who" | "last" | "lsblk" | "lscpu" | "lsmod"
-        | "lspci" | "lsusb" | "lsof" | "ss" | "netstat" | "getent" | "printenv" | "dig"
-        | "host" | "nslookup" | "ping" => Ok(()),
-        "find" => denied_argument(
-            command,
-            args,
-            &[
-                "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf",
-                "-fls",
-            ],
-        ),
-        "sort" => denied_argument(command, args, &["-o", "--output"]),
+        "printf" => denied_argument(command, args, &["-v"]),
+        "ss" => denied_argument(command, args, &["-K", "--kill", "-D", "--diag"]),
+        "find" => denied_argument(command, args, FIND_DENIED),
+        "sort" => denied_argument(command, args, &["-o", "--output", "--compress-program"]),
         "date" => denied_argument(command, args, &["-s", "--set"]),
-        "dmesg" => denied_argument(
-            command,
-            args,
-            &[
-                "-c",
-                "-C",
-                "-D",
-                "-E",
-                "-n",
-                "--clear",
-                "--read-clear",
-                "--console-off",
-                "--console-on",
-                "--console-level",
-            ],
-        ),
+        "dmesg" => denied_argument(command, args, DMESG_DENIED),
         "journalctl" => journalctl_options(args),
         "rg" => denied_argument(command, args, &["--pre", "--pre-glob"]),
         "file" => denied_argument(command, args, &["-C", "--compile"]),
@@ -508,58 +474,40 @@ fn check_builtin(command: &str, args: &[&str]) -> Result<(), NotSafe> {
         "env" => env_check(command, args),
         "git" => git_check(args),
         "systemctl" => systemctl_check(args),
-        "kubectl" => subcommand_check(
-            command,
-            args,
-            &[
-                "get",
-                "describe",
-                "logs",
-                "top",
-                "version",
-                "api-resources",
-                "api-versions",
-                "explain",
-                "cluster-info",
-            ],
-        ),
-        "docker" => subcommand_check(
-            command,
-            args,
-            &[
-                "ps", "images", "logs", "inspect", "version", "info", "top", "port", "stats",
-            ],
-        ),
+        "kubectl" => subcommand_check(command, args, KUBECTL_SUBCOMMANDS, &[]),
+        "docker" => subcommand_check(command, args, DOCKER_SUBCOMMANDS, &[]),
         "ip" => ip_check(args),
         _ => Err(NotSafe::NotListed(command.to_string())),
     }
 }
 
 /// True when `word` is one of `denied`, or starts with a listed `--long`
-/// followed by `=`, or is a short-option cluster containing a listed
-/// one-letter flag.
+/// followed by `=`, or is an unambiguous long-option prefix of a listed
+/// word (getopt_long accepts abbreviations), or is a short-option cluster
+/// containing a listed one-letter flag.
 fn word_is_denied(word: &str, denied: &[&str]) -> bool {
     if denied.contains(&word) {
         return true;
     }
-    for d in denied {
-        if let Some(long) = d.strip_prefix("--")
-            && word.starts_with(&format!("--{long}="))
-        {
-            return true;
+    if let Some(body) = word.strip_prefix("--") {
+        let name = body.split('=').next().unwrap_or(body);
+        if name.is_empty() {
+            return false;
         }
+        return denied.iter().any(|d| {
+            d.strip_prefix("--").is_some_and(|long| {
+                long == name || (long.starts_with(name) && name.len() < long.len())
+            })
+        });
     }
     let Some(flag) = word.strip_prefix('-') else {
         return false;
     };
-    if flag.starts_with('-') {
-        return false;
-    }
     denied.iter().any(|d| {
         let Some(short) = d.strip_prefix('-') else {
             return false;
         };
-        short.len() == 1 && !short.starts_with('-') && flag.contains(short)
+        short.len() == 1 && flag.contains(short)
     })
 }
 
@@ -579,19 +527,9 @@ fn denied_argument(command: &str, args: &[&str], denied: &[&str]) -> Result<(), 
 /// `journalctl` denies any word starting `--vacuum` plus its maintenance
 /// flags; every other word is fine.
 fn journalctl_options(args: &[&str]) -> Result<(), NotSafe> {
+    denied_argument("journalctl", args, JOURNALCTL_DENIED)?;
     for word in args {
-        if word.starts_with("--vacuum")
-            || matches!(
-                *word,
-                "--rotate"
-                    | "--flush"
-                    | "--sync"
-                    | "--relinquish-var"
-                    | "--smart-relinquish-var"
-                    | "--setup-keys"
-                    | "--update-catalog"
-            )
-        {
+        if word.starts_with("--vacuum") {
             return Err(NotSafe::DeniedArgument {
                 command: "journalctl".to_string(),
                 word: (*word).to_string(),
@@ -645,7 +583,7 @@ fn env_check(command: &str, args: &[&str]) -> Result<(), NotSafe> {
 /// subcommand, and `--output*` is denied anywhere.
 fn git_check(args: &[&str]) -> Result<(), NotSafe> {
     for word in args {
-        if word.starts_with("--output") {
+        if word.starts_with("--output") || word_is_denied(word, &["--output"]) {
             return Err(NotSafe::DeniedArgument {
                 command: "git".to_string(),
                 word: (*word).to_string(),
@@ -653,7 +591,17 @@ fn git_check(args: &[&str]) -> Result<(), NotSafe> {
         }
     }
     let mut subcommand: Option<&&str> = None;
+    let mut after_sub = false;
     for word in args {
+        if after_sub {
+            if word_is_denied(word, &["-O", "--open-files-in-pager"]) {
+                return Err(NotSafe::DeniedArgument {
+                    command: "git".to_string(),
+                    word: (*word).to_string(),
+                });
+            }
+            continue;
+        }
         if *word == "--no-pager" {
             continue;
         }
@@ -664,60 +612,56 @@ fn git_check(args: &[&str]) -> Result<(), NotSafe> {
             });
         }
         subcommand = Some(word);
-        break;
+        after_sub = true;
     }
     match subcommand {
-        Some(sub)
-            if matches!(
-                *sub,
-                "status"
-                    | "log"
-                    | "diff"
-                    | "show"
-                    | "rev-parse"
-                    | "ls-files"
-                    | "ls-tree"
-                    | "cat-file"
-                    | "blame"
-                    | "describe"
-                    | "shortlog"
-                    | "grep"
-            ) =>
-        {
-            Ok(())
-        }
+        Some(sub) if GIT_SUBCOMMANDS.contains(sub) => Ok(()),
         Some(sub) => Err(NotSafe::NotListed(format!("git {sub}"))),
         None => Err(NotSafe::NotListed("git".to_string())),
     }
 }
 
-/// `systemctl`: a fixed subcommand table; options are allowed anywhere.
+/// `systemctl`: a fixed subcommand table; only options that take no
+/// separate value may sit before it.
 fn systemctl_check(args: &[&str]) -> Result<(), NotSafe> {
     subcommand_check(
         "systemctl",
         args,
-        &[
-            "status",
-            "is-active",
-            "is-enabled",
-            "is-failed",
-            "list-units",
-            "list-unit-files",
-            "list-timers",
-            "list-sockets",
-            "show",
-            "cat",
-        ],
+        SYSTEMCTL_SUBCOMMANDS,
+        SYSTEMCTL_VALUELESS,
     )
 }
 
 /// The subcommand is the first word after the command that does not start
-/// with `-` — including an option's *value*, which fails closed.
-fn subcommand_check(command: &str, args: &[&str], listed: &[&str]) -> Result<(), NotSafe> {
-    let Some(sub) = args.iter().find(|w| !w.starts_with('-')) else {
+/// with `-`. An option before it is allowed only if it takes no separate
+/// value, so an option's value can never be read as the subcommand.
+fn subcommand_check(
+    command: &str,
+    args: &[&str],
+    listed: &[&str],
+    valueless_before: &[&str],
+) -> Result<(), NotSafe> {
+    let mut before: Vec<&str> = Vec::new();
+    let mut subcommand: Option<&str> = None;
+    for word in args {
+        if !word.starts_with('-') {
+            subcommand = Some(word);
+            break;
+        }
+        before.push(word);
+    }
+    for word in &before {
+        if !valueless_before.contains(word) {
+            return Err(NotSafe::DeniedArgument {
+                command: command.to_string(),
+                word: (*word).to_string(),
+            });
+        }
+    }
+    let Some(sub) = subcommand else {
         return Err(NotSafe::NotListed(command.to_string()));
     };
-    if listed.contains(sub) {
+    if listed.contains(&sub) {
         Ok(())
     } else {
         Err(NotSafe::NotListed(format!("{command} {sub}")))
@@ -725,27 +669,42 @@ fn subcommand_check(command: &str, args: &[&str], listed: &[&str]) -> Result<(),
 }
 
 /// `ip`: the object is one of the read-only ones, and after it comes
-/// nothing, or a first word of `show`, `list`, `ls` or `get`.
+/// nothing, or a first word of `show`, `list`, `ls` or `get`. Options
+/// before the object are allowed only when they take no separate value;
+/// `-b` (batch) does not, so `ip -b addr` is denied.
 fn ip_check(args: &[&str]) -> Result<(), NotSafe> {
-    // Options like `-br` may precede the object; the object is the first
-    // non-option word.
-    let Some(object) = args.iter().find(|w| !w.starts_with('-')) else {
+    let mut before: Vec<&str> = Vec::new();
+    let mut object: Option<&str> = None;
+    for word in args {
+        if !word.starts_with('-') {
+            object = Some(word);
+            break;
+        }
+        before.push(word);
+    }
+    for word in &before {
+        if !IP_VALUELESS.contains(word) {
+            return Err(NotSafe::DeniedArgument {
+                command: "ip".to_string(),
+                word: (*word).to_string(),
+            });
+        }
+    }
+    let Some(object) = object else {
         return Err(NotSafe::NotListed("ip".to_string()));
     };
-    if !matches!(
-        *object,
-        "addr" | "address" | "a" | "route" | "r" | "link" | "l" | "neigh" | "n" | "rule"
-    ) {
+    if !IP_OBJECTS.contains(&object) {
         return Err(NotSafe::NotListed(format!("ip {object}")));
     }
     let after = args
         .iter()
-        .position(|w| w == object)
-        .and_then(|pos| args.get(pos + 1));
+        .position(|w| *w == object)
+        .and_then(|pos| args.get(pos + 1))
+        .copied();
     match after {
         None => Ok(()),
-        Some(&"show" | &"list" | &"ls" | &"get") => Ok(()),
-        Some(&next) => Err(NotSafe::NotListed(format!("ip {object} {next}"))),
+        Some("show" | "list" | "ls" | "get") => Ok(()),
+        Some(next) => Err(NotSafe::NotListed(format!("ip {object} {next}"))),
     }
 }
 

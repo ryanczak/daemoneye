@@ -62,7 +62,6 @@ fn unsafe_commands_name_their_reason() {
         ("git branch -D main", "git branch"),
         ("systemctl restart nginx", "systemctl restart"),
         ("kubectl delete pod x", "kubectl delete"),
-        ("kubectl -n prod get pods", "kubectl prod"),
         ("docker rm x", "docker rm"),
         ("ip link set eth0 down", "ip link set"),
         ("awk '{print}' f", "awk"),
@@ -117,6 +116,7 @@ fn unsafe_commands_name_their_reason() {
         ("git -c core.pager=sh log", "git", "-c"),
         ("git log --output=/tmp/x", "git", "--output=/tmp/x"),
         ("env rm x", "env", "rm"),
+        ("kubectl -n prod get pods", "kubectl", "-n"),
     ];
 
     for (cmd, expected) in not_listed {
@@ -295,4 +295,135 @@ fn not_safe_reasons_read_as_sentences() {
         text.contains("find") && text.contains("-delete"),
         "{text} should name find and -delete"
     );
+}
+
+/// Only the pinned redirection forms are allowed, and only after the
+/// command word: an append redirection or a spaced target that is not
+/// exactly `/dev/null` is refused.
+#[test]
+fn redirections_outside_the_allowed_forms_are_refused() {
+    let redirection: &[&str] = &[
+        "cat a >>b",
+        "echo x >>~/.bashrc",
+        "ls 2>>err",
+        "ls > /dev/null2",
+        "ls > /dev/null/../x",
+        "2>/dev/null ls",
+    ];
+    for cmd in redirection {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            Err(NotSafe::Redirection),
+            "expected {cmd:?} to be Redirection"
+        );
+    }
+    for cmd in [
+        "ls &>/dev/null",
+        "ls &> /dev/null",
+        "ls > /dev/null",
+        "ls 2> /dev/null",
+    ] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            ok(),
+            "expected {cmd:?} to be safe"
+        );
+    }
+}
+
+/// A redirection target is not one of the command's words, and any
+/// unquoted parenthesis in a stage is a compound the classifier refuses.
+#[test]
+fn redirection_targets_and_parentheses_are_not_arguments() {
+    let cases: &[(&str, &[&str], NotSafe)] = &[
+        (
+            "git <status push",
+            &[],
+            NotSafe::NotListed("git push".into()),
+        ),
+        (
+            "cd /usr/bin; systemctl <cat restart nginx",
+            &[],
+            NotSafe::NotListed("systemctl restart".into()),
+        ),
+        (
+            "docker <ps rm -f x",
+            &[],
+            NotSafe::NotListed("docker rm".into()),
+        ),
+        (
+            "ip link <show set eth0 down",
+            &[],
+            NotSafe::NotListed("ip link set".into()),
+        ),
+        (
+            "git stash <list drop",
+            &["git stash list"],
+            NotSafe::NotListed("git stash".into()),
+        ),
+        ("ls() (rm -rf /tmp/x); ls", &[], NotSafe::Compound),
+        ("ls () (rm -rf /tmp/x)", &[], NotSafe::Compound),
+        ("wc -l < /etc/passwd", &[], NotSafe::Empty),
+        ("git status < /dev/null", &[], NotSafe::Empty),
+    ];
+    for (cmd, add, expected) in cases {
+        let add_owned: Vec<String> = add.iter().map(|s| s.to_string()).collect();
+        let expected = if *expected == NotSafe::Empty {
+            ok()
+        } else {
+            Err(expected.clone())
+        };
+        assert_eq!(classify_command(cmd, &add_owned, &[]), expected, "{cmd:?}");
+    }
+}
+
+/// An option taking a separate value cannot sit before the subcommand,
+/// and an unambiguous long-option prefix of a denied word is denied too.
+#[test]
+fn option_values_and_abbreviations_fail_closed() {
+    let denied: &[(&str, &str, &str)] = &[
+        ("systemctl -p status stop nginx", "systemctl", "-p"),
+        (
+            "systemctl --property status stop nginx",
+            "systemctl",
+            "--property",
+        ),
+        ("docker -l info rm -f x", "docker", "-l"),
+        ("kubectl -n get delete pod x", "kubectl", "-n"),
+        ("ip -b addr", "ip", "-b"),
+        ("sort --o=/tmp/x in", "sort", "--o=/tmp/x"),
+        ("date --s=2020-01-01", "date", "--s=2020-01-01"),
+        ("journalctl --rot", "journalctl", "--rot"),
+        ("file --comp x", "file", "--comp"),
+        ("git log --outp=/tmp/x", "git", "--outp=/tmp/x"),
+        ("printf -v PROMPT_COMMAND x", "printf", "-v"),
+        (
+            "sort --compress-program=sh big",
+            "sort",
+            "--compress-program=sh",
+        ),
+        (
+            "journalctl --cursor-file=/tmp/x",
+            "journalctl",
+            "--cursor-file=/tmp/x",
+        ),
+        ("git grep -Ovim x", "git", "-Ovim"),
+        (
+            "git grep --open-files-in-pager=sh x",
+            "git",
+            "--open-files-in-pager=sh",
+        ),
+        ("ss -K dst 1.2.3.4", "ss", "-K"),
+        ("ss -D /tmp/x", "ss", "-D"),
+    ];
+    for (cmd, command, word) in denied {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            Err(NotSafe::DeniedArgument {
+                command: (*command).to_string(),
+                word: (*word).to_string(),
+            }),
+            "expected {cmd:?} to be DeniedArgument({command}, {word})"
+        );
+    }
 }

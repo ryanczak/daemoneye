@@ -442,3 +442,42 @@ kill: (-2652411): No such process
 **Commit:** 2f412def45074b1b56ca49d3c38a4b455c3e367e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-17 23:20 (started, resume)
+
+Resuming on the bounce-1 bugs. Read all three bug docs; first edit is the three named tests with their exact tables, then the `safe.rs` fixes (append/spaced redirection targets, `<` targets and parens excluded from the word list, per-command valueless options before a subcommand, getopt long-prefix matching, the added denied words).
+
+### Update — 2026-12-17 23:55 (end-to-end verification)
+
+All three bounce-1 bugs fixed; the three named tests added first (they failed against the pre-fix classifier), then the fixes in `src/daemon/approval/safe.rs`. The built-in table moved to `src/daemon/approval/table.rs` (a `#[path]` child module of `safe.rs`), leaving `safe.rs` at 713 of the 800 production-line cap and the largest function at 56 of 150.
+
+Acceptance criteria, each run once from `bash -c` against the final tree:
+
+1. Named-test presence check printed nothing (no `missing:` lines).
+2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` →
+   `test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 4755 filtered out; finished in 0.00s`
+3. `grep -c '^pub mod approval;' src/daemon/mod.rs` → `1`
+4. `git diff -U0 d58f15cf -- src/daemon/utils/sudo.rs | grep '^+' | grep -v '^+++' | grep -vc 'pub(crate)'` → `0` (sudo.rs still visibility-only)
+5. `cargo test --lib sudo_detect 2>&1 | grep 'test result'` →
+   `test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 4750 filtered out; finished in 0.00s`
+6. `git diff --name-only d58f15cf | grep -vE '…'` printed nothing (closed file list held; `table.rs` matched the `safe_table` slot of the pattern after the rename).
+7. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+8. The three bounce-1 test names grep clean (no `missing:` lines).
+9. `grep -c 'kubectl prod' src/daemon/approval/safe_tests.rs` → `0`; `kubectl -n prod get pods` is pinned in `unsafe_commands_name_their_reason` as `DeniedArgument { kubectl, -n }`.
+
+Bounce-1 mutation checks (each run once, then reverted; the named test failed):
+
+5. `>>` branch skips the target check →
+   `test daemon::approval::safe::tests::redirections_outside_the_allowed_forms_are_refused ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4766 filtered out; finished in 0.00s`
+6. Input-redirection target pushed back into the stage's words →
+   `test daemon::approval::safe::tests::redirection_targets_and_parentheses_are_not_arguments ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4766 filtered out; finished in 0.00s`
+7. Every option allowed before the subcommand →
+   `test daemon::approval::safe::tests::option_values_and_abbreviations_fail_closed ... FAILED` /
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4766 filtered out; finished in 0.00s`
+
+Gate commands: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test`
+`grep 'test result' | grep -vc 'ok\.'` → `0`. Hygiene gate (`tests/hygiene.rs`)
+passes: `safe.rs` 713 lines, `table.rs` 174, no function over 150.
