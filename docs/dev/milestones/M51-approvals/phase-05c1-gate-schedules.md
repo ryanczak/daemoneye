@@ -1,7 +1,7 @@
 # Phase 05c1 — gate-schedules: the four schedule tools through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phase 05b2 (its helper `knowledge/artifact_gate.rs` is reused here; its tests file is the model)
 **Estimated diff:** about +450 lines, most of it tests. There are three call sites, two arguments threaded down, and a new tests file.
@@ -219,3 +219,135 @@ copy and confirmed identical with `diff` after each):
 **Gate commands:** `cargo fmt --all -- --check` clean; `cargo build` zero
 warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
 `cargo test` all suites `ok.` (lib: `4839 passed; 0 failed; 10 ignored`).
+
+### Update — 2026-12-18 19:23 (complete, server-authored)
+
+**Summary:** Phase 05c1 is implemented and committed (`119da90e` code + `docs:` evidence commit). The four schedule tools — `schedule_command`, `update_schedule`, `cancel_schedule` and `delete_schedule` — now ask through the one gate (`Gate::Schedules`, scope = the operation: create/update/cancel/delete) via 05b2's `gate_call` + `ask`, replacing the `ScheduleWritePrompt`/`ScheduleRemovePrompt` send-and-read blocks. `sessions` and `human` are threaded from `route.rs`'s `Schedule` arm through `dispatch_schedule::dispatch` into all five schedule functions; `knowledge/artifact_gate.rs` was widened to `pub(in crate::daemon::executor)` with no other change; `reply_approval` and the old frames remain for `dispatch_meta.rs` (phase 05c2). The three inline-test sites were converted to answer `Response::ApprovalPrompt` / `Request::ApprovalResponse` with no assertion weakened, and the seven named tests live in the new `schedule_gate_tests.rs` (declared `#[cfg(test)] #[path = ...] mod gate_tests;` from `schedule.rs`).
+
+**Notes for review**
+
+- All 10 mutation checks fail their named test as required (scope mutation, delete-scope mutation, three `human: true` site mutations, the route mutation, and all four `dispatch_schedule` arm mutations).
+- End-to-end verification: all seven acceptance criteria pass against the real tree (AC1 no missing tests, AC2 zero old-frame matches, AC3 `Gate::Schedules` count 3, AC4 visibility-only diff, AC5/AC6/AC7 preservation checks clean); a positive control confirms the greps fail on the pre-phase tree. Gate commands: fmt check clean, build zero warnings, clippy `-D warnings` clean, full `cargo test` all suites ok (lib 4839 passed, 0 failed).
+- Adaptations worth noting: `route.rs`'s `Schedule` arm grew under `cargo fmt`, so `tests/hygiene_allowlist.txt`'s `route` count was raised 206 → 216 with an M51 phase-05c1 reason, as the spec anticipated. `update_schedule`'s ghost/no-change/unknown-id refusals all happen before any prompt, unchanged. The spec's example `Asker` field-set matched the 05b2 helper exactly; no deviations from the spec's API sketch were needed.
+- Phase doc status left at `in-progress` with no `(complete)` entry, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+e_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.06s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (1021453): No such process
+kill: (-1022142): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-05c1-gate-schedules.md` — +59 -1
+- `src/daemon/executor/dispatch_schedule.rs` — +11 -0
+- `src/daemon/executor/knowledge/artifact_gate.rs` — +3 -3
+- `src/daemon/executor/knowledge/mod.rs` — +1 -1
+- `src/daemon/executor/route.rs` — +11 -1
+- `src/daemon/executor/schedule.rs` — +282 -178
+- `src/daemon/executor/schedule_gate_tests.rs` — +662 -0
+- `tests/hygiene_allowlist.txt` — +3 -1
+
+**Commit:** bdb35a0ec46608576d9140404e86dfbd940774dc
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
