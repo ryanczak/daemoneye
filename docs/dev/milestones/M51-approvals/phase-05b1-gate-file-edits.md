@@ -1,7 +1,7 @@
 # Phase 05b1 — gate-file-edits: edit_file through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-05b1-1](bugs/bug-05b1-1.md), [bug-05b1-2](bugs/bug-05b1-2.md), [bug-05b1-3](bugs/bug-05b1-3.md), [bug-05b1-4](bugs/bug-05b1-4.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a2 (`SessionCtx.human`, the command gate as the pattern)
 **Estimated diff:** about +450 lines: one new helper file with its tests, eight call sites, plumbing for `human` and the session store, and two test helpers rewired.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress (bug-05b1-1 major, bug-05b1-2 major, bug-05b1-3 minor, bug-05b1-4 minor). Criteria 7–10 and mutations 6–8 added; the closed file list gains `knowledge/mod.rs` and `executor/mod.rs` (revert only) and a sibling tests file.
 
 ## Goal
 
@@ -73,6 +74,7 @@ Read only the files the Facts name; widen only if a fact proves wrong, and log w
 - `src/daemon/executor/dispatch_files.rs`, `route.rs`, `command_gate.rs` (visibility only)
 - `tests/hygiene_allowlist.txt` (only if a cap is crossed, with the measured count and a reason)
 - this phase doc, and the M51 README row
+- Added at bounce 1: `src/daemon/executor/knowledge/mod.rs` and `src/daemon/executor/mod.rs`, **to revert this phase's changes only** (bug-05b1-4); a new sibling `*_tests.rs` in `file_ops/` for the site tests if `ops_tests.rs` (1707 lines, cap 2000) runs short; any narrow seam bug-05b1-2's route test needs in `route.rs` or `dispatch_files.rs`
 
 ## Tests (named; none exists today; in `file_gate.rs`'s tests file)
 
@@ -101,6 +103,10 @@ Each test drives the helper with a channel client, the way `command_gate_tests.r
 3. Key a copy's scope on `path` instead of `dest_path` → `a_copy_is_gated_on_its_destination` fails.
 4. Drop the approved-counter call → `file_edits_allow_and_deny_skip_the_prompt` fails.
 5. Set `human: true` on the `GateCall`, ignoring the parameter → `an_unattended_file_edit_refuses` fails.
+6. (Bounce 1, [bug-05b1-1](bugs/bug-05b1-1.md)) At the **production sites**, each alone — today every one leaves `cargo test --lib daemon::executor` green — one of criterion 7's tests fails: `ops_copy.rs:122` and `:157` panel path `dest` → `src_path`; `ops_copy.rs:159`, `ops_delete.rs:55` and `ops.rs:215` `ask_file_gate`'s `host` → `&crate::host::HostId::Local`; `ops_delete.rs:111`, `ops.rs:358` and `ops.rs:602` panel path → `"/wrong/scope"`. Mutation 3 is this list's first item; the earlier run mutated the test's own driver, which proves nothing about production.
+7. (Bounce 1, [bug-05b1-2](bugs/bug-05b1-2.md)) `route.rs` `ctx.human,` → `true,`, and `dispatch_files.rs`'s `human` to `run_edit_file` → `true`: each makes `the_edit_file_route_carries_the_turns_human` fail (today the full lib stays green on both). Each of the eight sites' `human` → `true`, one site at a time: `an_unattended_edit_file_refuses_every_operation` fails.
+8. (Bounce 1, [bug-05b1-3](bugs/bug-05b1-3.md)) Drop `inc_file_edits_denied()` from the `Redirect` arm → `a_redirect_counts_as_a_denied_file_edit` fails (today `cargo test --lib file_gate` stays `ok. 7 passed`).
+If an edit moves a site, mutate it at its new line and say where.
 
 ## Spec
 
@@ -121,6 +127,13 @@ Each test drives the helper with a channel client, the way `command_gate_tests.r
 4. (Preservation) `grep -rl 'await_edit_file_response(' src/daemon/executor | sort` still lists `dispatch_config.rs`, `dispatch_skills_write.rs` and `knowledge/kit_writes.rs`.
 5. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1`.
 6. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+Added at bounce 1 (2026-12-18); each was run against `fcd4a95a` and fails there:
+
+7. ([bug-05b1-1](bugs/bug-05b1-1.md)) `for t in a_local_edit_and_create_offer_their_path a_remote_edit_offers_host_and_path a_local_delete_asks_the_file_edits_gate a_remote_delete_offers_host_and_path a_local_copy_offers_its_destination a_remote_copy_offers_host_and_destination; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing (today six `missing:` lines). Each drives the production site and asserts `session_offer` and `where_label`; mutation 6's eight items each make one FAIL (paste each `FAILED` name and `test result:` line).
+8. ([bug-05b1-2](bugs/bug-05b1-2.md)) `for t in an_unattended_edit_file_refuses_every_operation the_edit_file_route_carries_the_turns_human; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing (today both `missing:` lines); mutation 7's items each make their test FAIL.
+9. ([bug-05b1-3](bugs/bug-05b1-3.md)) `grep -rqE "fn a_redirect_counts_as_a_denied_file_edit\b" src || echo "missing: a_redirect_counts_as_a_denied_file_edit"; n=$(awk '/fn file_edits_allow_and_deny_skip_the_prompt/,/^}/' src/daemon/executor/file_ops/file_gate_tests.rs | grep -c 'is_empty()'); [ "$n" -ge 2 ] || echo "no-frame asserts: $n"` prints nothing (today `missing: …` and `no-frame asserts: 0`); mutation 8 makes the test FAIL.
+10. ([bug-05b1-4](bugs/bug-05b1-4.md)) `git diff 380b57b0 -- src/daemon/executor/knowledge/mod.rs src/daemon/executor/mod.rs | grep -c '^[+-][^+-]'; git diff 380b57b0 -- src/daemon/executor/route.rs | grep -c '^[+-][^+-]'; grep -c 'is not a read_file call\|is not an edit_file call' src/daemon/executor/dispatch_files.rs; grep -c '_host' src/daemon/executor/file_ops/file_gate.rs; grep -c '!prompt.contains("edit:web01:")' src/daemon/executor/file_ops/ops_tests.rs` prints `0`, `2`, `0`, `0`, `0` on five lines (today `47`, `18`, `2`, `1`, `1`). The `route.rs` count yields to bug-05b1-2's seam if it must touch `route.rs` — say so and paste the diff.
 
 ## Authorizations
 
@@ -348,3 +361,29 @@ kill: (-190838): No such process
 **Commit:** 423654e0bb889ae8cb8c555750a4535b120ed665
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+Reviewer re-run against `423654e0` (+ `fcd4a95a`, docs only):
+
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, every `test result:` line `ok.` (lib `ok. 4814 passed; 0 failed; 10 ignored … finished in 169.46s`, integration `ok. 45 passed`, hygiene `ok. 16 passed`).
+- Criteria (each once from `bash -c`): 1 prints nothing; 2 nothing; 3 nothing; 4 `dispatch_config.rs`, `dispatch_skills_write.rs`, `file_ops/write.rs`, `knowledge/kit_writes.rs`; 5 `1`; 6 `0`.
+- Spec mutations (each from a scratchpad copy, restored, `cmp` identical; `cargo test --lib file_gate`): 1 → `a_sudo_edit_goes_through_sudo_file_edits` FAILED (`FAILED. 6 passed; 1 failed`); 2 → `a_path_grant_covers_only_its_path` FAILED (with two others; `FAILED. 4 passed; 3 failed`); 4 → `file_edits_allow_and_deny_skip_the_prompt` FAILED; 5 → `an_unattended_file_edit_refuses` FAILED. Mutation 3 as the Update Log ran it (the test's `drive_copy` keyed on the source) → `a_copy_is_gated_on_its_destination` FAILED; made in production (`ops_copy.rs:122` `dest` → `src_path`) it leaves `cargo test --lib daemon::executor` green. Filed in bug-05b1-1.
+- Beyond the spec, site by site (`cargo test --lib daemon::executor`): of ten site mutations only `ops.rs:215` sudo → `false` and remote create's host → `Local` are caught; the other eight stay `ok. 1013 passed`. All eight sites' `human` → `false` fails 16 tests, none of them a local delete or local copy. All eight sites' `human` → `true` stays green. Bug-05b1-1, bug-05b1-2.
+- Wiring (full `cargo test --lib`): `route.rs:228` `ctx.human,` → `true,` → `ok. 4814 passed`; `dispatch_files.rs` `dispatch_file`'s `human` → `true` → `ok. 4814 passed`. Bug-05b1-2.
+- Counters: Approved +1 approved, Refused and Redirect +1 denied each, as Fact 5 asks; dropping Redirect's bump leaves `cargo test --lib file_gate` `ok. 7 passed`. The named allow/deny test never checks "no frame". Bug-05b1-3.
+- Sites, read: all eight former `EditFilePrompt` sites call `ask_file_gate` with the right title; the copy panels pass `dest` and the `src → dst` line; named-host sites pass the call's `host` (scope `<host>:<path>`); the remote edit passes `sudo` (gate `SudoFileEdits`, scope `None`); every site passes the threaded `sessions` and `human`. `await_edit_file_response` remains for the config, skill and kit writers (criterion 4). A ghost's `edit_file` is still refused in `validate_edit_file_request` (`write.rs:84`), which `run_edit_file` runs before any operation, and the diff does not touch it.
+- Allowlist: `route` measures 204 (allowlist set to 203 → `route 204    # grew past its allowlisted 203`; at 205 green), equal to the raised count; the reason is stated, so the raise stands per the PE's rule. A struct grouping `dispatch_files::dispatch`'s arguments would not shorten the call site in `route`. `ArtifactCtx::build` saved nothing toward it (bug-05b1-4).
+- Removed or weakened assertions: `sudo=true` → `gate=sudo_file_edits`, `always_asked=false` → `gate=file_edits`, `(remote via host X)` → `edit:X:` are field mappings, accepted. `the_local_write_path_is_unchanged`'s "no remote host at all" became "not web01 or pinky", which is weaker (bug-05b1-4). The pump's `EditFilePrompt` record dropped its fields, but its one remaining user (`the_seeded_template_round_trips_through_set_config`) ignores the record.
+- Files outside the closed list: `knowledge/mod.rs` and `executor/mod.rs` are not needed (with the two `mod` lines reverted, clippy stays clean), and the `dispatch_files.rs` split rests on a false cap claim (base `dispatch` was 110 lines). Bug-05b1-4.
+- New `#[allow(clippy::too_many_arguments)]`: nine (59 → 68 in `src`). The ones on functions that gained `sessions` and `human` have module precedent and are accepted; the ones on `ArtifactCtx::build` and the `dispatch_files` split go with bug-05b1-4.
+- No new `unwrap`/`expect`/`panic!` in production; no HOME leak (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` empty); `sbx ls --json` lists only the user's `de-shell-8f5ba0d983ee`.
+
+Bounced on four findings, measured:
+
+- [bug-05b1-1](bugs/bug-05b1-1.md) (major): seven of eight sites' scope is untested, and local delete and local copy are never reached through the gate by a test.
+- [bug-05b1-2](bugs/bug-05b1-2.md) (major): the `human` link from `route.rs` to the sites is untested.
+- [bug-05b1-3](bugs/bug-05b1-3.md) (minor): the Redirect counter is untested, and the allow/deny test lacks its "no frame" assertions.
+- [bug-05b1-4](bugs/bug-05b1-4.md) (minor): off-list changes with false reasons, a dead `_host` parameter, one weakened assertion.
+
+Re-dispatch scope: criteria 7–10 and mutations 6–8 hold the work.
