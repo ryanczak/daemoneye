@@ -1,7 +1,7 @@
 # Phase 01 — safe-commands: the read-only command classifier
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-17, second time: bug-01-4, bug-01-5, bug-01-6)
+**Status:** review
 **Drafted:** 2026-12-17
 **Depends on:** none
 **Estimated diff:** about +600 lines: a new `daemon::approval` module with the classifier (~300) and its tests (~300), plus visibility changes in `sudo.rs`
@@ -632,5 +632,133 @@ kill: (-2784827): No such process
 - `src/daemon/approval/table.rs` — +174 -0
 
 **Commit:** 8c3a6403f733ab45e8009d784c2d0d548ab156f3
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-18 02:39 (complete, server-authored)
+
+**Summary:** All three bounce-2 bugs are fixed and committed (`df472254`), working tree clean. (1) bug-01-4: an `&` followed by `<` is now a lone background separator — `next_is_redirect` only accepts `>`, so `ls &</etc/passwd rm -rf x` is `Background`. (2) bug-01-5: argument words are checked as bash expands them — a `remove_line_continuations` pass strips backslash-newline before the stage is read (single-quoted spans preserved), `check_dollar_form` (amended Stage rule 3a) allows only `$NAME`, `${NAME}`, one-character special parameters and literal `$`, and rule 3b makes every non-Plain built-in refuse an unresolvable argument word; Plain and `add`ed commands keep globs and `$NAME`. (3) bug-01-6: `table.rs` is now `safe_table.rs` via `git mv`, with the `#[path]` line updated. The two named tests were added first and each failed against the pre-fix classifier; the three mutation checks (8, 9a, 9b) each failed their named test once and were reverted.
+
+**Notes for review:**
+- `safe.rs` would have exceeded the 800-line hygiene cap (824 after the fixes), so the expansion checks (`remove_line_continuations`, `check_dollar_form`) moved to a new child module `src/daemon/approval/safe_words.rs` (92 lines), declared in `approval/mod.rs` as `mod safe_words;` — the child-module route the bounce notes anticipated. Hygiene passes: `safe.rs` 735, largest function well under 150.
+- All acceptance criteria re-run from `bash -c` and printed as expected: C1/C8/C10 presence checks print nothing; C2 → `test result: ok. 14 passed; 0 failed` (re-pinned count met); C3 → `1`; C4 → `0` (sudo.rs visibility-only); C5 → `ok. 17 passed` for `sudo_detect`; C6 prints nothing against the closed-file-list pattern (now including `safe_words`); C7 → full `cargo test` has `0` non-ok `test result` lines; C9 → `0`; C11 prints nothing (`table.rs` gone, `safe_table.rs` present).
+- Gates: `cargo fmt --all` clean, `cargo build` zero warnings, `cargo clippy --all-targets --all-features -- -D warnings` clean, full `cargo test` all `ok.` — status left at `in-progress` for the server's completion tail, as the lifecycle requires.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.46s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.59s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (2934604): No such process
+kill: (-2935279): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `src/daemon/approval/mod.rs` — +1 -0
+- `src/daemon/approval/safe.rs` — +25 -3
+- `src/daemon/approval/safe_table.rs` — +174 -0
+- `src/daemon/approval/safe_tests.rs` — +91 -0
+- `src/daemon/approval/safe_words.rs` — +92 -0
+- `src/daemon/approval/table.rs` — +0 -174
+
+**Commit:** df4722547539fa81a5220e2cfce9b3e3e50dcbb7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
