@@ -1,0 +1,155 @@
+# Phase 05a1 — gate-commands: run_terminal_command and send_input through the one gate
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-18
+**Depends on:** phases 03, 04a, 04b (the engine, `run_gate`, the panel)
+**Estimated diff:** about +350 / −250. It adds a new `src/daemon/executor/command_gate.rs` with its tests, shrinks `prompt_and_await_approval`, and moves the scripted replies in existing tests from `ToolCallResponse` to `ApprovalResponse`.
+**Tags:** language=rust, kind=refactor, size=m
+
+## Status history
+
+- 2026-12-18 — drafted (todo).
+
+## Goal
+
+Every approval for `run_terminal_command` (both modes, waited and `wait: false`, on every host and of every classification) and for `send_input` goes through phase 04a's `run_gate`. The tool stops sending `ToolCallPrompt` and sends `ApprovalPrompt`; the daemon decides from `[approvals]` and keeps the session grants.
+
+**Ghost calls are untouched.** A ghost keeps its `GhostPolicy` path.
+
+**Behaviour stays as it is**, except where the gate now decides from config:
+- the `commands_*` counters, the `command_approval` event and the `log_command` line stay;
+- the redirect still ends the tool chain;
+- end of input is still an `Err`.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read only the files the Facts name; widen only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is creating `command_gate.rs` with `gate_request_for` and its test.
+
+## Facts (checked at drafting against `9c0802a7`)
+
+1. **The one entry point.** `prompt_and_await_approval(req: ApprovalRequest, ghost_policy, client)` in `src/daemon/executor/mod.rs` is called by four places:
+   - `dispatch_foreground.rs`
+   - `dispatch_background.rs`
+   - `dispatch_send_input.rs`
+   - `ghost_exec.rs`
+
+   It runs `ghost_auto_outcome` first. That function returns `Some` whenever a ghost policy is present, so ghosts never reach the prompt: keep it first and unchanged. After that, today's code builds `Response::ToolCallPrompt` (`tool_call_prompt_frame`, `prompt_classification`) and reads the reply (`approval_reply`).
+   - On approval it bumps the counters, calls `stats::start_command` (whose id the run uses) and logs `command_approval`.
+   - On a denial or a timeout it bumps the denied counters, logs, and calls `log_command`.
+   - On a typed message it returns `ToolCallOutcome::UserMessage`.
+2. **The helper** is `crate::daemon::approval::ask::run_gate(cfg, sessions, &GateCall, client) -> anyhow::Result<GateOutcome>`. The two types it uses:
+   - `GateCall` carries `id`, `tool`, `session_id`, `request: GateRequest`, `title`, `where_label`, `lines`, `diff`, `subject` and `human`.
+   - `GateOutcome` is `Approved(ApprovedBy)`, `Refused(String)` or `Redirect(String)`.
+
+   `prompt_and_await_approval` has no `SessionStore` today. Add a `&SessionStore` parameter; every caller holds one through its `SessionCtx`.
+3. **`src/daemon/executor/mod.rs` is at its hygiene allowlist count (812).**
+   - Put the new code in `command_gate.rs` (`mod command_gate;` in `mod.rs`), not in `mod.rs`.
+   - Delete what becomes unused: `tool_call_prompt_frame`, `approval_reply`, `ApprovalReply`, and `prompt_classification` if nothing else uses it.
+   - Then lower the allowlist line to the file's new production count, or delete it when the count is 800 or less. The hygiene gate names which.
+4. **Which config a test sees.** `config::current()` in a unit test falls back to `Config::load()` of the real `HOME`. So approval tests must never read it. Add one function, `command_gate::approvals_config() -> ApprovalsConfig`:
+   - in production it returns `crate::config::current().approvals.clone()`;
+   - under `#[cfg(test)]` it returns a thread-local override set by a test guard, else `ApprovalsConfig::default()`. It never reads the real config.
+
+   Each test sets its own override and owns it; never share one static between tests. The tokio tests run on the current thread, so the thread-local holds. `ApprovalsConfig::default()` has `commands = "allow"` (2.22.0's default), so a test that scripts a prompt for a plain command sets `commands` to `ask`.
+   - The `known_hosts` read (`config::current().hosts`) stays as it is.
+5. **Gate mapping**, from the call's `Classification` (`crate::ipc::classify`, or `UserShell` when the call names a user shell) and its sudo fact. The sudo fact is `req.sudo` when set, else `crate::daemon::utils::command_has_sudo(cmd)`.
+   - `Command` → `commands` (whole gate) or, with sudo, `sudo` (whole gate).
+   - `RemoteShell { host }` → `remote_commands` or `remote_sudo`, scoped to `host`.
+   - `NewHost { host }` → `new_hosts`, scoped to `host`.
+   - `EscapeHatch` → `sandbox_escape`.
+   - `UserShell { shell }` → `user_shell`, scoped to `shell`.
+   - The request's `command` is `Some(cmd)` only for a non-sudo `run_terminal_command` on `commands` / `remote_commands`. It is `None` for `send_input`, whose text goes to whatever program holds the shell and must never be auto-approved as a "safe command".
+6. **Who answers.** For this phase `human = true` on every non-ghost call. Phase 05a2 adds the no-human signal.
+7. **Existing tests** script `ToolCallResponse` replies and assert `ToolCallPrompt` frames: in `dispatch_foreground.rs`, `dispatch_background.rs`, `dispatch_send_input.rs` and `executor/mod.rs` (`grep -n 'ToolCallResponse\|ToolCallPrompt'`).
+   - Move each to `Request::ApprovalResponse { id, answer }` and `Response::ApprovalPrompt(frame)`, with `commands` set to `ask` through the guard where the test needs a prompt.
+   - A test that asserts the old frame's `classification` asserts the new frame's `gate` instead (for example `user_shell` vs `commands`). A test that asserts its `sudo` flag asserts the gate (`sudo` / `remote_sudo`) or the panel's sudo line instead.
+   - **Move, never delete**: every existing test name still exists afterwards, and each asserts the same behaviour in the new frames.
+   - `approval_refuses_an_oversized_reply_within_budget` goes on driving the oversized reply through `prompt_and_await_approval`: still refused within the byte budget, and nothing runs.
+   - `dispatch_mcp.rs` and `server/mod.rs` are not command paths; leave them alone.
+8. **The lint-fix hook** deletes imports only tests use. Import test-only items inside the test module.
+
+## What to build
+
+In `src/daemon/executor/command_gate.rs`:
+
+- **`gate_request_for(class: &Classification, is_sudo: bool, command: Option<&str>) -> GateRequest`**, pure: Fact 5's table.
+- **`command_panel(req: &ApprovalRequest, class: &Classification, is_sudo: bool) -> (String, Option<String>, Vec<String>)`**, pure: the title, the where-label and the body lines.
+  - **Title:** `run a command` for `run_terminal_command`, `type into a shell` for `send_input`. `ApprovalRequest` needs to say which tool it is: add a field.
+  - **Where:** the shell label when set, else the host.
+  - **Lines:**
+    - the command;
+    - `wait: false — runs in a dedicated shell` when background;
+    - `launch — keeps the shell, nothing waits for it` when interactive;
+    - `runs as root (sudo)` when sudo;
+    - `on configured host <h>`, `<h> is not a configured host`, or `your own shell <s>` by classification.
+- **`approvals_config()`** and its test guard (Fact 4).
+
+In `prompt_and_await_approval`: after the ghost branch, build the `GateCall` (subject = the command; `human: true`) and call `run_gate` with `approvals_config()`. Map the outcome:
+
+- **`Approved(by)`** → today's approved path: the counters, `start_command` and `command_approval` with `decision: "approved"`, plus a `source` field naming `by`. Return `Ok(Ok(cmd_id))`.
+- **`Refused(text)`** → today's denied path: the counters, `command_approval` with `decision: "denied"`, and `log_command`. Return `Ok(Err(ToolCallOutcome::Result(text)))`.
+- **`Redirect(text)`** → today's redirect path. Return `Ok(Err(ToolCallOutcome::UserMessage(text)))`.
+- **`Err`** → propagate.
+
+## Closed file list
+
+- new: `src/daemon/executor/command_gate.rs` (inline tests, or `command_gate_tests.rs` beside it)
+- `src/daemon/executor/mod.rs`, `dispatch_foreground.rs`, `dispatch_background.rs`, `dispatch_send_input.rs`, `ghost_exec.rs` (the call sites and their tests)
+- `tests/hygiene_allowlist.txt` (lower or delete the `executor/mod.rs` line; any other change needs a reason)
+- this phase doc, and the M51 README row
+
+## Tests (named; none exists today)
+
+In `command_gate.rs`'s tests:
+
+- `the_classification_picks_the_gate`: every row of Fact 5's table. This includes `send_input` passing `None` as the command, and a sudo remote call whose request carries no command.
+- `the_command_panel_names_what_runs_and_where`: a background sudo command on a configured host has the command line, the `wait: false` line, the sudo line and the configured-host line. A plain local command has none of those three extra lines. A user-shell `send_input` has the title `type into a shell` and the `your own shell` line.
+- `a_command_is_decided_by_the_gate`, driving `prompt_and_await_approval` with a scripted client and a `SessionStore` holding the session:
+  - `commands = "allow"` → approved with no frame written;
+  - `commands = "deny"` → a refusal naming `commands`, no frame;
+  - `commands = "ask"` with a scripted `Once` → approved, after exactly one `ApprovalPrompt` whose `gate` is `"commands"`;
+  - `commands = "ask"` with a scripted `Redirect` → `ToolCallOutcome::UserMessage`.
+- `a_remote_grant_covers_only_its_host`: a `Session` answer on `remote_commands` for host `web-1`. The next call to `web-1` is approved with no frame; a call to `web-2` prompts.
+
+## Mutation checks (run each once; copy the file first and restore from the copy; the named test must FAIL)
+
+1. In `gate_request_for`, map a sudo `Command` to `commands` → `the_classification_picks_the_gate` fails.
+2. In `gate_request_for`, drop the host scope on `remote_commands` → `a_remote_grant_covers_only_its_host` fails.
+3. In `prompt_and_await_approval`, map `Redirect` to `Result` → `a_command_is_decided_by_the_gate` fails.
+4. In `gate_request_for`, pass the text as the command for `send_input` → `the_classification_picks_the_gate` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from What to build and Fact 7.
+2. **Implement.**
+   - Write `command_gate.rs` and its tests.
+   - Rewire `prompt_and_await_approval` and its four callers.
+   - Move the existing tests (Fact 7).
+   - Delete the dead code, and fix the allowlist line.
+3. **DoD.** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run each mutation check once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `test -f src/daemon/executor/command_gate.rs || echo missing` prints nothing.
+2. `for t in the_classification_picks_the_gate the_command_panel_names_what_runs_and_where a_command_is_decided_by_the_gate a_remote_grant_covers_only_its_host; do grep -rqE "fn $t\b" src/daemon/executor || echo "missing: $t"; done ` prints nothing.
+3. `cargo test --lib daemon::executor::command_gate 2>&1 | grep 'test result'` prints one line containing `ok. 4 passed`.
+4. `grep -rn 'Response::ToolCallPrompt' src/daemon --include=*.rs | grep -v '_tests.rs' | grep -vc '^\s*//'` prints `0`: nothing in `src/daemon` sends or matches the old frame. Today it prints 13: the sender in `mod.rs` plus inline tests in `dispatch_foreground.rs` and `dispatch_send_input.rs`.
+5. `grep -c 'fn approval_reply\|fn tool_call_prompt_frame' src/daemon/executor/mod.rs` prints `0`.
+6. (Preservation) `git diff 9c0802a7 --stat -- src/daemon/executor | grep -c '_tests.rs.*-[0-9]* *$'` is informational. Instead, check that every `#[test]` / `#[tokio::test]` name in the five call-site files at `9c0802a7` still exists:
+   `for f in src/daemon/executor/mod.rs src/daemon/executor/dispatch_foreground.rs src/daemon/executor/dispatch_background.rs src/daemon/executor/dispatch_send_input.rs src/daemon/executor/ghost_exec.rs; do git show 9c0802a7:$f | grep -A1 -E '#\[(tokio::)?test' | grep -oE 'fn [a-z0-9_]+' ; done | sort -u | while read -r _ n; do grep -rqE "fn $n\b" src/daemon/executor || echo "gone: $n"; done ` prints nothing.
+7. (Preservation) `cargo test --test hygiene 2>&1 | grep 'test result'` contains `ok.`
+8. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- The no-human signal, and the `commands` default changing to `"safe"` (phase 05a2).
+- The other tools (phases 05b–05e).
+- Removing `ToolCallPrompt` and `SessionApproval` (phase 06).
+
+## Update Log
