@@ -1,7 +1,7 @@
 # Phase 04a — approval-frame: one prompt frame and the daemon helper that decides
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-04a-1](bugs/bug-04a-1.md), [bug-04a-2](bugs/bug-04a-2.md), [bug-04a-3](bugs/bug-04a-3.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 03 (the policy engine)
 **Estimated diff:** about +600 lines: the two IPC frames, `SessionGrants` on the session entry, a new `src/daemon/approval/ask.rs` (~250) and its tests (~300)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress (bug-04a-1 major, bug-04a-2 minor, bug-04a-3 minor). Criteria 3 re-pinned, 9–11 added.
 
 ## Goal
 
@@ -156,12 +157,18 @@ Every `ask_tests` test that reaches `log_event` takes `crate::test_home_guard()`
 
 1. `test -f src/daemon/approval/ask.rs && test -f src/daemon/approval/ask_tests.rs || echo missing` prints nothing.
 2. `for t in an_allow_is_returned_without_a_frame a_deny_is_refused_without_a_frame no_human_turns_ask_into_a_refusal a_human_answer_decides a_session_answer_records_a_grant the_session_offer_follows_the_gate audit_fields_are_one_masked_line; do grep -qE "fn $t\b" src/daemon/approval/ask_tests.rs 2>/dev/null || echo "missing: $t"; done; grep -qE "fn approval_frames_round_trip\b" src/ipc_tests.rs || echo "missing: round_trip"` prints nothing.
-3. `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` prints one line containing `ok. 7 passed`.
+3. `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` prints one line containing `ok. 8 passed` (re-pinned at bounce 1: the seven named tests plus bug-04a-1's).
 4. `grep -c 'pub enum Classification' src/ipc_types.rs` prints `1`, and `grep -c 'pub enum Classification' src/ipc.rs` prints `0`.
 5. `grep -cE '^\s*pub approvals: ' src/daemon/session.rs` prints `1`.
 6. `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1` (preservation: no bump).
 7. `cargo test --test hygiene 2>&1 | grep 'test result'` contains `ok.` (preservation; the allowlist follows the move).
 8. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+Added at bounce 1 (2026-12-18); each was run against `2dad851f` and fails there:
+
+9. ([bug-04a-1](bugs/bug-04a-1.md)) `grep -qE "fn a_whole_gate_session_answer_covers_the_gate\b" src/daemon/approval/ask_tests.rs || echo "missing: a_whole_gate_session_answer_covers_the_gate"` prints nothing (today it prints the `missing:` line). The test: a `Session` answer to a whole-gate `commands` request grants the **whole gate** (the request's `None` scope, not the label "this session"), so a second whole-gate request and a scoped one both return `Approved(Session)` with no frame. Today the second call prompts again.
+10. ([bug-04a-2](bugs/bug-04a-2.md)) `awk '/^async fn handle_stream_frame\(/,/^}$/' src/cli/commands/stream_ask.rs | grep -c 'Response::ApprovalPrompt'` prints a number other than `0` (today `0`): the chat client's frame dispatch answers an `ApprovalPrompt` with `Deny`, and no unreachable arm is left in `handle_tool_or_cred_prompt`.
+11. ([bug-04a-3](bugs/bug-04a-3.md)) `grep -cE 'answered {2,}another' src/daemon/approval/ask.rs` prints `0` (today `1`).
 
 ## Authorizations
 
@@ -393,3 +400,21 @@ kill: (-3588157): No such process
 **Commit:** c1de23f4a2c35e51dd83eab92b282121682cfd81
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+Reviewer re-run against `2dad851f`:
+
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, 16 `test result:` lines, all `ok.` (lib: `ok. 4788 passed; 0 failed; 10 ignored`).
+- Criteria 1–8 all pass as written (3: `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 4791 filtered out`; 4: `1` / `0`; 5: `1`; 6: `1`; 7: `test result: ok. 16 passed`; 8: `0`).
+- Mutations (each from a scratch copy, restored, `cmp` clean): 1 → `the_session_offer_follows_the_gate` FAILED; 2 → `no_human_turns_ask_into_a_refusal` FAILED; 4 → `audit_fields_are_one_masked_line` FAILED; 3 in the executor's shape (whole-gate `None` grant) → `a_session_answer_records_a_grant` FAILED. Mutation 3 in its literal shape (grant the request scope on every `Session` answer, no offer guard) survives (`ok. 1 passed`): every no-offer case is a non-`grantable()` gate, and `SessionGrants::grant` already refuses those, so the invariant holds in `gate.rs` and the test cannot see the guard. Not a bug.
+- Beyond the spec, confirmed: `run_gate` clones the grants out under `with_sessions` and records the grant in a second synchronous `with_sessions` — no lock across an `.await`; allow / deny / no-human each `log_event` once and send no frame; the audit subject is first line → 200 chars → `mask_sensitive`; EOF is `Err`, timeout / other id / unparseable line are `Refused`; the floor no-human text has no `/approvals` hint; `PROTOCOL_VERSION` unchanged; `Classification` + `classify` byte-identical after the move; the `file src/ipc.rs 835` allowlist line deleted (793 ≤ 800); no test calls `config::current()` / `Config::load()`; no HOME leak (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` empty).
+- Scope deviation (accepted, not a bug): `tests/hygiene_allowlist.txt` raises `test src/ipc_tests.rs` 2033 → 2110 with a stated reason; the closed file list allowed only the `ipc.rs` line.
+
+Bounced on three findings, each measured:
+
+- [bug-04a-1](bugs/bug-04a-1.md) (major): a `Session` answer to a whole-gate request grants the scope `"this session"` (the offer label), so the next whole-gate request prompts again — probe test: `left: None, right: Some(Approved(Session))`, `test result: FAILED`.
+- [bug-04a-2](bugs/bug-04a-2.md) (minor): the chat client's `ApprovalPrompt → Deny` arm sits in `handle_tool_or_cred_prompt`, which `handle_stream_frame` never routes an `ApprovalPrompt` to; the frame falls to `_ => Ok(false)` and the daemon waits 60 s.
+- [bug-04a-3](bugs/bug-04a-3.md) (minor): the missing-reply refusal reads "answered              another prompt." (a broken string continuation).
+
+Re-dispatch scope: `src/daemon/approval/ask.rs`, `src/daemon/approval/ask_tests.rs`, `src/cli/commands/stream_ask.rs`, this phase doc. Criteria 3 (re-pinned to `ok. 8 passed`) and 9–11 hold the work.
