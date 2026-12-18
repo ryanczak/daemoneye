@@ -24,7 +24,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none — Phase 05b2 gate-artifacts is next to draft.
+**Active phase:** Phase 05b2 gate-artifacts
+([`phase-05b2-gate-artifacts.md`](milestones/M51-approvals/phase-05b2-gate-artifacts.md)),
+todo — drafted 2026-12-18; dispatch with `/rexymcp:dispatch 05b2`.
 Phase 05b1 gate-file-edits
 ([`phase-05b1-gate-file-edits.md`](milestones/M51-approvals/phase-05b1-gate-file-edits.md)),
 done 2026-12-18 (escalated: two bounces, the second taken over).

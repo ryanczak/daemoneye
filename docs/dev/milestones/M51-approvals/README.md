@@ -114,7 +114,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 05a1 | gate-commands ([phase-05a1-gate-commands.md](phase-05a1-gate-commands.md)): `run_terminal_command` (fg, `wait: false`, hosts, every classification) and `send_input` through the helper; ghosts untouched; a test-only approvals-config seam | done (escalated: one bounce, taken over) |
 | 05a2 | gate-commands-human ([phase-05a2-gate-commands-human.md](phase-05a2-gate-commands-human.md)): the no-human signal (`ask --raw` sends `Request::Ask.unattended`; it rides the turn to `SessionCtx.human`; an attached chat, auto-turns included, answers), and the `commands` default flips to `"safe"` | done (escalated: one bounce, taken over) |
 | 05b1 | gate-file-edits ([phase-05b1-gate-file-edits.md](phase-05b1-gate-file-edits.md)): `edit_file` (every operation, local or `host`, sudo) through the gate; the `~/.daemoneye` guard stays ahead of it | done (escalated: two bounces, the second taken over) |
-| 05b2 | gate-artifacts: `write_script`, `write_runbook`, `create_agent`, and the three deletes | todo |
+| 05b2 | gate-artifacts ([phase-05b2-gate-artifacts.md](phase-05b2-gate-artifacts.md)): `write_script`, `write_runbook`, `create_agent`, and the three deletes | todo |
 | 05c | gate-schedules-ghosts-mcp: the four schedule tools, `spawn_ghost_shell`, MCP calls (`auto_approve` as a per-tool allow) | todo |
 | 05d | gate-sandbox-fit-restart: `open_shell(sandbox)`, `run_sandbox`, the port and template tools, `trial_sandbox`, `apply_sandbox_fit`, `restart_daemon` | todo |
 | 05e | gate-skills-kits-config: the skill writers, the kit writers, `set_config` / `unset_config` / `set_config_secret`'s plan with the `approvals.*` floor | todo |
