@@ -825,10 +825,12 @@ mod approved_path_tests {
         )
         .await;
         assert!(
-            frames
-                .first()
-                .is_some_and(|f| matches!(f, Response::ApprovalPrompt(_))),
-            "the first frame asks for approval: {frames:?}"
+            frames.first().is_some_and(|f| matches!(
+                f,
+                Response::ApprovalPrompt(p)
+                    if !p.lines.iter().any(|l| l == "wait: false — runs in a dedicated shell")
+            )),
+            "the first frame asks for approval of a waited command: {frames:?}"
         );
         let out = tool_result(&frames);
         assert!(
@@ -937,6 +939,16 @@ mod approved_path_tests {
             .unwrap_or_else(|| panic!("an ApprovalPrompt frame: {frames:?}"))
     }
 
+    fn prompt_lines(frames: &[R]) -> Vec<String> {
+        frames
+            .iter()
+            .find_map(|f| match f {
+                R::ApprovalPrompt(frame) => Some(frame.lines.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("an ApprovalPrompt frame: {frames:?}"))
+    }
+
     fn approval_reply(id: &str) -> String {
         let mut reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
             id: id.to_string(),
@@ -1003,6 +1015,12 @@ mod approved_path_tests {
             &approval_reply("fg-83"),
         )
         .await;
+        assert!(
+            !prompt_lines(&frames)
+                .iter()
+                .any(|l| l == "wait: false — runs in a dedicated shell"),
+            "a foreground prompt: {frames:?}"
+        );
         let label = prompt_label(&frames).expect("a foreground prompt carries a shell label");
         assert!(
             label.ends_with(&format!(":{}", id.as_str())),

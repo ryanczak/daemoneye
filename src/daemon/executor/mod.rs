@@ -1123,30 +1123,61 @@ mod tests {
         );
     }
 
-    #[test]
-    fn prompt_classification_marks_the_users_shell() {
-        let req = ApprovalRequest {
-            id: "t-1",
-            cmd: "ls",
-            background: false,
-            host: None,
-            user_shell: Some("s7"),
-            interactive: false,
-            shell_label: None,
-            session_id: None,
-            sudo: None,
-            is_send_input: false,
+    /// The real path classifies a call before the gate: a call into the
+    /// user's own shell goes through `user_shell` even when `commands` is
+    /// `allow`, a plain call through `commands`, and a call to a
+    /// configured host through `remote_commands`.
+    #[tokio::test]
+    async fn prompt_classification_marks_the_users_shell() {
+        use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
+        use crate::daemon::executor::command_gate::approvals_guard;
+        use crate::daemon::executor::command_gate::tests::{
+            drive, one_session, plain_req, prompt_frames,
         };
-        let (title, _where, lines) = crate::daemon::executor::command_gate::command_panel(
-            &req,
-            &crate::ipc::Classification::UserShell { shell: "s7".into() },
-            false,
-        );
-        assert_eq!(title, "run a command");
-        assert!(
-            lines.iter().any(|l| l == "your own shell s7"),
-            "a call aimed at the user's shell names it in the panel: {lines:?}"
-        );
+        // `drive` calls `prompt_and_await_approval`, the real path.
+        let (_guard, _home) = crate::test_home();
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "[hosts.web-1]\nssh = \"web-1\"\n",
+        )
+        .expect("writing the host table");
+        let gate_of = |frames: &[crate::ipc::Response]| -> Vec<String> {
+            prompt_frames(frames)
+                .iter()
+                .map(|f| f.gate.clone())
+                .collect()
+        };
+
+        {
+            let _guard = approvals_guard(ApprovalsConfig {
+                commands: GateSetting::new(ApprovalMode::Allow),
+                ..ApprovalsConfig::default()
+            });
+            let req = ApprovalRequest {
+                user_shell: Some("s7"),
+                ..plain_req("ls")
+            };
+            let run = drive(&one_session(), req, None).await;
+            assert_eq!(
+                gate_of(&run.frames),
+                vec!["user_shell".to_string()],
+                "a call into the user's shell is asked through user_shell"
+            );
+        }
+
+        let _guard = approvals_guard(ApprovalsConfig {
+            commands: GateSetting::new(ApprovalMode::Ask),
+            ..ApprovalsConfig::default()
+        });
+        let run = drive(&one_session(), plain_req("ls"), None).await;
+        assert_eq!(gate_of(&run.frames), vec!["commands".to_string()]);
+
+        let req = ApprovalRequest {
+            host: Some("web-1"),
+            ..plain_req("ls")
+        };
+        let run = drive(&one_session(), req, None).await;
+        assert_eq!(gate_of(&run.frames), vec!["remote_commands".to_string()]);
     }
 
     #[test]

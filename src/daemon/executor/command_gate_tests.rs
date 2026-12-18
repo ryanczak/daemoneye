@@ -4,7 +4,6 @@
 use super::super::prompt_and_await_approval;
 use super::super::{ApprovalRequest, ToolCallOutcome};
 use super::{approval_log_line, approvals_guard, command_panel, gate_request_for};
-use crate::ai::types::{CallKind, PendingCall};
 use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
 use crate::daemon::approval::gate::Gate;
 use crate::daemon::executor::client::StreamClient;
@@ -197,66 +196,70 @@ fn approval_reply_bytes(id: &str, answer: &ApprovalAnswer) -> Vec<u8> {
     line.into_bytes()
 }
 
-struct GateRun {
-    outcome: Result<Result<usize, ToolCallOutcome>, anyhow::Error>,
-    frames: Vec<Response>,
+pub(in crate::daemon::executor) struct GateRun {
+    pub(in crate::daemon::executor) outcome: Result<Result<usize, ToolCallOutcome>, anyhow::Error>,
+    pub(in crate::daemon::executor) frames: Vec<Response>,
 }
 
-/// Drive `prompt_and_await_approval` with the given approvals config and one
-/// scripted reply (empty = EOF at the prompt).
-async fn run_gate_once(cfg: ApprovalsConfig, reply: Option<&ApprovalAnswer>) -> GateRun {
-    let (_guard, _home) = crate::test_home();
-    let _guard = approvals_guard(cfg);
+/// A plain waited `run_terminal_command` of `cmd` on the daemon host, for
+/// the session `sess`, with call id `t-1`.
+pub(in crate::daemon::executor) fn plain_req(cmd: &str) -> ApprovalRequest<'_> {
+    ApprovalRequest {
+        id: "t-1",
+        cmd,
+        background: false,
+        host: None,
+        user_shell: None,
+        interactive: false,
+        shell_label: None,
+        session_id: Some("sess"),
+        sudo: None,
+        is_send_input: false,
+    }
+}
+
+/// A store holding the interactive session `sess`.
+pub(in crate::daemon::executor) fn one_session() -> SessionStore {
     let sessions = SessionStore::new();
     with_sessions(&sessions, |store| {
         store.insert("sess".to_string(), SessionEntry::new_interactive());
     });
+    sessions
+}
+
+/// Drive `prompt_and_await_approval` for `req` with one scripted reply
+/// (`None` = EOF at the prompt) and collect every frame it wrote. The
+/// caller holds `test_home()` and the approvals guard.
+pub(in crate::daemon::executor) async fn drive(
+    sessions: &SessionStore,
+    req: ApprovalRequest<'_>,
+    reply: Option<&ApprovalAnswer>,
+) -> GateRun {
     let mut rx = match reply {
-        Some(answer) => std::io::Cursor::new(approval_reply_bytes("t-1", answer)),
+        Some(answer) => std::io::Cursor::new(approval_reply_bytes(req.id, answer)),
         None => std::io::Cursor::new(Vec::new()),
     };
     let mut tx = std::io::Cursor::new(Vec::new());
     let mut client = StreamClient::new(&mut tx, &mut rx);
-    let call = PendingCall {
-        id: "t-1".to_string(),
-        thought_signature: None,
-        kind: CallKind::Foreground {
-            cmd: "ls".to_string(),
-            shell: None,
-            host: None,
-            timeout_secs: None,
-            interactive: false,
-        },
-    };
-    let shells = crate::shell::registry();
-    let outcome = prompt_and_await_approval(
-        super::ApprovalRequest {
-            id: &call.id,
-            cmd: "ls",
-            background: false,
-            host: None,
-            user_shell: None,
-            interactive: false,
-            shell_label: None,
-            session_id: Some("sess"),
-            sudo: None,
-            is_send_input: false,
-        },
-        None,
-        &sessions,
-        &mut client,
-    )
-    .await;
+    let outcome = prompt_and_await_approval(req, None, sessions, &mut client).await;
     let frames: Vec<Response> = String::from_utf8_lossy(&tx.get_ref().clone())
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).expect("every frame is a Response"))
         .collect();
-    let _ = (&call, &shells);
     GateRun { outcome, frames }
 }
 
-fn prompt_frames(frames: &[Response]) -> Vec<&crate::ipc::ApprovalPromptFrame> {
+/// Drive a plain `ls` under `cfg` with one scripted reply.
+async fn run_gate_once(cfg: ApprovalsConfig, reply: Option<&ApprovalAnswer>) -> GateRun {
+    let (_guard, _home) = crate::test_home();
+    let _guard = approvals_guard(cfg);
+    drive(&one_session(), plain_req("ls"), reply).await
+}
+
+pub(in crate::daemon::executor) fn prompt_frames(
+    frames: &[Response],
+) -> Vec<&crate::ipc::ApprovalPromptFrame> {
     frames
         .iter()
         .filter_map(|f| match f {
@@ -356,67 +359,30 @@ async fn a_remote_grant_covers_only_its_host() {
     )
     .expect("writing the host table");
     let _guard = approvals_guard(cfg(ApprovalMode::Ask));
-    let sessions = SessionStore::new();
-    with_sessions(&sessions, |store| {
-        let mut entry = SessionEntry::new_interactive();
-        let _ = entry
-            .approvals
-            .grant(Gate::RemoteCommands, Some("web-1".to_string()));
-        store.insert("sess".to_string(), entry);
-    });
+    let sessions = one_session();
+    let to = |host: &'static str| ApprovalRequest {
+        host: Some(host),
+        ..plain_req("ls")
+    };
 
-    async fn drive(
-        sessions: &SessionStore,
-        host: Option<&str>,
-        reply: Option<&ApprovalAnswer>,
-    ) -> GateRun {
-        let mut rx = match reply {
-            Some(answer) => std::io::Cursor::new(approval_reply_bytes("t-1", answer)),
-            None => std::io::Cursor::new(Vec::new()),
-        };
-        let mut tx = std::io::Cursor::new(Vec::new());
-        let mut client = StreamClient::new(&mut tx, &mut rx);
-        let outcome = prompt_and_await_approval(
-            super::ApprovalRequest {
-                id: "t-1",
-                cmd: "ls",
-                background: false,
-                host,
-                user_shell: None,
-                interactive: false,
-                shell_label: None,
-                session_id: Some("sess"),
-                sudo: None,
-                is_send_input: false,
-            },
-            None,
-            sessions,
-            &mut client,
-        )
-        .await;
-        let frames: Vec<Response> = String::from_utf8_lossy(&tx.get_ref().clone())
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).expect("every frame is a Response"))
-            .collect();
-        GateRun { outcome, frames }
-    }
-
-    // First call to web-1 prompts; the scripted Session answer grants the
-    // scoped session grant through the gate itself.
-    let run = drive(&sessions, Some("web-1"), Some(&ApprovalAnswer::Session)).await;
+    // The first call to web-1 prompts once; its Session answer earns the
+    // web-1 grant through the gate itself.
+    let run = drive(&sessions, to("web-1"), Some(&ApprovalAnswer::Session)).await;
     let _ = run
         .outcome
         .expect("the gate call must not error")
         .expect("the Session answer approves");
-    let frames = run.frames.as_slice();
-    assert!(
-        prompt_frames(&run.frames).is_empty(),
-        "the pre-granted session grant covers web-1 with no prompt: {frames:?}"
+    let prompts = prompt_frames(&run.frames);
+    assert_eq!(prompts.len(), 1, "the first web-1 call prompts once");
+    assert_eq!(prompts[0].gate, "remote_commands");
+    assert_eq!(
+        prompts[0].session_offer.as_deref(),
+        Some("web-1"),
+        "the offer is scoped to the host"
     );
 
     // The next call to web-1 is covered by the grant: no frame.
-    let run = drive(&sessions, Some("web-1"), None).await;
+    let run = drive(&sessions, to("web-1"), None).await;
     let _ = run
         .outcome
         .expect("the gate call must not error")
@@ -428,7 +394,7 @@ async fn a_remote_grant_covers_only_its_host() {
     );
 
     // A call to web-2 is not covered: it prompts (and hits EOF).
-    let run = drive(&sessions, Some("web-2"), None).await;
+    let run = drive(&sessions, to("web-2"), None).await;
     assert!(
         run.outcome.is_err(),
         "EOF at the prompt is the expected shape for an uncovered host"
@@ -439,4 +405,93 @@ async fn a_remote_grant_covers_only_its_host() {
         1,
         "web-2 prompts: the grant does not cover it: {frames:?}"
     );
+}
+
+/// The gate's outcome bumps the per-mode command counters as the old path
+/// did. The counters are process-global and other tests run beside this
+/// one, so each assertion is a rise of at least one.
+#[tokio::test]
+async fn a_gate_decision_bumps_the_command_counters() {
+    use crate::daemon::stats::{get_commands_bg_denied, get_commands_fg_approved};
+    let (_guard, _home) = crate::test_home();
+
+    let before = get_commands_fg_approved();
+    {
+        let _guard = approvals_guard(cfg(ApprovalMode::Allow));
+        let run = drive(&one_session(), plain_req("ls"), None).await;
+        let _ = run
+            .outcome
+            .expect("the gate call must not error")
+            .expect("allow approves");
+    }
+    assert!(
+        get_commands_fg_approved() > before,
+        "a waited call approved by config raises commands_fg_approved"
+    );
+
+    let before = get_commands_bg_denied();
+    {
+        let _guard = approvals_guard(cfg(ApprovalMode::Deny));
+        let req = ApprovalRequest {
+            background: true,
+            ..plain_req("ls")
+        };
+        let run = drive(&one_session(), req, None).await;
+        assert!(
+            run.outcome.expect("the gate call must not error").is_err(),
+            "deny refuses"
+        );
+    }
+    assert!(
+        get_commands_bg_denied() > before,
+        "a wait: false call refused by config raises commands_bg_denied"
+    );
+}
+
+/// `send_input`'s text goes to whatever program holds the shell, so it is
+/// never handed to the safe classifier: under `commands = "safe"`, typing
+/// `ls` prompts, while running `ls` is auto-approved.
+#[tokio::test]
+async fn typed_input_is_never_a_safe_command() {
+    let (_guard, _home) = crate::test_home();
+    let _guard = approvals_guard(cfg(ApprovalMode::Safe));
+
+    let run = drive(&one_session(), plain_req("ls"), None).await;
+    let _ = run
+        .outcome
+        .expect("the gate call must not error")
+        .expect("a safe command is auto-approved");
+    assert!(
+        prompt_frames(&run.frames).is_empty(),
+        "running ls under safe writes no frame (the control)"
+    );
+
+    let typed = ApprovalRequest {
+        is_send_input: true,
+        ..plain_req("ls")
+    };
+    let run = drive(&one_session(), typed, None).await;
+    let prompts = prompt_frames(&run.frames);
+    assert_eq!(prompts.len(), 1, "typing ls under safe prompts once");
+    assert_eq!(prompts[0].gate, "commands");
+}
+
+/// A `run_terminal_command` of `sudo ls` whose request carries no sudo
+/// flag is still a sudo call: it goes through `sudo`, never `commands`.
+#[tokio::test]
+async fn a_sudo_command_with_no_sudo_flag_goes_through_sudo() {
+    let (_guard, _home) = crate::test_home();
+    let _guard = approvals_guard(ApprovalsConfig {
+        commands: GateSetting::new(ApprovalMode::Allow),
+        sudo: GateSetting::new(ApprovalMode::Ask),
+        ..ApprovalsConfig::default()
+    });
+    let run = drive(&one_session(), plain_req("sudo ls"), None).await;
+    let prompts = prompt_frames(&run.frames);
+    assert_eq!(
+        prompts.len(),
+        1,
+        "sudo ls is not auto-approved by commands = allow"
+    );
+    assert_eq!(prompts[0].gate, "sudo");
 }

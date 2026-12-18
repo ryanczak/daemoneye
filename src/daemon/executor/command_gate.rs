@@ -156,6 +156,12 @@ pub(super) async fn ask_command_gate<C: ToolClient>(
                 crate::daemon::approval::ask::ApprovedBy::Safe => "safe",
                 crate::daemon::approval::ask::ApprovedBy::Yolo => "yolo",
             };
+            log::info!("{}", approval_log_line(req.background, "approved", req.cmd));
+            if req.background {
+                crate::daemon::stats::inc_commands_bg_approved();
+            } else {
+                crate::daemon::stats::inc_commands_fg_approved();
+            }
             log_approval(req, "approved", Some(source));
             let cmd_id = crate::daemon::stats::start_command(req.cmd, mode(req.background));
             if req.cmd.contains(".daemoneye/scripts/") {
@@ -164,6 +170,11 @@ pub(super) async fn ask_command_gate<C: ToolClient>(
             Ok(Ok(cmd_id))
         }
         GateOutcome::Refused(text) => {
+            if req.background {
+                crate::daemon::stats::inc_commands_bg_denied();
+            } else {
+                crate::daemon::stats::inc_commands_fg_denied();
+            }
             log_approval(req, "denied", None);
             log::info!("{}", approval_log_line(req.background, "denied", req.cmd));
             crate::daemon::utils::log_command(
@@ -177,6 +188,11 @@ pub(super) async fn ask_command_gate<C: ToolClient>(
             Ok(Err(ToolCallOutcome::Result(text)))
         }
         GateOutcome::Redirect(text) => {
+            log::info!(
+                "{} command redirected by user message: {}",
+                mode(req.background),
+                req.cmd
+            );
             log_approval(req, "user_message", None);
             Ok(Err(ToolCallOutcome::UserMessage(text)))
         }
@@ -221,4 +237,4 @@ fn log_approval(req: &ApprovalRequest<'_>, decision: &str, source: Option<&str>)
 
 #[cfg(test)]
 #[path = "command_gate_tests.rs"]
-mod tests;
+pub(super) mod tests;

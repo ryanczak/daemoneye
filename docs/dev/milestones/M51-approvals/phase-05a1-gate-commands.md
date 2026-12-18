@@ -1,7 +1,7 @@
 # Phase 05a1 — gate-commands: run_terminal_command and send_input through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-05a1-1](bugs/bug-05a1-1.md), [bug-05a1-2](bugs/bug-05a1-2.md), [bug-05a1-3](bugs/bug-05a1-3.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phases 03, 04a, 04b (the engine, `run_gate`, the panel)
 **Estimated diff:** about +350 / −250. It adds a new `src/daemon/executor/command_gate.rs` with its tests, shrinks `prompt_and_await_approval`, and moves the scripted replies in existing tests from `ToolCallResponse` to `ApprovalResponse`.
@@ -11,6 +11,7 @@
 
 - 2026-12-18 — drafted (todo).
 - 2026-12-18 — reviewed: bounced to in-progress (bug-05a1-1 major, bug-05a1-2 major, bug-05a1-3 minor). Criterion 3 re-pinned, 9–15 added, mutation 4 moved to the caller, mutations 5–7 added.
+- 2026-12-18 — in-progress → done: architect takeover of bounce 1 (assist 1 of 3), verdict escalated.
 
 ## Goal
 
@@ -393,3 +394,60 @@ Bounced on three findings, measured:
 - [bug-05a1-3](bugs/bug-05a1-3.md) (minor): `prompt_classification_marks_the_users_shell` no longer tests the classification (the `user_shell` derivation mutated away still passes the suite), the foreground tests dropped their `background: false` check, `a_remote_grant_covers_only_its_host` pre-grants instead of reading the `Session` answer (its comment says the opposite of its assertion), and `run_gate_once` builds two values only to discard them.
 
 Re-dispatch scope: the closed file list unchanged. Criterion 3 (re-pinned), criteria 9–15 and mutations 4–7 hold the work.
+
+### 2026-12-18 — architect takeover (assist 1 of 3): bug-05a1-1, bug-05a1-2, bug-05a1-3
+
+**Executor:** Claude Opus 5.5 (direct, session takeover)
+
+**Fixes:**
+
+- **bug-05a1-1:** the gate's `Approved` arm bumps `commands_{fg,bg}_approved` and writes the `approval_log_line(…, "approved", …)` line again. The `Refused` arm bumps `commands_{fg,bg}_denied`. The `Redirect` arm writes the old "command redirected by user message" line.
+- **bug-05a1-2:** new tests `typed_input_is_never_a_safe_command` and `a_sudo_command_with_no_sudo_flag_goes_through_sudo` drive `prompt_and_await_approval`.
+  - The first test has a positive control: running `ls` under `safe` is auto-approved with no frame.
+- **bug-05a1-3:**
+  - The test helpers are now one shared `drive` (with `plain_req` and `one_session`). The unused `PendingCall` and registry are gone.
+  - `a_remote_grant_covers_only_its_host` earns the `web-1` grant through a first call that prompts once (offer `web-1`).
+  - `prompt_classification_marks_the_users_shell` drives the real path and asserts the gates `user_shell` (under `commands = "allow"`), `commands` and `remote_commands`.
+  - Both foreground prompt tests assert the panel has no `wait: false` line.
+
+**Criteria:**
+
+- 3: `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 4803 filtered out`
+- 4: `0`
+- 6: printed nothing.
+- 7: `ok. 16 passed`
+- 8: `0`
+- 9: printed nothing.
+- 10: printed nothing.
+- 11: `1`
+- 12: `2`
+- 13: `0`
+- 14: `0`
+
+**Mutations 4–7** were each run from a copy of `command_gate.rs` and restored from it (`cmp` matched). Each one failed with `test result: FAILED. 0 passed; 1 failed`:
+
+- 4 (`Some(req.cmd)`): `typed_input_is_never_a_safe_command ... FAILED`
+- 5 (`.unwrap_or(false)`): `a_sudo_command_with_no_sudo_flag_goes_through_sudo ... FAILED`
+- 6 (`match None::<&str>`): `prompt_classification_marks_the_users_shell ... FAILED`
+- 7 (no `inc_commands_*` in the two arms): `a_gate_decision_bumps_the_command_counters ... FAILED`
+
+**Gates:**
+
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` exits 0.
+- `cargo test`: 0 non-`ok.` result lines.
+- `cargo test --lib daemon::executor`: `ok. 1005 passed`.
+
+**HOME leak:** none found.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05a1-1, bug-05a1-2, bug-05a1-3)
+- **Executor:** GLM-5.3-Flash (256 turns), then Claude Opus 5.5 (direct takeover of the bounce)
+- **Scope deviations:** none.
+- **Calibration:**
+  - "Keep the counters" needs a test that reads the counters. A summary of old behaviour is not enough.
+  - A mutation must sit in the function that makes the decision. The spec put the `send_input` mutation in `gate_request_for`, which could not fail it (spec_bug).
+  - A test that names the real path should drive it.
+- **Noted, not filed:** a timed-out approval now logs `denied` with "the reply never arrived" instead of `timeout` plus a `SystemMsg`. That wording comes from phase 04a's `run_gate`; phase 06 can restore the distinction if the PE wants it.
