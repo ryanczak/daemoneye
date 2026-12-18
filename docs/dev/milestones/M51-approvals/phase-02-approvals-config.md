@@ -1,0 +1,145 @@
+# Phase 02 — approvals-config: the `[approvals]` schema for every gate
+
+**Milestone:** M51 — One approval gate
+**Status:** todo
+**Drafted:** 2026-12-17
+**Depends on:** phase 01 (done)
+**Estimated diff:** about +450 / −90 lines: a new `src/config/approvals.rs` (~250) and its tests (~200), `ApprovalsConfig` moved out of `types.rs`, the client seed, the regenerated reference
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-17 — drafted (todo).
+
+## Goal
+
+Every approval gate in the README's gate table gets one key in `[approvals]`. Each key takes a mode: `"allow"`, `"ask"` or `"deny"`, plus `"safe"` for `commands` and `remote_commands`. The section also gets `yolo = false` and `safe_commands = { add = [], remove = [] }`. `ghost_commands` stays a boolean, unchanged.
+
+This phase is **config only**. Nothing decides with the new keys yet: the policy engine is phase 03 and the gates move in phases 05a–05e. Behaviour does not change:
+
+- `commands` defaults to `"allow"` until phase 05a flips it to `"safe"`;
+- every other gate defaults to `"ask"`;
+- the chat client still seeds its session approvals from the five keys it reads today.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is creating `src/config/approvals.rs` with `ApprovalsConfig` moved out of `types.rs` unchanged. Edit 2 adds the `pub use approvals::*;` line to `config/mod.rs` and builds.
+
+## Facts (checked at drafting against `80206b32`)
+
+1. **Today's section.** `ApprovalsConfig` is in `src/config/types.rs` (six `bool`s: `commands` default true, `sudo`, `scripts`, `runbooks`, `file_edits`, `ghost_commands`, plus `impl Default`). It is reached as `crate::config::ApprovalsConfig`. `src/config/chat.rs` is the pattern for a section in its own file (`pub use chat::*;` in `config/mod.rs`).
+2. **Readers.**
+   - The client's `SessionApproval::from_config` (`src/cli/commands/approval.rs`) reads `commands`, `sudo`, `scripts`, `runbooks` and `file_edits`. Its tests build `ApprovalsConfig` literals (`approvals_all` / `approvals_none`).
+   - Several daemon sites read `approvals.ghost_commands` as a bool (the ghost spawners); leave them alone.
+   - Nothing else reads the section. `cargo build` finds any site that does.
+3. **Diagnostics.** `check_config_text(path, text) -> ConfigCheck` (`src/config/load.rs`) runs every section's check.
+   - The analogue is `LimitsConfig::diagnostics(file)` (`src/config/shells.rs`). It builds `Diagnostic::new(Severity::…, KeyPath::new().key("limits")…, file, message)` and is wired in `check_config_text` next to `limits_diagnostics`.
+   - Wire yours the same way. Pass each diagnostic through `at_path`, as the sandbox's are, so it carries a line number.
+   - An `Error` refuses the load whole.
+4. **Schema and reference.**
+   - A value with more than one form gets a hand-written `impl JsonSchema` with a `oneOf`. The analogue is `SandboxNetwork` in `src/config/schema.rs` (a string enum, or an object).
+   - The generated reference `assets/memory/knowledge/config-reference.md` lists such a type under `## Value types`, using its `description`.
+   - Regenerate the reference with `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::` and never edit it by hand. The section is `x-reload = "live"` today; keep it so.
+5. **Tests and HOME.** `src/config/tests.rs` is at 1949 of its 2000 test lines.
+   - Move its `// ── ApprovalsConfig` block (five tests) into the new `src/config/approvals_tests.rs`. Declare that file from `approvals.rs` the way `src/daemon/policy.rs` declares `policy_tests.rs`.
+   - Tests read config **text** through `check_config_text` / `parse_config_text`. Never call `Config::load()` or `check_file()`, which read the real `~/.daemoneye/etc/config.toml`.
+6. **The lint-fix hook** runs `cargo clippy --fix` on the lib after every write and deletes imports that only tests use. Import test-only items inside the test module.
+
+## The section (behaviour to build)
+
+- **The 24 gate keys**, in the README's gate-table order:
+  - `commands`, `sudo`, `remote_commands`, `remote_sudo`, `user_shell`, `new_hosts`, `sandbox_escape`;
+  - `file_edits`, `sudo_file_edits`, `scripts`, `runbooks`, `agents`, `deletes`, `schedules`;
+  - `ghost_spawn`, `mcp`, `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit`;
+  - `skills`, `kits`, `config`, `restart`.
+
+  Each is a **gate setting**: the string `"allow" | "ask" | "deny" | "safe"`, or a boolean (the old form).
+  - Its mode is the string's, or `allow` for `true` and `ask` for `false`.
+  - It serializes back in the form it was read in. `config show` and the reload's key diff serialize the section, so a boolean must stay a boolean.
+  - Any other string, or any other TOML type, refuses the load. The section keeps `deny_unknown_fields`.
+- **Defaults.** `commands` is `"allow"`. Every other gate is `"ask"`. `yolo = false`, `safe_commands` has empty `add` and `remove`, and `ghost_commands = false`.
+- **`safe_commands`** is a table of `add: Vec<String>` and `remove: Vec<String>`, both defaulting to empty, with `deny_unknown_fields`.
+- **A way to walk the gates**: one method returning each gate's key name and setting in table order, so the diagnostics and phase 03 iterate rather than repeat 24 names.
+- **Diagnostics** (`ApprovalsConfig::diagnostics(file)`, at `approvals.<key>`; `safe_commands` entries at `approvals.safe_commands.add[i]` / `remove[i]`):
+  - a boolean on any gate → `Warning` whose message names the string to write instead (`"allow"` for `true`, `"ask"` for `false`);
+  - `"safe"` on any gate but `commands` and `remote_commands` → `Error` naming those two;
+  - mode `allow` (a string or `true`) on a floor gate, `restart`, `new_hosts` or `sandbox_escape` → `Error` saying a floor gate takes only `"ask"` or `"deny"`;
+  - a `safe_commands` entry that is empty, or contains `/`, → `Warning` that the classifier ignores it.
+- **The section's doc comment** (it becomes the reference's section text) says what the modes mean. It says `yolo`, `deny` and `safe` take effect as the gates move to the policy engine in M51, and that until then only `commands`, `sudo`, `scripts`, `runbooks` and `file_edits` set as `"allow"` skip a prompt.
+- **The client seed**: `from_config` sets each of its five flags when that key's mode is `allow`, and leaves it unset for `ask`, `deny` and `safe`.
+
+## Closed file list
+
+- new: `src/config/approvals.rs`, `src/config/approvals_tests.rs`
+- `src/config/types.rs` (the struct moves out; the `Config` field and its default stay)
+- `src/config/mod.rs` (one `pub use`)
+- `src/config/load.rs` (wire the diagnostics)
+- `src/config/tests.rs` (the five approvals tests leave)
+- `src/config/schema.rs`, only if the gate setting's `JsonSchema` impl goes there rather than in `approvals.rs`
+- `src/config/reference.rs`, only if the reference test asks for it
+- `assets/memory/knowledge/config-reference.md` (blessed, never hand-edited)
+- `src/cli/commands/approval.rs` (`from_config` and its tests)
+- this phase doc, and the M51 README row
+
+Every file stays under the hygiene caps: 800 production lines, 2000 test lines, 150 lines per function.
+
+## Edit order
+
+1. `approvals.rs` with the struct moved over unchanged, plus `config/mod.rs`. Build.
+2. The gate setting, the 24 keys, `yolo`, `safe_commands` and the defaults, the walk method and the schema impl. Fix `from_config` and its test literals. Build.
+3. `diagnostics` and its wiring in `load.rs`.
+4. `approvals_tests.rs`: move the five tests, update them for modes, and add the named tests.
+5. Bless the reference, then run the gates.
+
+## Tests (named; none exists today)
+
+In `src/config/approvals_tests.rs`:
+
+- `every_gate_has_its_table_default`: an empty config gives `commands` mode `allow` and every other gate `ask`. The walk method yields the 24 names in table order. `yolo` is false, `safe_commands` is empty, `ghost_commands` is false, and there is no approvals diagnostic.
+- `a_legacy_boolean_loads_with_a_warning`: `commands = true` loads as `allow` and `file_edits = false` as `ask`. Each gives one `Warning` at its key whose message contains `"allow"` or `"ask"` respectively. The load is not refused.
+- `safe_is_refused_outside_the_command_gates`: `commands = "safe"` and `remote_commands = "safe"` load with no diagnostic. `sudo = "safe"` and `mcp = "safe"` each give an `Error` at their key.
+- `allow_on_a_floor_gate_is_an_error`: `restart = "allow"`, `new_hosts = true` and `sandbox_escape = "allow"` each give an `Error` at their key. `restart = "deny"` and `new_hosts = "ask"` give none.
+- `an_unknown_mode_is_refused`: `commands = "maybe"`, `sudo = 1` and `approvals.bogus = "ask"` are each refused (the check carries an `Error` and no config).
+- `ignored_safe_commands_entries_warn`: `safe_commands = { add = ["htop", "", "/bin/x"], remove = ["git log"] }` gives exactly two `Warning`s, at `add[1]` and `add[2]`.
+- `a_gate_setting_round_trips_as_written`: a config with `commands = true` and `sudo = "deny"`, serialized with `serde_json::to_value`, holds `true` and `"deny"` at those keys.
+- The five moved tests, updated for modes; their names may stay.
+
+In `src/cli/commands/approval.rs`'s tests:
+
+- `from_config_auto_approves_only_allow`: with every gate `allow`, the five flags are set. With `ask`, `deny`, or `safe` on `commands`, each flag is unset.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–5 in order, with the named tests.
+3. **DoD.** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass (`cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`). Run the mutation checks once each.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only `test result:` lines.
+
+## Mutation checks (run each once; restore the file from a copy you took first; the named test must FAIL)
+
+1. Drop the floor check → `allow_on_a_floor_gate_is_an_error` fails.
+2. Map a legacy `true` to `ask` → `a_legacy_boolean_loads_with_a_warning` fails.
+3. Accept `"safe"` on every gate → `safe_is_refused_outside_the_command_gates` fails.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `test -f src/config/approvals.rs && test -f src/config/approvals_tests.rs || echo missing` prints nothing.
+2. `for t in every_gate_has_its_table_default a_legacy_boolean_loads_with_a_warning safe_is_refused_outside_the_command_gates allow_on_a_floor_gate_is_an_error an_unknown_mode_is_refused ignored_safe_commands_entries_warn a_gate_setting_round_trips_as_written; do grep -qE "fn $t\b" src/config/approvals_tests.rs 2>/dev/null || echo "missing: $t"; done; grep -qE "fn from_config_auto_approves_only_allow\b" src/cli/commands/approval.rs || echo "missing: from_config"` prints nothing.
+3. `cargo test --lib config::approvals 2>&1 | grep 'test result' | grep -cE 'ok\. ([7-9]|[1-9][0-9]) passed'` prints `1`.
+4. `grep -c 'pub struct ApprovalsConfig' src/config/types.rs` prints `0`.
+5. `grep -c 'ApprovalsConfig ──' src/config/tests.rs` prints `0`.
+6. `grep -cE 'pub (commands|sudo|scripts|runbooks|file_edits|restart|new_hosts): ' src/config/approvals.rs 2>/dev/null | grep -qx 7 || echo wrong` prints nothing.
+7. `grep -q 'approvals.restart' assets/memory/knowledge/config-reference.md || echo missing` prints nothing.
+8. (Preservation) `git diff --name-only 80206b32 | grep -vE '^(src/config/(approvals|approvals_tests|types|mod|load|tests|schema|reference)\.rs|src/cli/commands/approval\.rs|assets/memory/knowledge/config-reference\.md|docs/dev/NEXT\.md|docs/dev/milestones/M51-approvals/(README|phase-02-approvals-config|bugs/bug-02-[0-9]+)\.md)$'` prints nothing.
+9. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+## Authorizations
+
+- None beyond the closed file list. No new dependency.
+
+## Out of scope
+
+- Deciding anything with the new keys: the policy engine (phase 03), the gates (phases 05a–05e), YOLO and `/approvals` (phase 07).
+- `ghost_commands` and its readers. The README, `CLAUDE.md` and `sre.toml` (phase 08).
+
+## Update Log
