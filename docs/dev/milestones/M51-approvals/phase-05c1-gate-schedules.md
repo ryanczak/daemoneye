@@ -166,3 +166,56 @@ Each test drives the **real** function. It uses a client that records every `App
 
 Work has begun on phase 05c1: threading `sessions` and `human` into the
 schedule tools and converting the three prompt sites to `gate_call` + `ask`.
+
+### Update — 2026-12-18 19:20 (end-to-end verification)
+
+**End-to-end verification** (all seven acceptance criteria, run from `bash -c`, once):
+
+- AC1 (all seven named tests exist):
+  ```
+  $ for t in a_schedule_create_asks_the_schedules_gate_by_operation an_update_panel_names_its_change cancel_and_delete_ask_by_operation schedule_gates_follow_allow_and_deny an_unattended_schedule_call_refuses a_schedule_redirect_becomes_a_user_message the_schedule_route_carries_the_turns_human; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+  (no output)
+  ```
+- AC2 (no old prompt frames or `reply_approval` left in schedule.rs):
+  ```
+  $ grep -cE 'Response::Schedule(Write|Remove)Prompt|reply_approval\(' src/daemon/executor/schedule.rs | grep -v '^0$'
+  (no output)
+  ```
+- AC3 (the gate literal landed): `grep -c 'Gate::Schedules' src/daemon/executor/schedule.rs` → `3`
+- AC4 (artifact_gate.rs touched by visibility only):
+  ```
+  $ git diff f86a600a -- src/daemon/executor/knowledge/artifact_gate.rs | grep '^[+-][^+-]' | grep -v 'pub(in crate::daemon::executor)\|^-.*pub(super)\|^-    pub \|^+    pub(in'
+  (no output)
+  ```
+- AC5 (preservation): `grep -rl 'reply_approval(' src/daemon/executor | sort` →
+  `dispatch_meta.rs`, `prompt_reply.rs`
+- AC6 (preservation): `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` → `1`
+- AC7 (preservation): `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+  (exit status 1 from `grep -c` returning 0, i.e. zero failing suites)
+
+Positive control for the end-to-end checks: the same grep shapes *fail* on the
+pre-phase tree (AC2 printed `12`, AC1 printed all seven tests missing), so the
+checks measure the change, not silence.
+
+**Mutation checks** (each run once; named test must FAIL; file restored from a
+copy and confirmed identical with `diff` after each):
+
+1. `run_schedule_command` uses scope `"update"` →
+   `a_schedule_create_asks_the_schedules_gate_by_operation` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4848 filtered out`
+2. `remove_schedule` uses `"cancel"` for a delete →
+   `cancel_and_delete_ask_by_operation` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4848 filtered out`
+3. `Asker` gets `human: true` at each of the three sites in turn →
+   `an_unattended_schedule_call_refuses` FAILED all three times —
+   `test result: FAILED. 0 passed; 1 failed; …` (x3)
+4. `route.rs` passes `true` instead of `ctx.human` →
+   `the_schedule_route_carries_the_turns_human` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4848 filtered out`
+5. Each of `dispatch_schedule.rs`'s four gated arms passes `true` instead of
+   `human` → `the_schedule_route_carries_the_turns_human` FAILED all four times —
+   `test result: FAILED. 0 passed; 1 failed; …` (x4)
+
+**Gate commands:** `cargo fmt --all -- --check` clean; `cargo build` zero
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` all suites `ok.` (lib: `4839 passed; 0 failed; 10 ignored`).
