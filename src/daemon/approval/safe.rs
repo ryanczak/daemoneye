@@ -12,11 +12,12 @@
 
 use std::fmt;
 
+use super::safe_words::{check_dollar_form, remove_line_continuations};
 use crate::daemon::utils::{
     ShellWord, is_assignment, is_elevator, is_word_delimiter, read_shell_word,
 };
 
-#[path = "table.rs"]
+#[path = "safe_table.rs"]
 mod table;
 use table::{
     DMESG_DENIED, DOCKER_SUBCOMMANDS, FIND_DENIED, GIT_SUBCOMMANDS, IP_OBJECTS, IP_VALUELESS,
@@ -156,7 +157,10 @@ fn has_background(cmd: &str) -> bool {
         }
         if chars[i] == '&' {
             let doubled = i + 1 < chars.len() && chars[i + 1] == '&';
-            let next_is_redirect = i + 1 < chars.len() && matches!(chars[i + 1], '<' | '>');
+            // bash has no `&<` operator: only `&>` and `&>>` are
+            // redirections, so an `&` before `<` is a lone background
+            // separator and what follows it is a second command.
+            let next_is_redirect = i + 1 < chars.len() && chars[i + 1] == '>';
             let redirect = matches!(prev_sep, Some('<' | '>')) || next_is_redirect;
             if doubled {
                 i += 1;
@@ -275,7 +279,8 @@ fn scan_stage(stage: &str) -> Result<Vec<ShellWord>, NotSafe> {
 /// Check one stage: redirections, then the command word against `remove`,
 /// `add` and the built-in table.
 fn check_stage(stage: &str, add: &[String], remove: &[String]) -> Result<(), NotSafe> {
-    let words = scan_stage(stage)?;
+    let stage = remove_line_continuations(stage);
+    let words = scan_stage(&stage)?;
 
     let command_word = match words.first() {
         Some(w) if !is_assignment(&w.text) => w,
@@ -302,6 +307,23 @@ fn check_stage(stage: &str, add: &[String], remove: &[String]) -> Result<(), Not
     }
     if is_added(&first_words, add) {
         return Ok(());
+    }
+    // Rule 3(a): in every command, a `$` is allowed only in the forms bash
+    // expands without running or assigning code.
+    for word in &words[1..] {
+        check_dollar_form(&word.text, &command_word.text)?;
+    }
+    // Rule 3(b): a checked (non-Plain) command refuses every unresolvable
+    // argument word — an unquoted glob, brace expansion or surviving `$`.
+    if !PLAIN.contains(&command_word.text.as_str()) {
+        for word in &words[1..] {
+            if word.unresolvable {
+                return Err(NotSafe::DeniedArgument {
+                    command: command_word.text.clone(),
+                    word: word.text.clone(),
+                });
+            }
+        }
     }
     check_builtin(&command_word.text, &first_words[1..])
 }

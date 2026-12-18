@@ -427,3 +427,94 @@ fn option_values_and_abbreviations_fail_closed() {
         );
     }
 }
+
+/// An `&` followed by `<` is a lone background separator, not a
+/// redirection: what follows is a second command bash would run.
+#[test]
+fn an_ampersand_before_input_redirection_is_background() {
+    for cmd in [
+        "ls &</etc/passwd rm -rf /tmp/x",
+        "ls 2>&1 &</etc/passwd rm -rf /tmp/x",
+    ] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            Err(NotSafe::Background),
+            "expected {cmd:?} to be Background"
+        );
+    }
+    for cmd in ["ls &>/dev/null", "ls missing 2>&1", "wc -l < /etc/passwd"] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            ok(),
+            "expected {cmd:?} to be safe"
+        );
+    }
+}
+
+/// Argument words are checked as bash expands them: brace expansions,
+/// `$` forms that assign or run code, and backslash-newline continuations
+/// make a word a `DeniedArgument`, and checked (non-Plain) commands
+/// refuse every unresolvable argument word.
+#[test]
+fn argument_expansions_fail_closed() {
+    let denied: &[(&str, &str, &str)] = &[
+        ("find . -{delete,true}", "find", "-{delete,true}"),
+        ("find . $'-delete'", "find", "$-delete"),
+        ("find . -de${x}lete", "find", "-de${x}lete"),
+        ("find . \"-de${x}lete\"", "find", "-de${x}lete"),
+        ("find . -dele\\\nte", "find", "-delete"),
+        (
+            "sort --out{put,put}=/tmp/x in",
+            "sort",
+            "--out{put,put}=/tmp/x",
+        ),
+        ("git log -$@-output=/tmp/x", "git", "-$@-output=/tmp/x"),
+        (
+            "git log x${IFS}--output=/tmp/x",
+            "git",
+            "x${IFS}--output=/tmp/x",
+        ),
+        (
+            "git log ${x:-\"--output=/tmp/x\"}",
+            "git",
+            "${x:---output=/tmp/x}",
+        ),
+        ("uniq a{,.bak}", "uniq", "a{,.bak}"),
+        ("uniq *", "uniq", "*"),
+        ("rg --pr{e,e}=sh x", "rg", "--pr{e,e}=sh"),
+        ("date $'-s' 2020-01-01", "date", "$-s"),
+        ("echo ${PROMPT_COMMAND:=x}", "echo", "${PROMPT_COMMAND:=x}"),
+        (
+            "echo \"${PROMPT_COMMAND:=x}\"",
+            "echo",
+            "${PROMPT_COMMAND:=x}",
+        ),
+        ("echo $[x=1]", "echo", "$[x=1]"),
+        ("echo ${x@P}", "echo", "${x@P}"),
+    ];
+    for (cmd, command, word) in denied {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            Err(NotSafe::DeniedArgument {
+                command: (*command).to_string(),
+                word: (*word).to_string(),
+            }),
+            "expected {cmd:?} to be DeniedArgument({command}, {word})"
+        );
+    }
+    for cmd in [
+        "echo $HOME",
+        "echo ${HOME}",
+        "ls *.txt",
+        "ls x; echo $?",
+        "grep -E \"error$\" /var/log/syslog",
+        "grep -c error$ /var/log/syslog",
+        "find /var/log -name '*.gz'",
+    ] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            ok(),
+            "expected {cmd:?} to be safe"
+        );
+    }
+}

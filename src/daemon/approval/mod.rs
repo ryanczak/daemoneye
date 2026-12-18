@@ -6,3 +6,4 @@
 //! config table, the policy engine and the prompt frame.
 
 pub mod safe;
+mod safe_words;
