@@ -1,7 +1,7 @@
 # Phase 05a2 — gate-commands-human: the no-human signal, and commands defaults to "safe"
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a1 (commands go through the gate)
 **Estimated diff:** about +250 lines: one wire field, one `SessionCtx` field threaded to the command gate, the default flip, a reference regen, and test guards.
@@ -161,3 +161,158 @@ Gate set: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets
 hygiene `16 passed; 0 failed` after raising the `src/ipc_tests.rs` allowlist
 count 2110 → 2160 for the new wire test (reason: the phase's named test grew
 the file past its cap; no assertion weakened).
+
+### Update — 2026-12-18 10:54 (complete, server-authored)
+
+**Summary:** Phase 05a2 is implemented and committed (`feat:` commit, working tree clean). `Request::Ask` carries a `#[serde(default)] unattended` wire field: `raw_ask_request` (the extracted pure builder behind `daemoneye ask --raw`) sends `true`; `initial_ask_request` (chat, plain ask, auto-turns) sends `false`. The signal rides the turn — `AskRequest.unattended` → `ConversationLoopCtx.human = !unattended` → `SessionCtx.human` — and `ask_command_gate` now passes the turn's `human` into `GateCall` instead of the constant `true`, so phase 04a's `run_gate` no-human refusal fires with no panel written. `ApprovalsConfig::commands` defaults to `"safe"` (regenerated `config-reference.md` shows the row), and the four named tests exist and pass; all three mutation checks made their named test fail.
+
+**Notes for review**
+
+- Fact 5 fallout was wider than the command-gate tests: three client-side tests pin `SessionApproval::from_config` against the old `allow` default. I re-pinned them by constructing the config with `commands = allow` explicitly (no assertion weakened, names kept). Two other `approvals_tests.rs` defaults-pinning tests also expected `Allow` for `commands` and were updated to `Safe`.
+- `tests/hygiene_allowlist.txt` `src/ipc_tests.rs` cap raised 2110 → 2160 for the new wire test (the phase's closed file list authorizes this with a reason, recorded in the file).
+- One clippy-driven change outside the letter of the spec: `SessionCtx::new` now takes 8 arguments, so it carries an explanatory `#[allow(clippy::too_many_arguments)]` — the alternative (blocking the constructor restructure) was worse.
+- All seven acceptance criteria verified with pinned outputs and the full gate set (`fmt --check`, clippy `-D warnings`, build, `cargo test`: 4805 lib + 45 integration + 16 hygiene, 0 failures) — evidence in the phase doc's Update Log. Status left `in-progress`; no `(complete)` entry written.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (4027077): No such process
+kill: (-4027754): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-05a2-gate-commands-human.md` — +58 -1
+- `src/cli/commands/approval.rs` — +12 -3
+- `src/cli/commands/ask.rs` — +14 -13
+- `src/cli/commands/stream.rs` — +6 -2
+- `src/cli/commands/stream_ask.rs` — +30 -0
+- `src/config/approvals.rs` — +4 -4
+- `src/config/approvals_tests.rs` — +22 -6
+- `src/daemon/executor/command_gate.rs` — +3 -3
+- `src/daemon/executor/command_gate_tests.rs` — +77 -1
+- `src/daemon/executor/dispatch_background.rs` — +2 -0
+- `src/daemon/executor/dispatch_files.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +2 -0
+- `src/daemon/executor/dispatch_mcp.rs` — +1 -0
+- `src/daemon/executor/dispatch_open_shell.rs` — +2 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +4 -0
+- `src/daemon/executor/fit_ghost.rs` — +1 -0
+- `src/daemon/executor/ghost_exec.rs` — +3 -0
+- `src/daemon/executor/mod.rs` — +16 -2
+- `src/daemon/executor/route.rs` — +3 -0
+- `src/daemon/ghost/turn_helpers.rs` — +1 -0
+- `src/daemon/server/ask.rs` — +5 -0
+- `src/daemon/server/ask_helpers.rs` — +1 -0
+- `src/daemon/server/ingress.rs` — +3 -0
+- `src/daemon/server/mod.rs` — +2 -0
+- `src/daemon/stream/conversation_helpers.rs` — +1 -0
+- `src/daemon/stream.rs` — +3 -0
+- `src/ipc.rs` — +6 -0
+- `src/ipc_tests.rs` — +35 -0
+- `tests/hygiene_allowlist.txt` — +2 -1
+- `tests/integration.rs` — +1 -0
+
+**Commit:** bf7b0364eeed07c3f92cfa5f1e1724c2e3a8c772
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
