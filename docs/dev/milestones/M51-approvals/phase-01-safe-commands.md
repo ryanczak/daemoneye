@@ -1,7 +1,7 @@
 # Phase 01 — safe-commands: the read-only command classifier
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-17
 **Depends on:** none
 **Estimated diff:** about +600 lines: a new `daemon::approval` module with the classifier (~300) and its tests (~300), plus visibility changes in `sudo.rs`
@@ -11,6 +11,8 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — review → in-progress: bounced on three fail-open paths ([bug-01-1](bugs/bug-01-1.md), [bug-01-2](bugs/bug-01-2.md), [bug-01-3](bugs/bug-01-3.md)).
+- 2026-12-17 — review → in-progress: bounce 2 ([bug-01-4](bugs/bug-01-4.md), [bug-01-5](bugs/bug-01-5.md), [bug-01-6](bugs/bug-01-6.md)).
+- 2026-12-17 — review → in-progress: bounce 3, three fail-open paths ([bug-01-7](bugs/bug-01-7.md), [bug-01-8](bugs/bug-01-8.md), [bug-01-9](bugs/bug-01-9.md)).
 
 ## Goal
 
@@ -59,8 +61,9 @@ Give it a `Display` that reads as a plain sentence, for example `not listed as s
 
 ### Global rules (checked first, in this order; the first that fires is the reason)
 
+0. (Bounce 3, [bug-01-7](bugs/bug-01-7.md)) **Line continuations first.** Every backslash-newline outside single quotes is removed from the whole command before rule 1, as bash does, and every later rule — global and stage — reads the joined text. A single-quoted span runs from an unquoted, unescaped `'` to the next `'`; a `'` inside double quotes or after a backslash is not a quote. This replaces Stage rule 3(c).
 1. Empty or whitespace-only → `Empty`.
-2. **Substitution.** The raw string contains `$(`, a backtick, `<(` or `>(` anywhere, even inside quotes → `Substitution`. That fails closed on `grep '$(' f`, which is accepted.
+2. **Substitution.** The raw string contains `$(`, a backtick, `<(` or `>(` anywhere, even inside quotes → `Substitution`. That fails closed on `grep '$(' f`, which is accepted. (Bounce 3, [bug-01-9](bugs/bug-01-9.md)) A `!` outside single quotes is `Substitution` too: the PTY shell is an interactive bash, whose history expansion rewrites the line before it is parsed (`ls !!` re-runs the previous command). That fails closed on `echo "hi!"` and `! ls`, which is accepted; `grep '!' f` stays safe.
 3. Split into **stages** at `|`, `||`, `&&`, `;` and newlines, using the reader so a quoted `|` is not a split. A lone `&` that is not part of `&&` or a redirection → `Background`. (Bounce 2, [bug-01-4](bugs/bug-01-4.md)) The only `&`-led redirections are `&>` and `&>>`; an `&` followed by `<` is a lone `&`, so `ls &</etc/passwd rm -rf x` is `Background`. Every stage must pass the stage rules. An empty stage (`ls;`, `ls ; ; ls`) is ignored, but if the whole command has no non-empty stage it is `Empty`.
 4. **Redirections.** Only these forms are allowed, and only after the command word:
    - `2>&1` and `>&2`;
@@ -74,7 +77,7 @@ Give it a `Display` that reads as a plain sentence, for example `not listed as s
 
 1. A leading `NAME=value` word → `Assignment`. `LD_PRELOAD=… cat` must never be safe.
 2. (Bounce 1, [bug-01-2](bugs/bug-01-2.md)) An unquoted `(` or `)` anywhere in the stage → `Compound`, so `ls() (rm x)` is not safe. A command word that is a shell keyword or grouping (`if`, `then`, `while`, `for`, `case`, `do`, `{`, `!`, `function`) or starts with `(` → `Compound`.
-3. A command word that is `unresolvable` (a `$`, glob or brace expansion) → `Unresolvable`. **Amended at bounce 2 ([bug-01-5](bugs/bug-01-5.md)):** an argument word is checked as bash expands it, or it is not safe. (a) In every command, a `$` outside single quotes is allowed only as `$NAME`, `${NAME}`, a one-character special parameter (`$?`, `$#`, `$$`, `$!`, `$@`, `$*`, `$-`, `$0`–`$9`) or a literal `$` (end of a word, or right before a closing `"`); any other form (`${name:=…}`, `${x@P}`, `$[…]`, `$'…'`, an unquoted `$"…"`) makes the word `DeniedArgument`. (b) For every built-in that is not Plain, an argument word whose `unresolvable` flag is set (an unquoted glob, a brace expansion or any `$`) is `DeniedArgument`. (c) A backslash-newline outside single quotes is removed before the stage is read, as bash does. Plain and `add`ed commands keep globs and `$NAME`: `echo $HOME` and `ls *.txt` are safe.
+3. A command word that is `unresolvable` (a `$`, glob or brace expansion) → `Unresolvable`. **Amended at bounce 2 ([bug-01-5](bugs/bug-01-5.md)):** an argument word is checked as bash expands it, or it is not safe. (a) In every command, a `$` outside single quotes is allowed only as `$NAME`, `${NAME}`, a one-character special parameter (`$?`, `$#`, `$$`, `$!`, `$@`, `$*`, `$-`, `$0`–`$9`) or a literal `$` (end of a word, or right before a closing `"`); any other form (`${name:=…}`, `${x@P}`, `$[…]`, `$'…'`, an unquoted `$"…"`) makes the word `DeniedArgument`. (b) For every built-in that is not Plain, an argument word whose `unresolvable` flag is set (an unquoted glob, a brace expansion or any `$`) is `DeniedArgument`. (c) A backslash-newline outside single quotes is removed before the stage is read, as bash does. Plain and `add`ed commands keep globs and `$NAME`: `echo $HOME` and `ls *.txt` are safe. **Amended at bounce 3 ([bug-01-8](bugs/bug-01-8.md)):** rule (a) runs before `remove`, `add` and the table, so it holds for an added command's arguments too, and it also holds for an input-redirection target (`< word`), whose `DeniedArgument` names the stage's command word and the target's dequoted text. Rule (b) is not extended to targets. Rule (c) is now Global rule 0.
 4. A command word containing `/` (`/tmp/ls`, `./ls`) → `Path`. Only bare names are looked up.
 5. A command word that `is_elevator` (dequoted, so `s'u'do` counts) → `Elevation`.
 6. **`remove`** (checked before `add` and the built-ins). An entry with one word (`cat`) removes that command whole. An entry with two words (`git log`) removes that subcommand. A removed stage → `NotListed`. **Remove wins over add.**
@@ -124,6 +127,7 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - new: `src/daemon/approval/mod.rs`, `src/daemon/approval/safe.rs`, `src/daemon/approval/safe_tests.rs`
 - bounce 1: optionally `src/daemon/approval/safe_table.rs`, a child module of `safe.rs` for the built-in table, if the fixes would take `safe.rs` past 800 production lines (it is 754 today; headroom 46). Do not squeeze blank lines to fit.
 - bounce 2: the table module **is** `src/daemon/approval/safe_table.rs` ([bug-01-6](bugs/bug-01-6.md)); `table.rs` must not exist. `safe.rs` is at 713 of 800 production lines (headroom 87); if the bug-01-4/5 fixes would pass 800, put the expansion checks in a child module `src/daemon/approval/safe_words.rs`. Do not squeeze blank lines to fit.
+- bounce 3: no new file. `safe.rs` is at 735 of 800 production lines (headroom 65) and `safe_words.rs` at 92; put new expansion and continuation code in `safe_words.rs` if `safe.rs` would pass 800. Do not squeeze blank lines to fit.
 - this phase doc, and the M51 README row
 
 ## Edit order
@@ -222,6 +226,10 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - Bounce 2 (the bug docs hold the exact tables; copy them):
   - `an_ampersand_before_input_redirection_is_background` ([bug-01-4](bugs/bug-01-4.md));
   - `argument_expansions_fail_closed` ([bug-01-5](bugs/bug-01-5.md)).
+- Bounce 3 (the bug docs hold the exact tables; copy them):
+  - `line_continuations_are_removed_before_every_rule` ([bug-01-7](bugs/bug-01-7.md));
+  - `dollar_forms_are_checked_on_targets_and_added_commands` ([bug-01-8](bugs/bug-01-8.md));
+  - `history_expansion_fails_closed` ([bug-01-9](bugs/bug-01-9.md)).
 - `not_safe_reasons_read_as_sentences`: `NotSafe::NotListed("git push".into()).to_string()` contains `git push`, and `DeniedArgument { command: "find", word: "-delete" }`'s text contains both `find` and `-delete`.
 
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
@@ -236,6 +244,10 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 8. (Bounce 2) Let an `&` followed by `<` count as a redirection → `an_ampersand_before_input_redirection_is_background` fails.
 9. (Bounce 2) Skip rule (b) of Stage rule 3 → `argument_expansions_fail_closed` fails.
 10. (Bounce 2) Skip rule (a) of Stage rule 3 → `argument_expansions_fail_closed` fails.
+11. (Bounce 3) Remove continuations per stage again, after the global rules → `line_continuations_are_removed_before_every_rule` fails.
+12. (Bounce 3) Check `add` before rule (a) again → `dollar_forms_are_checked_on_targets_and_added_commands` fails.
+13. (Bounce 3) Skip rule (a) on input-redirection targets → `dollar_forms_are_checked_on_targets_and_added_commands` fails.
+14. (Bounce 3) Drop the `!` check → `history_expansion_fails_closed` fails.
 
 ## Spec
 
@@ -245,12 +257,13 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
    - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
    - Run each of the four mutation checks once.
 4. **Fix the bounce-1 bugs** — read `bugs/bug-01-1.md`, `bug-01-2.md` and `bug-01-3.md`, add their three named tests with the tables they give, re-pin `kubectl -n prod get pods`, make the tests pass, and run mutations 5–7 once each.
-5. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
+5. **Fix the bounce-3 bugs** — read `bugs/bug-01-7.md`, `bug-01-8.md` and `bug-01-9.md`, add their three named tests with the tables they give, see them fail, make them pass, and run mutations 11–14 once each.
+6. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
 
 ## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
 
 1. `for t in read_only_commands_are_safe unsafe_commands_name_their_reason an_added_command_is_safe_with_any_arguments an_added_subcommand_covers_only_that_prefix a_removed_builtin_is_not_safe remove_wins_over_add added_commands_still_obey_the_global_rules an_added_entry_with_a_path_is_ignored not_safe_reasons_read_as_sentences; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing.
-2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` prints one line that contains `ok. 14 passed` (re-pinned at bounce 2; today `12 passed`).
+2. `cargo test --lib daemon::approval::safe 2>&1 | grep 'test result'` prints one line that contains `ok. 17 passed` (re-pinned at bounce 3; today `14 passed`).
 3. `grep -c '^pub mod approval;' src/daemon/mod.rs` prints `1`.
 4. `git diff -U0 d58f15cf -- src/daemon/utils/sudo.rs | grep '^+' | grep -v '^+++' | grep -vc 'pub(crate)'` prints `0`. This is preservation: `sudo.rs` changes visibility only.
 5. `cargo test --lib sudo_detect 2>&1 | grep 'test result'` contains `ok.` (preservation).
@@ -260,6 +273,7 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 9. (Bounce 1) `grep -c 'kubectl prod' src/daemon/approval/safe_tests.rs` prints `0` (today `1`).
 10. (Bounce 2) `for t in an_ampersand_before_input_redirection_is_background argument_expansions_fail_closed; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing (today: two `missing:` lines).
 11. (Bounce 2) `test -e src/daemon/approval/table.rs && echo table.rs; test -e src/daemon/approval/safe_table.rs || echo missing` prints nothing (today `table.rs` and `missing`). Criterion 6 must also print nothing (today it prints `src/daemon/approval/table.rs`).
+12. (Bounce 3) `for t in line_continuations_are_removed_before_every_rule dollar_forms_are_checked_on_targets_and_added_commands history_expansion_fails_closed; do grep -qE "fn $t\b" src/daemon/approval/safe_tests.rs 2>/dev/null || echo "missing: $t"; done` prints nothing (today: three `missing:` lines).
 
 ## Authorizations
 
@@ -271,6 +285,20 @@ When every stage passes, `command_has_sudo(cmd)` decides last: if it is true, th
 - Remote hosts. The same classifier serves `remote_commands = "safe"` later, and nothing here is host-specific.
 
 ## Update Log
+
+### Notes for executor — 2026-12-17 (bounce 3)
+
+**The four gates are green and the tree is clean. That is expected here, and it is NOT evidence the phase is done.** Bugs 01-1 to 01-6 are fixed and verified; do not redo them. The work left is exactly three bugs, each a fail-open path measured in bash at review:
+
+1. [bug-01-7](bugs/bug-01-7.md): backslash-newline is removed per stage, after the global rules, and `remove_line_continuations` keeps a continuation that follows a `'` in the same word. `cat < "$\<newline>(touch x)"` runs a command substitution; `find . '-de'le\<newline>te` deletes. Global rule 0 above is the rule.
+2. [bug-01-8](bugs/bug-01-8.md): rule (a)'s `$`-form check runs after `add` and never on an input-redirection target. `echo x < "${PROMPT_COMMAND:=…}"` sets `PROMPT_COMMAND` in the persistent shell.
+3. [bug-01-9](bugs/bug-01-9.md): a `!` outside single quotes is history expansion in the interactive PTY shell; `ls !!` re-runs the previous command. Amended Global rule 2 makes it `Substitution`.
+
+**Make your first edit by turn 8:** add the three named tests with their tables (each bug doc has the exact rows, written as Rust literals), see them fail, then fix `safe.rs` / `safe_words.rs`. The finish condition is falsifiable: criterion 2 prints `ok. 17 passed`, criterion 12 prints nothing, and criteria 6, 10 and 11 still print nothing.
+
+**Write your own end-to-end verification entry in this Update Log before you finish.** At bounce 2 the only entry was the server's summary: no criterion output and no mutation `test result:` line was pasted, though the session shows the mutations ran. Paste each criterion's output as printed, and each mutation (11–14) as its `FAILED` test name plus its `test result:` line.
+
+`safe.rs` is at 735 of its 800 production lines. If the fixes would pass 800, put the code in `safe_words.rs`. Do not squeeze blank lines or join statements to fit.
 
 ### Notes for executor — 2026-12-17 (bounce 2)
 
