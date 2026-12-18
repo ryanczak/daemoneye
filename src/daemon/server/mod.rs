@@ -304,27 +304,11 @@ where
         Request::ChatAttach { session_id, .. } => {
             handle_chat_attach(Arc::clone(state), session_id, rx, tx).await?;
         }
-        Request::Ask {
-            query,
-            session_id,
-            prompt,
-            chat_width,
-            skill,
-            auto,
-            unattended,
-            ..
-        } => {
-            let req = ask::AskRequest {
-                effective_query: query,
-                session_id,
-                prompt_override: prompt,
-                chat_width,
-                skill,
-                auto,
-                unattended,
-            };
-            let ctx = ask::AskContext { state, config };
-            handle_ask(req, ctx, tx, rx).await?;
+        ask @ Request::Ask { .. } => {
+            if let Some(req) = ask::AskRequest::from_request(ask) {
+                let ctx = ask::AskContext { state, config };
+                handle_ask(req, ctx, tx, rx).await?;
+            }
         }
         _ => {}
     }

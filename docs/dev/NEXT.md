@@ -24,9 +24,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** Phase 05a2 gate-commands-human
+**Active phase:** none — Phase 05b is next to draft.
+Phase 05a2 gate-commands-human
 ([`phase-05a2-gate-commands-human.md`](milestones/M51-approvals/phase-05a2-gate-commands-human.md)),
-in-progress — bounced 2026-12-18 (bug-05a2-1 major; bug-05a2-2 minor); re-dispatch with `/rexymcp:dispatch 05a2`.
+done 2026-12-18 (escalated: one bounce, taken over).
 Phase 05a1 gate-commands
 ([`phase-05a1-gate-commands.md`](milestones/M51-approvals/phase-05a1-gate-commands.md)),
 done 2026-12-18 (escalated: one bounce, taken over).

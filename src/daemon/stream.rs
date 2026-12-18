@@ -96,6 +96,23 @@ pub struct ConversationLoopCtx<'a> {
     pub cost_attribution: CostAttribution,
 }
 
+impl ConversationLoopCtx<'_> {
+    /// The `SessionCtx` a chat tool call runs with: this turn's session,
+    /// the daemon's registries, and whether a human is attached to the turn.
+    pub(crate) fn tool_session_ctx(&self) -> SessionCtx<'_> {
+        SessionCtx::new(
+            self.session_id.as_deref(),
+            &self.state.sessions,
+            &self.state.shells,
+            &self.state.bus,
+            &self.state.sandboxes,
+            &self.state.mcp,
+            &self.state.runs,
+            self.human,
+        )
+    }
+}
+
 /// Truncate tool results for history storage when they exceed the character cap.
 fn truncate_tool_results(
     tool_results: Vec<ToolResult>,
@@ -257,6 +274,35 @@ mod tests {
 
     use super::*;
     use crate::ai::FileCall;
+
+    #[test]
+    fn the_chat_tool_call_carries_the_turns_human() {
+        let config = Config::default();
+        for human in [true, false] {
+            let ctx = ConversationLoopCtx {
+                session_id: Some("s1".to_string()),
+                messages: Vec::new(),
+                sys_prompt: String::new(),
+                session_active_model: None,
+                is_ghost_session: false,
+                human,
+                this_turn_count: 1,
+                post_trim_len: 0,
+                needs_compaction: false,
+                wants_background_compaction: false,
+                config: &config,
+                state: crate::daemon::state::DaemonState::new_for_test(Config::default()),
+                cost_attribution: CostAttribution {
+                    agent_name: "chat".to_string(),
+                    is_ghost: false,
+                    parent_job_id: None,
+                },
+            };
+            let tool = ctx.tool_session_ctx();
+            assert_eq!(tool.human, human, "the tool call carries the turn's human");
+            assert_eq!(tool.session_id, Some("s1"));
+        }
+    }
 
     #[test]
     fn an_invalid_args_call_is_never_budget_exempt() {

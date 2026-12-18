@@ -1,7 +1,7 @@
 # Phase 05a2 — gate-commands-human: the no-human signal, and commands defaults to "safe"
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-05a2-1](bugs/bug-05a2-1.md), [bug-05a2-2](bugs/bug-05a2-2.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a1 (commands go through the gate)
 **Estimated diff:** about +250 lines: one wire field, one `SessionCtx` field threaded to the command gate, the default flip, a reference regen, and test guards.
@@ -11,6 +11,7 @@
 
 - 2026-12-18 — drafted (todo).
 - 2026-12-18 — reviewed: bounced to in-progress (bug-05a2-1 major, bug-05a2-2 minor). Criteria 8–9 and mutations 4–5 added; the closed file list gains the two link sites and their tests.
+- 2026-12-18 — bounce 1 taken over by the architect; done (escalated).
 
 ## Goal
 
@@ -345,3 +346,30 @@ Bounced on two findings, measured:
 - [bug-05a2-2](bugs/bug-05a2-2.md) (minor): `test src/ipc_tests.rs 2160` while the file is 2145 lines; the raise must be to the measured count.
 
 Re-dispatch scope: criteria 8–9 and mutations 4–5 hold the work; the closed file list gains the two link sites.
+
+### 2026-12-18 — bounce 1, architect takeover (Claude Opus 5.5)
+
+- **bug-05a2-1.** Two narrow seams, both on the production path:
+  - `AskRequest::from_request(Request) -> Option<AskRequest>` and `AskRequest::human()` (`src/daemon/server/ask.rs`). `server/mod.rs` now builds the request through `from_request`; `handle_ask` sets the turn's `human: req.human()`, first in the struct literal, before `session_id` moves out of `req`.
+  - `ConversationLoopCtx::tool_session_ctx()` (`src/daemon/stream.rs`), which the chat tool batch (`conversation_helpers.rs`) now calls in place of its inline `SessionCtx::new(…)`.
+  - Tests: `an_unattended_request_makes_a_turn_without_a_human` (`ask.rs`: wire `Request::Ask` → `from_request` → `human()`, both values, and a non-Ask request is `None`) and `the_chat_tool_call_carries_the_turns_human` (`stream.rs`: a `ConversationLoopCtx` on `DaemonState::new_for_test`, both values).
+  - Mutations, each from a scratchpad copy, restored and `cmp`-identical. The seams moved the sites: mutation 4 is now `tool_session_ctx`'s `self.human` → `true`; mutation 5 is now `human()`'s body → `true`; an extra mutation sets `from_request`'s `unattended` to `false`.
+    - 4 → `daemon::stream::tests::the_chat_tool_call_carries_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+    - 5 → `daemon::server::ask::tests::an_unattended_request_makes_a_turn_without_a_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+    - extra → the same test FAILED, `test result: FAILED. 0 passed; 1 failed`.
+  - `handle_ask` sits at 150 lines, the function cap; the `human` read had to go inline for that reason.
+- **bug-05a2-2.** `test src/ipc_tests.rs` set to the measured `wc -l` (2145). Criterion 9 prints `equal`.
+- Criterion 8 prints nothing. Criteria 1 and 4 still print nothing and `0`.
+- Gates: `cargo fmt --all -- --check` exit 0; clippy exit 0; `cargo test --no-fail-fast`: 16 `test result:` lines, every one `ok.` (lib `ok. 4807 passed; 0 failed; 10 ignored`, hygiene `ok. 16 passed`).
+- HOME leak (`find ~/.daemoneye -newer m51-p05a2-marker -type f -not -path '*/var/*'`): empty.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05a2-1 major, bug-05a2-2 minor), taken over by the architect
+- **Executor:** GLM-5.3-Flash (223 turns, complete); bounce fixed by Claude Opus 5.5 (direct)
+- **Scope deviations:** test-only edits in `src/cli/commands/approval.rs` and `src/cli/commands/stream.rs` (re-pinned to an explicit `commands = allow`), accepted at review.
+- **Calibration:**
+  - A signal threaded through a function with no test harness (`handle_ask`, the chat tool batch) needs a named seam test in the spec. Naming only the ends of the path let the middle links go untested.
+  - Allowlist raises should be spec'd as "equal to `wc -l`", not "raised with a reason".
+  - Open for 05b–05e or phase 06: a ghost's `send_input` reaches `run_gate` with `human: true`.

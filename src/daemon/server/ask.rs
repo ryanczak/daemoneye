@@ -40,6 +40,41 @@ pub(super) struct AskRequest {
     pub unattended: bool,
 }
 
+impl AskRequest {
+    /// The ask a `Request::Ask` carries, as the handler runs it; `None`
+    /// for any other request.
+    pub(super) fn from_request(request: crate::ipc::Request) -> Option<Self> {
+        let crate::ipc::Request::Ask {
+            query,
+            session_id,
+            prompt,
+            chat_width,
+            skill,
+            auto,
+            unattended,
+            ..
+        } = request
+        else {
+            return None;
+        };
+        Some(Self {
+            effective_query: query,
+            session_id,
+            prompt_override: prompt,
+            chat_width,
+            skill,
+            auto,
+            unattended,
+        })
+    }
+
+    /// Whether a human is attached to the turn this request opens: false
+    /// only for an unattended (`ask --raw`) request.
+    pub(super) fn human(&self) -> bool {
+        !self.unattended
+    }
+}
+
 pub(super) struct AskContext<'a> {
     pub state: &'a std::sync::Arc<crate::daemon::state::DaemonState>,
     pub config: &'a Config,
@@ -210,12 +245,12 @@ where
 
     let restart_session = req.session_id.clone();
     let ctx = stream::ConversationLoopCtx {
+        human: req.human(),
         session_id: req.session_id,
         messages,
         sys_prompt,
         session_active_model,
         is_ghost_session,
-        human: !req.unattended,
         this_turn_count,
         post_trim_len: compaction.post_trim_len,
         needs_compaction: compaction.needs_compaction,
@@ -264,6 +299,42 @@ fn take_restart_intent(sessions: &SessionStore, session_id: Option<&str>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wire_ask(unattended: bool) -> crate::ipc::Request {
+        crate::ipc::Request::Ask {
+            query: "q".to_string(),
+            session_id: Some("s1".to_string()),
+            prompt: None,
+            chat_width: None,
+            skill: None,
+            protocol: crate::ipc::PROTOCOL_VERSION,
+            auto: false,
+            unattended,
+        }
+    }
+
+    #[test]
+    fn an_unattended_request_makes_a_turn_without_a_human() {
+        let raw = AskRequest::from_request(wire_ask(true)).expect("an Ask request");
+        assert!(raw.unattended, "the wire flag reaches the handler");
+        assert!(
+            !raw.human(),
+            "an unattended request opens a turn with no human"
+        );
+
+        let chat = AskRequest::from_request(wire_ask(false)).expect("an Ask request");
+        assert!(
+            chat.human(),
+            "an attended request opens a turn with a human"
+        );
+        assert_eq!(chat.session_id.as_deref(), Some("s1"));
+        assert_eq!(chat.effective_query, "q");
+
+        assert!(
+            AskRequest::from_request(crate::ipc::Request::Ping).is_none(),
+            "only an Ask request is an ask"
+        );
+    }
 
     #[test]
     fn the_restart_intent_is_taken_once() {

@@ -500,17 +500,7 @@ where
         let outcome = match executor::execute_tool_call(
             call,
             &mut client,
-            SessionCtx::new(
-                ctx.session_id.as_deref(),
-                &ctx.state.sessions,
-                &ctx.state.shells,
-                &ctx.state.bus,
-                &ctx.state.sandboxes,
-                &ctx.state.mcp,
-                &ctx.state.runs,
-                ctx.human,
-            )
-            .with_cancel(cancel),
+            ctx.tool_session_ctx().with_cancel(cancel),
             &ctx.state.schedules,
         )
         .await
