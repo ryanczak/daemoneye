@@ -45,6 +45,7 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
+                    ctx.human,
                     sessions,
                     client,
                 )
@@ -302,6 +303,7 @@ mod tests {
             mcp: &crate::mcp::McpSupervisor::new(),
             cancel: None,
             runs: &RunRegistry::default(),
+            human: true,
         };
         let ghost_policy = Option::<GhostPolicy>::None;
         let outcome = dispatch(&call, &mut client, ctx, &ghost_policy, false)

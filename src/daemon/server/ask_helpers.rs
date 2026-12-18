@@ -669,6 +669,7 @@ mod off_runtime_tests {
             chat_width: None,
             skill: None,
             auto: false,
+            unattended: false,
         };
         let inline = assemble_ask_prompts(
             &req,

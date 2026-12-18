@@ -76,6 +76,9 @@ pub struct SessionCtx<'a> {
     /// The daemon's run registry, for the config tools that refuse or name
     /// in-flight ghost runs (`restart_daemon`).
     pub runs: &'a crate::daemon::run::RunRegistry,
+    /// A human is attached to this turn and can answer a gate prompt. False
+    /// only for `daemoneye ask --raw` turns.
+    pub human: bool,
 }
 
 /// Ghost shell policy context.
@@ -534,6 +537,7 @@ fn is_launch(interactive: bool, cmd: &str) -> bool {
 async fn prompt_and_await_approval<C>(
     req: ApprovalRequest<'_>,
     ghost_policy: Option<&GhostPolicy>,
+    human: bool,
     sessions: &SessionStore,
     client: &mut C,
 ) -> anyhow::Result<Result<usize, ToolCallOutcome>>
@@ -549,7 +553,15 @@ where
         return Ok(outcome);
     }
 
-    ask_command_gate(&req, &known_hosts, ghost_policy.is_some(), sessions, client).await
+    ask_command_gate(
+        &req,
+        &known_hosts,
+        ghost_policy.is_some(),
+        human,
+        sessions,
+        client,
+    )
+    .await
 }
 
 /// The mode word the approval log and counters speak: `background` or
@@ -664,7 +676,7 @@ mod approval_oversize_tests {
         let _guard = approvals_guard(cfg);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            prompt_and_await_approval(req, None, &sessions, &mut client),
+            prompt_and_await_approval(req, None, true, &sessions, &mut client),
         )
         .await
         .expect("the reply is refused within 10 s, not read to the end");
@@ -1024,6 +1036,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -1087,6 +1100,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

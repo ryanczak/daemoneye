@@ -110,12 +110,12 @@ pub fn command_panel(
 }
 
 /// Ask the gate about one non-ghost call. The ghost decisions have already
-/// been made (or there is no ghost); `human` is true — phase 05a2 adds the
-/// no-human signal.
+/// been made (or there is no ghost); `human` is the turn's no-human signal.
 pub(super) async fn ask_command_gate<C: ToolClient>(
     req: &ApprovalRequest<'_>,
     known_hosts: &[String],
     is_ghost: bool,
+    human: bool,
     sessions: &SessionStore,
     client: &mut C,
 ) -> anyhow::Result<Result<usize, super::ToolCallOutcome>> {
@@ -145,7 +145,7 @@ pub(super) async fn ask_command_gate<C: ToolClient>(
         lines,
         diff: None,
         subject: req.cmd.to_string(),
-        human: true,
+        human,
     };
     match run_gate(&approvals_config(), sessions, &call, client).await? {
         GateOutcome::Approved(by) => {

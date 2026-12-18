@@ -438,6 +438,7 @@ pub(super) mod harness {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -507,6 +508,7 @@ pub(super) mod harness {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

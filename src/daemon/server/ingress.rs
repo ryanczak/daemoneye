@@ -76,6 +76,7 @@ mod tests {
             skill: None,
             protocol: crate::ipc::PROTOCOL_VERSION,
             auto: false,
+            unattended: false,
         }
     }
 
@@ -133,6 +134,7 @@ mod tests {
             skill: None,
             protocol: 99,
             auto: false,
+            unattended: false,
         };
         let msg =
             ingress_protocol_error(&ask_bad).expect("an Ask with protocol 99 must be refused");
@@ -200,6 +202,7 @@ mod tests {
             skill: None,
             protocol,
             auto: false,
+            unattended: false,
         }
     }
 }

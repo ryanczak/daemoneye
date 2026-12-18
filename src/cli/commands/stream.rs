@@ -1359,14 +1359,18 @@ mod tool_call_panel_tests {
 
     #[test]
     fn the_local_approval_flow_is_unchanged() {
-        let approval = SessionApproval::from_config(&crate::config::ApprovalsConfig::default());
+        let cfg = crate::config::ApprovalsConfig {
+            commands: crate::config::GateSetting::from(true),
+            ..crate::config::ApprovalsConfig::default()
+        };
+        let approval = SessionApproval::from_config(&cfg);
         let command = "uptime";
         let is_sudo = command_has_sudo(command);
         let class = crate::ipc::Classification::Command;
 
         assert!(
             approval.auto_approves(&class, is_sudo),
-            "a non-sudo Command under the shipped default auto-approves as before this phase"
+            "a non-sudo Command under commands = allow auto-approves as before this phase"
         );
         assert!(
             !approval.auto_approves(&class, true),

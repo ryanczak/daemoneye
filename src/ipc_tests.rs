@@ -145,6 +145,7 @@ fn request_ask_roundtrip() {
         skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
         auto: false,
+        unattended: false,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -173,6 +174,7 @@ fn request_ask_optional_fields_none() {
         skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
         auto: false,
+        unattended: false,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -1974,6 +1976,7 @@ fn ask_without_auto_decodes_as_typed() {
         skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
         auto: true,
+        unattended: false,
     };
     let line = serde_json::to_string(&req).expect("serialize");
     match serde_json::from_str::<Request>(&line).expect("deserialize") {
@@ -2011,6 +2014,7 @@ fn ask_with_skill_round_trips_and_defaults_to_none() {
         }),
         protocol: crate::ipc::PROTOCOL_VERSION,
         auto: false,
+        unattended: false,
     };
     let line = serde_json::to_string(&req).expect("serialize");
     match serde_json::from_str::<Request>(&line).expect("deserialize") {
@@ -2106,5 +2110,36 @@ fn approval_frames_round_trip() {
             assert_eq!(frame.session_offer, None);
         }
         other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+#[test]
+fn the_ask_request_carries_unattended() {
+    // A request with no `unattended` field reads as an attended turn.
+    let parsed: Request = serde_json::from_str(r#"{"Ask":{"query":"hi","session_id":null}}"#)
+        .expect("a backward-compat Ask deserializes");
+    match parsed {
+        Request::Ask { unattended, .. } => {
+            assert!(!unattended, "missing unattended reads as attended");
+        }
+        _ => panic!("wrong variant"),
+    }
+    // And `unattended: true` survives the round trip.
+    let req = Request::Ask {
+        query: "q".to_string(),
+        session_id: None,
+        prompt: None,
+        chat_width: None,
+        skill: None,
+        protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: false,
+        unattended: true,
+    };
+    let line = serde_json::to_string(&req).expect("serialize");
+    match serde_json::from_str::<Request>(&line).expect("deserialize") {
+        Request::Ask { unattended, .. } => {
+            assert!(unattended, "unattended: true survives the round trip");
+        }
+        _ => panic!("wrong variant"),
     }
 }

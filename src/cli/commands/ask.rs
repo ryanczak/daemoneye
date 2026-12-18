@@ -141,6 +141,19 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
     }
 }
 
+pub(crate) fn raw_ask_request(query: String) -> Request {
+    Request::Ask {
+        query,
+        session_id: None,
+        prompt: None,
+        chat_width: None,
+        skill: None,
+        protocol: PROTOCOL_VERSION,
+        auto: false,
+        unattended: true,
+    }
+}
+
 /// Minimal ask: sends the query, prints only the agent's response tokens to stdout,
 /// and auto-denies any tool calls or interactive prompts. No spinner, no decorations.
 /// Intended for scripting and piping.
@@ -151,19 +164,7 @@ async fn run_ask_raw(query: String) -> Result<()> {
     let (rx, mut tx) = stream.into_split();
     let mut rx = BufReader::new(rx);
 
-    send_request(
-        &mut tx,
-        Request::Ask {
-            query,
-            session_id: None,
-            prompt: None,
-            chat_width: None,
-            skill: None,
-            protocol: PROTOCOL_VERSION,
-            auto: false,
-        },
-    )
-    .await?;
+    send_request(&mut tx, raw_ask_request(query)).await?;
 
     loop {
         let msg = tokio::time::timeout(Duration::from_secs(120), recv(&mut rx))

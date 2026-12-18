@@ -640,6 +640,7 @@ fn initial_ask_request(
         skill: qa.skill.clone(),
         protocol: crate::ipc::PROTOCOL_VERSION,
         auto: qa.auto,
+        unattended: false,
     }
 }
 
@@ -789,6 +790,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::commands::ask::raw_ask_request;
 
     /// An auto turn's request carries `auto: true` on the wire (M48 10b).
     #[test]
@@ -822,5 +824,33 @@ mod tests {
             panic!("an Ask request");
         };
         assert!(!auto, "a typed turn keeps auto: false");
+    }
+    /// `daemoneye ask --raw` marks its turn unattended; a chat turn (typed
+    /// or auto) marks it attended (phase 05a2).
+    #[test]
+    fn raw_ask_is_unattended() {
+        let Request::Ask { unattended, .. } = raw_ask_request("q".to_string()) else {
+            panic!("an Ask request");
+        };
+        assert!(unattended, "raw ask sends unattended: true");
+
+        for auto in [false, true] {
+            let qa = QueryArgs {
+                query: "check the disk".to_string(),
+                prompt_override: None,
+                skill: None,
+                auto,
+            };
+            let Request::Ask {
+                unattended,
+                auto: a,
+                ..
+            } = initial_ask_request(&qa, None, None)
+            else {
+                panic!("an Ask request");
+            };
+            assert!(!unattended, "chat sends unattended: false (auto: {a})");
+            assert_eq!(a, auto);
+        }
     }
 }

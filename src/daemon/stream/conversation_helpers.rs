@@ -508,6 +508,7 @@ where
                 &ctx.state.sandboxes,
                 &ctx.state.mcp,
                 &ctx.state.runs,
+                ctx.human,
             )
             .with_cancel(cancel),
             &ctx.state.schedules,

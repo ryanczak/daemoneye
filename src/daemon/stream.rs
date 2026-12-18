@@ -84,6 +84,9 @@ pub struct ConversationLoopCtx<'a> {
     pub sys_prompt: String,
     pub session_active_model: Option<String>,
     pub is_ghost_session: bool,
+    /// A human is attached to this turn and can answer a gate prompt.
+    /// False only for `daemoneye ask --raw` turns.
+    pub human: bool,
     pub this_turn_count: usize,
     pub post_trim_len: usize,
     pub needs_compaction: bool,

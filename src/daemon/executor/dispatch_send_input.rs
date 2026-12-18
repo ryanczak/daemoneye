@@ -160,6 +160,7 @@ where
                     session_id,
                 },
                 None,
+                ctx.human,
                 ctx.sessions,
                 client,
             )
@@ -233,6 +234,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -303,6 +305,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -405,6 +408,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

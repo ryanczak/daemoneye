@@ -40,7 +40,7 @@ fn every_gate_has_its_table_default() {
     );
     for (name, gate) in gates {
         let expected = if name == "commands" {
-            ApprovalMode::Allow
+            ApprovalMode::Safe
         } else {
             ApprovalMode::Ask
         };
@@ -238,8 +238,8 @@ fn default_approvals_match_current_behavior() {
     let cfg = super::ApprovalsConfig::default();
     assert_eq!(
         cfg.commands.mode(),
-        ApprovalMode::Allow,
-        "non-sudo commands default to allow until phase 05a"
+        ApprovalMode::Safe,
+        "read-only commands are approved without a prompt (M51 decision 3)"
     );
     assert_eq!(cfg.sudo.mode(), ApprovalMode::Ask);
     assert_eq!(cfg.scripts.mode(), ApprovalMode::Ask);
@@ -277,7 +277,7 @@ fn approvals_config_parses_all_fields() {
 #[test]
 fn missing_approvals_section_uses_defaults() {
     let cfg = approvals("");
-    assert_eq!(cfg.approvals.commands.mode(), ApprovalMode::Allow);
+    assert_eq!(cfg.approvals.commands.mode(), ApprovalMode::Safe);
     assert_eq!(cfg.approvals.sudo.mode(), ApprovalMode::Ask);
     assert_eq!(cfg.approvals.scripts.mode(), ApprovalMode::Ask);
     assert_eq!(cfg.approvals.runbooks.mode(), ApprovalMode::Ask);
@@ -290,10 +290,26 @@ fn partial_approvals_section_fills_remaining_defaults() {
     let cfg = approvals("[approvals]\nsudo = \"allow\"\n");
     assert_eq!(
         cfg.approvals.commands.mode(),
-        ApprovalMode::Allow,
-        "commands must still default to allow"
+        ApprovalMode::Safe,
+        "commands must still default to safe"
     );
     assert_eq!(cfg.approvals.sudo.mode(), ApprovalMode::Allow);
     assert_eq!(cfg.approvals.scripts.mode(), ApprovalMode::Ask);
     assert!(!cfg.approvals.ghost_commands);
+}
+
+#[test]
+fn the_commands_default_is_safe() {
+    assert_eq!(
+        super::super::ApprovalsConfig::default().commands.mode(),
+        ApprovalMode::Safe,
+        "the commands gate defaults to safe"
+    );
+    // A config with no `[approvals]` table loads the same default.
+    let cfg = approvals("");
+    assert_eq!(
+        cfg.approvals.commands.mode(),
+        ApprovalMode::Safe,
+        "no [approvals] table reads as the safe default"
+    );
 }

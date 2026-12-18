@@ -559,7 +559,12 @@ mod tests {
 
     #[test]
     fn from_config_default_matches_commands_true_others_false() {
-        let cfg = ApprovalsConfig::default();
+        // The shipped default's commands gate is now `safe` (phase 05a2), so
+        // the client's session auto-approval no longer starts true.
+        let cfg = ApprovalsConfig {
+            commands: GateSetting::from(true),
+            ..ApprovalsConfig::default()
+        };
         let a = SessionApproval::from_config(&cfg);
         assert!(a.regular);
         assert!(!a.sudo);
@@ -733,10 +738,14 @@ mod tests {
 
     #[test]
     fn local_command_auto_approves_when_regular_is_set() {
-        let a = SessionApproval::from_config(&ApprovalsConfig::default());
+        let cfg = ApprovalsConfig {
+            commands: GateSetting::from(true),
+            ..ApprovalsConfig::default()
+        };
+        let a = SessionApproval::from_config(&cfg);
         assert!(
             a.auto_approves(&crate::ipc::Classification::Command, false),
-            "a Command + non-sudo must follow regular, which the shipped default sets"
+            "a Command + non-sudo must follow regular, which commands = allow sets"
         );
     }
 

@@ -34,6 +34,10 @@ pub(super) struct AskRequest {
     /// task finished, submitted by the client (M48 phase 10a). An older
     /// client leaves it false, which reads as a typed turn.
     pub auto: bool,
+    /// The turn has no human attached (`daemoneye ask --raw`): the gate
+    /// never prompts, an ask becomes the no-human refusal. An older
+    /// client leaves it false, which reads as attended.
+    pub unattended: bool,
 }
 
 pub(super) struct AskContext<'a> {
@@ -211,6 +215,7 @@ where
         sys_prompt,
         session_active_model,
         is_ghost_session,
+        human: !req.unattended,
         this_turn_count,
         post_trim_len: compaction.post_trim_len,
         needs_compaction: compaction.needs_compaction,

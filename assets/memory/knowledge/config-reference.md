@@ -68,7 +68,7 @@ still asks exactly as it did.
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
 | `approvals.agents` | `GateSetting` | `ask` | reload | `create_agent`. |
-| `approvals.commands` | `GateSetting` | `allow` | reload | `run_terminal_command` on the daemon host, non-sudo (foreground and `wait: false`). |
+| `approvals.commands` | `GateSetting` | `safe` | reload | `run_terminal_command` on the daemon host, non-sudo (foreground and `wait: false`). |
 | `approvals.config` | `GateSetting` | `ask` | reload | `set_config`, `unset_config`, `set_config_secret`'s file plan, config edits. |
 | `approvals.deletes` | `GateSetting` | `ask` | reload | `delete_script`, `delete_runbook`, `delete_agent`. |
 | `approvals.file_edits` | `GateSetting` | `ask` | reload | `edit_file` (every operation, local or `host`), not sudo, not config. |

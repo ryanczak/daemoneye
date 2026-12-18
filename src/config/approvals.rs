@@ -26,7 +26,7 @@ use super::diagnostic::{Diagnostic, KeyPath, Severity};
 pub struct ApprovalsConfig {
     /// `run_terminal_command` on the daemon host, non-sudo (foreground and
     /// `wait: false`).
-    #[serde(default = "default_gate_allow")]
+    #[serde(default = "default_gate_safe")]
     pub commands: GateSetting,
     /// Sudo commands on the daemon host.
     #[serde(default = "default_gate_ask")]
@@ -151,8 +151,8 @@ const SAFE_GATES: [&str; 2] = ["commands", "remote_commands"];
 /// The floor gates: `allow` is refused, they take only `"ask"` or `"deny"`.
 const FLOOR_GATES: [&str; 3] = ["new_hosts", "sandbox_escape", "restart"];
 
-fn default_gate_allow() -> GateSetting {
-    GateSetting::new(ApprovalMode::Allow)
+fn default_gate_safe() -> GateSetting {
+    GateSetting::new(ApprovalMode::Safe)
 }
 
 fn default_gate_ask() -> GateSetting {
@@ -162,7 +162,7 @@ fn default_gate_ask() -> GateSetting {
 impl Default for ApprovalsConfig {
     fn default() -> Self {
         Self {
-            commands: default_gate_allow(),
+            commands: default_gate_safe(),
             sudo: default_gate_ask(),
             remote_commands: default_gate_ask(),
             remote_sudo: default_gate_ask(),

@@ -1,7 +1,7 @@
 # Phase 05a2 — gate-commands-human: the no-human signal, and commands defaults to "safe"
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05a1 (commands go through the gate)
 **Estimated diff:** about +250 lines: one wire field, one `SessionCtx` field threaded to the command gate, the default flip, a reference regen, and test guards.
@@ -104,3 +104,60 @@ Read only the files the Facts name; widen only if a fact proves wrong, and log w
 - `/approvals` (phase 07).
 
 ## Update Log
+
+### Update — 2026-12-18 10:10 (started)
+
+Work has begun: the `unattended` wire field is on `Request::Ask`, `run_ask_raw` now
+sends it as `true` via the new pure `raw_ask_request`, and `initial_ask_request`
+sends `false`. Threading `SessionCtx.human` to the command gate and the `commands`
+default flip are next.
+
+### Update — 2026-12-18 10:45 (end-to-end verification)
+
+Acceptance criteria, each run once via `bash -c`:
+
+1. Named tests exist — `for t in the_ask_request_carries_unattended
+   raw_ask_is_unattended an_unattended_turn_refuses_instead_of_asking
+   the_commands_default_is_safe; do grep -rqE "fn $t\b" src || echo
+   "missing: $t"; done` prints nothing (no output, exit 0).
+2. `grep -B1 'unattended: bool' src/ipc.rs | grep -c 'serde(default)'` → `1`.
+3. `grep -c 'pub human: bool' src/daemon/executor/mod.rs` → `1`.
+4. `grep -c 'human: true,' src/daemon/executor/command_gate.rs` → `0`.
+5. `grep -E '^\| .approvals\.commands.' assets/memory/knowledge/config-reference.md
+   | grep -c 'safe'` → `1` (row: `| `approvals.commands` | `GateSetting` |
+   `safe` | reload | ... |`, regenerated with `DAEMONEYE_BLESS_REFERENCE=1`).
+6. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` → `1`.
+7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+   (exit 1 from the `grep -vc` count of zero — no failing suites).
+
+Named tests, one run each:
+
+```
+test ipc::tests::the_ask_request_carries_unattended ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4814 filtered out
+test cli::commands::stream::ask::tests::raw_ask_is_unattended ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4814 filtered out
+test daemon::executor::command_gate::tests::an_unattended_turn_refuses_instead_of_asking ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4806 filtered out
+test config::approvals::tests::the_commands_default_is_safe ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4814 filtered out
+```
+
+Mutation checks, one run each (file copied first, restored from the copy after):
+
+1. `ask_command_gate` sets `human: true` again (ignoring the parameter) →
+   `test daemon::executor::command_gate::tests::an_unattended_turn_refuses_instead_of_asking ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4814 filtered out`.
+2. `raw_ask_request` sends `unattended: false` →
+   `test cli::commands::stream::ask::tests::raw_ask_is_unattended ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4814 filtered out`.
+3. `default_gate_safe` restored to `default_gate_allow` (Allow) →
+   `test config::approvals::tests::the_commands_default_is_safe ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4814 filtered out`.
+
+Gate set: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets
+--all-features -- -D warnings` clean; `cargo build` zero new warnings;
+`cargo test` — `4805 passed; 0 failed` (lib), integration `45 passed; 0 failed`,
+hygiene `16 passed; 0 failed` after raising the `src/ipc_tests.rs` allowlist
+count 2110 → 2160 for the new wire test (reason: the phase's named test grew
+the file past its cap; no assertion weakened).

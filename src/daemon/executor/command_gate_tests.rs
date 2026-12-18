@@ -235,13 +235,24 @@ pub(in crate::daemon::executor) async fn drive(
     req: ApprovalRequest<'_>,
     reply: Option<&ApprovalAnswer>,
 ) -> GateRun {
+    drive_as(sessions, req, reply, true).await
+}
+
+/// `drive` with the turn's human signal spelled out: `false` is an
+/// unattended turn (`daemoneye ask --raw`).
+pub(in crate::daemon::executor) async fn drive_as(
+    sessions: &SessionStore,
+    req: ApprovalRequest<'_>,
+    reply: Option<&ApprovalAnswer>,
+    human: bool,
+) -> GateRun {
     let mut rx = match reply {
         Some(answer) => std::io::Cursor::new(approval_reply_bytes(req.id, answer)),
         None => std::io::Cursor::new(Vec::new()),
     };
     let mut tx = std::io::Cursor::new(Vec::new());
     let mut client = StreamClient::new(&mut tx, &mut rx);
-    let outcome = prompt_and_await_approval(req, None, sessions, &mut client).await;
+    let outcome = prompt_and_await_approval(req, None, human, sessions, &mut client).await;
     let frames: Vec<Response> = String::from_utf8_lossy(&tx.get_ref().clone())
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -494,4 +505,69 @@ async fn a_sudo_command_with_no_sudo_flag_goes_through_sudo() {
         "sudo ls is not auto-approved by commands = allow"
     );
     assert_eq!(prompts[0].gate, "sudo");
+}
+
+/// An unattended turn (no human) is refused instead of asked: the gate
+/// never opens a panel, `ask` becomes the no-human refusal naming how to
+/// allow the gate, and an `allow` needs no human.
+#[tokio::test]
+async fn an_unattended_turn_refuses_instead_of_asking() {
+    let (_guard, _home) = crate::test_home();
+
+    // commands = "ask" and nobody to answer: refused with the allow hint,
+    // no frame written.
+    let _guard = approvals_guard(cfg(ApprovalMode::Ask));
+    let run = drive_as(&one_session(), plain_req("ls"), None, false).await;
+    let outcome = run.outcome.expect("the gate call must not error");
+    let Err(ToolCallOutcome::Result(text)) = outcome else {
+        panic!("an unattended ask is refused, got {outcome:?}");
+    };
+    assert!(
+        text.contains("/approvals commands on"),
+        "the refusal names how to allow the gate: {text}"
+    );
+    assert!(
+        prompt_frames(&run.frames).is_empty(),
+        "no human, no panel: {:?}",
+        run.frames
+    );
+
+    // commands = "allow" needs no human: approved with no frame.
+    let _guard = approvals_guard(cfg(ApprovalMode::Allow));
+    let run = drive_as(&one_session(), plain_req("ls"), None, false).await;
+    let _ = run
+        .outcome
+        .expect("the gate call must not error")
+        .expect("an allow needs no human to answer");
+    assert!(
+        prompt_frames(&run.frames).is_empty(),
+        "an unattended allow writes no frame: {:?}",
+        run.frames
+    );
+
+    // A floor gate (`new_hosts`, an unconfigured host) is always asked, so
+    // it refuses without the allow hint.
+    std::fs::write(
+        crate::config::etc_dir().join("config.toml"),
+        "[hosts.web-1]\nssh = \"web-1\"\n",
+    )
+    .expect("writing the host table");
+    let _guard = approvals_guard(cfg(ApprovalMode::Allow));
+    let req = ApprovalRequest {
+        host: Some("nope"),
+        ..plain_req("ls")
+    };
+    let run = drive_as(&one_session(), req, None, false).await;
+    let outcome = run.outcome.expect("the gate call must not error");
+    let Err(ToolCallOutcome::Result(text)) = outcome else {
+        panic!("an unattended floor gate is refused, got {outcome:?}");
+    };
+    assert!(
+        !text.contains("/approvals"),
+        "a floor gate has no allow hint: {text}"
+    );
+    assert!(
+        text.contains("new_hosts"),
+        "the refusal names the gate: {text}"
+    );
 }

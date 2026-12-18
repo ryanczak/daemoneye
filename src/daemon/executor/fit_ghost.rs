@@ -356,6 +356,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

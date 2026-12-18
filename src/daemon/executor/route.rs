@@ -6,6 +6,7 @@ use super::*;
 use crate::daemon::run::RunCancelSignal;
 
 impl<'a> SessionCtx<'a> {
+    #[allow(clippy::too_many_arguments)] // the context carries one field per dispatch arm's dependency
     pub fn new(
         session_id: Option<&'a str>,
         sessions: &'a SessionStore,
@@ -14,6 +15,7 @@ impl<'a> SessionCtx<'a> {
         sandboxes: &'a ghost_sandbox::SandboxState,
         mcp: &'a crate::mcp::McpSupervisor,
         runs: &'a crate::daemon::run::RunRegistry,
+        human: bool,
     ) -> Self {
         Self {
             session_id,
@@ -24,6 +26,7 @@ impl<'a> SessionCtx<'a> {
             mcp,
             cancel: None,
             runs,
+            human,
         }
     }
 

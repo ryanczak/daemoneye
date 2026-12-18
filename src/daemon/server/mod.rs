@@ -311,6 +311,7 @@ where
             chat_width,
             skill,
             auto,
+            unattended,
             ..
         } => {
             let req = ask::AskRequest {
@@ -320,6 +321,7 @@ where
                 chat_width,
                 skill,
                 auto,
+                unattended,
             };
             let ctx = ask::AskContext { state, config };
             handle_ask(req, ctx, tx, rx).await?;

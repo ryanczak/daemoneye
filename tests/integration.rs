@@ -75,6 +75,7 @@ fn ipc_ask_round_trip() {
         skill: None,
         protocol: daemoneye::ipc::PROTOCOL_VERSION,
         auto: false,
+        unattended: false,
     };
 
     let json = serde_json::to_string(&req).expect("serialize Ask");

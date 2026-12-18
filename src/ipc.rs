@@ -141,6 +141,12 @@ pub enum Request {
         /// sends typed turns — still deserialises as `false`.
         #[serde(default)]
         auto: bool,
+        /// The turn has no human attached: the client is `daemoneye ask
+        /// --raw`, whose stdout is consumed by another program. The gate
+        /// never prompts; an ask becomes the no-human refusal. Defaulted so
+        /// an older client still deserialises as `false`.
+        #[serde(default)]
+        unattended: bool,
     },
     /// Approve or deny a tool call.  When `approved` is false and `user_message`
     /// is `Some`, the daemon discards the pending tool chain and injects the

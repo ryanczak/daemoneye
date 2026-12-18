@@ -124,6 +124,7 @@ where
             session_id,
         },
         ghost_policy,
+        ctx.human,
         sessions,
         client,
     )
@@ -324,6 +325,7 @@ mod tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             GhostCtx {
                 policy: ghost_policy,
@@ -452,6 +454,7 @@ mod refusal_gate_tests {
             mcp: &crate::mcp::McpSupervisor::new(),
             cancel: None,
             runs: &crate::daemon::run::RunRegistry::default(),
+            human: true,
         };
         let ghost_ctx = GhostCtx {
             policy: Some(policy),

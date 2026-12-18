@@ -262,6 +262,7 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
+                    ctx.human,
                     sessions,
                     client,
                 )
@@ -753,6 +754,7 @@ mod approved_path_tests {
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
             },
             &Arc::new(ScheduleStore::new_empty()),
         )
