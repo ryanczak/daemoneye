@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — first run hard_fail (no-progress stall at turn 100, no edits); refined for re-dispatch: an exact first-three-edit order and the facts that run searched for.
 
 ## Goal
 
@@ -22,6 +23,51 @@ Six tools ask through the daemon's one gate and show the one `ApprovalPrompt` pa
 ## You have 1200 turns (max_turns). Use them efficiently.
 
 Read only the files the Facts name; widen only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 10.** Edit 1 adds the two arguments to `dispatch_artifacts::dispatch`.
+
+## Re-dispatch after hard_fail (2026-12-18) — read this first
+
+The first run read for 100 turns and made no edit (`NoProgressStall`). **Every fact below is already verified. Do not re-derive any of it, and do not read `src/cli/`: the client already shows `ApprovalPrompt`.** Make these three edits first, in this order, before reading anything they do not name.
+
+**Edit 1 (by turn 5).**
+- Add `sessions: &crate::daemon::session::SessionStore` and `human: bool` as the last two parameters of `dispatch_artifacts::dispatch` (`src/daemon/executor/dispatch_artifacts.rs`).
+- In `route.rs`'s `CallKind::Artifact` arm, pass `sessions,` and `ctx.human,` after `&artifact_ctx,`; that arm's `File` neighbour already passes the same two.
+- Then run `cargo build`.
+
+**Edit 2.**
+- Create `src/daemon/executor/knowledge/artifact_gate.rs` and declare it in `knowledge/mod.rs`.
+- Give it one function that builds a `GateCall` and returns `run_gate`'s `GateOutcome`. Copy the shape of `src/daemon/executor/file_ops/file_gate.rs`, the 05b1 helper, which you may read in full.
+- For the diff, make that file's `render_diff` `pub(in crate::daemon::executor)` and call it.
+
+**Edit 3.**
+- Convert `write_script` (`knowledge/artifacts.rs`) to call the helper.
+- Thread `sessions` and `human` from `dispatch_artifacts`.
+- Then run `cargo test --lib knowledge::artifacts` and fix its inline tests (Fact 7).
+
+Then do the other five sites the same way, then the new tests.
+
+**Pre-verified facts:**
+
+- **Wire types.** `ApprovalPromptFrame` and `ApprovalAnswer` live in `src/ipc_types.rs` and are reached as `crate::ipc::…`.
+  - `ApprovalAnswer` is `Once`, `Session`, `Deny` or `Redirect { text }`.
+  - The frame arrives as `Response::ApprovalPrompt(frame)`. The answer goes back as `Request::ApprovalResponse { id, answer }`.
+- **`GateCall`** (`src/daemon/approval/ask.rs`) has the fields `id`, `tool`, `session_id`, `request`, `title`, `where_label`, `lines`, `diff`, `subject` and `human`.
+- **`GateRequest`** (`src/daemon/approval/gate.rs`) is `{ gate, scope: Option<String>, command: None, key_paths: Vec::new() }`.
+  - `GateRequest::new(gate)` gives a whole-gate request; set `scope` after.
+  - The gates are `Gate::Scripts`, `Runbooks`, `Agents` and `Deletes`.
+- **`run_gate`.** The call is `run_gate(&crate::daemon::executor::command_gate::approvals_config(), sessions, &call, client).await`, which returns `anyhow::Result<GateOutcome>`.
+  - `GateOutcome` is `Approved(ApprovedBy)`, `Refused(String)` or `Redirect(String)`.
+- **The test seam.** `command_gate::approvals_guard(cfg)` is `#[cfg(test)]`, returns a Drop guard, and sets a thread-local override, so call it inside the test.
+  - `crate::test_home()` (`src/lib.rs`) returns `(guard, TempDir)`. It points HOME at the temporary directory and creates the directories.
+- **Paths.**
+  - scripts: `crate::scripts::scripts_dir().join(name)`;
+  - runbooks: `crate::runbook::runbooks_dir().join(format!("{name}.md"))`;
+  - agents: `crate::agents::config_path(name)`.
+- **A scheduled job for the runbook test.** Build the store with `ScheduleStore::new_empty()` and the job with `ScheduledJob::new(…)` (`src/scheduler.rs` line 296). Set its `runbook` field to the runbook's name, then call `store.add(job)`. `delete_runbook` lists `jobs whose .runbook == Some(name)`.
+- **Counters.** The getters are `crate::daemon::stats::get_scripts_approved()`, `get_scripts_denied()`, `get_runbooks_approved()` and `get_runbooks_denied()`. A macro in `src/metrics.rs` generates them, so grepping for `fn get_` finds nothing.
+- **The test models.**
+  - `src/daemon/executor/file_ops/file_gate_tests.rs`: a channel client that answers frames.
+  - `src/daemon/executor/file_ops/ops_site_tests.rs`, `the_edit_file_route_carries_the_turns_human`: `execute_tool_call` with a full `SessionCtx` literal.
+- **The route length.** `route` measures 204 lines today, so after edit 1 it is 206.
 
 ## Facts (checked at drafting against `b6349c73`)
 
