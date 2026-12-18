@@ -156,9 +156,11 @@ where
                     sudo: Some(crate::daemon::utils::command_has_sudo(
                         &knowledge::sudo_decision_text(text, keys),
                     )),
+                    is_send_input: true,
                     session_id,
                 },
                 None,
+                ctx.sessions,
                 client,
             )
             .await?
@@ -261,7 +263,7 @@ mod tests {
         assert!(
             !frames
                 .iter()
-                .any(|f| matches!(f, Response::ToolCallPrompt { .. })),
+                .any(|f| matches!(f, Response::ApprovalPrompt(_))),
             "no approval prompt is put to the user: {frames:?}"
         );
     }
@@ -331,7 +333,7 @@ mod tests {
         assert!(
             !frames
                 .iter()
-                .any(|f| matches!(f, Response::ToolCallPrompt { .. })),
+                .any(|f| matches!(f, Response::ApprovalPrompt(_))),
             "no approval prompt is put to the user: {frames:?}"
         );
     }
@@ -376,6 +378,16 @@ mod tests {
         call: &PendingCall,
     ) -> (Result<ToolCallOutcome, anyhow::Error>, Vec<Response>) {
         use tokio::io::AsyncReadExt as _;
+        // `commands` defaults to `allow`; the gate would approve without a
+        // prompt, so these tests ask for one.
+        let _ask = crate::daemon::executor::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                commands: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
@@ -426,11 +438,14 @@ mod tests {
         }
     }
 
-    fn prompt_of(frames: &[Response]) -> &Response {
+    fn prompt_of(frames: &[Response]) -> &crate::ipc::ApprovalPromptFrame {
         frames
             .iter()
-            .find(|f| matches!(f, Response::ToolCallPrompt { .. }))
-            .expect("a ToolCallPrompt frame is written")
+            .find_map(|f| match f {
+                Response::ApprovalPrompt(frame) => Some(frame),
+                _ => None,
+            })
+            .expect("an ApprovalPrompt frame is written")
     }
 
     /// S2b host: input into a shell on a configured remote host is approved
@@ -452,16 +467,16 @@ mod tests {
         // The empty reply makes the prompt wait hit EOF; the outcome being
         // an Err is the expected shape, the prompt frame is the evidence.
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        match prompt_of(&frames) {
-            Response::ToolCallPrompt { classification, .. } => assert_eq!(
-                classification,
-                &crate::ipc::Classification::RemoteShell {
-                    host: "pinky".to_string()
-                },
-                "the prompt classifies as remote input on pinky"
-            ),
-            other => panic!("not a prompt: {other:?}"),
-        }
+        assert_eq!(
+            prompt_of(&frames).gate,
+            "remote_commands",
+            "the prompt classifies as remote input on pinky"
+        );
+        assert_eq!(
+            prompt_of(&frames).where_label.as_deref(),
+            Some("pinky"),
+            "the prompt names the host"
+        );
     }
 
     /// S2b host (preservation): input into a local shell is still classified
@@ -474,14 +489,11 @@ mod tests {
         let (outcome, frames) = drive_send_input(&call).await;
         remove_shell(&id);
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        match prompt_of(&frames) {
-            Response::ToolCallPrompt { classification, .. } => assert_eq!(
-                classification,
-                &crate::ipc::Classification::Command,
-                "a local shell's prompt is an ordinary command"
-            ),
-            other => panic!("not a prompt: {other:?}"),
-        }
+        assert_eq!(
+            prompt_of(&frames).gate,
+            "commands",
+            "a local shell's prompt is an ordinary command"
+        );
     }
 
     /// The client's sudo decision for one `send_input` prompt: the frame's
@@ -512,10 +524,10 @@ mod tests {
         let (outcome, frames) = drive_send_input(&call).await;
         remove_shell(&id);
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        let sudo = match prompt_of(&frames) {
-            Response::ToolCallPrompt { sudo, .. } => *sudo,
-            other => panic!("not a prompt: {other:?}"),
-        };
+        let sudo = prompt_of(&frames)
+            .lines
+            .iter()
+            .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the input types sudo");
         assert!(
             !auto_approves(&crate::ipc::Classification::Command, sudo),
@@ -541,10 +553,10 @@ mod tests {
         let (outcome, frames) = drive_send_input(&call).await;
         remove_shell(&id);
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        let sudo = match prompt_of(&frames) {
-            Response::ToolCallPrompt { sudo, .. } => *sudo,
-            other => panic!("not a prompt: {other:?}"),
-        };
+        let sudo = prompt_of(&frames)
+            .lines
+            .iter()
+            .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the keys type sudo");
         assert!(
             !auto_approves(&crate::ipc::Classification::Command, sudo),
@@ -562,10 +574,10 @@ mod tests {
         let (outcome, frames) = drive_send_input(&call).await;
         remove_shell(&id);
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        let sudo = match prompt_of(&frames) {
-            Response::ToolCallPrompt { sudo, .. } => *sudo,
-            other => panic!("not a prompt: {other:?}"),
-        };
+        let sudo = prompt_of(&frames)
+            .lines
+            .iter()
+            .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the input types sudo");
         assert!(
             !auto_approves(&crate::ipc::Classification::Command, sudo),
@@ -581,10 +593,10 @@ mod tests {
         let (outcome, frames) = drive_send_input(&call).await;
         remove_shell(&id);
         assert!(outcome.is_err(), "EOF at the prompt, not a silent run");
-        match prompt_of(&frames) {
-            Response::ToolCallPrompt { sudo, .. } => *sudo,
-            other => panic!("not a prompt: {other:?}"),
-        }
+        prompt_of(&frames)
+            .lines
+            .iter()
+            .any(|l| l == "runs as root (sudo)")
     }
 
     /// bug-03-1: the key parser lowercases names and `C-m`/`C-j` end the

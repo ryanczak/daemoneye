@@ -49,13 +49,15 @@ pub(crate) mod shell_exec;
 pub mod shell_label;
 pub mod shell_sandbox;
 
+mod command_gate;
 mod prompt_reply;
+use command_gate::ask_command_gate;
 pub(crate) use prompt_reply::reply_approval;
 
 use crate::ai::{CallKind, PendingCall, RunLogCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};
-use crate::ipc::{APPROVAL_TIMEOUT, Request, Response};
+use crate::ipc::{Request, Response};
 use crate::scheduler::ScheduleStore;
 use crate::shell::Owner;
 use std::sync::Arc;
@@ -109,39 +111,10 @@ struct ApprovalRequest<'a> {
     /// string: `send_input` sets it from the text the shell receives; other
     /// arms leave it `None` and the client decides from the command text.
     sudo: Option<bool>,
-}
-/// The `ToolCallPrompt` frame, built once so the prompt send reads as one
-/// call: `id`/`cmd` owned here, the rest carried verbatim.
-fn tool_call_prompt_frame(
-    req: &ApprovalRequest<'_>,
-    known_hosts: &[String],
-    is_ghost: bool,
-) -> Response {
-    Response::ToolCallPrompt {
-        id: req.id.to_string(),
-        command: req.cmd.to_string(),
-        background: req.background,
-        classification: prompt_classification(req.host, is_ghost, known_hosts, req.user_shell),
-        interactive: req.interactive,
-        shell_label: req.shell_label.clone(),
-        sudo: req.sudo.unwrap_or(false),
-    }
-}
-
-/// The classification an approval prompt carries: `UserShell` when the call
-/// is aimed at a shell the user owns, otherwise `ipc::classify`'s answer.
-fn prompt_classification(
-    host: Option<&str>,
-    is_ghost: bool,
-    known_hosts: &[String],
-    user_shell: Option<&str>,
-) -> crate::ipc::Classification {
-    match user_shell {
-        Some(shell) => crate::ipc::Classification::UserShell {
-            shell: shell.to_string(),
-        },
-        None => crate::ipc::classify(host, is_ghost, known_hosts),
-    }
+    /// The call is `send_input` (typing text into a shell), not
+    /// `run_terminal_command`: the panel titles it differently and the text
+    /// must never reach the gate as an auto-approvable command.
+    is_send_input: bool,
 }
 
 /// The outcome of a single tool call execution.
@@ -548,22 +521,12 @@ fn is_launch(interactive: bool, cmd: &str) -> bool {
     interactive || crate::daemon::utils::is_interactive_command(cmd)
 }
 
-/// daemon.log line for an approval decision, in 2.0 terms: a command is
-/// waited or run with `wait: false`, never "foreground" or "background".
-fn approval_log_line(background: bool, decision: &str, cmd: &str) -> String {
-    if background {
-        format!("command {decision} (wait: false): {cmd}")
-    } else {
-        format!("command {decision} (waited): {cmd}")
-    }
-}
-
-/// Send a `ToolCallPrompt` to the client, wait up to [`APPROVAL_TIMEOUT`] for
-/// the user's [`Request::ToolCallResponse`], and log the outcome.
+/// Ask the one gate about a non-ghost command or `send_input` call (M51
+/// 05a1) and log the outcome.
 ///
-/// Returns `Ok(Ok(cmd_id))` when the user approves.
-/// Returns `Ok(Err(ToolCallOutcome::Result(msg)))` when the user denies or
-/// the wait times out — the caller should propagate this as the tool result.
+/// Returns `Ok(Ok(cmd_id))` when the gate approves.
+/// Returns `Ok(Err(ToolCallOutcome::Result(msg)))` when the gate refuses —
+/// the caller should propagate this as the tool result.
 /// Returns `Ok(Err(ToolCallOutcome::UserMessage(text)))` when the user typed
 /// a corrective message; the caller should abort the tool chain and inject the
 /// text as a new user turn.
@@ -571,6 +534,7 @@ fn approval_log_line(background: bool, decision: &str, cmd: &str) -> String {
 async fn prompt_and_await_approval<C>(
     req: ApprovalRequest<'_>,
     ghost_policy: Option<&GhostPolicy>,
+    sessions: &SessionStore,
     client: &mut C,
 ) -> anyhow::Result<Result<usize, ToolCallOutcome>>
 where
@@ -585,13 +549,7 @@ where
         return Ok(outcome);
     }
 
-    let frame = tool_call_prompt_frame(&req, &known_hosts, ghost_policy.is_some());
-    client.send(frame).await?;
-
-    match approval_reply(&req, client).await? {
-        ApprovalReply::Approved(cmd_id) => Ok(Ok(cmd_id)),
-        ApprovalReply::Denied(outcome) | ApprovalReply::Redirected(outcome) => Ok(Err(outcome)),
-    }
+    ask_command_gate(&req, &known_hosts, ghost_policy.is_some(), sessions, client).await
 }
 
 /// The mode word the approval log and counters speak: `background` or
@@ -664,26 +622,19 @@ fn ghost_auto_outcome(
     Some(Err(ToolCallOutcome::Result(msg)))
 }
 
-/// What the approval reply means for the command.
-#[derive(Debug)]
-enum ApprovalReply {
-    /// Approved: the stats command id the run stages under.
-    Approved(usize),
-    /// Denied or timed out: the outcome handed to the caller.
-    Denied(ToolCallOutcome),
-    /// The user typed a message instead of approving: the redirect.
-    Redirected(ToolCallOutcome),
-}
-
 #[cfg(test)]
 mod approval_oversize_tests {
-    use super::{ApprovalRequest, approval_reply};
+    use super::{ApprovalRequest, ToolCallOutcome, prompt_and_await_approval};
+    use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
+    use crate::daemon::executor::command_gate::approvals_guard;
+    use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
 
     /// An oversized approval reply is refused within the byte budget: the
     /// reader hands out at most `MAX_IPC_MESSAGE_BYTES + 64 KiB` of a 64 MiB
     /// source, and the result is an `Err` whose text says `too large`.
     #[tokio::test]
     async fn approval_refuses_an_oversized_reply_within_budget() {
+        let (_guard, _home) = crate::test_home();
         let req = ApprovalRequest {
             id: "t-1",
             cmd: "ls",
@@ -694,6 +645,7 @@ mod approval_oversize_tests {
             shell_label: None,
             session_id: None,
             sudo: None,
+            is_send_input: false,
         };
         let mut rx = tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(
             tokio::io::repeat(b'a'),
@@ -701,178 +653,34 @@ mod approval_oversize_tests {
         ));
         let mut tx = std::io::Cursor::new(Vec::new());
         let mut client = crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx);
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("sess".to_string(), SessionEntry::new_interactive());
+        });
+        let cfg = ApprovalsConfig {
+            commands: GateSetting::new(ApprovalMode::Ask),
+            ..ApprovalsConfig::default()
+        };
+        let _guard = approvals_guard(cfg);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            approval_reply(&req, &mut client),
+            prompt_and_await_approval(req, None, &sessions, &mut client),
         )
         .await
         .expect("the reply is refused within 10 s, not read to the end");
-        let err = match result {
-            Err(e) => e,
-            Ok(reply) => panic!("an oversized reply is refused, got {reply:?}"),
+        let outcome = result.expect("the gate call must not error");
+        let ToolCallOutcome::Result(text) = outcome.unwrap_err() else {
+            panic!("an oversized reply is refused, not executed");
         };
         assert!(
-            err.to_string().contains("too large"),
-            "the refusal names the oversized line: {err:#}"
+            text.contains("too large"),
+            "the refusal names the oversized line: {text}"
         );
         let handed_out = (64u64 << 20) - rx.get_ref().limit();
         assert!(
             handed_out <= (crate::ipc::MAX_IPC_MESSAGE_BYTES + (64 << 10)) as u64,
             "at most the cap plus 64 KiB is handed out before the refusal: {handed_out}"
         );
-    }
-}
-
-/// Send the prompt frame, await the reply until `APPROVAL_TIMEOUT`, and turn
-/// the reply into an [`ApprovalReply`]. A closed stream or an unparseable
-/// line is a denial, never a hang.
-async fn approval_reply<C>(
-    req: &ApprovalRequest<'_>,
-    client: &mut C,
-) -> anyhow::Result<ApprovalReply>
-where
-    C: crate::daemon::executor::client::ToolClient,
-{
-    let id = req.id;
-    let cmd = req.cmd;
-    let background = req.background;
-    let session_id = req.session_id;
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(APPROVAL_TIMEOUT, client.read_reply(&mut line)).await;
-
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
-    }
-
-    let timed_out = read_result.is_err();
-
-    enum Parsed {
-        Approved,
-        Denied,
-        UserMessage(String),
-    }
-    let parsed = match read_result {
-        Ok(Ok(_)) => match serde_json::from_slice::<Request>(&line) {
-            Ok(Request::ToolCallResponse {
-                id: resp_id,
-                approved,
-                user_message,
-            }) if resp_id == id => {
-                if let Some(msg) = user_message {
-                    Parsed::UserMessage(msg)
-                } else if approved {
-                    Parsed::Approved
-                } else {
-                    Parsed::Denied
-                }
-            }
-            _ => Parsed::Denied,
-        },
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(anyhow::anyhow!(
-                "approval reply line too large ({e}); refusing the prompt and ending the turn"
-            ));
-        }
-        _ => Parsed::Denied,
-    };
-
-    match parsed {
-        Parsed::Approved => {
-            log::info!("{}", approval_log_line(background, "approved", cmd));
-            if background {
-                crate::daemon::stats::inc_commands_bg_approved();
-            } else {
-                crate::daemon::stats::inc_commands_fg_approved();
-            }
-            let cmd_id = crate::daemon::stats::start_command(cmd, mode(background));
-            if cmd.contains(".daemoneye/scripts/") {
-                crate::daemon::stats::inc_scripts_executed();
-            }
-            crate::daemon::utils::log_event(
-                "command_approval",
-                serde_json::json!({
-                    "session": req.session_id.unwrap_or("-"),
-                    "mode": mode(background),
-                    "cmd": cmd,
-                    "decision": "approved",
-                }),
-            );
-            Ok(ApprovalReply::Approved(cmd_id))
-        }
-        Parsed::Denied => {
-            let decision = if timed_out { "timeout" } else { "denied" };
-            if background {
-                crate::daemon::stats::inc_commands_bg_denied();
-            } else {
-                crate::daemon::stats::inc_commands_fg_denied();
-            }
-            log::info!("{}", approval_log_line(background, decision, cmd));
-            crate::daemon::utils::log_event(
-                "command_approval",
-                serde_json::json!({
-                    "session": req.session_id.unwrap_or("-"),
-                    "mode": mode(background),
-                    "cmd": cmd,
-                    "decision": decision,
-                }),
-            );
-            crate::daemon::utils::log_command(session_id, mode(background), "", cmd, decision, "");
-            let msg = if timed_out {
-                let notice = format!(
-                    "Approval prompt timed out after {} s — the command was not executed. \
-                     You can re-run the request if you still want it.",
-                    APPROVAL_TIMEOUT.as_secs()
-                );
-                let _ = client.send(Response::SystemMsg(notice.clone())).await;
-                notice
-            } else {
-                "User denied execution".to_string()
-            };
-            Ok(ApprovalReply::Denied(ToolCallOutcome::Result(msg)))
-        }
-        Parsed::UserMessage(text) => {
-            log::info!(
-                "{} command redirected by user message: {}",
-                mode(background),
-                cmd
-            );
-            crate::daemon::utils::log_event(
-                "command_approval",
-                serde_json::json!({
-                    "session": req.session_id.unwrap_or("-"),
-                    "mode": mode(background),
-                    "cmd": cmd,
-                    "decision": "user_message",
-                }),
-            );
-            Ok(ApprovalReply::Redirected(ToolCallOutcome::UserMessage(
-                text,
-            )))
-        }
-    }
-}
-
-#[cfg(test)]
-mod approval_log_line_tests {
-    use super::approval_log_line;
-
-    #[test]
-    fn the_approval_log_line_speaks_2_0() {
-        assert_eq!(
-            approval_log_line(false, "approved", "ls"),
-            "command approved (waited): ls"
-        );
-        assert_eq!(
-            approval_log_line(true, "denied", "rm x"),
-            "command denied (wait: false): rm x"
-        );
-        for line in [
-            approval_log_line(false, "approved", "ls"),
-            approval_log_line(true, "denied", "rm x"),
-        ] {
-            assert!(!line.contains("foreground"), "no 1.x mode word: {line}");
-            assert!(!line.contains("background"), "no 1.x mode word: {line}");
-        }
     }
 }
 
@@ -1317,21 +1125,27 @@ mod tests {
 
     #[test]
     fn prompt_classification_marks_the_users_shell() {
-        assert_eq!(
-            prompt_classification(None, false, &[], Some("s7")),
-            crate::ipc::Classification::UserShell { shell: "s7".into() },
-            "a call aimed at the user's shell is always asked"
+        let req = ApprovalRequest {
+            id: "t-1",
+            cmd: "ls",
+            background: false,
+            host: None,
+            user_shell: Some("s7"),
+            interactive: false,
+            shell_label: None,
+            session_id: None,
+            sudo: None,
+            is_send_input: false,
+        };
+        let (title, _where, lines) = crate::daemon::executor::command_gate::command_panel(
+            &req,
+            &crate::ipc::Classification::UserShell { shell: "s7".into() },
+            false,
         );
-        assert_eq!(
-            prompt_classification(None, false, &[], None),
-            crate::ipc::Classification::Command,
-            "anything else is classified as before"
-        );
-        assert_eq!(
-            prompt_classification(Some("pinky"), false, &["pinky".to_string()], None),
-            crate::ipc::Classification::RemoteShell {
-                host: "pinky".into()
-            }
+        assert_eq!(title, "run a command");
+        assert!(
+            lines.iter().any(|l| l == "your own shell s7"),
+            "a call aimed at the user's shell names it in the panel: {lines:?}"
         );
     }
 

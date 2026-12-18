@@ -1,7 +1,7 @@
 # Phase 05a1 — gate-commands: run_terminal_command and send_input through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phases 03, 04a, 04b (the engine, `run_gate`, the panel)
 **Estimated diff:** about +350 / −250. It adds a new `src/daemon/executor/command_gate.rs` with its tests, shrinks `prompt_and_await_approval`, and moves the scripted replies in existing tests from `ToolCallResponse` to `ApprovalResponse`.
@@ -153,3 +153,9 @@ In `command_gate.rs`'s tests:
 - Removing `ToolCallPrompt` and `SessionApproval` (phase 06).
 
 ## Update Log
+
+### Update — 2026-12-18 08:20 (started)
+
+Work has begun: `command_gate.rs` with `gate_request_for`, the panel builder and
+the `approvals_config()` seam, then the rewiring of `prompt_and_await_approval`
+and the move of the existing tests to `ApprovalResponse` / `ApprovalPrompt`.

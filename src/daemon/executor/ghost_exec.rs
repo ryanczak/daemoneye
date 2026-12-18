@@ -120,9 +120,11 @@ where
             interactive: false,
             shell_label: None,
             sudo: None,
+            is_send_input: false,
             session_id,
         },
         ghost_policy,
+        sessions,
         client,
     )
     .await?

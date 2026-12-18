@@ -180,6 +180,7 @@ where
     C: super::client::ToolClient,
 {
     let session_id = ctx.session_id;
+    let sessions = ctx.sessions;
     let shells = ctx.shells;
     let id = &call.id;
     match &call.kind {
@@ -257,9 +258,11 @@ where
                         interactive: is_launch(*interactive, cmd),
                         shell_label: Some(shell_label),
                         sudo: None,
+                        is_send_input: false,
                         session_id,
                     },
                     ghost_policy.as_ref(),
+                    sessions,
                     client,
                 )
                 .await?
@@ -723,6 +726,16 @@ mod approved_path_tests {
     /// session `sid`, with `reply` as everything the client sends back.
     /// Returns the frames the daemon wrote, in order.
     async fn drive(sid: &str, call: &PendingCall, reply: &str) -> Vec<Response> {
+        // `commands` defaults to `allow`; the gate would approve without a
+        // prompt, so these tests ask for one.
+        let _ask = crate::daemon::executor::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                commands: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(reply.as_bytes().to_vec());
@@ -799,12 +812,11 @@ mod approved_path_tests {
         )
         .await
         .expect("the session's shell opens");
-        let mut reply = serde_json::to_string(&Request::ToolCallResponse {
+        let mut reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "fg-83".to_string(),
-            approved: true,
-            user_message: None,
+            answer: crate::ipc::ApprovalAnswer::Once,
         })
-        .expect("ToolCallResponse serialises");
+        .expect("ApprovalResponse serialises");
         reply.push('\n');
         let frames = drive(
             sid,
@@ -813,13 +825,9 @@ mod approved_path_tests {
         )
         .await;
         assert!(
-            matches!(
-                frames.first(),
-                Some(Response::ToolCallPrompt {
-                    background: false,
-                    ..
-                })
-            ),
+            frames
+                .first()
+                .is_some_and(|f| matches!(f, Response::ApprovalPrompt(_))),
             "the first frame asks for approval: {frames:?}"
         );
         let out = tool_result(&frames);
@@ -851,12 +859,11 @@ mod approved_path_tests {
         )
         .await
         .expect("the session's shell opens");
-        let mut reply = serde_json::to_string(&Request::ToolCallResponse {
+        let mut reply = serde_json::to_string(&Request::ApprovalResponse {
             id: "fg-83".to_string(),
-            approved: true,
-            user_message: None,
+            answer: crate::ipc::ApprovalAnswer::Once,
         })
-        .expect("ToolCallResponse serialises");
+        .expect("ApprovalResponse serialises");
         reply.push('\n');
         let frames = drive(
             sid,
@@ -866,7 +873,7 @@ mod approved_path_tests {
         .await;
         let prompt = frames
             .iter()
-            .position(|f| matches!(f, Response::ToolCallPrompt { .. }))
+            .position(|f| matches!(f, Response::ApprovalPrompt(_)))
             .expect("the command is put to the user");
         let result = frames
             .iter()
@@ -878,7 +885,7 @@ mod approved_path_tests {
             .count();
         assert!(
             keepalives >= 1,
-            "at least one KeepAlive frame must lie between the ToolCallPrompt \
+            "at least one KeepAlive frame must lie between the ApprovalPrompt \
              and the ToolResult while a 16 s command runs: {frames:?}"
         );
         let out = tool_result(&frames);
@@ -889,7 +896,7 @@ mod approved_path_tests {
     }
 
     /// #83: a malformed host name is refused before the prompt — no
-    /// `ToolCallPrompt` is written, and the refusal names the rule.
+    /// `ApprovalPrompt` is written, and the refusal names the rule.
     #[tokio::test]
     async fn a_malformed_host_is_refused_without_asking() {
         let (_home, _dir) = crate::test_home();
@@ -902,7 +909,7 @@ mod approved_path_tests {
         assert!(
             !frames
                 .iter()
-                .any(|f| matches!(f, Response::ToolCallPrompt { .. })),
+                .any(|f| matches!(f, Response::ApprovalPrompt(_))),
             "a name that can never be a host is not put to the user: {frames:?}"
         );
         let out = tool_result(&frames);
@@ -918,39 +925,34 @@ mod approved_path_tests {
 
     use crate::ipc::Response as R;
 
-    /// Extract a `ToolCallPrompt` frame's `shell_label` and background flag.
-    fn prompt_label(frames: &[R]) -> (Option<String>, bool) {
+    /// Extract an `ApprovalPrompt` frame's `where_label` (the shell label
+    /// the run is pinned to) and its body lines.
+    fn prompt_label(frames: &[R]) -> Option<String> {
         frames
             .iter()
             .find_map(|f| match f {
-                R::ToolCallPrompt {
-                    shell_label,
-                    background,
-                    ..
-                } => Some((shell_label.clone(), *background)),
+                R::ApprovalPrompt(frame) => Some(frame.where_label.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("a ToolCallPrompt frame: {frames:?}"))
+            .unwrap_or_else(|| panic!("an ApprovalPrompt frame: {frames:?}"))
     }
 
     fn approval_reply(id: &str) -> String {
-        let mut reply = serde_json::to_string(&crate::ipc::Request::ToolCallResponse {
+        let mut reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
             id: id.to_string(),
-            approved: true,
-            user_message: None,
+            answer: crate::ipc::ApprovalAnswer::Once,
         })
-        .expect("ToolCallResponse serialises");
+        .expect("ApprovalResponse serialises");
         reply.push('\n');
         reply
     }
 
     fn denial_reply(id: &str) -> String {
-        let mut reply = serde_json::to_string(&crate::ipc::Request::ToolCallResponse {
+        let mut reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
             id: id.to_string(),
-            approved: false,
-            user_message: None,
+            answer: crate::ipc::ApprovalAnswer::Deny,
         })
-        .expect("ToolCallResponse serialises");
+        .expect("ApprovalResponse serialises");
         reply.push('\n');
         reply
     }
@@ -1001,9 +1003,7 @@ mod approved_path_tests {
             &approval_reply("fg-83"),
         )
         .await;
-        let (label, background) = prompt_label(&frames);
-        assert!(!background, "a foreground prompt");
-        let label = label.expect("a foreground prompt carries a shell label");
+        let label = prompt_label(&frames).expect("a foreground prompt carries a shell label");
         assert!(
             label.ends_with(&format!(":{}", id.as_str())),
             "the label ends in the shell the run lands in: {label:?} vs {id}"
@@ -1029,8 +1029,7 @@ mod approved_path_tests {
             &denial_reply("fg-83"),
         )
         .await;
-        let (label, _) = prompt_label(&frames);
-        let label = label.expect("a foreground prompt carries a shell label");
+        let label = prompt_label(&frames).expect("a foreground prompt carries a shell label");
         assert!(label.ends_with(":new"), "no pick reads `new`: {label:?}");
 
         assert_eq!(
@@ -1041,7 +1040,7 @@ mod approved_path_tests {
     }
 
     /// A value that can never be a shell is refused before the prompt: no
-    /// `ToolCallPrompt`, the `unknown shell target` wording, and no shell
+    /// `ApprovalPrompt`, the `unknown shell target` wording, and no shell
     /// opened for the session — nothing was asked and nothing ran.
     #[tokio::test]
     async fn an_unparseable_shell_target_is_refused_without_asking() {
@@ -1055,7 +1054,7 @@ mod approved_path_tests {
         )
         .await;
         assert!(
-            !frames.iter().any(|f| matches!(f, R::ToolCallPrompt { .. })),
+            !frames.iter().any(|f| matches!(f, R::ApprovalPrompt(_))),
             "a value that can never be a shell is not put to the user: {frames:?}"
         );
         let out = tool_result(&frames);
@@ -1126,8 +1125,7 @@ mod approved_path_tests {
             &approval_reply("fg-83"),
         )
         .await;
-        let (label, _) = prompt_label(&frames);
-        let label = label.expect("a foreground prompt carries a shell label");
+        let label = prompt_label(&frames).expect("a foreground prompt carries a shell label");
         assert!(
             label.ends_with(&format!(":{}", id.as_str())),
             "an explicit id names itself: {label:?}"

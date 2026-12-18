@@ -41,9 +41,11 @@ where
                         interactive: false,
                         shell_label: None,
                         sudo: None,
+                        is_send_input: false,
                         session_id,
                     },
                     ghost_policy.as_ref(),
+                    sessions,
                     client,
                 )
                 .await?
@@ -247,14 +249,13 @@ mod tests {
             .expect("write config.toml");
     }
 
-    /// The reply the approval prompt reads: an approved `ToolCallResponse`.
+    /// The reply the approval prompt reads: an approved `ApprovalResponse`.
     fn approved_reply() -> Vec<u8> {
-        let mut line = serde_json::to_string(&Request::ToolCallResponse {
+        let mut line = serde_json::to_string(&Request::ApprovalResponse {
             id: "bg-ka".to_string(),
-            approved: true,
-            user_message: None,
+            answer: crate::ipc::ApprovalAnswer::Once,
         })
-        .expect("ToolCallResponse serialises");
+        .expect("ApprovalResponse serialises");
         line.push('\n');
         line.into_bytes()
     }
@@ -262,6 +263,16 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_background_start_waiting_on_the_gate_sends_keepalives() {
         let (_home, _dir) = crate::test_home();
+        // `commands` defaults to `allow`; this test waits on the gate, so it
+        // asks.
+        let _ask = crate::daemon::executor::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                commands: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
         write_config("[sandbox]\nenabled = true\n");
         let sandboxes = SandboxState::default();
         sandboxes.close_startup_gate();
