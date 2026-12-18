@@ -68,6 +68,7 @@ pub fn gate_request_for(
         scope,
         command: gated_command.map(str::to_string),
         key_paths: Vec::new(),
+        preapproved: false,
     }
 }
 

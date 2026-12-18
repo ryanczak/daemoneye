@@ -14,39 +14,6 @@ use serde_json::Value;
 /// The most of a call's arguments the approval prompt shows.
 const PROMPT_ARGUMENT_BYTES: usize = 8192;
 
-/// A chat user's answer to an `McpCallPrompt`.
-#[derive(Debug, PartialEq)]
-pub(super) enum McpReply {
-    Approved,
-    Declined,
-    /// A typed message: the turn is redirected, as `ToolCallResponse` does.
-    Redirect(String),
-}
-
-/// The reply line to prompt `id`. A reply for another prompt, a reply of
-/// another kind and an unparseable line are all declines, never approvals.
-pub(super) fn parse_mcp_reply(id: &str, line: &[u8]) -> McpReply {
-    match serde_json::from_slice::<Request>(line) {
-        Ok(Request::McpCallResponse {
-            id: resp_id,
-            approved,
-            user_message,
-        }) if resp_id == id => match user_message {
-            Some(text) => McpReply::Redirect(text),
-            None if approved => McpReply::Approved,
-            None => McpReply::Declined,
-        },
-        Ok(Request::McpCallResponse { id: resp_id, .. }) => {
-            log::warn!(
-                "mcp call: reply id {resp_id:?} does not match prompt id {id:?}; \
-                 the reply is treated as a denial"
-            );
-            McpReply::Declined
-        }
-        _ => McpReply::Declined,
-    }
-}
-
 /// The call's arguments as the JSON object MCP takes; `null` is `{}`.
 pub(super) fn call_arguments(
     name: &str,
@@ -79,39 +46,60 @@ pub(super) fn auto_approved(entry: &McpServerEntry, tool: &str) -> bool {
     entry.auto_approve.iter().any(|t| t == tool || t == "*")
 }
 
-/// The chat approval round trip: send the prompt, await the reply under
-/// `USER_PROMPT_TIMEOUT`. EOF ends the turn, as every approval read does; a
-/// timeout or an oversized reply declines.
-async fn ask<C>(
+/// The chat path through the one gate: build the MCP gate call and ask. An
+/// entry's `auto_approve` arrives as `preapproved`, which the engine reads
+/// at its allow step — a config `deny` or a session ask-override still
+/// refuses.
+#[allow(clippy::too_many_arguments)]
+async fn mcp_gate<C>(
     call: &PendingCall,
-    client: &mut C,
     server: &str,
     tool: &str,
     arguments: &Value,
     info: Option<&crate::mcp::McpToolInfo>,
-) -> anyhow::Result<McpReply>
+    preapproved: bool,
+    ctx: &SessionCtx<'_>,
+    client: &mut C,
+) -> anyhow::Result<Result<(), ToolCallOutcome>>
 where
     C: super::client::ToolClient,
 {
+    let who = crate::daemon::executor::knowledge::artifact_gate::Asker {
+        id: call.id(),
+        session_id: ctx.session_id,
+        human: ctx.human,
+    };
+    let mut gate_call = crate::daemon::executor::knowledge::artifact_gate::gate_call(
+        who,
+        call.wire_name(),
+        crate::daemon::approval::gate::Gate::Mcp,
+        &format!("{server}/{tool}"),
+        "Call MCP tool",
+        tool,
+        server.to_string(),
+    );
+    gate_call.request.preapproved = preapproved;
     let pretty = serde_json::to_string_pretty(arguments).unwrap_or_else(|_| arguments.to_string());
     let masked = crate::ai::mask_sensitive(&pretty);
-    client
-        .send(Response::McpCallPrompt {
-            id: call.id().to_string(),
-            server: server.to_string(),
-            tool: tool.to_string(),
-            arguments: crate::util::truncate_chars(&masked, PROMPT_ARGUMENT_BYTES).to_string(),
-            read_only_hint: info.and_then(|t| t.read_only_hint),
-            destructive_hint: info.and_then(|t| t.destructive_hint),
-        })
-        .await?;
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    match read_result {
-        Ok(Ok(0)) => Err(anyhow::anyhow!("EOF")),
-        Ok(Ok(_)) => Ok(parse_mcp_reply(call.id(), &line)),
-        _ => Ok(McpReply::Declined),
+    gate_call.lines.push("arguments:".to_string());
+    gate_call
+        .lines
+        .push(crate::util::truncate_chars(&masked, PROMPT_ARGUMENT_BYTES).to_string());
+    if let Some(read_only) = info.and_then(|t| t.read_only_hint) {
+        gate_call
+            .lines
+            .push(format!("read-only hint: {}", yes_no(read_only)));
     }
+    if let Some(destructive) = info.and_then(|t| t.destructive_hint) {
+        gate_call
+            .lines
+            .push(format!("destructive hint: {}", yes_no(destructive)));
+    }
+    crate::daemon::executor::knowledge::artifact_gate::ask(&gate_call, ctx.sessions, client).await
+}
+
+fn yes_no(v: bool) -> &'static str {
+    if v { "yes" } else { "no" }
 }
 
 /// The future that ends the in-flight call when the run is cancelled. With
@@ -192,20 +180,23 @@ where
             event(&server, &tool, "refused");
             return Ok(ToolCallOutcome::Result(msg));
         }
-    } else if !auto_approved(entry, &tool) {
+    } else {
+        let preapproved = auto_approved(entry, &tool);
         let info = conn.tools().iter().find(|t| t.name == tool);
-        match ask(call, client, &server, &tool, arguments, info).await? {
-            McpReply::Approved => {}
-            McpReply::Redirect(text) => {
-                event(&server, &tool, "declined");
-                return Ok(ToolCallOutcome::UserMessage(text));
-            }
-            McpReply::Declined => {
-                event(&server, &tool, "declined");
-                return Ok(ToolCallOutcome::Result(format!(
-                    "the user declined MCP tool {name}"
-                )));
-            }
+        if let Err(outcome) = mcp_gate(
+            call,
+            &server,
+            &tool,
+            arguments,
+            info,
+            preapproved,
+            &ctx,
+            client,
+        )
+        .await?
+        {
+            event(&server, &tool, "declined");
+            return Ok(outcome);
         }
     }
 
@@ -220,6 +211,10 @@ where
         outcome.to_text(name, timeout.as_secs()),
     ))
 }
+
+#[cfg(test)]
+#[path = "dispatch_mcp_gate_tests.rs"]
+mod gate_tests;
 
 #[cfg(test)]
 mod tests {
@@ -335,42 +330,6 @@ mod tests {
             deny: None,
         };
         assert!(ghost_gate("mcp__srv__echo", Some(&exact)).is_ok());
-    }
-
-    #[test]
-    fn a_declined_prompt_and_a_typed_message() {
-        let reply = |approved: bool, id: &str, msg: Option<&str>| {
-            serde_json::to_vec(&Request::McpCallResponse {
-                id: id.to_string(),
-                approved,
-                user_message: msg.map(str::to_string),
-            })
-            .expect("serialize")
-        };
-        assert_eq!(
-            parse_mcp_reply("mc-1", &reply(true, "mc-1", None)),
-            McpReply::Approved
-        );
-        assert_eq!(
-            parse_mcp_reply("mc-1", &reply(false, "mc-1", None)),
-            McpReply::Declined
-        );
-        assert_eq!(
-            parse_mcp_reply("mc-1", &reply(false, "mc-1", Some("try fetch"))),
-            McpReply::Redirect("try fetch".to_string())
-        );
-        assert_eq!(
-            parse_mcp_reply("mc-1", &reply(true, "mc-other", None)),
-            McpReply::Declined,
-            "an approval for another prompt is a denial"
-        );
-        let wrong_kind = serde_json::to_vec(&Request::GhostSpawnResponse {
-            id: "mc-1".to_string(),
-            approved: true,
-        })
-        .expect("serialize");
-        assert_eq!(parse_mcp_reply("mc-1", &wrong_kind), McpReply::Declined);
-        assert_eq!(parse_mcp_reply("mc-1", b"not json"), McpReply::Declined);
     }
 
     #[test]

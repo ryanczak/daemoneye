@@ -415,6 +415,7 @@ mod gate_tests {
 #[cfg(test)]
 pub(super) mod harness {
     use super::*;
+    use crate::ipc::Request;
 
     pub(super) async fn run_call(
         call: &PendingCall,

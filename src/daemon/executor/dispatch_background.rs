@@ -236,7 +236,7 @@ mod tests {
     use crate::daemon::executor::ghost_sandbox::SandboxState;
     use crate::daemon::run::RunRegistry;
     use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
-    use crate::ipc::Response;
+    use crate::ipc::{Request, Response};
     use crate::shell::ShellRegistry;
     use std::sync::Arc;
 

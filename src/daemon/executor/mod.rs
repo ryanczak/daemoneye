@@ -50,14 +50,12 @@ pub mod shell_label;
 pub mod shell_sandbox;
 
 mod command_gate;
-mod prompt_reply;
 use command_gate::ask_command_gate;
-pub(crate) use prompt_reply::reply_approval;
 
 use crate::ai::{CallKind, PendingCall, RunLogCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};
-use crate::ipc::{Request, Response};
+use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
 use crate::shell::Owner;
 use std::sync::Arc;

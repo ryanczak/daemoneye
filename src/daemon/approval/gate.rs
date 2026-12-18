@@ -177,6 +177,10 @@ pub struct GateRequest {
     /// The config key paths a config edit touches, read only for
     /// `Gate::Config`.
     pub key_paths: Vec<String>,
+    /// An allow the config states outside `[approvals]` (an MCP server's
+    /// `auto_approve` entry); read at the allow step, so `deny`, the floor
+    /// and a session ask-override still win.
+    pub preapproved: bool,
 }
 
 impl GateRequest {
@@ -187,6 +191,7 @@ impl GateRequest {
             scope: None,
             command: None,
             key_paths: Vec::new(),
+            preapproved: false,
         }
     }
 
@@ -392,7 +397,7 @@ pub fn decide(cfg: &ApprovalsConfig, session: &SessionGrants, req: &GateRequest)
         return Decision::Allow(AllowSource::Session);
     }
 
-    if mode == ApprovalMode::Allow {
+    if mode == ApprovalMode::Allow || req.preapproved {
         return Decision::Allow(AllowSource::Config);
     }
 

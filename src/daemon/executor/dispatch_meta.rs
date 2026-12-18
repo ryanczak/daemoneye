@@ -3,42 +3,46 @@
 
 use super::*;
 
-/// The chat-only approval round trip for a ghost spawn: send the prompt,
-/// await the reply under `USER_PROMPT_TIMEOUT`, and accept only an explicit
-/// `GhostSpawnResponse { approved: true }`. A ghost caller never reaches
-/// this.
+/// The chat approval round trip for a ghost spawn: build the gate call for
+/// `spawn_ghost_shell` and answer with the gate's ask. A ghost caller never
+/// reaches this.
+#[allow(clippy::too_many_arguments)]
 async fn ask_chat_approval<C>(
     call: &PendingCall,
     client: &mut C,
+    session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     runbook: &str,
     agent: Option<&str>,
     host: Option<&str>,
     message: &str,
-) -> anyhow::Result<bool>
+) -> anyhow::Result<Result<(), ToolCallOutcome>>
 where
     C: super::client::ToolClient,
 {
-    client
-        .send(Response::GhostSpawnPrompt {
-            id: call.id().to_string(),
-            runbook: runbook.to_string(),
-            agent: agent.map(str::to_string),
-            host: host.map(str::to_string),
-            message: message.to_string(),
-        })
-        .await?;
-    let mut line = Vec::new();
-    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
-    if matches!(read_result, Ok(Ok(0))) {
-        return Err(anyhow::anyhow!("EOF"));
+    let who = knowledge::artifact_gate::Asker {
+        id: call.id(),
+        session_id,
+        human,
+    };
+    let mut gate_call = knowledge::artifact_gate::gate_call(
+        who,
+        "spawn_ghost_shell",
+        crate::daemon::approval::gate::Gate::GhostSpawn,
+        runbook,
+        "Spawn Ghost Shell",
+        runbook,
+        runbook.to_string(),
+    );
+    if let Some(agent) = agent {
+        gate_call.lines.push(format!("agent: {agent}"));
     }
-    match read_result {
-        Ok(Ok(_)) => Ok(reply_approval(call.id(), &line, "ghost spawn")),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => Err(anyhow::anyhow!(
-            "ghost spawn reply line too large ({e}); refusing the prompt and ending the turn"
-        )),
-        _ => Ok(false),
+    if let Some(host) = host {
+        gate_call.lines.push(format!("host: {host}"));
     }
+    gate_call.lines.push(format!("message: {message}"));
+    knowledge::artifact_gate::ask(&gate_call, sessions, client).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -53,6 +57,7 @@ pub(super) async fn dispatch<C>(
     spawn_depth: u8,
     effective_parent_job_id: &Option<String>,
     catalog: &crate::mcp::McpCatalog,
+    human: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -132,32 +137,39 @@ where
                         .to_string(),
                 ));
             }
-            let approved = if ghost_policy.is_none() {
-                let approved = ask_chat_approval(
+            if ghost_policy.is_none() {
+                let gated = ask_chat_approval(
                     call,
                     client,
+                    session_id,
+                    sessions,
+                    human,
                     runbook,
                     agent.as_deref(),
                     host.as_deref(),
                     message,
                 )
-                .await?;
+                .await;
+                let gated = gated?;
+                if let Err(outcome) = gated {
+                    crate::daemon::utils::log_event(
+                        "ghost_spawn_approval",
+                        serde_json::json!({
+                            "session": session_id.unwrap_or("-"),
+                            "runbook": runbook,
+                            "decision": "denied",
+                        }),
+                    );
+                    break 'arm Ok(outcome);
+                }
                 crate::daemon::utils::log_event(
                     "ghost_spawn_approval",
                     serde_json::json!({
                         "session": session_id.unwrap_or("-"),
                         "runbook": runbook,
-                        "decision": if approved { "approved" } else { "denied" },
+                        "decision": "approved",
                     }),
                 );
-                approved
-            } else {
-                true
-            };
-            if !approved {
-                break 'arm Ok(ToolCallOutcome::Result(
-                    "Ghost shell spawn denied by user".to_string(),
-                ));
             }
             knowledge::spawn_ghost(
                 runbook,
@@ -182,8 +194,13 @@ where
 }
 
 #[cfg(test)]
+#[path = "dispatch_meta_gate_tests.rs"]
+mod gate_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::Request;
 
     fn spawn_ghost_call() -> PendingCall {
         PendingCall {
@@ -221,6 +238,7 @@ mod tests {
                 0,
                 &None,
                 &crate::mcp::McpCatalog::default(),
+                true,
             )
             .await
         };
@@ -231,11 +249,17 @@ mod tests {
                 .expect("read prompt");
             let resp: Response = serde_json::from_slice(&line).expect("parse prompt");
             match resp {
-                Response::GhostSpawnPrompt { runbook, .. } => {
-                    assert_eq!(runbook, "rb06b");
-                    let reply = Request::GhostSpawnResponse {
-                        id: "gs-1".to_string(),
-                        approved,
+                Response::ApprovalPrompt(frame) => {
+                    assert_eq!(frame.gate, "ghost_spawn");
+                    assert_eq!(frame.session_offer.as_deref(), Some("rb06b"));
+                    let answer = if approved {
+                        crate::ipc::ApprovalAnswer::Once
+                    } else {
+                        crate::ipc::ApprovalAnswer::Deny
+                    };
+                    let reply = Request::ApprovalResponse {
+                        id: frame.id,
+                        answer,
                     };
                     use tokio::io::AsyncWriteExt;
                     client_tx
@@ -248,7 +272,7 @@ mod tests {
                     drop(client_tx);
                     client_rx
                 }
-                other => panic!("expected GhostSpawnPrompt, got {other:?}"),
+                other => panic!("expected ApprovalPrompt, got {other:?}"),
             }
         };
         let (outcome, client_rx) = tokio::join!(daemon, client);
@@ -309,6 +333,7 @@ mod tests {
                 1,
                 &None,
                 &crate::mcp::McpCatalog::default(),
+                true,
             )
             .await
             .expect("dispatch must not error")
@@ -357,6 +382,7 @@ mod tests {
                 1,
                 &None,
                 &crate::mcp::McpCatalog::default(),
+                true,
             )
             .await
             .expect("dispatch must not error")
@@ -442,6 +468,7 @@ mod tests {
             0,
             &None,
             catalog,
+            true,
         )
         .await
         .expect("dispatch must not error");

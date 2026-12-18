@@ -1,7 +1,7 @@
 # Phase 05c2 — gate-ghost-spawn-mcp: `spawn_ghost_shell` and MCP calls through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05c1 (the shared helper `knowledge/artifact_gate.rs` is already visible to the executor)
 **Estimated diff:** about +450 lines, most of it tests. Two sites, one engine field, one argument threaded down, and the last `reply_approval` caller removed.
@@ -177,3 +177,6 @@ Each test drives the **real** function. It uses a client that records every `App
 - Sandbox, fit and restart tools (phase 05d).
 
 ## Update Log
+### Update — 2026-12-18 11:37 (started)
+
+Work has begun: edit 1 (the `preapproved` engine field) first, then spawn, MCP, test fallout, dead-code deletions and the new tests.

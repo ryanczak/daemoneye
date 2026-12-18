@@ -699,6 +699,7 @@ mod ghost_foreground_gate_tests {
 #[cfg(test)]
 mod approved_path_tests {
     use super::*;
+    use crate::ipc::Request;
     use tokio::io::AsyncReadExt as _;
 
     /// A real in-process PTY host for `id`: bash on a PTY, serving the id's

@@ -112,6 +112,7 @@ pub(super) async fn ask_file_gate<C: ToolClient>(
             scope,
             command: None,
             key_paths: Vec::new(),
+            preapproved: false,
         },
         title: panel.title.to_string(),
         where_label: Some(scope_for(host, &panel.path)),

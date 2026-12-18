@@ -76,7 +76,9 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 166
 # the Artifact arm passes the same two arguments.
 # M51 phase-05c1 — the four schedule tools through the gate: the Schedule
 # arm passes the same two arguments, and cargo fmt splits the arm.
-fn src/daemon/executor/route.rs route 216
+# M51 phase-05c2 — the meta arm passes the turn's human signal to
+# dispatch_meta::dispatch, one more argument.
+fn src/daemon/executor/route.rs route 217
 # M50 phase-03b — the two new `open_shell` arguments (`sandbox`, `agent`)
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`

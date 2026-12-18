@@ -499,3 +499,37 @@ fn approvals_key_paths_are_the_config_floor() {
         assert!(!touches_approvals(path), "{path} does not touch approvals");
     }
 }
+
+/// A `preapproved` request (an MCP server's `auto_approve` entry) is an
+/// allow with the config source under `ask`, still refused under `deny`,
+/// and still asked when the session overrides the gate to `ask`.
+#[test]
+fn a_preapproved_request_is_a_config_allow() {
+    let cfg = cfg_with(Gate::Mcp, ApprovalMode::Ask);
+    let session = SessionGrants::default();
+    let mut req = GateRequest::new(Gate::Mcp);
+    req.preapproved = true;
+    assert_eq!(
+        decide(&cfg, &session, &req),
+        allow(AllowSource::Config),
+        "a preapproved ask-gate request is a config allow"
+    );
+
+    let cfg = cfg_with(Gate::Mcp, ApprovalMode::Deny);
+    assert_eq!(
+        decide(&cfg, &session, &req),
+        Decision::Deny,
+        "deny still wins over preapproved"
+    );
+
+    let cfg = cfg_with(Gate::Mcp, ApprovalMode::Ask);
+    let mut session = SessionGrants::default();
+    session
+        .set_override(&cfg, Gate::Mcp, Override::Ask)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decide(&cfg, &session, &req),
+        ask(false),
+        "a session ask-override beats preapproved"
+    );
+}
