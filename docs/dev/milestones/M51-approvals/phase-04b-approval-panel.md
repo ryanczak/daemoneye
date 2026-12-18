@@ -1,7 +1,7 @@
 # Phase 04b — approval-panel: the chat client's one panel for an ApprovalPrompt
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phase 04a (the frame and the daemon helper)
 **Estimated diff:** about +300 lines. Most of it is a new `src/cli/commands/stream_prompts_approval.rs` with its tests; the rest is one match arm and the `[A]`-less options line.
@@ -173,3 +173,132 @@ Mutation checks (each run once; copy saved, restore after; named test must FAIL)
 4. `approval_panel_body` drops the floor line → `test cli::commands::stream::prompts_approval::tests::the_panel_body_carries_every_part ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
 
 Gates: `cargo fmt --all` clean; `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 21.76s`; full `cargo test` → 0 non-`ok.` `test result` lines. File sizes stayed within caps (no allowlist line added): `render_ratatui.rs` 642, `stream_ask.rs` 826, `stream_prompts.rs` unchanged at its allowlisted count.
+
+### Update — 2026-12-18 08:00 (complete, server-authored)
+
+**Summary:** Built phase 04b's approval panel: new `src/cli/commands/stream_prompts_approval.rs` with `approval_panel_body` (title, lines, floor `[approvals]` line, not-safe reason, diff lines), `approval_answer` (None→Deny, `a`→Session only when `session_offer` is set, else Once/Redirect/Deny), and `prompt_approval_ratatui` (commit body via `commit_panel`, read through `read_approval_input_panel` with the offer as the `[A]` label, commit one outcome line); `handle_tool_or_cred_prompt`'s `ApprovalPrompt` arm now sends that answer instead of a hardcoded `Deny`; `approval_options_line` and `draw_approval_panel`'s short-terminal fallback drop the `[A]pprove-for` span on an empty label; the `--raw` comment no longer says "phase 04b". All 8 acceptance criteria pass, all 4 mutation checks were run once and each produced the required `FAILED` line, and the preservation criteria (7 and 8) print `0`. Gates clean: `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings`, full `cargo test` (0 non-`ok.` result lines); committed as `feat:` and the tree is clean.
+
+**Notes for review:** One clean adaptation the spec didn't pin: `commit_panel` takes `&[String]` rather than a single body string, so `approval_panel_body`'s output is split into lines before committing (noted in the phase Update Log). `stream_prompts.rs` changed only the one authorized visibility line (`read_approval_input_panel` → `pub(super)`); its diff against `74a19ea2` is that line alone, confirming AC7. No hygiene-allowlist line was needed — `render_ratatui.rs` is 642 lines (over its 639 pre-phase count only by the empty-label rule, still under 800) and `stream_ask.rs` stayed at 826.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.08s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.59s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3678900): No such process
+kill: (-3679583): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-04b-approval-panel.md` — +31 -1
+- `src/cli/commands/ask.rs` — +3 -2
+- `src/cli/commands/stream.rs` — +3 -0
+- `src/cli/commands/stream_ask.rs` — +3 -3
+- `src/cli/commands/stream_prompts.rs` — +1 -1
+- `src/cli/commands/stream_prompts_approval.rs` — +200 -0
+- `src/cli/render_ratatui.rs` — +15 -12
+- `src/cli/render_ratatui_draw.rs` — +6 -1
+- `src/cli/render_ratatui_layout_tests.rs` — +42 -0
+
+**Commit:** 6307da35695d3b0448164f1de57539e9b116492f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
