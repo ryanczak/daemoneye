@@ -170,7 +170,7 @@ pub(super) async fn read_approval_input(
 
 /// `read_approval_input`, panel edition: identical key semantics, but every
 /// redraw renders the themed approval panel instead of the plain prompt.
-async fn read_approval_input_panel(
+pub(super) async fn read_approval_input_panel(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
     stdin: &AsyncStdin,
     title: &str,

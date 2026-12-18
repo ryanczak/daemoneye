@@ -1,6 +1,7 @@
 //! `ask_with_session_ratatui`: one chat turn streamed through the ratatui
 //! renderer, from the request to the final token.
 
+use super::prompts_approval::prompt_approval_ratatui;
 use super::*;
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 use tokio::net::unix::OwnedWriteHalf;
@@ -93,14 +94,13 @@ async fn handle_tool_or_cred_prompt(
             )
             .await?;
         }
-        // The one gate's panel is phase 04b; until then an `ApprovalPrompt`
-        // is answered `Deny` at once, so the daemon never waits it out.
         Response::ApprovalPrompt(frame) => {
+            let answer = prompt_approval_ratatui(renderer, stdin, sb, &frame).await;
             send_request(
                 tx,
                 Request::ApprovalResponse {
                     id: frame.id,
-                    answer: crate::ipc::ApprovalAnswer::Deny,
+                    answer,
                 },
             )
             .await?;

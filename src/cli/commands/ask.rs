@@ -71,8 +71,9 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             approved: false,
             user_message: None,
         }),
-        // The one gate's panel is phase 04b; until then an `ApprovalPrompt`
-        // is refused the way a stray `ToolCallResponse` is.
+        // The panel needs a terminal to draw on; `--raw` has nobody to ask,
+        // so an `ApprovalPrompt` is refused the way a stray `ToolCallResponse`
+        // is.
         Response::ApprovalPrompt(frame) => Some(Request::ApprovalResponse {
             id: frame.id.clone(),
             answer: crate::ipc::ApprovalAnswer::Deny,

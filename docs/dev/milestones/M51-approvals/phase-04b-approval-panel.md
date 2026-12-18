@@ -1,7 +1,7 @@
 # Phase 04b — approval-panel: the chat client's one panel for an ApprovalPrompt
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 04a (the frame and the daemon helper)
 **Estimated diff:** about +300 lines. Most of it is a new `src/cli/commands/stream_prompts_approval.rs` with its tests; the rest is one match arm and the `[A]`-less options line.
@@ -143,3 +143,33 @@ In `render_ratatui_layout_tests.rs` (or wherever `draw_approval_panel` is tested
 - `/approvals` and the status-bar YOLO marker (phase 07).
 
 ## Update Log
+
+### Update — 2026-12-18 07:40 (started)
+
+Work begun: reading `stream_prompts.rs`, `stream_ask.rs`, `render_ratatui.rs`, `render_ratatui_draw.rs`, `render_ratatui_layout_tests.rs`, `ipc_types.rs` and the `stream.rs` module lines; all facts checked out (frame fields, the `Deny` arm in `handle_tool_or_cred_prompt`, `read_approval_input_panel` needing `pub(super)`, the `[A]`-always options line, `diff.rs` having no ready-unified-text colouring function so plain lines it is). Next: create `stream_prompts_approval.rs` with its `#[path]` module line, then the options-line rule, then the arm and the `--raw` comment.
+
+### Update — 2026-12-18 08:10 (progress)
+
+Implemented: new `stream_prompts_approval.rs` (`approval_panel_body`, `approval_answer`, `prompt_approval_ratatui`, 3 tests) with its `#[path]` module line; the one visibility widening in `stream_prompts.rs` (`read_approval_input_panel` to `pub(super)`, the allowed line); the empty-label rule in `approval_options_line` (no `[A]` span, no separator) and `draw_approval_panel`'s short-terminal fallback; the new layout test `an_empty_session_label_drops_the_approve_for_option`; the `ApprovalPrompt` arm in `handle_tool_or_cred_prompt` now calls `prompt_approval_ratatui` (bookkeeping untouched); the `--raw` comment in `ask.rs` no longer says "phase 04b". Adaptation: `commit_panel` takes `&[String]`, not a single body string, so the body is split into lines before committing — noted per the contract.
+
+### Update — 2026-12-18 08:25 (end-to-end verification)
+
+All eight acceptance criteria ran from `bash -c`, once each, in one session:
+
+- AC1 `test -f src/cli/commands/stream_prompts_approval.rs || echo missing` → (no output).
+- AC2 the three named-test greps + the `pub(super) async fn prompt_approval_ratatui` grep → (no output).
+- AC3 `cargo test --lib cli::commands::stream::prompts_approval 2>&1 | grep 'test result'` → `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4800 filtered out; finished in 0.00s`. (Positive control: the filter selects exactly this module's tests; the mutation checks below prove the same tests fail when the code is broken, so `3 passed` is not silence.)
+- AC4 `cargo test --lib an_empty_session_label_drops_the_approve_for_option 2>&1 | grep 'test result'` → `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
+- AC5 the awk/grep count in `handle_tool_or_cred_prompt` → `1`.
+- AC6 `grep -c 'phase 04b' src/cli/commands/ask.rs src/cli/commands/stream_ask.rs` → `0` and `0`.
+- AC7 (preservation) `git diff 74a19ea2 -- src/cli/commands/stream_prompts.rs | grep -E '^[-+][^-+]' | grep -vcE 'read_approval_input_panel'` → `0`.
+- AC8 (preservation) full `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+
+Mutation checks (each run once; copy saved, restore after; named test must FAIL):
+
+1. `approval_answer` returns `Session` for `a` regardless of offer → `test cli::commands::stream::prompts_approval::tests::the_answer_follows_the_offer ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
+2. `approval_answer` maps `None` to `Once` → `test cli::commands::stream::prompts_approval::tests::the_answer_follows_the_offer ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
+3. `approval_options_line` always emits the `[A]` span → `test cli::render_ratatui::layout_tests::an_empty_session_label_drops_the_approve_for_option ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
+4. `approval_panel_body` drops the floor line → `test cli::commands::stream::prompts_approval::tests::the_panel_body_carries_every_part ... FAILED` / `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out; finished in 0.00s`.
+
+Gates: `cargo fmt --all` clean; `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 21.76s`; full `cargo test` → 0 non-`ok.` `test result` lines. File sizes stayed within caps (no allowlist line added): `render_ratatui.rs` 642, `stream_ask.rs` 826, `stream_prompts.rs` unchanged at its allowlisted count.

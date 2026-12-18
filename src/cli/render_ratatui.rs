@@ -390,22 +390,24 @@ fn render_live_region(
 
 /// The approval options line: bright-yellow key letters in blood-red
 /// brackets, dim redirect affordance. `session_label` is "session" or
-/// "sudo session".
+/// "sudo session"; an empty label means the panel offers no session grant,
+/// so the `[A]` span and its separator are dropped.
 fn approval_options_line(session_label: &str, red: Color, yellow: Color) -> Line<'static> {
     let key =
         |c: &'static str| Span::styled(c, Style::default().fg(yellow).add_modifier(Modifier::BOLD));
     let br = |s: &'static str| Span::styled(s, Style::default().fg(red));
     let word = |s: String| Span::styled(s, Style::default().fg(red));
-    Line::from(vec![
-        br("["),
-        key("Y"),
-        br("]"),
-        word("es".to_string()),
-        Span::raw("  "),
-        br("["),
-        key("A"),
-        br("]"),
-        word(format!("pprove for {session_label}")),
+    let mut spans = vec![br("["), key("Y"), br("]"), word("es".to_string())];
+    if !session_label.is_empty() {
+        spans.extend([
+            Span::raw("  "),
+            br("["),
+            key("A"),
+            br("]"),
+            word(format!("pprove for {session_label}")),
+        ]);
+    }
+    spans.extend([
         Span::raw("  "),
         br("["),
         key("N"),
@@ -418,7 +420,8 @@ fn approval_options_line(session_label: &str, red: Color, yellow: Color) -> Line
                 .fg(Color::DarkGray)
                 .add_modifier(Modifier::DIM),
         ),
-    ])
+    ]);
+    Line::from(spans)
 }
 
 /// The credential-dialog hint line: `[Enter] submit  [Esc] cancel`,

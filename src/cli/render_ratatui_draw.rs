@@ -207,7 +207,12 @@ impl<B: Backend> RatatuiRenderer<B> {
         let area = self.terminal.get_frame().area();
         if area.height < 6 {
             // Too short for the panel — fall back to the plain prompt shape.
-            return self.draw_prompt("Approve? [Y]es [A]pprove [N]o › ", input, status);
+            let fallback = if session_label.is_empty() {
+                "Approve? [Y]es [N]o › "
+            } else {
+                "Approve? [Y]es [A]pprove [N]o › "
+            };
+            return self.draw_prompt(fallback, input, status);
         }
 
         let input_text = input.as_str();

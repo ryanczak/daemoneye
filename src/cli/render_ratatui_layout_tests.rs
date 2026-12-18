@@ -844,6 +844,48 @@ fn approval_panel_short_region_falls_back() {
         .unwrap();
 }
 
+#[test]
+fn an_empty_session_label_drops_the_approve_for_option() {
+    let mut renderer = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+
+    let input = InputLine::new();
+    draw_approval_panel_test(&mut renderer, "", &input);
+
+    let rows = buffer_rows(&renderer);
+    let options_row = rows
+        .iter()
+        .find(|r| r.contains("[Y]es"))
+        .expect("options row with [Y]es should be rendered");
+    assert!(
+        options_row.contains("[N]o"),
+        "options row should still read [N]o, got: {}",
+        options_row
+    );
+    assert!(
+        !rows.iter().any(|r| r.contains("pprove for")),
+        "no [A]pprove for option without a session offer, got: {rows:?}"
+    );
+
+    let mut with_label = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+    draw_approval_panel_test(&mut with_label, "this session", &input);
+    assert!(
+        buffer_rows(&with_label)
+            .iter()
+            .any(|r| r.contains("pprove for this session")),
+        "with the label the [A] option names it"
+    );
+}
+
 fn draw_credential_panel_test(
     renderer: &mut RatatuiRenderer<TestBackend>,
     title: &str,
