@@ -89,16 +89,6 @@ fn src/daemon/executor/route.rs route 202
 # `impl_tool_args!` lines. M50 phase-11c — `save_template` adds
 # `SaveTemplateArgs` and its `impl_tool_args!` line.
 file src/ai/tools/args.rs 837
-# M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
-# their wire tests push src/ipc.rs past its cap. M50 08 — the `change` field
-# on `ScheduleWritePrompt` adds four. M50 phase-04b — one
-# `#[serde(default)] command` field on `SandboxShellPrompt`. M50 phase-05b —
-# the `SandboxOpen` request variant and its doc lines. M50 phase-05c — the
-# `#[serde(default)] sandboxes` field on `SessionCounters` and the
-# wire-test lines for it. M50 phase-09c — the `#[serde(default)] action`
-# field on `SandboxShellPrompt` and its wire test.
-# M51 phase-04a — the move of `Classification` and `classify` into
-# `ipc_types.rs` brings the file back within the cap: line deleted.
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.

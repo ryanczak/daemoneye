@@ -265,7 +265,7 @@ async fn prompt_and_read<C: ToolClient>(
     match answer {
         Some(ApprovalAnswer::Once) => Ok(GateOutcome::Approved(ApprovedBy::User)),
         None => Ok(GateOutcome::Refused(format!(
-            "Error: {} was not approved: the reply never arrived or answered              another prompt.",
+            "Error: {} was not approved: the reply never arrived or answered another prompt.",
             call.tool
         ))),
         Some(ApprovalAnswer::Deny) => Ok(GateOutcome::Refused(format!(
@@ -276,12 +276,15 @@ async fn prompt_and_read<C: ToolClient>(
         Some(ApprovalAnswer::Session) => {
             // A `Session` answer when no offer was made counts as `Once`,
             // with no grant.
-            if let Some(scope) = offer {
+            // The grant takes the request's scope (`None` = the whole
+            // gate); the offer label is only what the panel showed.
+            if offer.is_some() {
                 let session_id = call.session_id.clone().unwrap_or_default();
                 let gate = call.request.gate;
+                let scope = call.request.scope.clone();
                 with_sessions(sessions, |store| {
                     if let Some(entry) = store.get_mut(&session_id) {
-                        let _ = entry.approvals.grant(gate, Some(scope));
+                        let _ = entry.approvals.grant(gate, scope);
                     }
                 });
             }

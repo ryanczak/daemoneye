@@ -1,7 +1,7 @@
 # Bug 3 on phase-04a: the missing-reply refusal text carries a run of 14 spaces
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-18)
 **Filed:** 2026-12-18
 
 ## What's wrong
@@ -29,6 +29,6 @@ A broken string continuation in the `format!` literal.
 
 ## Definition of done
 
-- [ ] `grep -cE 'answered {2,}another' src/daemon/approval/ask.rs` prints `0` (today `1`).
-- [ ] `a_human_answer_decides`'s other-id case asserts the refusal text contains `answered another prompt` (single spaces).
-- [ ] The four gates pass.
+- [x] `grep -cE 'answered {2,}another' src/daemon/approval/ask.rs` prints `0` (today `1`).
+- [x] `a_human_answer_decides`'s other-id case asserts the refusal text contains `answered another prompt` (single spaces).
+- [x] The four gates pass.

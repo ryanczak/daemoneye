@@ -1,7 +1,7 @@
 # Bug 2 on phase-04a: the chat client never answers an `ApprovalPrompt` — the new `Deny` arm is unreachable
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-18)
 **Filed:** 2026-12-18
 
 ## What's wrong
@@ -35,5 +35,5 @@ The arm was added to the inner handler's match (which has its own `_ => {}` at l
 
 ## Definition of done
 
-- [ ] `awk '/^async fn handle_stream_frame\(/,/^}$/' src/cli/commands/stream_ask.rs | grep -c 'Response::ApprovalPrompt'` prints a number other than `0` (today `0`), and that arm sends the `Deny` reply. No unreachable `ApprovalPrompt` arm is left behind.
-- [ ] The four gates pass.
+- [x] `awk '/^async fn handle_stream_frame\(/,/^}$/' src/cli/commands/stream_ask.rs | grep -c 'Response::ApprovalPrompt'` prints a number other than `0` (today `0`), and that arm sends the `Deny` reply. No unreachable `ApprovalPrompt` arm is left behind.
+- [x] The four gates pass.

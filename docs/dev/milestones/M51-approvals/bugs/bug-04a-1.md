@@ -1,7 +1,7 @@
 # Bug 1 on phase-04a: an `[A]` answer to a whole-gate request records the label "this session" as a scope, so the grant never covers the gate
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-18)
 **Filed:** 2026-12-18
 
 ## What's wrong
@@ -38,7 +38,7 @@ The offer label and the grant scope are two different things that happen to be e
 
 ## Definition of done
 
-- [ ] A new test `a_whole_gate_session_answer_covers_the_gate` in `src/daemon/approval/ask_tests.rs`: `commands = "ask"`, a whole-gate `commands` request answered `Session` returns `Approved(User)`; a second whole-gate `commands` request then returns `Approved(Session)` and writes no frame; and a scoped `commands` request (any scope) is covered too (`Approved(Session)`, no frame). Run it against the current tree first: it FAILS (paste the `test result:` line).
-- [ ] `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` prints one line containing `ok. 8 passed`.
-- [ ] `a_session_answer_records_a_grant` and `the_session_offer_follows_the_gate` still pass unchanged (the offer label stays "this session").
-- [ ] The four gates pass.
+- [x] A new test `a_whole_gate_session_answer_covers_the_gate` in `src/daemon/approval/ask_tests.rs`: `commands = "ask"`, a whole-gate `commands` request answered `Session` returns `Approved(User)`; a second whole-gate `commands` request then returns `Approved(Session)` and writes no frame; and a scoped `commands` request (any scope) is covered too (`Approved(Session)`, no frame). Run it against the current tree first: it FAILS (paste the `test result:` line).
+- [x] `cargo test --lib daemon::approval::ask 2>&1 | grep 'test result'` prints one line containing `ok. 8 passed`.
+- [x] `a_session_answer_records_a_grant` and `the_session_offer_follows_the_gate` still pass unchanged (the offer label stays "this session").
+- [x] The four gates pass.

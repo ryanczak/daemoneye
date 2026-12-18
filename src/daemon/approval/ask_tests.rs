@@ -210,7 +210,10 @@ async fn a_human_answer_decides() {
             ("approved", GateOutcome::Approved(ApprovedBy::User)) => {}
             ("refused", GateOutcome::Refused(_)) => {}
             ("redirect", GateOutcome::Redirect(text)) => assert_eq!(text, "use ls"),
-            ("refused-other", GateOutcome::Refused(_)) => {}
+            ("refused-other", GateOutcome::Refused(text)) => assert!(
+                text.contains("answered another prompt"),
+                "the refusal reads cleanly: {text}"
+            ),
             (want, got) => panic!("expected {want}, got {got:?}"),
         }
         let frames = scripted.frames();
@@ -427,4 +430,53 @@ fn audit_fields_are_one_masked_line() {
     );
     assert_eq!(fields["decision"], "deny");
     assert_eq!(fields["source"], "no_human");
+}
+
+/// An [A] answer to a whole-gate request grants the whole gate: a later
+/// whole-gate request and any scoped one on that gate are covered.
+#[tokio::test]
+async fn a_whole_gate_session_answer_covers_the_gate() {
+    let (_home, _dir) = crate::test_home();
+    let cfg = cfg_with(Gate::Commands, ApprovalMode::Ask);
+    let sessions = SessionStore::new();
+    with_sessions(&sessions, |store| {
+        store.insert("sess-1".to_string(), SessionEntry::new_interactive());
+    });
+
+    let reply = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+        id: "call-1".to_string(),
+        answer: ApprovalAnswer::Session,
+    })
+    .expect("the reply serialises");
+    let mut scripted = Scripted::with_reply(&reply);
+    let out = run_gate(
+        &cfg,
+        &sessions,
+        &call(Gate::Commands, None, None, true),
+        &mut scripted.client(),
+    )
+    .await
+    .expect("the prompted call returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::User));
+
+    for scope in [None, Some("web-1")] {
+        let mut scripted = Scripted::empty();
+        let out = run_gate(
+            &cfg,
+            &sessions,
+            &call(Gate::Commands, scope, None, true),
+            &mut scripted.client(),
+        )
+        .await
+        .expect("the granted call returns");
+        assert_eq!(
+            out,
+            GateOutcome::Approved(ApprovedBy::Session),
+            "the whole-gate grant covers {scope:?}"
+        );
+        assert!(
+            scripted.frames().is_empty(),
+            "a grant answers with no frame"
+        );
+    }
 }

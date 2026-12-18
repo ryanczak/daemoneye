@@ -94,7 +94,7 @@ async fn handle_tool_or_cred_prompt(
             .await?;
         }
         // The one gate's panel is phase 04b; until then an `ApprovalPrompt`
-        // is refused the way a stray `ToolCallResponse` is.
+        // is answered `Deny` at once, so the daemon never waits it out.
         Response::ApprovalPrompt(frame) => {
             send_request(
                 tx,
@@ -551,7 +551,9 @@ async fn handle_stream_frame(
             transcript.push(crate::cli::transcript::Block::System { text: msg });
             Ok(false)
         }
-        Response::ToolCallPrompt { .. } | Response::CredentialPrompt { .. } => {
+        Response::ToolCallPrompt { .. }
+        | Response::CredentialPrompt { .. }
+        | Response::ApprovalPrompt(_) => {
             handle_tool_or_cred_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
             Ok(false)
         }
