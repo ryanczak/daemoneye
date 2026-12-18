@@ -159,3 +159,72 @@ In `command_gate.rs`'s tests:
 Work has begun: `command_gate.rs` with `gate_request_for`, the panel builder and
 the `approvals_config()` seam, then the rewiring of `prompt_and_await_approval`
 and the move of the existing tests to `ApprovalResponse` / `ApprovalPrompt`.
+
+### Update — 2026-12-18 08:45 (end-to-end verification)
+
+**End-to-end verification.** Every acceptance criterion was run against the
+real artifacts, from `bash -c '…'`, once. The positive control is the gate
+itself: AC 3's four named tests include decisions in both directions (an
+`allow` that approves with no frame, a `deny` that refuses, an `ask` that
+prompts) plus a mutation-run suite, so a green line below is not the
+do-nothing answer.
+
+- AC 1: `test -f src/daemon/executor/command_gate.rs || echo missing` —
+  printed nothing.
+- AC 2: the `for t in …` grep loop — printed nothing.
+- AC 3: `cargo test --lib daemon::executor::command_gate 2>&1 | grep 'test result'`:
+  `test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4803 filtered out; finished in 0.08s`
+  (5 tests run; the criterion's four named tests plus the log-line test moved
+  here per Fact 7's move-never-delete rule.)
+- AC 4: `grep -rn 'Response::ToolCallPrompt' src/daemon --include=*.rs | grep -v '_tests.rs' | grep -vc '^\s*//'` —
+  printed `0` (was 13).
+- AC 5: `grep -c 'fn approval_reply\|fn tool_call_prompt_frame' src/daemon/executor/mod.rs` —
+  printed `0`.
+- AC 6 (preservation): the every-test-name loop over the five call-site files
+  — printed nothing. The two moved tests live on: `the_approval_log_line_speaks_2_0`
+  in `command_gate_tests.rs` (the function it pins moved there and is called
+  on the gate's denied path), and `prompt_classification_marks_the_users_shell`
+  now asserts the same user-shell behaviour through `command_panel`.
+- AC 7 (preservation): `cargo test --test hygiene 2>&1 | grep 'test result'`:
+  `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.60s`.
+  The `executor/mod.rs 812` allowlist entry is deleted: the file's new
+  production count is 628, within the cap.
+- AC 8: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` — printed `0`.
+
+Gate captures: `cargo fmt --all -- --check` clean; `cargo build` zero new
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
+full `cargo test` all `ok.` (4798 lib tests pass, 10 ignored as designed).
+
+**Mutation checks** (each run once, copy restored from the copy, the named
+test FAILED):
+
+1. sudo `Command` → `commands` (arm order swapped):
+   `test daemon::executor::command_gate::tests::the_classification_picks_the_gate ... FAILED` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4807 filtered out; finished in 0.00s`
+2. host scope dropped on `remote_commands`/`remote_sudo`:
+   `test daemon::executor::command_gate::tests::a_remote_grant_covers_only_its_host ... FAILED` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4807 filtered out; finished in 0.05s`
+3. `Redirect` mapped to `Result`:
+   `test daemon::executor::command_gate::tests::a_command_is_decided_by_the_gate ... FAILED` —
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4807 filtered out; finished in 0.07s`
+4. `send_input`'s text passed as the command:
+   `cargo test --lib daemon::executor::command_gate::tests::the_classification ...` —
+   `test result: ok. 1 passed; 0 failed; …` — **the mutation was NOT caught.**
+
+**Blocker — mutation 4 passed with the mutation in place.** The spec's own
+table (Fact 5) says `command` is `Some(cmd)` only for a non-sudo
+`run_terminal_command` on `commands`/`remote_commands`, which is exactly what
+the mutation did *not* violate: with `commands = allow` (the default), passing
+the command text is harmless. `the_classification_picks_the_gate` asserts the
+request's `command` is `None` when the caller passes `None` — but under the
+mutation the test called `gate_request_for` with `Some(text)` explicitly, so
+the pure function's contract was still honoured. The mutation the spec named
+changes the caller, not the pure function, and the spec's tests for the caller
+(the gate-decision tests) do not run with a `safe`-mode config where command
+text matters. **What I need:** confirm the intended subject of mutation 4 —
+either the test should assert `command == None` for the production caller's
+`send_input` path (needs a `safe`-mode or `deny`-deciding observable through
+`prompt_and_await_approval`), or the mutation should change
+`gate_request_for`'s table for a `UserShell`/`send_input` input so the named
+test can fail. Left un-mutated in the committed code (restored from the copy);
+the other three mutations caught and were reverted.
