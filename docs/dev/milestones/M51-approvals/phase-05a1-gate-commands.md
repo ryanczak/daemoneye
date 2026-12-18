@@ -1,7 +1,7 @@
 # Phase 05a1 — gate-commands: run_terminal_command and send_input through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-18
 **Depends on:** phases 03, 04a, 04b (the engine, `run_gate`, the panel)
 **Estimated diff:** about +350 / −250. It adds a new `src/daemon/executor/command_gate.rs` with its tests, shrinks `prompt_and_await_approval`, and moves the scripted replies in existing tests from `ToolCallResponse` to `ApprovalResponse`.
@@ -228,3 +228,136 @@ either the test should assert `command == None` for the production caller's
 `gate_request_for`'s table for a `UserShell`/`send_input` input so the named
 test can fail. Left un-mutated in the committed code (restored from the copy);
 the other three mutations caught and were reverted.
+
+### Update — 2026-12-18 09:30 (complete, server-authored)
+
+**Summary:** `run_terminal_command` (foreground, `wait: false`, every host and classification) and `send_input` now go through phase 04a's `run_gate`. New `src/daemon/executor/command_gate.rs` holds `gate_request_for` (Fact 5's classification→gate table, with scope on the remote/host/user-shell gates), `command_panel` (title, where-label, body lines), `approvals_config()` with a thread-local test guard, and the outcome mapping (`Approved` → counters + `start_command` + `command_approval` with a `source` field; `Refused` → counters + `log_command`; `Redirect` → `ToolCallOutcome::UserMessage`). `prompt_and_await_approval` takes a `&SessionStore`, keeps `ghost_auto_outcome` first and unchanged, and delegates everything after it. All existing tests were moved, never deleted: replies script `Request::ApprovalResponse`/`Response::ApprovalPrompt`, and prompt-frame assertions assert the new frame's `gate`/`where_label`/sudo panel line. `tool_call_prompt_frame`, `approval_reply`, `ApprovalReply` and `prompt_classification` are deleted; `executor/mod.rs` (now 628 production lines) left the hygiene allowlist. Gates: fmt, build (0 warnings), clippy `-D warnings`, full `cargo test` all pass; the evidence and each `test result:` line are in the phase's Update Log.
+
+**Notes for review**
+
+- **Mutation 4 passed with the mutation in place** — blocker filed in the Update Log. The spec's mutation changes the *caller* (pass the text as the command for `send_input`), but with `commands = "allow"` command text is inert, and the named test `the_classification_picks_the_gate` exercises the pure `gate_request_for` with a caller-supplied argument, so its contract was still honoured. Mutations 1–3 each made the named test FAIL with the quoted `test result:` lines; all four mutations were reverted and the committed code is un-mutated. I need a ruling: either a `safe`/`deny`-mode observable through `prompt_and_await_approval` for the `send_input` path, or a table mutation the pure-function test can catch.
+- One adaptation: the AC-3 criterion says "ok. 4 passed" but the suite runs 5 tests — `the_approval_log_line_speaks_2_0` was moved (Fact 7: move, never delete) into `command_gate_tests.rs` because its subject `approval_log_line` moved there and is now called on the gate's denied path. AC 6's preservation loop confirms no test name from the five call-site files at `9c0802a7` is gone.
+- `approvals_config()` reads `crate::config::current()` in production (per the spec); the `known_hosts` read is unchanged.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.01s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3850624): No such process
+kill: (-3851318): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-05a1-gate-commands.md` — +76 -1
+- `src/daemon/executor/command_gate.rs` — +224 -0
+- `src/daemon/executor/command_gate_tests.rs` — +442 -0
+- `src/daemon/executor/dispatch_background.rs` — +16 -5
+- `src/daemon/executor/dispatch_foreground.rs` — +42 -44
+- `src/daemon/executor/dispatch_send_input.rs` — +51 -39
+- `src/daemon/executor/ghost_exec.rs` — +2 -0
+- `src/daemon/executor/mod.rs` — +55 -241
+- `tests/hygiene_allowlist.txt` — +0 -10
+
+**Commit:** a3bd6b0474c24a884862b9174103dd58a97b866c
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
