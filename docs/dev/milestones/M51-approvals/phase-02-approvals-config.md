@@ -1,7 +1,7 @@
 # Phase 02 — approvals-config: the `[approvals]` schema for every gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced at review: [bug-02-1](bugs/bug-02-1.md), [bug-02-2](bugs/bug-02-2.md))
+**Status:** done
 **Drafted:** 2026-12-17
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 / −90 lines: a new `src/config/approvals.rs` (~250) and its tests (~200), `ApprovalsConfig` moved out of `types.rs`, the client seed, the regenerated reference
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-18 — review → in-progress: bounce 1, bug-02-1 (the four existing approvals tests were deleted, not moved) and bug-02-2 (an unrelated test rename and an unused `gates_mut`).
+- 2026-12-18 — in-progress → done: architect takeover of bounce 1 (assist 1 of 3), verdict escalated.
 
 ## Goal
 
@@ -358,3 +359,42 @@ kill: (-3192234): No such process
 **Commit:** 22ced728eb3c6aa0b6e2e29e05aea86feaaa140b
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### 2026-12-18 — architect takeover (assist 1 of 3): bug-02-1, bug-02-2
+
+**Executor:** Claude Opus 5.5 (direct, session takeover; a small bounce)
+
+- **bug-02-1:** the four `[approvals]` tests are back in `src/config/approvals_tests.rs` under their old names, asserting modes. `approvals_config_parses_all_fields` sets `"safe"`, `"deny"` and `"allow"` and `ghost_commands = true`, and checks there is no approvals diagnostic. They read config text through `check_config_text`.
+- **bug-02-2:** `default_limits_match_current_hardcoded_constants` has its old name back, and `gates_mut` is removed (58 lines).
+
+**Criteria and bug DoD** (each run once from `bash -c`):
+
+- `cargo test --lib config::approvals 2>&1 | grep 'test result'` → `test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 4770 filtered out`
+- the four-name loop printed nothing;
+- `grep -c 'toml::from_str' src/config/approvals_tests.rs` → `0`;
+- `grep -c 'fn default_limits_match_current_hardcoded_constants' src/config/tests.rs` → `1`;
+- `grep -c 'gates_mut' src/config/approvals.rs` → `0`.
+
+**Mutation 4** (`commands: default_gate_ask()`; the file was copied first and restored from the copy, then `cmp` matched):
+
+- `test config::approvals::tests::default_approvals_match_current_behavior ... FAILED`, together with `missing_approvals_section_uses_defaults` and `every_gate_has_its_table_default`
+- `test result: FAILED. 8 passed; 3 failed`
+
+**Gates:**
+
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` exits 0.
+- `cargo test`:
+  - The first full run had one test-result line that was not `ok.`.
+  - The next two full runs had none (`grep 'test result' | grep -v 'ok\.'` printed nothing).
+  - I read the first as a flake elsewhere in the suite, but did not identify which test it was.
+
+### Review verdict — 2026-12-18
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-02-1, bug-02-2)
+- **Executor:** GLM-5.3-Flash (145 turns), then Claude Opus 5.5 (direct takeover of the bounce)
+- **Scope deviations:** none in the final tree. The executor's rename and `gates_mut` were reverted.
+- **Calibration:**
+  - The drafting count "five tests" was wrong (the block held four).
+  - "Move and update" was read as "delete", so a moved-test instruction needs the test names listed.

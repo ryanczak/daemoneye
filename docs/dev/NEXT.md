@@ -24,9 +24,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** Phase 02 approvals-config
+**Active phase:** none — Phase 03 policy-engine is next to draft.
+Phase 02 approvals-config
 ([`phase-02-approvals-config.md`](milestones/M51-approvals/phase-02-approvals-config.md)),
-todo — drafted 2026-12-17; dispatch with `/rexymcp:dispatch 02`.
+done 2026-12-18 (escalated: one bounce, taken over).
 Phase 01 safe-commands
 ([`phase-01-safe-commands.md`](milestones/M51-approvals/phase-01-safe-commands.md)),
 done 2026-12-17 (escalated: three bounces, then an architect takeover in 80206b32).

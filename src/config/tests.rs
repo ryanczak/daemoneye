@@ -266,7 +266,7 @@ fn load_named_prompt_falls_back_to_a_nonempty_system_prompt() {
 // ── LimitsConfig ─────────────────────────────────────────────────────────
 
 #[test]
-fn default_limits_match_source_constants() {
+fn default_limits_match_current_hardcoded_constants() {
     let limits = LimitsConfig::default();
     assert_eq!(
         limits.per_tool_batch, 100,

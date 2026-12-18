@@ -408,64 +408,6 @@ impl ApprovalsConfig {
         ]
     }
 
-    /// Every gate's key name and setting, mutably, in the same order as
-    /// [`ApprovalsConfig::gates`].
-    pub fn gates_mut(&mut self) -> Vec<(&'static str, &mut GateSetting)> {
-        let Self {
-            commands,
-            sudo,
-            remote_commands,
-            remote_sudo,
-            user_shell,
-            new_hosts,
-            sandbox_escape,
-            file_edits,
-            sudo_file_edits,
-            scripts,
-            runbooks,
-            agents,
-            deletes,
-            schedules,
-            ghost_spawn,
-            mcp,
-            sandbox_shells,
-            sandbox_runs,
-            sandbox_changes,
-            fit,
-            skills,
-            kits,
-            config,
-            restart,
-            ..
-        } = self;
-        vec![
-            ("commands", commands),
-            ("sudo", sudo),
-            ("remote_commands", remote_commands),
-            ("remote_sudo", remote_sudo),
-            ("user_shell", user_shell),
-            ("new_hosts", new_hosts),
-            ("sandbox_escape", sandbox_escape),
-            ("file_edits", file_edits),
-            ("sudo_file_edits", sudo_file_edits),
-            ("scripts", scripts),
-            ("runbooks", runbooks),
-            ("agents", agents),
-            ("deletes", deletes),
-            ("schedules", schedules),
-            ("ghost_spawn", ghost_spawn),
-            ("mcp", mcp),
-            ("sandbox_shells", sandbox_shells),
-            ("sandbox_runs", sandbox_runs),
-            ("sandbox_changes", sandbox_changes),
-            ("fit", fit),
-            ("skills", skills),
-            ("kits", kits),
-            ("config", config),
-            ("restart", restart),
-        ]
-    }
-
     /// Every diagnostic for the `[approvals]` section, in gate-table order
     /// then `safe_commands` order. A legacy boolean warns; `"safe"` outside
     /// the two command gates and `allow` on a floor gate refuse the load.

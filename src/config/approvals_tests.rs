@@ -230,3 +230,70 @@ fn a_gate_setting_round_trips_as_written() {
     assert_eq!(value["commands"], serde_json::Value::Bool(true));
     assert_eq!(value["sudo"], serde_json::Value::String("deny".into()));
 }
+
+// ── The tests moved from config/tests.rs, in modes ──────────────────────
+
+#[test]
+fn default_approvals_match_current_behavior() {
+    let cfg = super::ApprovalsConfig::default();
+    assert_eq!(
+        cfg.commands.mode(),
+        ApprovalMode::Allow,
+        "non-sudo commands default to allow until phase 05a"
+    );
+    assert_eq!(cfg.sudo.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.scripts.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.runbooks.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.file_edits.mode(), ApprovalMode::Ask);
+    assert!(!cfg.ghost_commands);
+}
+
+#[test]
+fn approvals_config_parses_all_fields() {
+    let check = check_config_text(
+        std::path::Path::new("config.toml"),
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\n[approvals]\ncommands = \"safe\"\nsudo = \"deny\"\nscripts = \"allow\"\nrunbooks = \"deny\"\nfile_edits = \"allow\"\nghost_commands = true\n",
+    );
+    let cfg = check
+        .config
+        .as_ref()
+        .expect("every field as a string loads");
+    assert_eq!(cfg.approvals.commands.mode(), ApprovalMode::Safe);
+    assert_eq!(cfg.approvals.sudo.mode(), ApprovalMode::Deny);
+    assert_eq!(cfg.approvals.scripts.mode(), ApprovalMode::Allow);
+    assert_eq!(cfg.approvals.runbooks.mode(), ApprovalMode::Deny);
+    assert_eq!(cfg.approvals.file_edits.mode(), ApprovalMode::Allow);
+    assert!(cfg.approvals.ghost_commands);
+    assert!(
+        check
+            .diagnostics
+            .iter()
+            .all(|d| !d.path.to_string().starts_with("approvals")),
+        "no approvals diagnostic: {:?}",
+        check.diagnostics
+    );
+}
+
+#[test]
+fn missing_approvals_section_uses_defaults() {
+    let cfg = approvals("");
+    assert_eq!(cfg.approvals.commands.mode(), ApprovalMode::Allow);
+    assert_eq!(cfg.approvals.sudo.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.approvals.scripts.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.approvals.runbooks.mode(), ApprovalMode::Ask);
+    assert_eq!(cfg.approvals.file_edits.mode(), ApprovalMode::Ask);
+    assert!(!cfg.approvals.ghost_commands);
+}
+
+#[test]
+fn partial_approvals_section_fills_remaining_defaults() {
+    let cfg = approvals("[approvals]\nsudo = \"allow\"\n");
+    assert_eq!(
+        cfg.approvals.commands.mode(),
+        ApprovalMode::Allow,
+        "commands must still default to allow"
+    );
+    assert_eq!(cfg.approvals.sudo.mode(), ApprovalMode::Allow);
+    assert_eq!(cfg.approvals.scripts.mode(), ApprovalMode::Ask);
+    assert!(!cfg.approvals.ghost_commands);
+}
