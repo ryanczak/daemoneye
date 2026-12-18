@@ -50,12 +50,7 @@ pub(crate) const PLAIN: &[&str] = &[
     "lsusb",
     "lsof",
     "netstat",
-    "getent",
     "printenv",
-    "dig",
-    "host",
-    "nslookup",
-    "ping",
 ];
 
 pub(crate) const FIND_DENIED: &[&str] = &[
@@ -142,6 +137,20 @@ pub(crate) const KUBECTL_SUBCOMMANDS: &[&str] = &[
     "api-versions",
     "explain",
     "cluster-info",
+];
+
+/// `kubectl` long options that send credentials elsewhere, run a plugin,
+/// or write a file.
+pub(crate) const KUBECTL_DENIED_LONG: &[&str] = &[
+    "server",
+    "kubeconfig",
+    "token",
+    "cache-dir",
+    "log-file",
+    "log-dir",
+    "profile",
+    "profile-output",
+    "output-directory",
 ];
 
 pub(crate) const DOCKER_SUBCOMMANDS: &[&str] = &[

@@ -1,37 +1,158 @@
-//! Word-level expansion checks behind [`crate::daemon::approval::safe`] —
-//! the amended Stage rule 3 of the safe-command classifier: line
-//! continuations and the `$` forms bash expands without running code.
+//! Text- and word-level checks behind [`crate::daemon::approval::safe`]:
+//! how an interactive bash reads the command text before it parses it
+//! (line continuations, history expansion, comments, quotes, control
+//! characters), and the `$` forms bash expands without running code.
 
 use super::safe::NotSafe;
-use crate::daemon::utils::read_shell_word;
 
-/// Remove backslash-newline line continuations the way bash does outside
-/// single quotes: a `\` immediately followed by a newline (or `\r\n`)
-/// joins the two lines into one. Inside single quotes bash keeps both
-/// characters, so quoted spans are copied verbatim.
-pub(crate) fn remove_line_continuations(stage: &str) -> String {
-    let chars: Vec<char> = stage.chars().collect();
+/// Read `cmd` the way an interactive bash reads it before parsing, and
+/// return the text every later rule reads (Global rule 0). Bash removes a
+/// backslash-newline outside single quotes before it reads anything else,
+/// so this does too. A single-quoted span runs from an unquoted,
+/// unescaped `'` to the next `'`; a `'` inside double quotes or after a
+/// backslash is not a quote; `$'…'` is an ANSI-C quote whose backslash
+/// escapes a `'`.
+///
+/// It fails closed on what the PTY's interactive bash may read differently
+/// from the classifier:
+/// - a `!` outside single quotes, or inside a single-quoted span that
+///   crosses a line, and a `^` at the start of a line — history expansion
+///   rewrites them before the line is parsed, and an unquoted `$"…"`, whose
+///   translation bash expands again → `Substitution`;
+/// - a comment (an unquoted `#` starting a word): bash ends it at the
+///   newline even after a backslash, and quote characters inside it would
+///   change how the rest is read → `Unreadable`;
+/// - an unclosed quote, a trailing backslash, or a backslash-newline inside
+///   `$'…'` → `Unreadable`.
+pub(crate) fn read_command_text(cmd: &str) -> Result<String, NotSafe> {
+    let chars: Vec<char> = cmd.chars().collect();
+    if chars
+        .iter()
+        .enumerate()
+        .any(|(i, c)| *c == '^' && (i == 0 || chars[i - 1] == '\n'))
+    {
+        return Err(NotSafe::Substitution);
+    }
     let mut out = String::new();
+    let mut quote = Quote::None;
+    let mut single_crossed_a_line = false;
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '\'' {
-            let (_, next) = read_shell_word(&chars, i);
-            out.extend(&chars[i..next]);
-            i = next;
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match quote {
+            Quote::Single => {
+                match c {
+                    '\'' => quote = Quote::None,
+                    '\n' => single_crossed_a_line = true,
+                    '!' if single_crossed_a_line => return Err(NotSafe::Substitution),
+                    _ => {}
+                }
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            Quote::AnsiC => {
+                match (c, next) {
+                    ('\\', Some('\n')) | ('\\', None) => return Err(NotSafe::Unreadable),
+                    ('\\', Some(n)) => {
+                        out.push(c);
+                        out.push(n);
+                        i += 2;
+                        continue;
+                    }
+                    ('\'', _) => quote = Quote::None,
+                    ('!', _) => return Err(NotSafe::Substitution),
+                    _ => {}
+                }
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            Quote::None | Quote::Double => {}
+        }
+        match (c, next) {
+            ('\\', Some('\n')) => {
+                i += 2;
+                continue;
+            }
+            ('\\', Some(n)) => {
+                out.push(c);
+                out.push(n);
+                i += 2;
+                continue;
+            }
+            ('\\', None) => return Err(NotSafe::Unreadable),
+            ('!', _) => return Err(NotSafe::Substitution),
+            _ => {}
+        }
+        if let Quote::Double = quote {
+            if c == '"' {
+                quote = Quote::None;
+            }
+            out.push(c);
+            i += 1;
             continue;
         }
-        if chars[i] == '\\' && chars.get(i + 1) == Some(&'\n') {
-            i += 2;
-            continue;
+        match (c, next) {
+            // bash re-expands a `$"…"` locale translation as a double-quoted
+            // string, so its text is not what the classifier reads.
+            ('$', Some('"')) => return Err(NotSafe::Substitution),
+            ('$', Some('\'')) => {
+                quote = Quote::AnsiC;
+                out.push_str("$'");
+                i += 2;
+                continue;
+            }
+            ('\'', _) => {
+                quote = Quote::Single;
+                single_crossed_a_line = false;
+            }
+            ('"', _) => quote = Quote::Double,
+            ('#', _) if starts_a_word(out.chars().last()) => return Err(NotSafe::Unreadable),
+            _ => {}
         }
-        if chars[i] == '\\' && chars.get(i + 1) == Some(&'\r') && chars.get(i + 2) == Some(&'\n') {
-            i += 3;
-            continue;
-        }
-        out.push(chars[i]);
+        out.push(c);
         i += 1;
     }
-    out
+    match quote {
+        Quote::None => Ok(out),
+        _ => Err(NotSafe::Unreadable),
+    }
+}
+
+/// True when a character after `prev` starts a new shell word: at the
+/// start of the text, or after whitespace or a metacharacter.
+fn starts_a_word(prev: Option<char>) -> bool {
+    match prev {
+        None => true,
+        Some(p) => p.is_whitespace() || matches!(p, ';' | '&' | '|' | '(' | ')' | '<' | '>'),
+    }
+}
+
+/// True when `cmd` holds a control character other than a newline. The
+/// command is typed into an interactive bash through a PTY, where readline
+/// acts on them: a tab completes, a carriage return accepts the line, an
+/// escape starts a key binding.
+pub(crate) fn has_control_character(cmd: &str) -> bool {
+    cmd.chars().any(|c| c.is_control() && c != '\n')
+}
+
+/// True when an input-redirection target may open a network connection:
+/// bash itself treats `/dev/tcp/…` and `/dev/udp/…` as sockets, so a
+/// `/dev/` target with a `$` in it is refused too.
+pub(crate) fn is_network_target(target: &str) -> bool {
+    target.starts_with("/dev/tcp/")
+        || target.starts_with("/dev/udp/")
+        || (target.starts_with("/dev/") && target.contains('$'))
+}
+
+#[derive(Clone, Copy)]
+enum Quote {
+    None,
+    Single,
+    Double,
+    AnsiC,
 }
 
 /// Check one word's `$` expansions the way bash expands them: a `$`

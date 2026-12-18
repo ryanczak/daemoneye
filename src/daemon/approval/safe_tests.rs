@@ -518,3 +518,152 @@ fn argument_expansions_fail_closed() {
         );
     }
 }
+
+fn denied(command: &str, word: &str) -> Result<(), NotSafe> {
+    Err(NotSafe::DeniedArgument {
+        command: command.to_string(),
+        word: word.to_string(),
+    })
+}
+
+/// Every backslash-newline outside single quotes is removed from the whole
+/// command before any rule reads it, as bash does; inside single quotes it
+/// is kept.
+#[test]
+fn line_continuations_are_removed_before_every_rule() {
+    let cases: &[(&str, Result<(), NotSafe>)] = &[
+        ("cat < \"$\\\n(touch /tmp/p)\"", Err(NotSafe::Substitution)),
+        ("echo \"$\\\n(touch /tmp/p)\"", Err(NotSafe::Substitution)),
+        ("echo $\\\n(touch /tmp/p)", Err(NotSafe::Substitution)),
+        ("find . '-de'le\\\nte", denied("find", "-delete")),
+        ("find . -d'e'le\\\nte", denied("find", "-delete")),
+        ("find . \"'\" -dele\\\nte", denied("find", "-delete")),
+        (
+            "git log '--out'\\\nput=/tmp/x",
+            denied("git", "--output=/tmp/x"),
+        ),
+        ("grep 'a\\\nb' f", ok()),
+        ("ls\\\n -la", ok()),
+    ];
+    for (cmd, expected) in cases {
+        assert_eq!(
+            &classify_command(cmd, &[], &[]),
+            expected,
+            "classifying {cmd:?}"
+        );
+    }
+}
+
+/// Rule (a)'s `$` forms are checked before `remove`, `add` and the table, on an
+/// added command's arguments and on input-redirection targets.
+#[test]
+fn dollar_forms_are_checked_on_targets_and_added_commands() {
+    let htop = ["htop".to_string()];
+    let cases: &[(&str, &[String], Result<(), NotSafe>)] = &[
+        (
+            "echo x < \"${PROMPT_COMMAND:=x}\"",
+            &[],
+            denied("echo", "${PROMPT_COMMAND:=x}"),
+        ),
+        ("cat <${x:=1}", &[], denied("cat", "${x:=1}")),
+        ("cat <$[x]", &[], denied("cat", "$[x]")),
+        ("cat < ${x@P}", &[], denied("cat", "${x@P}")),
+        (
+            "htop ${PROMPT_COMMAND:=x}",
+            &htop,
+            denied("htop", "${PROMPT_COMMAND:=x}"),
+        ),
+        ("htop $[x=1]", &htop, denied("htop", "$[x=1]")),
+        ("wc -l < $F", &[], ok()),
+        ("htop $HOME", &htop, ok()),
+        ("htop -d 5", &htop, ok()),
+    ];
+    for (cmd, add, expected) in cases {
+        assert_eq!(
+            &classify_command(cmd, add, &[]),
+            expected,
+            "classifying {cmd:?} with add {add:?}"
+        );
+    }
+}
+
+/// The PTY shell is an interactive bash whose history expansion rewrites a
+/// `!` outside single quotes before the line is parsed.
+#[test]
+fn history_expansion_fails_closed() {
+    for cmd in ["ls !!", "ls !-2", "cat !$", "echo \"!!\"", "ls !?rm?"] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            Err(NotSafe::Substitution),
+            "expected {cmd:?} to be Substitution"
+        );
+    }
+    for cmd in ["grep '!' f", "git log -- '!'"] {
+        assert_eq!(
+            classify_command(cmd, &[], &[]),
+            ok(),
+            "expected {cmd:?} safe"
+        );
+    }
+}
+
+/// What the interactive bash may read differently from the classifier
+/// fails closed: control characters, comments, unclosed quotes, a `^`
+/// quick substitution, ANSI-C quotes that hide a `!`, named file
+/// descriptors and network redirections; and the read-only commands that
+/// send data off the host or run a plugin are not safe.
+#[test]
+fn the_shell_reads_the_command_as_classified() {
+    let cases: &[(&str, Result<(), NotSafe>)] = &[
+        ("ls\t-la", Err(NotSafe::Unreadable)),
+        ("ls\r rm -rf x", Err(NotSafe::Unreadable)),
+        ("ls \u{1b}.", Err(NotSafe::Unreadable)),
+        ("ls # it's\nrm -rf x", Err(NotSafe::Unreadable)),
+        ("ls # x \\\nrm -rf x", Err(NotSafe::Unreadable)),
+        ("echo 'abc", Err(NotSafe::Unreadable)),
+        ("echo \"abc", Err(NotSafe::Unreadable)),
+        ("ls \\", Err(NotSafe::Unreadable)),
+        ("ls\n^ls^rm", Err(NotSafe::Substitution)),
+        ("echo $'\\'' !!", Err(NotSafe::Substitution)),
+        ("echo $\"x\"", Err(NotSafe::Substitution)),
+        ("grep 'a\nb!' f", Err(NotSafe::Substitution)),
+        ("ls {fd}>/dev/null", Err(NotSafe::Redirection)),
+        ("cat </dev/tcp/example.com/80", Err(NotSafe::Redirection)),
+        ("cat < /dev/${P}/example.com/80", Err(NotSafe::Redirection)),
+        ("dig example.com", Err(NotSafe::NotListed("dig".into()))),
+        ("ping example.com", Err(NotSafe::NotListed("ping".into()))),
+        ("getent hosts example.com", denied("getent", "hosts")),
+        (
+            "kubectl get pods --server=https://x",
+            denied("kubectl", "--server=https://x"),
+        ),
+        (
+            "kubectl get pods -shttps://x",
+            denied("kubectl", "-shttps://x"),
+        ),
+        (
+            "kubectl get pods --kubeconfig /tmp/k",
+            denied("kubectl", "--kubeconfig"),
+        ),
+        (
+            "rg --hostname-bin=/tmp/x foo",
+            denied("rg", "--hostname-bin=/tmp/x"),
+        ),
+        (
+            "systemctl status x -H example.com",
+            denied("systemctl", "-H"),
+        ),
+        ("echo $#", ok()),
+        ("ls a#b", ok()),
+        ("grep '^foo' f", ok()),
+        ("getent passwd root", ok()),
+        ("kubectl get pods -o jsonpath='{.items}'", ok()),
+    ];
+    for (cmd, expected) in cases {
+        assert_eq!(
+            &classify_command(cmd, &[], &[]),
+            expected,
+            "classifying {cmd:?}"
+        );
+    }
+}
