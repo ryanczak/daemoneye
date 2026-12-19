@@ -13,7 +13,6 @@ use crate::daemon::executor::sbx_trial::{
     FitVerdict, RunbookTrialInput, TrialInput, run_runbook_trial, run_trial,
 };
 use crate::daemon::session::SessionStore;
-use crate::ipc::{Request, Response};
 use crate::scheduler::{ActionOn, ScheduleStore};
 use crate::shell::SbxRunner;
 use std::path::PathBuf;
@@ -68,6 +67,8 @@ pub(super) struct TrialEnv<'a> {
     /// The daemon's trial-ghost runner, which a runbook trial needs;
     /// `None` outside a running daemon.
     pub ghost: Option<&'a super::fit_trial_ghost::TrialGhostRunner>,
+    /// Whether a person can answer the fit gate this turn.
+    pub human: bool,
 }
 
 /// The trial's startup-sweep gate wait, under the turn's keepalive: the
@@ -161,10 +162,10 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
     }
 
     let n = count + 1;
-    if count == 0 && !ask_once(call.call_id, &target, &draft, client).await? {
-        return Ok(ToolCallOutcome::Result(format!(
-            "The user declined the trial of {target}; nothing ran."
-        )));
+    if count == 0
+        && let Err(outcome) = ask_once(call.call_id, &target, &draft, &env, client).await?
+    {
+        return Ok(outcome);
     }
     with_sessions(env.sessions, |store| {
         if let Some(entry) = store.get_mut(sid) {
@@ -341,42 +342,37 @@ enum TrialKind {
     },
 }
 
-/// Step 10: the target's first trial of the session sends `TrialPrompt`
-/// naming the draft's grants and reads one reply, exactly as
-/// `restart_daemon`'s `ask_and_record` does. Anything but an approval for
-/// this prompt's id is a decline (`false`).
+/// Step 10: the target's first trial of the session asks the fit gate,
+/// naming the draft's masked grants. `Ok(false)` is a refusal or an
+/// unattended turn; the caller runs nothing and counts no trial.
 async fn ask_once<C: ToolClient>(
     call_id: &str,
     target: &FitTarget,
     draft: &crate::config::fit_drafts::FitDraft,
+    env: &TrialEnv<'_>,
     client: &mut C,
-) -> anyhow::Result<bool> {
-    let grants: Vec<String> = crate::config::fit_grants::draft_grants(draft)
+) -> anyhow::Result<Result<(), ToolCallOutcome>> {
+    use crate::daemon::executor::knowledge::artifact_gate;
+
+    let lines: Vec<String> = crate::config::fit_grants::draft_grants(draft)
         .into_iter()
         .map(|g| mask_sensitive(&g))
         .collect();
-    client
-        .send(Response::TrialPrompt {
-            id: call_id.to_string(),
-            target: target.to_string(),
-            grants,
-        })
-        .await?;
-    let mut line = Vec::new();
-    let approved = match tokio::time::timeout(
-        super::USER_PROMPT_TIMEOUT,
-        client.read_reply(&mut line),
-    )
-    .await
-    {
-        Ok(Ok(0)) => return Err(anyhow::anyhow!("EOF")),
-        Ok(Ok(_)) => matches!(
-            serde_json::from_slice::<Request>(&line),
-            Ok(Request::TrialResponse { id: reply_id, approved: true }) if reply_id == call_id
-        ),
-        _ => false,
-    };
-    Ok(approved)
+    let mut call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id: call_id,
+            session_id: env.session_id,
+            human: env.human,
+        },
+        "trial_sandbox",
+        crate::daemon::approval::gate::Gate::Fit,
+        &target.to_string(),
+        "Trial sandbox fit",
+        &target.to_string(),
+        target.to_string(),
+    );
+    call.lines = lines;
+    artifact_gate::ask(&call, env.sessions, client).await
 }
 
 #[cfg(test)]
@@ -473,11 +469,16 @@ capabilities:
             .collect()
     }
 
-    /// The reply line the client reads: a `TrialResponse` for `id`.
+    /// The reply line the client reads: an `ApprovalResponse` for `id`.
     fn reply(id: &str, approved: bool) -> Vec<u8> {
-        let line = serde_json::to_string(&Request::TrialResponse {
+        let answer = if approved {
+            crate::ipc::ApprovalAnswer::Once
+        } else {
+            crate::ipc::ApprovalAnswer::Deny
+        };
+        let line = serde_json::to_string(&Request::ApprovalResponse {
             id: id.to_string(),
-            approved,
+            answer,
         })
         .expect("reply serialises");
         format!("{line}\n").into_bytes()
@@ -615,8 +616,29 @@ capabilities:
         }
 
         async fn run_call(&self, call_id: &str, reply_line: Vec<u8>) -> (String, Vec<Response>) {
-            self.run_target_call(&self.target(), &self.profile_toml(), call_id, reply_line)
-                .await
+            self.run_target_call(
+                &self.target(),
+                &self.profile_toml(),
+                call_id,
+                reply_line,
+                true,
+            )
+            .await
+        }
+
+        async fn run_call_unattended(
+            &self,
+            call_id: &str,
+            reply_line: Vec<u8>,
+        ) -> (String, Vec<Response>) {
+            self.run_target_call(
+                &self.target(),
+                &self.profile_toml(),
+                call_id,
+                reply_line,
+                false,
+            )
+            .await
         }
 
         async fn run_target_call(
@@ -625,6 +647,7 @@ capabilities:
             profile_toml: &str,
             call_id: &str,
             reply_line: Vec<u8>,
+            human: bool,
         ) -> (String, Vec<Response>) {
             let cfg = test_support::enabled_sbx();
             let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
@@ -647,6 +670,7 @@ capabilities:
                     paths: &self.paths,
                     sandboxes: &self.sandboxes,
                     ghost: Some(&self.ghost),
+                    human,
                 },
                 &mut client,
             )
@@ -699,6 +723,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -771,6 +796,7 @@ capabilities:
                     paths: &fx.paths,
                     sandboxes: &fx.sandboxes,
                     ghost: None,
+                    human: true,
                 },
                 &mut client,
             )
@@ -813,6 +839,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -843,16 +870,20 @@ capabilities:
         assert!(text.contains("Trial of job:"), "{text}");
         let prompts: Vec<&Response> = sent
             .iter()
-            .filter(|f| matches!(f, Response::TrialPrompt { .. }))
+            .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
             .collect();
-        assert_eq!(prompts.len(), 1, "exactly one TrialPrompt: {sent:?}");
-        let Response::TrialPrompt { target, grants, .. } = prompts[0] else {
+        assert_eq!(prompts.len(), 1, "exactly one ApprovalPrompt: {sent:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
             unreachable!("filtered above");
         };
-        assert_eq!(target, &fx.target());
+        assert_eq!(frame.gate, "fit");
+        assert_eq!(frame.tool, "trial_sandbox");
+        assert_eq!(frame.where_label.as_deref(), Some(fx.target().as_str()));
+        assert_eq!(frame.session_offer, None, "the fit gate is not grantable");
         assert!(
-            grants.iter().any(|g| g.contains("workload: shell")),
-            "grants name the draft's grants: {grants:?}"
+            frame.lines.iter().any(|g| g.contains("workload: shell")),
+            "the panel names the draft's grants: {:?}",
+            frame.lines
         );
         assert!(
             verbs(&fx.calls).contains(&"create".to_string())
@@ -870,7 +901,7 @@ capabilities:
         assert!(
             !sent
                 .iter()
-                .any(|f| matches!(f, Response::TrialPrompt { .. })),
+                .any(|f| matches!(f, Response::ApprovalPrompt { .. })),
             "the second trial does not ask: {sent:?}"
         );
     }
@@ -879,7 +910,10 @@ capabilities:
     async fn a_declined_trial_runs_nothing_and_asks_next_time() {
         let fx = fixture();
         let (text, _sent) = fx.run_call("c1", reply("c1", false)).await;
-        assert!(text.contains("declined"), "{text}");
+        assert!(
+            text.contains("Error: trial_sandbox was denied by the user."),
+            "{text}"
+        );
         assert!(
             fx.calls.lock().expect("calls").is_empty(),
             "no sbx call after a decline"
@@ -890,7 +924,7 @@ capabilities:
         let (_text, sent) = fx.run_call("c2", reply("c2", true)).await;
         assert!(
             sent.iter()
-                .any(|f| matches!(f, Response::TrialPrompt { .. })),
+                .any(|f| matches!(f, Response::ApprovalPrompt { .. })),
             "the next call asks again: {sent:?}"
         );
     }
@@ -946,6 +980,7 @@ capabilities:
                 &runbook_profile(),
                 "c1",
                 reply("c1", true),
+                true,
             )
             .await;
         assert!(
@@ -977,10 +1012,10 @@ capabilities:
 
         assert_eq!(
             sent.iter()
-                .filter(|f| matches!(f, Response::TrialPrompt { .. }))
+                .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
                 .count(),
             1,
-            "exactly one TrialPrompt: {sent:?}"
+            "exactly one ApprovalPrompt: {sent:?}"
         );
         assert_eq!(fx.trial_count_for("runbook:disk-check"), Some(1));
     }
@@ -1011,6 +1046,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -1072,6 +1108,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -1120,6 +1157,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -1164,6 +1202,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: None,
+                human: true,
             },
             &mut client,
         )
@@ -1178,5 +1217,72 @@ capabilities:
             fx.calls.lock().expect("calls").is_empty(),
             "no sbx call on a refused trial"
         );
+    }
+
+    // ── The fit gate (M51 05d2)
+
+    /// The first trial asks the fit gate: one frame, gate `fit`, tool
+    /// `trial_sandbox`, the target as its where-label, the masked grants as
+    /// its lines and no session offer. A `Deny` answer returns the gate's
+    /// denied text, makes no sbx call and counts no trial.
+    #[tokio::test]
+    async fn a_first_trial_asks_the_fit_gate() {
+        let fx = fixture();
+        let (text, sent) = fx.run_call("c1", reply("c1", false)).await;
+        let prompts: Vec<&Response> = sent
+            .iter()
+            .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
+            .collect();
+        assert_eq!(prompts.len(), 1, "exactly one ApprovalPrompt: {sent:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
+            unreachable!("filtered above");
+        };
+        assert_eq!(frame.gate, "fit");
+        assert_eq!(frame.tool, "trial_sandbox");
+        assert_eq!(frame.where_label.as_deref(), Some(fx.target().as_str()));
+        assert_eq!(frame.title, "Trial sandbox fit");
+        assert_eq!(frame.session_offer, None, "the fit gate is not grantable");
+        assert!(
+            frame.lines.iter().any(|l| l.contains("workload: shell")),
+            "the panel names the masked grants: {:?}",
+            frame.lines
+        );
+        assert!(
+            text.contains("Error: trial_sandbox was denied by the user."),
+            "{text}"
+        );
+        assert!(
+            fx.calls.lock().expect("calls").is_empty(),
+            "a deny makes no sbx call"
+        );
+        assert_eq!(fx.trial_count(), None, "a deny counts no trial");
+    }
+
+    /// An unattended first trial is refused by the fit gate: no frame is
+    /// sent and no sbx call is made.
+    #[tokio::test]
+    async fn an_unattended_first_trial_refuses() {
+        let fx = fixture();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                fit: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let (text, sent) = fx.run_call_unattended("c1", reply("c1", true)).await;
+        assert!(text.contains("/approvals"), "{text}");
+        assert!(
+            !sent
+                .iter()
+                .any(|f| matches!(f, Response::ApprovalPrompt { .. })),
+            "no frame reaches an unattended turn: {sent:?}"
+        );
+        assert!(
+            fx.calls.lock().expect("calls").is_empty(),
+            "no sbx call on a refused trial"
+        );
+        assert_eq!(fx.trial_count(), None, "a refusal counts no trial");
     }
 }

@@ -45,9 +45,18 @@ async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, 
     let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
     let runs = crate::daemon::run::RunRegistry::default();
     let sessions = crate::daemon::session::SessionStore::new();
-    let outcome = dispatch(&call, "c1", &mut client, is_ghost, None, &runs, &sessions)
-        .await
-        .expect("dispatch returns Ok");
+    let outcome = dispatch(
+        &call,
+        "c1",
+        &mut client,
+        is_ghost,
+        None,
+        &runs,
+        &sessions,
+        true,
+    )
+    .await
+    .expect("dispatch returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
         panic!("expected a Result, got {outcome:?}");
     };
@@ -492,9 +501,14 @@ async fn move_literal_refuses_a_key_with_no_literal() {
 // ── restart_daemon (08f1) ────────────────────────────────────────────────────
 
 fn restart_reply(id: &str, approved: bool) -> Vec<u8> {
-    let line = serde_json::to_string(&Request::RestartResponse {
+    let answer = if approved {
+        crate::ipc::ApprovalAnswer::Once
+    } else {
+        crate::ipc::ApprovalAnswer::Deny
+    };
+    let line = serde_json::to_string(&Request::ApprovalResponse {
         id: id.to_string(),
-        approved,
+        answer,
     })
     .expect("reply serialises");
     format!("{line}\n").into_bytes()
@@ -520,6 +534,7 @@ async fn run_restart(
         Some("sess-08f1"),
         runs,
         sessions,
+        true,
     )
     .await
     .expect("dispatch returns Ok");
@@ -618,19 +633,23 @@ async fn cancel_running_names_the_ghost_run_in_cancel_runs() {
     let (run_id, _cancel, _active) = ghost_run_in_flight(&runs);
     let (_text, frames) =
         run_restart(true, false, restart_reply("c1", false), &runs, &sessions).await;
-    let [
-        Response::RestartPrompt {
-            id, cancel_runs, ..
-        },
-    ] = frames.as_slice()
-    else {
-        panic!("expected one RestartPrompt, got {frames:?}");
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
     };
-    assert_eq!(id, "c1", "the prompt carries the call id");
-    assert_eq!(cancel_runs.len(), 1, "{cancel_runs:?}");
+    assert_eq!(frame.id, "c1", "the prompt carries the call id");
+    assert_eq!(frame.gate, "restart");
+    assert!(frame.floor, "restart is a floor gate");
+    assert_eq!(frame.session_offer, None);
+    let cancels: Vec<&String> = frame
+        .lines
+        .iter()
+        .filter(|l| l.starts_with("cancels ghost run: "))
+        .collect();
+    assert_eq!(cancels.len(), 1, "{:?}", frame.lines);
     assert!(
-        cancel_runs[0].contains(&run_id),
-        "cancel_runs names the ghost run: {cancel_runs:?}"
+        cancels[0].contains(&run_id),
+        "the panel names the ghost run: {:?}",
+        frame.lines
     );
 }
 
@@ -642,10 +661,13 @@ async fn a_denial_records_no_intent() {
     let (text, frames) =
         run_restart(false, false, restart_reply("c1", false), &runs, &sessions).await;
     assert!(
-        matches!(frames.as_slice(), [Response::RestartPrompt { .. }]),
+        matches!(frames.as_slice(), [Response::ApprovalPrompt(_)]),
         "the user is asked: {frames:?}"
     );
-    assert!(text.contains("not restarted"), "{text}");
+    assert!(
+        text.contains("Error: restart_daemon was denied by the user."),
+        "{text}"
+    );
     assert_eq!(intent(&sessions), None, "a denial records no intent");
 }
 
@@ -656,7 +678,7 @@ async fn a_reply_for_another_prompt_is_a_denial() {
     let sessions = store_with_session();
     let (text, _frames) =
         run_restart(false, false, restart_reply("other", true), &runs, &sessions).await;
-    assert!(text.contains("not restarted"), "{text}");
+    assert!(text.contains("answered another prompt"), "{text}");
     assert_eq!(intent(&sessions), None);
 }
 
@@ -674,6 +696,7 @@ async fn an_approval_records_the_intent_and_names_the_waiting_keys() {
         true,
         Some("sess-08f1"),
         &sessions,
+        true,
         &mut client,
     )
     .await
@@ -682,15 +705,20 @@ async fn an_approval_records_the_intent_and_names_the_waiting_keys() {
         panic!("expected a Result, got {outcome:?}");
     };
     let frames = frames(&out);
-    let [
-        Response::RestartPrompt {
-            restart_required, ..
-        },
-    ] = frames.as_slice()
-    else {
-        panic!("expected one RestartPrompt, got {frames:?}");
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
     };
-    assert_eq!(restart_required, &vec!["sandbox.enabled".to_string()]);
+    assert_eq!(frame.gate, "restart");
+    assert!(frame.floor);
+    assert_eq!(frame.session_offer, None);
+    assert!(
+        frame
+            .lines
+            .iter()
+            .any(|l| l == "waiting for a restart: sandbox.enabled"),
+        "{:?}",
+        frame.lines
+    );
     assert!(
         text.contains("sandbox.enabled") && text.contains("after this answer"),
         "the result names the waiting key and when the restart begins: {text}"
@@ -714,4 +742,147 @@ async fn an_approval_through_dispatch_with_nothing_waiting_says_so() {
         "uninstalled, no keys wait: {text}"
     );
     assert_eq!(intent(&sessions), Some(false));
+}
+
+// ── The restart gate (M51 05d2)
+
+/// An unattended `restart_daemon` is refused by the floor gate: no frame is
+/// sent and no intent is recorded. Driven through `execute_tool_call` with
+/// `human: false`, so the route arm's `ctx.human` pass-through is what the
+/// test pins.
+#[tokio::test]
+async fn the_restart_route_carries_the_turns_human() {
+    let (_g, _home) = crate::test_home();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(
+        crate::config::approvals::ApprovalsConfig::default(),
+    );
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let mut writer = Vec::new();
+    let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+    let outcome = {
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        crate::daemon::executor::execute_tool_call(
+            &crate::ai::types::PendingCall {
+                id: "rh-restart".to_string(),
+                thought_signature: None,
+                kind: crate::ai::types::CallKind::Config(crate::ai::ConfigCall::RestartDaemon {
+                    cancel_running: false,
+                }),
+            },
+            &mut client,
+            crate::daemon::executor::SessionCtx {
+                session_id: Some("sess-08f1"),
+                sessions: &sessions,
+                shells: &crate::shell::ShellRegistry::default(),
+                bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &runs,
+                human: false,
+            },
+            &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("the route must not error")
+    };
+    let text = match outcome {
+        ToolCallOutcome::Result(text) => text,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(
+        text.contains("/approvals") || text.contains("nobody is there"),
+        "{text}"
+    );
+    assert!(
+        writer.is_empty(),
+        "no ApprovalPrompt reaches an unattended turn: {:?}",
+        String::from_utf8_lossy(&writer)
+    );
+    assert_eq!(intent(&sessions), None, "a refusal records no intent");
+}
+
+/// A restart asks the restart gate: one frame with `floor: true`, no
+/// session offer and a `waiting for a restart:` line when keys wait.
+/// `Once` records the intent; `Deny` records none.
+#[tokio::test]
+async fn a_restart_asks_the_restart_gate() {
+    let (_g, _home) = crate::test_home();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(
+        crate::config::approvals::ApprovalsConfig::default(),
+    );
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(restart_reply("c1", true)));
+    let mut out = Vec::new();
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+    let outcome = super::restart::ask_and_record(
+        "c1",
+        vec!["sandbox.enabled".to_string()],
+        Vec::new(),
+        false,
+        Some("sess-08f1"),
+        &sessions,
+        true,
+        &mut client,
+    )
+    .await
+    .expect("ask_and_record returns Ok");
+    let ToolCallOutcome::Result(text) = outcome else {
+        panic!("expected a Result, got {outcome:?}");
+    };
+    let frames = frames(&out);
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert_eq!(frame.gate, "restart");
+    assert_eq!(frame.tool, "restart_daemon");
+    assert_eq!(frame.title, "Restart daemon");
+    assert_eq!(frame.where_label.as_deref(), Some("daemon"));
+    assert!(frame.floor, "restart is a floor gate");
+    assert_eq!(frame.session_offer, None);
+    assert!(
+        frame
+            .lines
+            .iter()
+            .any(|l| l == "waiting for a restart: sandbox.enabled"),
+        "the panel names the waiting key: {:?}",
+        frame.lines
+    );
+    assert!(
+        text.contains("sandbox.enabled") && text.contains("after this answer"),
+        "the result names the waiting key and when the restart begins: {text}"
+    );
+    assert_eq!(intent(&sessions), Some(false), "Once records the intent");
+
+    let sessions = store_with_session();
+    let (text, _frames) =
+        run_restart(false, false, restart_reply("c1", false), &runs, &sessions).await;
+    assert!(
+        text.contains("Error: restart_daemon was denied by the user."),
+        "{text}"
+    );
+    assert_eq!(intent(&sessions), None, "Deny records no intent");
+}
+
+/// YOLO never approves a floor gate: the restart still sends its frame.
+#[tokio::test]
+async fn yolo_never_approves_a_restart() {
+    let (_g, _home) = crate::test_home();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(
+        crate::config::approvals::ApprovalsConfig {
+            yolo: true,
+            ..crate::config::approvals::ApprovalsConfig::default()
+        },
+    );
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (_text, frames) =
+        run_restart(false, false, restart_reply("c1", true), &runs, &sessions).await;
+    assert!(
+        matches!(frames.as_slice(), [Response::ApprovalPrompt(frame)] if frame.gate == "restart"),
+        "YOLO still asks the restart gate: {frames:?}"
+    );
 }

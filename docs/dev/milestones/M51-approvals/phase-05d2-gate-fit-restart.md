@@ -1,7 +1,7 @@
 # Phase 05d2 — gate-fit-restart: `trial_sandbox`, `apply_sandbox_fit` and `restart_daemon` through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-18
 **Depends on:** phase 05d1 (the `artifact_gate` helper and its `Asker`, and the route-test pattern)
 **Estimated diff:** about +550 lines, most of it tests. There are three prompt sites, one argument and two struct fields to thread, and three route lines.
@@ -166,3 +166,84 @@ Mutations 2–4 sit in `route.rs`, which only a route test reaches. If a mutatio
 - The skill, kit and config writers (phase 05e).
 
 ## Update Log
+
+### Update — 2026-12-18 22:30 (started)
+
+Work on phase 05d2 has begun: the three gate sites, the three route lines,
+the inline-test fallout and the new tests.
+
+### Update — 2026-12-18 23:05 (end-to-end verification)
+
+All nine named tests exist and pass (`cargo test --lib <name>` for each):
+
+```
+a_first_trial_asks_the_fit_gate          => test result: ok. 1 passed; 0 failed
+an_unattended_first_trial_refuses        => test result: ok. 1 passed; 0 failed
+the_fit_routes_carry_the_turns_human     => test result: ok. 1 passed; 0 failed
+an_apply_asks_the_fit_gate               => test result: ok. 1 passed; 0 failed
+an_unattended_apply_refuses              => test result: ok. 1 passed; 0 failed
+a_restart_asks_the_restart_gate          => test result: ok. 1 passed; 0 failed
+yolo_never_approves_a_restart            => test result: ok. 1 passed; 0 failed
+yolo_approves_a_fit_apply                => test result: ok. 1 passed; 0 failed
+the_restart_route_carries_the_turns_human => test result: ok. 1 passed; 0 failed
+```
+
+Acceptance criteria, each run once from `bash -c '…'`:
+
+```
+$ for t in a_first_trial_asks_the_fit_gate … the_restart_route_carries_the_turns_human; do
+    grep -rqE "fn $t\b" src || echo "missing: $t"; done
+(no output — AC1 passes)
+
+$ grep -rnE 'Response::(TrialPrompt|ApplyFitPrompt|RestartPrompt)|Request::(TrialResponse|
+  ApplyFitResponse|RestartResponse)' src/daemon | wc -l
+0                                      (AC2 passes; 22 matches before the phase)
+
+$ grep -c 'human: ctx.human' src/daemon/executor/route.rs
+2                                      (AC3 passes)
+
+$ grep -c 'fn the_first_trial_asks_and_a_later_one_does_not' src/daemon/executor/dispatch_fit.rs
+1                                      (AC4 passes)
+
+$ grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs
+1                                      (AC5 passes)
+
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0                                      (AC6 passes)
+```
+
+Gate capture (`cargo test` full suite): `test result: ok. 4862 passed; 0 failed;
+10 ignored` plus every integration target green — `grep 'test result' |
+grep -vc 'ok\.'` prints `0`. `cargo fmt --all -- --check`, `cargo build`
+(zero warnings) and `cargo clippy --all-targets --all-features -- -D warnings`
+all pass. `cargo test --test hygiene` passes with the allowlist line moved to
+`fn src/daemon/executor/route.rs route 219` plus a one-line
+`# M51 phase-05d2 — the config arm passes the turn's human signal …` reason.
+
+Mutation checks (each applied once, then the file restored and confirmed with
+`cmp`; the kept, named test is what failed):
+
+```
+1. ask_once's Asker human → true
+   test daemon::executor::dispatch_fit::tests::an_unattended_first_trial_refuses ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+2. route.rs TrialEnv human: ctx.human → true
+   test daemon::executor::dispatch_sandboxes::tests::the_fit_routes_carry_the_turns_human ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+3. route.rs ApplyEnv human: ctx.human → true
+   test daemon::executor::dispatch_sandboxes::tests::the_fit_routes_carry_the_turns_human ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+4. route.rs config arm ctx.human → true
+   test daemon::executor::dispatch_config::tests::the_restart_route_carries_the_turns_human ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+5. ask_and_record Gate::Restart → Gate::Fit
+   test daemon::executor::dispatch_config::tests::yolo_never_approves_a_restart ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+6. trial caller drops count == 0 &&
+   test daemon::executor::dispatch_fit::tests::the_first_trial_asks_and_a_later_one_does_not ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+7. apply gate call's Asker human → true
+   test daemon::executor::dispatch_fit_apply::tests::an_unattended_apply_refuses ... FAILED
+   test result: FAILED. 0 passed; 1 failed
+```
+

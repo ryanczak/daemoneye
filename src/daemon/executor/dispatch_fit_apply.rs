@@ -1,6 +1,6 @@
 //! `apply_sandbox_fit`'s executor arm (M49 09b3): bind a fit whose draft
 //! passed its trial in this session. Reads the draft, plans the apply
-//! (`crate::config::fit_apply`), always asks with the `ApplyFitPrompt`
+//! (`crate::config::fit_apply`), always asks through the one approval gate
 //! panel naming every write and grant, then commits all-or-nothing
 //! (`fit_apply_commit`) and reloads the config. A draft that has not
 //! passed, or that changed since it passed, is refused with no prompt.
@@ -13,7 +13,6 @@ use crate::daemon::executor::client::ToolClient;
 use crate::daemon::executor::dispatch_fit::FitPaths;
 use crate::daemon::executor::fit_apply_commit::{ApplyPaths, ApplyTarget, commit_apply};
 use crate::daemon::session::SessionStore;
-use crate::ipc::{Request, Response};
 use crate::scheduler::{ActionOn, ScheduleStore};
 use std::path::PathBuf;
 
@@ -30,6 +29,8 @@ pub(super) struct ApplyEnv<'a> {
     pub sessions: &'a SessionStore,
     pub schedule_store: &'a ScheduleStore,
     pub paths: &'a FitPaths,
+    /// Whether a person can answer the fit gate this turn.
+    pub human: bool,
 }
 
 /// One step of the tool, in order: refuse the ghosts and the sessionless,
@@ -115,31 +116,26 @@ pub(super) async fn apply_sandbox_fit<C: ToolClient>(
     if let Some(line) = &unproven_line {
         lines.push(mask_sensitive(line));
     }
-    client
-        .send(Response::ApplyFitPrompt {
-            id: call.call_id.to_string(),
-            target: target.to_string(),
-            lines,
-        })
-        .await?;
-    let mut reply_line = Vec::new();
-    let approved = match tokio::time::timeout(
-        super::USER_PROMPT_TIMEOUT,
-        client.read_reply(&mut reply_line),
-    )
-    .await
     {
-        Ok(Ok(0)) => return Err(anyhow::anyhow!("EOF")),
-        Ok(Ok(_)) => matches!(
-            serde_json::from_slice::<Request>(&reply_line),
-            Ok(Request::ApplyFitResponse { id: reply_id, approved: true }) if reply_id == call.call_id
-        ),
-        _ => false,
-    };
-    if !approved {
-        return Ok(ToolCallOutcome::Result(format!(
-            "The user declined to apply the fit for {target}; nothing was written."
-        )));
+        use crate::daemon::executor::knowledge::artifact_gate;
+
+        let mut gate = artifact_gate::gate_call(
+            artifact_gate::Asker {
+                id: call.call_id,
+                session_id: env.session_id,
+                human: env.human,
+            },
+            "apply_sandbox_fit",
+            crate::daemon::approval::gate::Gate::Fit,
+            &target.to_string(),
+            "Apply sandbox fit",
+            &target.to_string(),
+            target.to_string(),
+        );
+        gate.lines = lines;
+        if let Err(outcome) = artifact_gate::ask(&gate, env.sessions, client).await? {
+            return Ok(outcome);
+        }
     }
 
     let written = match commit_apply(
@@ -537,6 +533,16 @@ capabilities:
 
         /// Run `apply_sandbox_fit`, reading `reply_line` as the user's reply.
         async fn run_apply(&self, call_id: &str, reply_line: Vec<u8>) -> (String, Vec<Response>) {
+            self.run_apply_human(call_id, reply_line, true).await
+        }
+
+        /// The same, with the turn's `human` set by the test.
+        async fn run_apply_human(
+            &self,
+            call_id: &str,
+            reply_line: Vec<u8>,
+            human: bool,
+        ) -> (String, Vec<Response>) {
             let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
             let mut out: Vec<u8> = Vec::new();
             let mut client = StreamClient::new(&mut out, &mut reader);
@@ -551,6 +557,7 @@ capabilities:
                     sessions: &self.sessions,
                     schedule_store: &self.schedule_store,
                     paths: &self.paths,
+                    human,
                 },
                 &mut client,
             )
@@ -564,19 +571,23 @@ capabilities:
         }
 
         fn reply(id: &str, approved: bool) -> Vec<u8> {
-            let line = serde_json::to_string(&Request::ApplyFitResponse {
-                id: id.to_string(),
-                approved,
-            })
-            .expect("reply serialises");
-            format!("{line}\n").into_bytes()
+            Self::gate_reply(id, approved)
         }
 
-        /// The reply line a trial reads: a `TrialResponse` for `id`.
+        /// The reply line a trial reads: an `ApprovalResponse` for `id`.
         fn reply_trial(id: &str, approved: bool) -> Vec<u8> {
-            let line = serde_json::to_string(&Request::TrialResponse {
+            Self::gate_reply(id, approved)
+        }
+
+        fn gate_reply(id: &str, approved: bool) -> Vec<u8> {
+            let answer = if approved {
+                crate::ipc::ApprovalAnswer::Once
+            } else {
+                crate::ipc::ApprovalAnswer::Deny
+            };
+            let line = serde_json::to_string(&Request::ApprovalResponse {
                 id: id.to_string(),
-                approved,
+                answer,
             })
             .expect("reply serialises");
             format!("{line}\n").into_bytes()
@@ -614,6 +625,7 @@ capabilities:
                 sessions: &fx.sessions,
                 schedule_store: &fx.schedule_store,
                 paths: &fx.paths,
+                human: true,
             },
             &mut client,
         )
@@ -682,13 +694,17 @@ capabilities:
         let (text, sent) = fx.run_apply("c1", Fixture::reply("c1", true)).await;
         let prompts: Vec<&Response> = sent
             .iter()
-            .filter(|f| matches!(f, Response::ApplyFitPrompt { .. }))
+            .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
             .collect();
-        assert_eq!(prompts.len(), 1, "exactly one ApplyFitPrompt: {sent:?}");
-        let Response::ApplyFitPrompt { target, lines, .. } = prompts[0] else {
+        assert_eq!(prompts.len(), 1, "exactly one ApprovalPrompt: {sent:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
             unreachable!("filtered above");
         };
-        assert_eq!(target, &fx.target());
+        let lines = &frame.lines;
+        assert_eq!(frame.gate, "fit");
+        assert_eq!(frame.tool, "apply_sandbox_fit");
+        assert_eq!(frame.where_label.as_deref(), Some(fx.target().as_str()));
+        assert_eq!(frame.session_offer, None, "the fit gate is not grantable");
         assert!(
             lines
                 .iter()
@@ -735,7 +751,10 @@ capabilities:
         fx.write_draft_now();
         fx.mark_passed(&fx.profile_toml());
         let (text, _sent) = fx.run_apply("c1", Fixture::reply("c1", false)).await;
-        assert!(text.contains("declined"), "{text}");
+        assert!(
+            text.contains("Error: apply_sandbox_fit was denied by the user."),
+            "{text}"
+        );
         assert!(
             !fx.paths
                 .kits
@@ -802,6 +821,7 @@ capabilities:
                 sessions: &fx.sessions,
                 schedule_store: &fx.schedule_store,
                 paths: &fx.paths,
+                human: true,
             },
             &mut client,
         )
@@ -848,6 +868,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: Some(&fx.ghost),
+                human: true,
             },
             &mut client,
         )
@@ -912,6 +933,7 @@ capabilities:
                     paths: &fx.paths,
                     sandboxes: &fx.sandboxes,
                     ghost: Some(&fx.ghost),
+                    human: true,
                 },
                 &mut client,
             )
@@ -960,6 +982,7 @@ capabilities:
                 paths: &fx.paths,
                 sandboxes: &fx.sandboxes,
                 ghost: Some(&fx.ghost),
+                human: true,
             },
             &mut client,
         )
@@ -1010,12 +1033,13 @@ capabilities:
         );
         let prompts: Vec<&Response> = sent
             .iter()
-            .filter(|f| matches!(f, Response::ApplyFitPrompt { .. }))
+            .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
             .collect();
-        assert_eq!(prompts.len(), 1, "exactly one ApplyFitPrompt: {sent:?}");
-        let Response::ApplyFitPrompt { lines, .. } = prompts[0] else {
+        assert_eq!(prompts.len(), 1, "exactly one ApprovalPrompt: {sent:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
             unreachable!("filtered above");
         };
+        let lines = &frame.lines;
         let panel = lines.join("\n");
         assert!(
             panel.contains("unproven") && panel.contains("livefit"),
@@ -1025,5 +1049,111 @@ capabilities:
             text.contains("unproven") && text.contains("livefit"),
             "the result says the credential is unproven: {text}"
         );
+    }
+
+    // ── The fit gate (M51 05d2)
+
+    /// An apply whose draft passed asks the fit gate: one frame, gate
+    /// `fit`, tool `apply_sandbox_fit`, the plan's masked lines and no
+    /// session offer. A `Deny` answer writes nothing.
+    #[tokio::test]
+    async fn an_apply_asks_the_fit_gate() {
+        let fx = fixture();
+        fx.write_draft_now();
+        fx.mark_passed(&fx.profile_toml());
+        let (text, sent) = fx.run_apply("c1", Fixture::reply("c1", false)).await;
+        let prompts: Vec<&Response> = sent
+            .iter()
+            .filter(|f| matches!(f, Response::ApprovalPrompt { .. }))
+            .collect();
+        assert_eq!(prompts.len(), 1, "exactly one ApprovalPrompt: {sent:?}");
+        let Response::ApprovalPrompt(frame) = prompts[0] else {
+            unreachable!("filtered above");
+        };
+        assert_eq!(frame.gate, "fit");
+        assert_eq!(frame.tool, "apply_sandbox_fit");
+        assert_eq!(frame.where_label.as_deref(), Some(fx.target().as_str()));
+        assert_eq!(frame.title, "Apply sandbox fit");
+        assert_eq!(frame.session_offer, None, "the fit gate is not grantable");
+        assert!(
+            !frame.lines.is_empty(),
+            "the panel names the plan: {:?}",
+            frame.lines
+        );
+        assert!(
+            text.contains("Error: apply_sandbox_fit was denied by the user."),
+            "{text}"
+        );
+        assert!(
+            !fx.paths
+                .kits
+                .join(format!("fit-job-{}", fx.job_id))
+                .exists(),
+            "a deny writes no kit"
+        );
+        assert!(!fx.binding_path().exists(), "a deny writes no binding");
+    }
+
+    /// An unattended apply is refused by the fit gate: no frame is sent and
+    /// nothing is written.
+    #[tokio::test]
+    async fn an_unattended_apply_refuses() {
+        let fx = fixture();
+        fx.write_draft_now();
+        fx.mark_passed(&fx.profile_toml());
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                fit: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let (text, sent) = fx
+            .run_apply_human("c1", Fixture::reply("c1", true), false)
+            .await;
+        assert!(text.contains("/approvals"), "{text}");
+        assert!(
+            !sent
+                .iter()
+                .any(|f| matches!(f, Response::ApprovalPrompt { .. })),
+            "no frame reaches an unattended turn: {sent:?}"
+        );
+        assert!(
+            !fx.paths
+                .kits
+                .join(format!("fit-job-{}", fx.job_id))
+                .exists(),
+            "a refusal writes no kit"
+        );
+        assert!(!fx.binding_path().exists(), "a refusal writes no binding");
+        assert_eq!(
+            fx.job_sandbox(),
+            crate::scheduler::JobSandbox::Inherit,
+            "the job is still unbound"
+        );
+    }
+
+    /// YOLO approves a fit apply with no frame: the fit gate is not a floor
+    /// gate, so `yolo: true` allows it.
+    #[tokio::test]
+    async fn yolo_approves_a_fit_apply() {
+        let fx = fixture();
+        fx.write_draft_now();
+        fx.mark_passed(&fx.profile_toml());
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                yolo: true,
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let (text, sent) = fx.run_apply("c1", Vec::new()).await;
+        assert!(
+            !sent
+                .iter()
+                .any(|f| matches!(f, Response::ApprovalPrompt { .. })),
+            "YOLO sends no frame: {sent:?}"
+        );
+        assert!(text.contains("Applied the fit"), "{text}");
     }
 }

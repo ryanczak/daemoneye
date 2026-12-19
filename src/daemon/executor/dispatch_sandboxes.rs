@@ -1969,4 +1969,178 @@ mod tests {
             );
         }
     }
+
+    // ── The fit routes carry the turn's human (M51 05d2)
+
+    /// A first `trial_sandbox` and an `apply_sandbox_fit` whose draft
+    /// passed, each driven through `execute_tool_call` with `human: false`,
+    /// are refused by the fit gate with the `/approvals` hint, send no
+    /// `ApprovalPrompt` and make no sbx call / apply write. Files go where
+    /// `FitPaths::from_config()` points (the test `HOME`).
+    #[test]
+    fn the_fit_routes_carry_the_turns_human() {
+        let _guard = crate::test_home();
+        let _approvals = super::super::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                fit: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let sessions = crate::daemon::session::SessionStore::default();
+        crate::daemon::session::with_sessions(&sessions, |store| {
+            store.insert(
+                "sess-a".to_string(),
+                crate::daemon::session::SessionEntry::new_interactive(),
+            );
+        });
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (runner, calls, _canned) = fake();
+        *sandboxes.sbx_runner.lock().unwrap() = Some(runner);
+        let schedule_store = std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty());
+        let job_id = schedule_store
+            .add(crate::scheduler::ScheduledJob::new(
+                "check".to_string(),
+                crate::scheduler::ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                crate::scheduler::ActionOn::Script("check.sh".to_string()),
+                None,
+            ))
+            .expect("add job");
+        crate::config::Config::ensure_dirs().ok();
+        std::fs::write(
+            crate::config::scripts_dir().join("check.sh"),
+            "#!/bin/sh\ncurl https://api.example.com\n",
+        )
+        .expect("check.sh written");
+        std::fs::write(crate::config::config_path(), "[sandbox]\nenabled = true\n")
+            .expect("config written");
+        let kit_yaml = r#"schemaVersion: "3"
+kind: mixin
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow: [api.example.com]
+  - type: com.docker.sandbox/volume@1
+    config:
+      tmpfs: true
+"#;
+        let profile_toml = format!(
+            "network = {{ proxy = {{}} }}\nmixins = [\"fit-job-{}\"]\n",
+            job_id.to_lowercase()
+        );
+        crate::config::fit_drafts::write_draft(
+            &crate::config::fit_drafts_dir(),
+            &crate::config::fit_drafts::FitTarget::parse(&format!("job:{job_id}")).expect("target"),
+            kit_yaml,
+            &profile_toml,
+        )
+        .expect("draft written");
+        crate::daemon::session::with_sessions(&sessions, |store| {
+            store.get_mut("sess-a").expect("session").fit_passed.insert(
+                format!("job:{job_id}"),
+                (kit_yaml.to_string(), profile_toml.clone()),
+            );
+        });
+        let target = format!("job:{job_id}");
+
+        let mut writer = PortWriter(Vec::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let sent = {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+            tokio_block(crate::daemon::executor::execute_tool_call(
+                &PendingCall {
+                    id: "rf-trial".to_string(),
+                    thought_signature: None,
+                    kind: CallKind::TrialSandbox {
+                        target: target.clone(),
+                        kit_yaml: kit_yaml.to_string(),
+                        profile_toml: profile_toml.clone(),
+                    },
+                },
+                &mut client,
+                crate::daemon::executor::SessionCtx {
+                    session_id: Some("sess-a"),
+                    sessions: &sessions,
+                    shells: &crate::shell::ShellRegistry::default(),
+                    bus: crate::bus::global(),
+                    sandboxes: &sandboxes,
+                    mcp: &crate::mcp::McpSupervisor::new(),
+                    cancel: None,
+                    runs: &crate::daemon::run::RunRegistry::default(),
+                    human: false,
+                },
+                &schedule_store,
+            ))
+            .expect("the route must not error")
+        };
+        assert!(
+            matches!(
+                &sent,
+                crate::daemon::executor::ToolCallOutcome::Result(text)
+                    if text.contains("/approvals")
+            ),
+            "trial: refused with the hint: {sent:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&writer.0).contains("ApprovalPrompt"),
+            "trial: no approval prompt is sent"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "trial: no sbx call on a refusal"
+        );
+
+        let mut writer = PortWriter(Vec::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let sent = {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+            tokio_block(crate::daemon::executor::execute_tool_call(
+                &PendingCall {
+                    id: "rf-apply".to_string(),
+                    thought_signature: None,
+                    kind: CallKind::ApplySandboxFit {
+                        target: target.clone(),
+                    },
+                },
+                &mut client,
+                crate::daemon::executor::SessionCtx {
+                    session_id: Some("sess-a"),
+                    sessions: &sessions,
+                    shells: &crate::shell::ShellRegistry::default(),
+                    bus: crate::bus::global(),
+                    sandboxes: &sandboxes,
+                    mcp: &crate::mcp::McpSupervisor::new(),
+                    cancel: None,
+                    runs: &crate::daemon::run::RunRegistry::default(),
+                    human: false,
+                },
+                &schedule_store,
+            ))
+            .expect("the route must not error")
+        };
+        assert!(
+            matches!(
+                &sent,
+                crate::daemon::executor::ToolCallOutcome::Result(text)
+                    if text.contains("/approvals")
+            ),
+            "apply: refused with the hint: {sent:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&writer.0).contains("ApprovalPrompt"),
+            "apply: no approval prompt is sent"
+        );
+        assert!(
+            !crate::config::kits_dir()
+                .join(format!("fit-job-{job_id}"))
+                .exists(),
+            "apply: nothing was written"
+        );
+    }
 }

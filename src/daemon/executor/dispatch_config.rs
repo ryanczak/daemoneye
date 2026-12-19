@@ -19,6 +19,8 @@ use crate::ipc::Response;
 /// The most rows `find_config_keys` returns.
 const FIND_LIMIT: usize = 20;
 
+/// Refuse what must never reach the panel, then dispatch the call.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch<C>(
     call: &ConfigCall,
     id: &str,
@@ -27,6 +29,7 @@ pub(super) async fn dispatch<C>(
     session_id: Option<&str>,
     runs: &crate::daemon::run::RunRegistry,
     sessions: &crate::daemon::session::SessionStore,
+    human: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -60,6 +63,7 @@ where
                 session_id,
                 runs,
                 sessions,
+                human,
                 client,
             )
             .await

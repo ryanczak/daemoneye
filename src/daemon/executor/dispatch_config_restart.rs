@@ -7,9 +7,8 @@
 //! `daemon::restart::after_turn_restart`), through the same checks
 //! `daemoneye restart` runs. A child module of `dispatch_config.rs`.
 
-use super::super::USER_PROMPT_TIMEOUT;
 use super::{GHOST_REFUSAL, ToolCallOutcome};
-use crate::ipc::{Request, Response};
+use crate::ai::filter::mask_sensitive;
 
 /// Refuse what must never reach the panel, then ask the user and record
 /// the intent. Nothing restarts here.
@@ -21,6 +20,7 @@ pub(super) async fn restart_daemon<C>(
     session_id: Option<&str>,
     runs: &crate::daemon::run::RunRegistry,
     sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -53,15 +53,15 @@ where
         cancel_running,
         session_id,
         sessions,
+        human,
         client,
     )
     .await
 }
 
-/// The panel and its answer: send `RestartPrompt`, read one reply for this
-/// prompt's `id`, and on approval record `Some(cancel_running)` as the
-/// session's intent. A reply for another prompt, of another kind, an
-/// unreadable one or a timeout is a denial.
+/// The gate ask and the intent record: ask the restart gate (a floor gate,
+/// so `human` cannot be false), and on approval record
+/// `Some(cancel_running)` as the session's intent. Nothing restarts here.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn ask_and_record<C>(
     id: &str,
@@ -70,32 +70,43 @@ pub(super) async fn ask_and_record<C>(
     cancel_running: bool,
     session_id: Option<&str>,
     sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: crate::daemon::executor::client::ToolClient,
 {
-    client
-        .send(Response::RestartPrompt {
-            id: id.to_string(),
-            restart_required: restart_required.clone(),
-            cancel_runs,
-        })
-        .await?;
-    let mut line = Vec::new();
-    let approved =
-        match tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await {
-            Ok(Ok(0)) => return Err(anyhow::anyhow!("EOF")),
-            Ok(Ok(_)) => matches!(
-                serde_json::from_slice::<Request>(&line),
-                Ok(Request::RestartResponse { id: reply_id, approved: true }) if reply_id == id
-            ),
-            _ => false,
-        };
-    if !approved {
-        return Ok(ToolCallOutcome::Result(
-            "The user declined: the daemon was not restarted.".to_string(),
-        ));
+    use crate::daemon::executor::knowledge::artifact_gate;
+
+    let mut lines: Vec<String> = restart_required
+        .iter()
+        .map(|key| mask_sensitive(&format!("waiting for a restart: {key}")))
+        .collect();
+    if lines.is_empty() {
+        lines.push("no config keys are waiting".to_string());
+    }
+    lines.extend(
+        cancel_runs
+            .iter()
+            .map(|run| mask_sensitive(&format!("cancels ghost run: {run}"))),
+    );
+    let call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        "restart_daemon",
+        crate::daemon::approval::gate::Gate::Restart,
+        "daemon",
+        "Restart daemon",
+        "daemon",
+        "daemon".to_string(),
+    );
+    let mut call = call;
+    call.lines = lines;
+    if let Err(outcome) = artifact_gate::ask(&call, sessions, client).await? {
+        return Ok(outcome);
     }
 
     if let Some(sid) = session_id {

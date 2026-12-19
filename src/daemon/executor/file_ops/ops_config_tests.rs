@@ -703,6 +703,7 @@ async fn the_seeded_template_round_trips_through_set_config() {
         Some("sess-20a"),
         &crate::daemon::run::RunRegistry::default(),
         &crate::daemon::session::SessionStore::new(),
+        true,
     )
     .await
     .unwrap_or_else(|e| panic!("the set resolves: {e}"));

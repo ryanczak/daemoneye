@@ -158,6 +158,7 @@ where
                     paths: &paths,
                     sandboxes,
                     ghost: ghost.as_ref(),
+                    human: ctx.human,
                 },
                 client,
             )
@@ -176,6 +177,7 @@ where
                     sessions,
                     schedule_store,
                     paths: &paths,
+                    human: ctx.human,
                 },
                 client,
             )
@@ -201,7 +203,7 @@ where
         }
         CallKind::Config(c) => {
             dispatch_config::dispatch(
-                c, &call.id, client, is_ghost, session_id, ctx.runs, sessions,
+                c, &call.id, client, is_ghost, session_id, ctx.runs, sessions, ctx.human,
             )
             .await
         }
