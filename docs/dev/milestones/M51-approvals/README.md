@@ -127,7 +127,8 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 07b | approvals-client ([phase-07b-approvals-client.md](phase-07b-approvals-client.md)): `/approvals` and `chat --yolo` over IPC; retire `SessionApproval` | done (escalated: one bounce, taken over) |
 | 07c | approvals-status ([phase-07c-approvals-status.md](phase-07c-approvals-status.md)): the status bar's grants and YOLO badge from a daemon push; a `SystemMsg` when YOLO is on at attach or turns on | done |
 | 07d | approvals-diff ([phase-07d-approvals-diff.md](phase-07d-approvals-diff.md)): the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O), restoring `src/cli/diff.rs` from `92187c94^` (rendered from the frame's unified-diff text) | done        |
-| 08 | doctor-docs: the doctor approvals row; README, CLAUDE.md, `sre.toml`; `architecture.md` § 1 and § 4 (architect, PE-approved wording) | todo |
+| 08a | doctor-followups ([phase-08a-doctor-followups.md](phase-08a-doctor-followups.md)): the doctor approvals row; the 07d review's two diff-view follow-ups (a `--`/`++` content line, the viewer's indent) | todo |
+| 08b | docs: README, CLAUDE.md, `sre.toml` (architect, directly); `architecture.md` § 1 and § 4 with PE-approved wording | todo |
 | 09 | live-close: a throwaway-HOME session driving each panel shape, `safe`, YOLO and its floor, `deny`, and a reload that changes a gate | todo |
 
 ## Notes

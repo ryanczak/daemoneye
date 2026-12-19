@@ -24,8 +24,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 07d approvals-diff](milestones/M51-approvals/phase-07d-approvals-diff.md)
-(todo) — the panel's diff coloured, clipped at 80 rows, Ctrl+O for all of it.
+**Active phase:** [phase 08a doctor-followups](milestones/M51-approvals/phase-08a-doctor-followups.md)
+(todo) — the doctor approvals row and two diff-view follow-ups.
+Phase 07d approvals-diff
+([`phase-07d-approvals-diff.md`](milestones/M51-approvals/phase-07d-approvals-diff.md)),
+done 2026-12-19 (approved first try).
 Phase 07c approvals-status
 ([`phase-07c-approvals-status.md`](milestones/M51-approvals/phase-07c-approvals-status.md)),
 done 2026-12-19 (escalated: one bounce, taken over).
