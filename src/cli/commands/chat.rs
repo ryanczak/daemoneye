@@ -7,7 +7,6 @@ use crate::cli::render::*;
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 use crate::config::Config;
 
-use super::approval::SessionApproval;
 use super::chat_presence;
 use super::ipc_client::new_session_id;
 use super::slash;
@@ -81,7 +80,7 @@ Tool output is capped at 10 lines on screen (… N more lines · ctrl+o opens th
 Up/Down navigate the input; at the top/bottom edge they recall history.
 ";
 
-pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
+pub(super) async fn run_chat_inner(resume_id: Option<String>, yolo: bool) -> Result<()> {
     // `--resume <id>` reuses the given id; a fresh chat mints one (M27 phase 03).
     let session_id = match resume_id.as_deref() {
         Some(id) => id.to_string(),
@@ -91,8 +90,6 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
     let current_prompt: Option<String> = None;
     let stdin = crate::cli::input::AsyncStdin::new()?;
     let mut input_state = InputState::new();
-    let chat_start_config = Config::load().unwrap_or_default();
-    let mut approval = SessionApproval::from_config(&chat_start_config.approvals);
     // Register the SIGWINCH listener before doing anything that depends on
     // terminal size.  tokio queues signals from the moment the listener is
     // created, so no resize event can slip through the gap between process
@@ -151,6 +148,15 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
         let _ = renderer.commit(&format!("\n⚙ {brief}\n"));
     }
 
+    // `--yolo`: hand YOLO on to the session after the attach created its
+    // entry. The reply carries the daemon's warning; a failure leaves the
+    // session's YOLO as the config set it and must not stop chat.
+    let yolo_panel = if yolo {
+        Some(yolo_panel(&session_id).await)
+    } else {
+        None
+    };
+
     // A resumed chat counts on: seed the turn counter from the daemon's count
     // before its first turn. A fresh chat sends nothing and starts at 0, and
     // a failed or foreign reply also starts at 0 — a label must not stop chat.
@@ -175,7 +181,7 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
                 sigwinch: &mut sigwinch,
             },
             term: TerminalCtx { chat_width },
-            approval: &mut approval,
+            yolo_panel,
             tmux: TmuxCtx {
                 session: tmux_session,
             },
@@ -213,7 +219,7 @@ struct RatatuiCtx<'a> {
     /// The turn number a resumed chat counts on: the daemon's count for the
     /// session, seeded by `run_chat_inner` before the first turn.
     turn_seed: usize,
-    approval: &'a mut SessionApproval,
+    yolo_panel: Option<Vec<String>>,
     tmux_session: Option<String>,
     /// The parked presence connection (M27 phase 03b): its background task
     /// forwards every pushed `Response::SystemMsg` onto the channel; the chat
@@ -230,7 +236,7 @@ struct RatatuiCtx<'a> {
 struct RawChatArgs<'a> {
     handles: InputHandles<'a>,
     term: TerminalCtx,
-    approval: &'a mut SessionApproval,
+    yolo_panel: Option<Vec<String>>,
     tmux: TmuxCtx,
     renderer: RatatuiRendererStdout,
     parked: Option<super::chat_presence::ParkedPresence>,
@@ -245,7 +251,7 @@ async fn run_chat_inner_raw(
     let RawChatArgs {
         handles,
         term,
-        approval,
+        yolo_panel,
         tmux,
         renderer,
         parked,
@@ -269,7 +275,7 @@ async fn run_chat_inner_raw(
         session_id,
         current_prompt,
         turn_seed,
-        approval,
+        yolo_panel,
         tmux_session,
         parked,
     })
@@ -281,7 +287,7 @@ use chat_loop::{resumed_turn, run_chat_ratatui};
 // The loop reaches these sibling modules as `super::…`, through this import.
 use super::ipc_client::request_once;
 use super::{agents, ipc_client, resume_hint};
-use crate::ipc::Request;
+use crate::ipc::{Request, Response};
 
 /// The chat's attach-and-park step, shared by startup and `/clear`/`/new`:
 /// attach to the named session and park the connection with the production
@@ -299,6 +305,26 @@ pub(super) async fn attach_and_park(
             log::warn!("chat presence attach failed (chat continues): {e}");
             (None, None)
         }
+    }
+}
+
+/// The `Request::Approvals` command that turns YOLO on for `session_id`.
+fn yolo_request(session_id: &str) -> Request {
+    Request::Approvals {
+        session_id: session_id.to_string(),
+        args: "yolo on".to_string(),
+    }
+}
+
+/// Send `yolo_request` and return the daemon's reply lines for the panel; a
+/// failed request or an unexpected reply becomes one note line instead.
+async fn yolo_panel(session_id: &str) -> Vec<String> {
+    let reply = request_once(yolo_request(session_id)).await;
+    match reply {
+        Ok(Response::Approvals { lines, .. }) => lines,
+        Ok(Response::Error(e)) => vec![format!("✗ {e}")],
+        Ok(other) => vec![format!("✗ unexpected reply from daemon ({})", other.kind())],
+        Err(e) => vec![format!("✗ {e}")],
     }
 }
 
@@ -467,7 +493,20 @@ fn turn_budget_label(turn: usize, prompt_tokens: u32, context_window: u32) -> St
 
 #[cfg(test)]
 mod tests {
-    use super::{HELP_TEXT, attach_command, attach_target, log_command, shell_command};
+    use super::{
+        HELP_TEXT, attach_command, attach_target, log_command, shell_command, yolo_request,
+    };
+
+    #[test]
+    fn the_yolo_request_turns_yolo_on() {
+        match yolo_request("abc123") {
+            crate::ipc::Request::Approvals { session_id, args } => {
+                assert_eq!(session_id, "abc123", "the request names the chat's session");
+                assert_eq!(args, "yolo on", "the request turns YOLO on");
+            }
+            other => panic!("yolo_request sends Request::Approvals, got {other:?}"),
+        }
+    }
 
     #[test]
     fn help_text_lists_shells() {

@@ -24,7 +24,6 @@ const TICKS_PER_VERB: usize = 62;
 fn draw_spinner_tick(
     renderer: &mut RatatuiRendererStdout,
     spin: &mut usize,
-    approval: &SessionApproval,
     typeahead_text: &str,
     sb: &mut crate::cli::status_bar::StatusModel,
 ) {
@@ -37,7 +36,6 @@ fn draw_spinner_tick(
     } else {
         dot_period - pos + 1
     };
-    sb.grants = approval.summary();
     let _ = renderer.draw_spinner(
         SPINNER[s % SPINNER.len()],
         verb,
@@ -55,11 +53,9 @@ async fn handle_tool_or_cred_prompt(
     renderer: &mut RatatuiRendererStdout,
     stdin: &AsyncStdin,
     sb: &mut crate::cli::status_bar::StatusModel,
-    approval: &mut SessionApproval,
     status: &crate::cli::program_status_emit::Emitter,
 ) -> Result<()> {
     status.blocked(crate::shell::program_status::Kind::Permission);
-    sb.grants = approval.summary();
     sb.prompt_opened();
     match msg {
         Response::ApprovalPrompt(frame) => {
@@ -171,7 +167,6 @@ async fn handle_stream_frame(
     typeahead: &Typeahead,
     status: &crate::cli::program_status_emit::Emitter,
     sb: &mut crate::cli::status_bar::StatusModel,
-    approval: &mut SessionApproval,
     md: &mut MarkdownRenderer,
     render_width: usize,
     spin: &mut usize,
@@ -181,7 +176,7 @@ async fn handle_stream_frame(
     status.frame(&msg);
     match msg {
         Response::KeepAlive => {
-            draw_spinner_tick(renderer, spin, approval, typeahead.text(), sb);
+            draw_spinner_tick(renderer, spin, typeahead.text(), sb);
             Ok(false)
         }
         Response::Ok => {
@@ -228,7 +223,7 @@ async fn handle_stream_frame(
             Ok(false)
         }
         Response::CredentialPrompt { .. } | Response::ApprovalPrompt(_) => {
-            handle_tool_or_cred_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
+            handle_tool_or_cred_prompt(msg, tx, renderer, stdin, sb, status).await?;
             Ok(false)
         }
         Response::ToolStarted { .. }
@@ -292,7 +287,6 @@ async fn send_initial_ask_request(
 pub(in super::super) async fn ask_with_session_ratatui(
     qa: QueryArgs<'_>,
     session_id: Option<&str>,
-    approval: &mut SessionApproval,
     ctx: RatatuiQueryCtx<'_>,
 ) -> Result<()> {
     let RatatuiQueryCtx {
@@ -356,7 +350,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
             StreamOutcome::Error(e) => return Err(anyhow::anyhow!("Connection error: {}", e)),
             StreamOutcome::Deadline => return Err(deadline_error(response_started)),
             StreamOutcome::Tick => {
-                draw_spinner_tick(renderer, &mut spin, approval, typeahead.text(), sb);
+                draw_spinner_tick(renderer, &mut spin, typeahead.text(), sb);
                 continue;
             }
             StreamOutcome::Reanchor => {
@@ -378,7 +372,6 @@ pub(in super::super) async fn ask_with_session_ratatui(
                 continue;
             }
             StreamOutcome::Warn => {
-                sb.grants = approval.summary();
                 let _ = renderer.draw_spinner("⚡", "interrupt?", 0, typeahead.text(), sb);
                 continue;
             }
@@ -395,7 +388,6 @@ pub(in super::super) async fn ask_with_session_ratatui(
             typeahead,
             status,
             sb,
-            approval,
             &mut md,
             render_width,
             &mut spin,

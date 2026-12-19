@@ -10,10 +10,8 @@ use chat_turn::{ChatTurn, ChatTurnIo, run_chat_turn};
 fn redraw_chat(
     renderer: &mut RatatuiRendererStdout,
     input_state: &InputState,
-    approval: &SessionApproval,
     sb: &mut crate::cli::status_bar::StatusModel,
 ) {
-    sb.grants = approval.summary();
     let _ = renderer.draw(input_state.current_line(), sb);
 }
 
@@ -155,7 +153,6 @@ async fn dispatch_local_or_slash(
     sigwinch: &mut tokio::signal::unix::Signal,
     renderer: &mut RatatuiRendererStdout,
     session_id: &mut String,
-    approval: &mut SessionApproval,
     model: &mut String,
     context_window: &mut u32,
     current_prompt: &mut Option<String>,
@@ -180,7 +177,6 @@ async fn dispatch_local_or_slash(
             slash::SlashCtx {
                 renderer,
                 session_id,
-                approval,
                 model,
                 context_window,
                 current_prompt,
@@ -202,7 +198,6 @@ async fn dispatch_local_or_slash(
                 }
             }
             None => {
-                sb.grants = approval.summary();
                 if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
                     let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
                 }
@@ -258,7 +253,6 @@ async fn dispatch_local_or_slash(
             slash::SlashCtx {
                 renderer,
                 session_id,
-                approval,
                 model,
                 context_window,
                 current_prompt,
@@ -313,7 +307,6 @@ fn init_chat_status_model(
 async fn run_greeting_turn(
     session_id: &str,
     current_prompt: Option<&str>,
-    approval: &mut SessionApproval,
     chat_width: usize,
     renderer: &mut RatatuiRendererStdout,
     stdin: &AsyncStdin,
@@ -332,7 +325,6 @@ async fn run_greeting_turn(
             auto: false,
         },
         Some(session_id),
-        approval,
         RatatuiQueryCtx {
             chat_width: Some(chat_width),
             renderer,
@@ -388,7 +380,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         mut session_id,
         mut current_prompt,
         turn_seed,
-        approval,
+        yolo_panel,
         tmux_session,
         parked: parked_presence,
     } = ctx;
@@ -402,15 +394,17 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
     let emit_status = crate::cli::program_status_emit::Emitter::for_stdout();
 
     crate::cli::tmux_client::wait_for_tmux_attachment(tmux_session.as_deref()).await;
-    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+    redraw_chat(&mut renderer, input_state, &mut sb);
     let _ = renderer.commit_styled(&banner_lines(
         chat_width,
         &crate::cli::palette::Palette::from_env(),
     ));
+    if let Some(lines) = yolo_panel {
+        let _ = renderer.commit_panel("approvals", &lines, false);
+    }
     run_greeting_turn(
         &session_id,
         current_prompt.as_deref(),
-        approval,
         chat_width,
         &mut renderer,
         stdin,
@@ -421,7 +415,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         input_state,
     )
     .await;
-    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+    redraw_chat(&mut renderer, input_state, &mut sb);
     let user_host = local_user_host();
     loop {
         let (query, is_auto) = if let Some(q) = queued_message.take() {
@@ -433,7 +427,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
                 sigwinch,
                 renderer: &mut renderer,
                 chat_width: &mut chat_width,
-                approval,
                 sb: &mut sb,
                 last_ctrl_c: &mut last_ctrl_c,
                 transcript: &transcript,
@@ -458,7 +451,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
                 sigwinch,
                 &mut renderer,
                 &mut session_id,
-                approval,
                 &mut model,
                 &mut context_window,
                 &mut current_prompt,
@@ -469,17 +461,17 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             {
                 QueryDispatch::Exit => break,
                 QueryDispatch::Handled => {
-                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    redraw_chat(&mut renderer, input_state, &mut sb);
                     continue;
                 }
                 QueryDispatch::ResetSession => {
                     held_presence = reattach_presence(&session_id, &mut renderer).await;
-                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    redraw_chat(&mut renderer, input_state, &mut sb);
                     continue;
                 }
                 QueryDispatch::Note(text) => {
                     let _ = renderer.commit(&format!("  {text}\n"));
-                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    redraw_chat(&mut renderer, input_state, &mut sb);
                     continue;
                 }
                 QueryDispatch::SendToModel => None,
@@ -499,7 +491,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         let io = ChatTurnIo {
             renderer: &mut renderer,
             stdin,
-            approval,
             emit_status: &emit_status,
             transcript: &mut transcript,
             sb: &mut sb,
@@ -534,7 +525,6 @@ struct RatatuiInputCtx<'a> {
     sigwinch: &'a mut tokio::signal::unix::Signal,
     renderer: &'a mut RatatuiRendererStdout,
     chat_width: &'a mut usize,
-    approval: &'a SessionApproval,
     sb: &'a mut crate::cli::status_bar::StatusModel,
     last_ctrl_c: &'a mut Option<std::time::Instant>,
     transcript: &'a crate::cli::transcript::Transcript,
@@ -548,7 +538,6 @@ async fn handle_input_key(
     stdin: &AsyncStdin,
     sigwinch: &mut tokio::signal::unix::Signal,
     renderer: &mut RatatuiRendererStdout,
-    approval: &SessionApproval,
     sb: &mut crate::cli::status_bar::StatusModel,
     last_ctrl_c: &mut Option<std::time::Instant>,
     transcript: &crate::cli::transcript::Transcript,
@@ -626,7 +615,7 @@ async fn handle_input_key(
         }
         _ => {}
     }
-    redraw_chat(renderer, state, approval, sb);
+    redraw_chat(renderer, state, sb);
     None
 }
 
@@ -647,7 +636,6 @@ async fn read_input_line_inner_ratatui(
         sigwinch,
         renderer,
         chat_width,
-        approval,
         sb,
         last_ctrl_c,
         transcript,
@@ -680,17 +668,17 @@ async fn read_input_line_inner_ratatui(
                         }
                     }
                 }
-                redraw_chat(renderer, state, approval, sb);
+                redraw_chat(renderer, state, sb);
             }
             _ = sigwinch.recv() => {
                 *chat_width = terminal_width();
                 renderer.reanchor();
-                redraw_chat(renderer, state, approval, sb);
+                redraw_chat(renderer, state, sb);
             }
             _ = tokio::time::sleep_until(
                 tokio::time::Instant::now() + std::time::Duration::from_secs(1),
             ), if sb.is_time_based(std::time::Instant::now()) => {
-                redraw_chat(renderer, state, approval, sb);
+                redraw_chat(renderer, state, sb);
             }
             key = read_key(stdin) => {
                 let Some(key) = key else {
@@ -702,7 +690,6 @@ async fn read_input_line_inner_ratatui(
                     stdin,
                     sigwinch,
                     renderer,
-                    approval,
                     sb,
                     last_ctrl_c,
                     transcript,

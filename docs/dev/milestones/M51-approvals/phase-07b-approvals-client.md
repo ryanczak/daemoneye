@@ -1,7 +1,7 @@
 # Phase 07b — approvals-client: `/approvals` and `chat --yolo` over IPC; `SessionApproval` retired
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phase 07a (`Request::Approvals` / `Response::Approvals`)
 **Estimated diff:** about −1100 / +200 lines. One file deleted, about nine edited.
@@ -117,3 +117,76 @@ The compiler is the map for step 2: every error names a site to fix. **Do not re
 - Docs (08).
 
 ## Update Log
+
+### Update — 2026-12-19 07:56 (started)
+
+Work has begun: deleting `src/cli/commands/approval.rs` and its seams, then
+following the compiler through the chat/ask/slash files, then adding the
+`/approvals` IPC behaviour and the `chat --yolo` flag with the three named
+tests and the two mutation checks.
+
+### Update — 2026-12-19 (progress)
+
+Both behaviours are in: `cmd_approvals` now sends
+`Request::Approvals { session_id, args }` through `request_once` and renders
+the reply through a pure `approvals_reply_lines` helper; `chat --yolo` parses
+in `main.rs`, flows through `run_chat(resume, yolo)` → `run_chat_inner`, and
+after the presence attach sends a `yolo_request(session_id)` whose reply lines
+commit as the `approvals` panel before the first prompt. The compiler drove
+the `SessionApproval` removal through `ask.rs`, `chat.rs`, `chat_loop.rs`,
+`chat_turn.rs`, `slash.rs`, `stream.rs`, `stream_ask.rs`, `mod.rs` (the
+`approval_for_tests` re-export), `status_grants.rs` (doc comment) and
+`dispatch_send_input.rs`'s tests (the `auto_approves` helper and its
+`!auto_approves(...)` assertions are gone; every other assertion kept —
+`prompt_of(&frames)` still appears 7 times).
+
+### Update — 2026-12-19 (mutation checks)
+
+Both mutations ran once each, with the file copied first and restored from the
+copy (`cmp` confirmed identical restore):
+
+1. `approvals_reply_lines` returns an empty vector for `Response::Approvals`
+   → `test cli::commands::slash::approvals_reply_lines_render_the_daemons_answer ... FAILED`
+   — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4794 filtered out`
+2. `yolo_request` sends `"yolo off"` →
+   `test cli::commands::chat::the_yolo_request_turns_yolo_on ... FAILED`
+   — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4794 filtered out`
+
+In both runs the failing test was the named, kept test.
+
+### Update — 2026-12-19 (acceptance criteria)
+
+Each command run once from `bash -c '…'`:
+
+1. `grep -rn 'SessionApproval\|approval_for_tests\|TestApprovalForTests' src`
+   → no output (exit 1); `ls src/cli/commands/approval.rs` → no output. **pass**
+2. The three-name loop printed nothing (no `missing:` lines). **pass**
+3. `grep -c 'Request::Approvals' src/cli/commands/slash.rs` → `1`. **pass**
+4. `grep -c 'prompt_of(&frames)' src/daemon/executor/dispatch_send_input.rs`
+   → `7` (needs ≥ 3). **pass**
+5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`. **pass**
+
+### Update — 2026-12-19 (deleted tests, from `git diff`)
+
+All from `src/cli/commands/approval.rs` (deleted whole), each pinning only
+`SessionApproval` behaviour that is gone:
+
+`from_config_auto_approves_only_allow`, `from_config_default_matches_commands_true_others_false`,
+`from_config_all_true_sets_all_flags`, `from_config_all_false_clears_all_flags`,
+`scripts_all_bypasses_per_name_check`, `runbooks_all_bypasses_per_name_check`,
+`file_edits_all_bypasses_path_check`, `without_all_flag_per_name_is_required`,
+`per_name_set_works_when_all_flag_is_false`, `revoke_scripts_clears_flag_and_set`,
+`revoke_all_clears_every_scope`, `summary_default_is_auto_and_empty`,
+`summary_shows_all_when_both_command_flags_true`, `summary_shows_scripts_all_when_flag_set`,
+`approvals_cmd_lists_every_category_and_the_always_asked_kinds`,
+`approvals_cmd_category_on_off_toggles_only_that_category`,
+`approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything`,
+`approvals_cmd_revoke_category_and_legacy_on_off`,
+`approvals_cmd_rejects_unknown_and_always_asked_names` — the client-side
+`SessionApproval` state machine and its `/approvals` interpreter, replaced by
+the daemon's.
+
+Plus, in `src/cli/commands/stream.rs`: the `approval_for_tests` /
+`TestApprovalForTests` seam (no test of its own; its consumers' assertions in
+`dispatch_send_input.rs` — the four `!auto_approves(...)` client-decision
+asserts — went with the seam, and `prompt_of(&frames)` assertions stay).

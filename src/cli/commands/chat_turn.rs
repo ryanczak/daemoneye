@@ -38,7 +38,6 @@ pub(super) struct ChatTurn<'a> {
 pub(super) struct ChatTurnIo<'a> {
     pub(super) renderer: &'a mut RatatuiRendererStdout,
     pub(super) stdin: &'a AsyncStdin,
-    pub(super) approval: &'a mut SessionApproval,
     pub(super) emit_status: &'a crate::cli::program_status_emit::Emitter,
     pub(super) transcript: &'a mut crate::cli::transcript::Transcript,
     pub(super) sb: &'a mut crate::cli::status_bar::StatusModel,
@@ -62,7 +61,6 @@ pub(super) async fn run_chat_turn(turn: ChatTurn<'_>, io: ChatTurnIo<'_>) {
     let ChatTurnIo {
         renderer,
         stdin,
-        approval,
         emit_status,
         transcript,
         sb,
@@ -84,7 +82,6 @@ pub(super) async fn run_chat_turn(turn: ChatTurn<'_>, io: ChatTurnIo<'_>) {
             auto: is_auto,
         },
         Some(session_id),
-        approval,
         RatatuiQueryCtx {
             chat_width: Some(chat_width),
             renderer,
@@ -106,7 +103,7 @@ pub(super) async fn run_chat_turn(turn: ChatTurn<'_>, io: ChatTurnIo<'_>) {
 
     settle_typeahead(&typeahead, queued_message, input_state);
     sb.end_turn(std::time::Instant::now(), reached_daemon);
-    redraw_chat(renderer, input_state, approval, sb);
+    redraw_chat(renderer, input_state, sb);
 }
 
 #[cfg(test)]

@@ -1,7 +1,6 @@
 use anyhow::Result;
 
 mod agents;
-mod approval;
 mod ask;
 mod audit_prompts;
 mod chat;
@@ -24,8 +23,6 @@ mod setup;
 mod skill;
 mod slash;
 mod stream;
-#[cfg(test)]
-pub(crate) use stream::approval_for_tests;
 mod top;
 mod top_tui;
 
@@ -77,11 +74,11 @@ pub fn resume_hint(id: &str) -> String {
     format!("To resume this session later:  daemoneye chat --resume {id}")
 }
 
-pub async fn run_chat(resume_id: Option<String>) -> Result<()> {
+pub async fn run_chat(resume_id: Option<String>, yolo: bool) -> Result<()> {
     if let Some(ref id) = resume_id {
         validate_resume_id(id)?;
     }
-    let result = run_chat_inner(resume_id).await;
+    let result = run_chat_inner(resume_id, yolo).await;
     if let Err(ref e) = result {
         // AsyncStdin has been dropped by now; synchronous stdin is safe.
         use std::io::Write;

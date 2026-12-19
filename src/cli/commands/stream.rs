@@ -11,7 +11,6 @@ use crate::cli::input::*;
 use crate::cli::markdown::MarkdownRenderer;
 use crate::ipc::{CLIENT_APPROVAL_TIMEOUT, Request, Response};
 
-use super::approval::SessionApproval;
 use super::interrupt::{InterruptAction, InterruptState};
 use super::ipc_client::{connect, send_request};
 
@@ -117,27 +116,6 @@ pub(super) struct RatatuiQueryCtx<'a> {
 mod ask;
 pub(super) use ask::ask_with_session_ratatui;
 
-/// Builds a `SessionApproval` from the shipped defaults, for tests outside
-/// this module tree that pin the client's approval decision against the
-/// production constructor. Never called from production code.
-#[cfg(test)]
-pub fn approval_for_tests() -> TestApprovalForTests {
-    TestApprovalForTests(super::approval::SessionApproval::from_config(
-        &crate::config::ApprovalsConfig::default(),
-    ))
-}
-
-/// The test-facing view of a `SessionApproval`: only `auto_approves`, which
-/// is the client's whole per-call decision.
-#[cfg(test)]
-pub struct TestApprovalForTests(super::approval::SessionApproval);
-
-#[cfg(test)]
-impl TestApprovalForTests {
-    pub fn auto_approves(&self, class: &crate::ipc::Classification, is_sudo: bool) -> bool {
-        self.0.auto_approves(class, is_sudo)
-    }
-}
 /// Read one newline-delimited `Response`, accumulating bytes into the
 /// **caller-owned** `buf`.
 ///

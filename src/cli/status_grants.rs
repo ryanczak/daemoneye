@@ -40,7 +40,7 @@ pub enum Scope {
 
 /// The session's grant state as the bar reads it: a snapshot, not a
 /// pre-formatted string, so the segment speaks the bar's glyph dialect and
-/// degrades by tier. Built by `SessionApproval::summary()`.
+/// degrades by tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GrantSummary {
     /// The command grants (daemon-host classes).

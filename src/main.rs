@@ -41,6 +41,9 @@ enum Commands {
         /// instead of starting a fresh one.
         #[arg(long, value_name = "ID")]
         resume: Option<String>,
+        /// Turn YOLO on for this chat's session (the daemon keeps the setting).
+        #[arg(long)]
+        yolo: bool,
     },
     /// Ask the AI agent a question
     Ask {
@@ -477,7 +480,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Commands::Logs { log_file } => {
             cli::run_logs(log_file.unwrap_or_else(config::default_log_path))?;
         }
-        Commands::Chat { resume } => cli::run_chat(resume).await?,
+        Commands::Chat { resume, yolo } => cli::run_chat(resume, yolo).await?,
         Commands::Ask { query, raw } => cli::run_ask(query, raw).await?,
         Commands::Reload => cli::run_reload().await?,
         Commands::Restart { cancel_running } => cli::run_restart(cancel_running).await?,
@@ -814,5 +817,30 @@ mod tests {
     fn status_subcommand_still_parses() {
         let cli = Cli::try_parse_from(["daemoneye", "status"]).expect("status must still parse");
         assert!(matches!(cli.command, Commands::Status));
+    }
+
+    #[test]
+    fn chat_takes_a_yolo_flag() {
+        let cli = Cli::try_parse_from(["daemoneye", "chat", "--yolo"]).expect("--yolo parses");
+        let Commands::Chat { resume, yolo } = cli.command else {
+            panic!("chat --yolo is a Chat command");
+        };
+        assert!(yolo, "--yolo sets the flag");
+        assert!(resume.is_none(), "--yolo alone does not resume");
+
+        let cli = Cli::try_parse_from(["daemoneye", "chat"]).expect("plain chat parses");
+        let Commands::Chat { resume, yolo } = cli.command else {
+            panic!("chat is a Chat command");
+        };
+        assert!(!yolo, "the flag defaults off");
+        assert!(resume.is_none(), "plain chat does not resume");
+
+        let cli = Cli::try_parse_from(["daemoneye", "chat", "--yolo", "--resume", "abc123"])
+            .expect("--yolo combines with --resume");
+        let Commands::Chat { resume, yolo } = cli.command else {
+            panic!("chat --yolo --resume is a Chat command");
+        };
+        assert!(yolo, "the flag survives --resume");
+        assert_eq!(resume.as_deref(), Some("abc123"));
     }
 }

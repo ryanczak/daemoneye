@@ -500,16 +500,6 @@ mod tests {
         );
     }
 
-    /// The client's sudo decision for one `send_input` prompt: the frame's
-    /// `sudo` fact joined with the shipped default approval state. `false`
-    /// means the prompt is shown, `true` means it auto-approves. Built
-    /// through the same `SessionApproval::from_config` the chat session
-    /// builds at its start — the production constructor.
-    fn auto_approves(classification: &crate::ipc::Classification, sudo: bool) -> bool {
-        let approval = crate::cli::commands::approval_for_tests();
-        approval.auto_approves(classification, sudo)
-    }
-
     fn sudo_text(text: &str, keys: &[&str]) -> String {
         knowledge::sudo_decision_text(
             text,
@@ -533,10 +523,6 @@ mod tests {
             .iter()
             .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the input types sudo");
-        assert!(
-            !auto_approves(&crate::ipc::Classification::Command, sudo),
-            "under ApprovalsConfig::default() a sudo send_input is asked, not auto-approved"
-        );
         assert!(
             crate::daemon::utils::command_has_sudo(&sudo_text("echo hi\nsudo reboot", &[])),
             "the decision text (real newlines) has sudo at a command position"
@@ -562,10 +548,6 @@ mod tests {
             .iter()
             .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the keys type sudo");
-        assert!(
-            !auto_approves(&crate::ipc::Classification::Command, sudo),
-            "under ApprovalsConfig::default() a sudo send_input is asked, not auto-approved"
-        );
     }
 
     /// S2b sudo: the plain spelling still works, though the panel already
@@ -583,10 +565,6 @@ mod tests {
             .iter()
             .any(|l| l == "runs as root (sudo)");
         assert!(sudo, "the daemon says the input types sudo");
-        assert!(
-            !auto_approves(&crate::ipc::Classification::Command, sudo),
-            "under ApprovalsConfig::default() a sudo send_input is asked, not auto-approved"
-        );
     }
 
     /// Drive `keys` into a local shell owned by this session and return the
@@ -621,10 +599,6 @@ mod tests {
         for (index, keys) in [(908, &lower[..]), (909, &c_m[..]), (910, &c_j[..])] {
             let sudo = prompt_sudo_for_keys(index, keys).await;
             assert!(sudo, "the daemon says {keys:?} types sudo");
-            assert!(
-                !auto_approves(&crate::ipc::Classification::Command, sudo),
-                "under ApprovalsConfig::default() {keys:?} is asked, not auto-approved"
-            );
         }
     }
 

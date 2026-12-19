@@ -12,7 +12,6 @@ use crate::cli::render::terminal_width;
 use crate::config::Config;
 use crate::ipc::{PROTOCOL_VERSION, Request, Response};
 
-use super::approval::SessionApproval;
 use super::ipc_client::{connect, recv, send_request};
 use super::stream::{QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
 
@@ -22,8 +21,7 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
     }
 
     let stdin = AsyncStdin::new()?;
-    let ask_config = Config::load().unwrap_or_default();
-    let mut approval = SessionApproval::from_config(&ask_config.approvals);
+    let _ask_config = Config::load().unwrap_or_default();
 
     let mut renderer = match crate::cli::render_ratatui::RatatuiRendererStdout::new() {
         Ok(r) => r,
@@ -48,7 +46,6 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
             auto: false,
         },
         None,
-        &mut approval,
         RatatuiQueryCtx {
             chat_width: Some(terminal_width()),
             renderer: &mut renderer,
