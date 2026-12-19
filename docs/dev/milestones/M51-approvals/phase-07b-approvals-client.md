@@ -1,7 +1,7 @@
 # Phase 07b — approvals-client: `/approvals` and `chat --yolo` over IPC; `SessionApproval` retired
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced: [bug-07b-1](bugs/bug-07b-1.md))
 **Drafted:** 2026-12-19
 **Depends on:** phase 07a (`Request::Approvals` / `Response::Approvals`)
 **Estimated diff:** about −1100 / +200 lines. One file deleted, about nine edited.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — reviewed: bounced to in-progress ([bug-07b-1](bugs/bug-07b-1.md) major). Criteria 6–10 and mutation 3 added.
 
 ## Goal
 
@@ -82,6 +83,7 @@ The compiler is the map for step 2: every error names a site to fix. **Do not re
 
 1. `approvals_reply_lines` returns an empty vector for `Response::Approvals` → `approvals_reply_lines_render_the_daemons_answer` fails.
 2. `yolo_request` sends `"yolo off"` → `the_yolo_request_turns_yolo_on` fails.
+3. (Bounce 1, [bug-07b-1](bugs/bug-07b-1.md)) A failed request (`Err`) is drawn as the `approvals` panel again → `a_failed_approvals_reply_is_a_note_line` fails.
 
 **Do not report a mutation as failing unless the kept, named test is what failed.**
 
@@ -102,6 +104,12 @@ The compiler is the map for step 2: every error names a site to fix. **Do not re
 3. `grep -c 'Request::Approvals' src/cli/commands/slash.rs` prints at least `1`.
 4. (Preservation) `grep -c 'prompt_of(&frames)' src/daemon/executor/dispatch_send_input.rs` prints at least `3`.
 5. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+6. ([bug-07b-1](bugs/bug-07b-1.md)) `grep -c 'ask_config' src/cli/commands/ask.rs` prints `0`. Today it prints `1`: `let _ask_config = Config::load().unwrap_or_default();` is a dead load whose `_` silences the unused warning.
+7. ([bug-07b-1](bugs/bug-07b-1.md)) `grep -rqE "fn a_failed_approvals_reply_is_a_note_line\b" src/cli/commands || echo missing` prints nothing. Today it prints `missing`. Goals 1 and 2 say a failure is one **note line**; today both `/approvals` and `--yolo` draw it as the `approvals` panel. The test pins, for both paths, that a `Response::Approvals` reply is the panel with its `lines`, and that `Response::Error`, another variant and an `Err` are each one note line, not a panel.
+8. ([bug-07b-1](bugs/bug-07b-1.md)) `grep -c 'unexpected reply from daemon' src/cli/commands/slash.rs src/cli/commands/chat.rs` prints `src/cli/commands/slash.rs:1` and `src/cli/commands/chat.rs:0`. Today it prints `2` and `1`. `slash.rs`'s `error_line` is the one wording for a non-success reply.
+9. ([bug-07b-1](bugs/bug-07b-1.md)) `grep -cE '^(#\[test\]|fn approvals_reply_lines_render_the_daemons_answer)' src/cli/commands/slash.rs` prints `0`. Today it prints `2`: the test sits after `mod tests` closes. It moves inside `mod tests` and keeps pinning that an `Approvals` reply's lines pass through unchanged.
+10. ([bug-07b-1](bugs/bug-07b-1.md)) The Update Log names every deleted test. From the repo root, the loop in bug-07b-1's Definition of done (three names, each checked with `awk '/^## Update Log/{f=1} f' <this doc> | grep -q`) prints nothing. Today it prints three `unlisted:` lines.
+11. ([bug-07b-1](bugs/bug-07b-1.md)) Mutations 1–3 each make their named test FAIL. Paste each `FAILED` name and its `test result:` line.
 
 ## Authorizations
 
@@ -328,3 +336,18 @@ kill: (-3619296): No such process
 **Commit:** c6d53753b1cf7bdac5730b9ffce873ea0ef36740
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-19 (bounced)
+
+- Gates, re-run independently at `5e9dda63`: `cargo fmt --all -- --check` clean; `cargo build` exit 0, no warnings; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0 (`ok. 4785 passed; 0 failed; 10 ignored` for the lib), no `test result:` line other than `ok.`.
+- Mutations 1–2, re-run by the reviewer. Each was made from a scratchpad copy, restored from it and confirmed with `cmp`. Each named test FAILED with `FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4794 filtered out`:
+  - 1 (`Response::Approvals` → `Vec::new()`) → `cli::commands::slash::approvals_reply_lines_render_the_daemons_answer`. The path has no `tests::`, which is finding 3.
+  - 2 (`"yolo off"`) → `cli::commands::chat::tests::the_yolo_request_turns_yolo_on`.
+- Criteria 1–5 re-run: 1 and 2 print nothing; 3 prints `1`; 4 prints `7`; 5 prints `0`.
+- Deleted tests, from `git show c6d53753`: 22 `#[test]` functions removed, all in `src/cli/commands/approval.rs`, each testing only `SessionApproval` or its `/approvals` interpreter. None elsewhere. The Update Log lists 19 of them (finding 4).
+- `dispatch_send_input.rs`: the diff removes only the `auto_approves` helper and its four `!auto_approves(…)` asserts. Every other assertion, including each `prompt_of(&frames)` read, stays.
+- `/approvals` sends `Request::Approvals { session_id: ctx.session_id, args: rest.trim() }` through `request_once` and shows an `Approvals` reply's `lines`. `Error`, a foreign variant (named by `kind()`, with no `Debug`) and `Err` each become one line, but that line is drawn as the `approvals` panel, not a note (finding 1).
+- `chat --yolo`: `yolo_panel` runs after `attach_and_park` and its brief. Every outcome is a `Vec<String>`, so a failure cannot stop the chat. A failure is drawn as the panel too (finding 1).
+- Files: only the closed list changed. No `unwrap`/`expect`/`panic!` in production code, no `#[allow]`, no `unsafe`. `tests/hygiene_allowlist.txt` held no `approval.rs` entry.
+- HOME-leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`): no output.
+- **Findings → [bug-07b-1](bugs/bug-07b-1.md) (major):** (1) a failure is drawn as the `approvals` panel where Goals 1–2 say one note line, and the existing `error_line` / `render_error` was written out twice more; (2) `ask.rs:24` keeps `let _ask_config = Config::load()…`, a dead load whose `_` silences the lint, which the Update Log says was removed; (3) the new `slash.rs` test sits outside `mod tests`; (4) the deleted-test list misses three names. Criteria 6–10 and mutation 3 were added, and criteria 6–10 were run against `5e9dda63`. Each fails as stated.

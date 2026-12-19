@@ -124,7 +124,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 06a | retire-old-frames ([phase-06a-retire-old-frames.md](phase-06a-retire-old-frames.md)): remove the fourteen frames, their requests, client arms and `ask --raw` arms; `ApprovalPrompt` reports `blocked`/`permission` over OSC 7501; bump `PROTOCOL_VERSION` | done (escalated: one bounce, taken over) |
 | 06b | budget-human ([phase-06b-budget-human.md](phase-06b-budget-human.md)): budget exemption only for a human answer; `APPROVAL_GATED_TOOLS` and `doc_truth` follow | done (escalated: hard_fail, taken over) |
 | 07a | approvals-daemon ([phase-07a-approvals-daemon.md](phase-07a-approvals-daemon.md)): the gate view (mode and source per gate), the `/approvals` interpreter, `Request::Approvals` / `Response::Approvals` | done (escalated: one bounce, taken over) |
-| 07b | approvals-client ([phase-07b-approvals-client.md](phase-07b-approvals-client.md)): `/approvals` and `chat --yolo` over IPC; retire `SessionApproval` | review      |
+| 07b | approvals-client ([phase-07b-approvals-client.md](phase-07b-approvals-client.md)): `/approvals` and `chat --yolo` over IPC; retire `SessionApproval` | in-progress (bounced: bug-07b-1) |
 | 07c | approvals-status: the status bar's grants and YOLO badge from a daemon push; a `SystemMsg` when YOLO is on at attach or turns on | todo |
 | 07d | approvals-diff: the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O), restoring `src/cli/diff.rs` from `92187c94^` | todo |
 | 08 | doctor-docs: the doctor approvals row; README, CLAUDE.md, `sre.toml`; `architecture.md` § 1 and § 4 (architect, PE-approved wording) | todo |
