@@ -24,8 +24,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — phase 07 approvals-surface is next to
-draft (`/rexymcp:architect next`).
+**Active phase:** [phase 07a approvals-daemon](milestones/M51-approvals/phase-07a-approvals-daemon.md)
+(todo) — `/approvals` against the daemon's state.
 Phase 06b budget-human
 ([`phase-06b-budget-human.md`](milestones/M51-approvals/phase-06b-budget-human.md)),
 done 2026-12-19 (escalated: hard_fail, taken over).
