@@ -1,7 +1,7 @@
 # Phase 08b — docs: README, CLAUDE.md, `sre.toml`, the `[approvals]` reference, and `architecture.md`
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phases 01–08a
 **Executor:** the architect, directly. Docs phases go to a takeover, not the executor.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted and started (in-progress, architect).
+- 2026-12-19 — architecture.md wording approved by the PE and applied (done).
 
 ## Goal
 
@@ -57,7 +58,19 @@ Describe the one approval gate wherever the old per-tool approvals are still des
   - Gates: fmt clean, clippy exit 0, `cargo test --no-fail-fast` exit 0 with 16 `test result: ok.` lines and 0 others. lib: `ok. 4804 passed; 0 failed; 10 ignored`.
 - **Item 5 (architecture.md) waits for the PE.** The proposal follows; nothing in `docs/architecture.md` has changed.
 
-### Proposed docs/architecture.md wording (awaiting PE approval)
+### Update — 2026-12-19 (architect)
+
+- **Item 5 is done.** The PE approved the proposed wording as written; § 1 and § 4 of `docs/architecture.md` now carry it.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** Claude Code (direct)
+- **Scope deviations:** none
+- **Calibration:** none
+
+### Proposed docs/architecture.md wording (approved by the PE 2026-12-19, applied)
 
 § 1, the trust spectrum's last sentence. Replace "Every action that touches the user's environment passes through a gate appropriate to its trust level; there is no global approval-bypass." with:
 

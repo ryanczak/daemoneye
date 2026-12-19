@@ -27,8 +27,14 @@ rest of the session; (3) **scheduled / watchdog** operations that run
 unattended against pre-vetted runbooks and scripts; and
 (4) **autonomous ghost shells** that respond to alerts on their own under
 runbook + policy control. Every action that touches the user's environment
-passes through a gate appropriate to its trust level; there is no global
-approval-bypass.
+passes through a gate appropriate to its trust level. An interactive session's
+trust can be widened deliberately: per gate in `[approvals]`, or all at once
+with YOLO. YOLO is an explicit, visible, interactive-only opt-in:
+
+- a fixed floor is always asked: a self-restart, a new host, a ghost leaving
+  its sandbox, credentials and any `[approvals]` change;
+- a gate set to `deny` stays refused;
+- ghosts never inherit it.
 
 ---
 
@@ -631,10 +637,15 @@ What DaemonEye explicitly does **not** do:
   unattended callers.
 - **No web UI.** DaemonEye is terminal-native by deliberate choice; the audit
   log is plain JSONL that existing tools (`grep`, `jq`, Grafana) consume.
-- **No unattended action without a gate, and no global approval-bypass.**
-  Interactive tool calls require per-call (or session-scoped) approval;
-  autonomous ghost actions require a runbook + dual policy. There is no "just run
-  everything" switch that flattens the trust spectrum.
+- **No unattended action without a gate, and no silent approval-bypass.**
+  Interactive tool calls pass one daemon-side gate, set per gate to `ask`,
+  `allow`, `deny` or `safe`. Autonomous ghost actions require a runbook and a
+  dual policy. YOLO is the one switch that approves what would otherwise be
+  asked, and it is bounded:
+  - it is opted into per session or in the config;
+  - the status bar shows it while it is on;
+  - it never reaches a ghost;
+  - it stops at a fixed floor that no setting can lower.
 - **No long-running agents that own infrastructure.** Named agents are reusable
   *configuration identities* (prompt, model, tool policy, memory namespace),
   not persistent processes. They are instantiated per ghost/session and exit

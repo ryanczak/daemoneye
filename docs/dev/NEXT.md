@@ -24,9 +24,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 08b docs](milestones/M51-approvals/phase-08b-docs.md)
-(in-progress) — README, CLAUDE.md and `sre.toml` done; `architecture.md` § 1 / § 4
-wait for the PE to approve the proposed wording (in the phase doc).
+**Active phase:** [phase 09 live-close](milestones/M51-approvals/phase-09-live-close.md)
+(in-progress, architect) — the throwaway-HOME live session.
+Phase 08b docs
+([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
+done 2026-12-19 (architect, directly; `architecture.md` § 1 / § 4 wording PE-approved).
 Phase 08a doctor-followups
 ([`phase-08a-doctor-followups.md`](milestones/M51-approvals/phase-08a-doctor-followups.md)),
 done 2026-12-19 (approved first try).
