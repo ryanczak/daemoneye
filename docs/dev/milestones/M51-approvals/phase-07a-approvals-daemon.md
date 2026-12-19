@@ -1,7 +1,7 @@
 # Phase 07a — approvals-daemon: `/approvals` against the daemon's state
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced: [bug-07a-1](bugs/bug-07a-1.md))
 **Drafted:** 2026-12-19
 **Depends on:** phase 06b
 **Estimated diff:** about +450 lines, most of it tests. Two new modules, one IPC pair and one handler. No client change.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — reviewed: bounced to in-progress ([bug-07a-1](bugs/bug-07a-1.md) major). Criteria 6–7 and mutations 6–7 added.
 
 ## Goal
 
@@ -112,6 +113,8 @@ Every change answers with a confirmation line, then the list.
 3. `command.rs` maps `<gate> on` to `Override::Ask` → `approvals_on_and_ask_set_a_session_override` fails.
 4. `command.rs` leaves `yolo_turned_on` false on `yolo on` → `approvals_yolo_on_warns_and_names_the_floor` fails.
 5. The handler runs the command on a fresh `SessionGrants::default()` instead of the session's own → `the_approvals_request_acts_on_the_session` fails.
+6. (Bounce 1, [bug-07a-1](bugs/bug-07a-1.md)) `view.rs`: put back `7baedd92`'s `yolo_source` (`session` when the session's setting is `Some(true)`, else `config` when `cfg.yolo`, else `off`) → `the_view_reports_yolo_off_when_the_session_turns_it_off` fails.
+7. (Bounce 1) `view.rs`: rule 4 tests the rendered scopes again (`scopes.iter().any(|s| s == "*")`) → `a_scope_named_star_is_not_a_whole_gate_grant` fails.
 
 **Do not report a mutation as failing unless the kept, named test is what failed.**
 
@@ -129,6 +132,8 @@ Every change answers with a confirmation line, then the list.
 3. `ls src/daemon/approval/view.rs src/daemon/approval/command.rs src/daemon/server/approvals.rs` lists all three.
 4. (Preservation) `grep -c 'SessionApproval' src/cli/commands/approval.rs` prints at least `1`. The client is phase 07b's.
 5. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+6. ([bug-07a-1](bugs/bug-07a-1.md)) `for t in the_view_reports_yolo_off_when_the_session_turns_it_off a_scope_named_star_is_not_a_whole_gate_grant; do grep -rqE "fn $t\b" src/daemon/approval || echo "missing: $t"; done` prints nothing. Today it prints two `missing:` lines. The two tests assert what bug-07a-1's Definition of done says: `yolo_source` is `off` whenever `yolo` is false, and a grant scoped `"*"` leaves the gate's mode at its config value, as `decide` does, while a `None` grant reads `allow` / `session`.
+7. ([bug-07a-1](bugs/bug-07a-1.md)) Mutations 6 and 7 each make their named test FAIL. Paste each `FAILED` name and its `test result:` line.
 
 ## Authorizations
 
@@ -351,3 +356,18 @@ kill: (-3451519): No such process
 **Commit:** 7baedd922a96de0fb9ed0282722882b30a7d5ed7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-19 (bounced)
+
+- Gates, re-run independently at `4d55d590`: `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0 (`ok. 4803 passed; 0 failed; 10 ignored` for the lib), 16 `test result:` lines, none of them non-`ok.`.
+- Mutations 1–5, re-run by the reviewer. Each was made from a scratchpad copy, restored from it and confirmed with `cmp`. Each named test FAILED with `FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4812 filtered out`:
+  - 1 (the floor branch removed) → `daemon::approval::view::tests::yolo_shows_in_the_view_but_not_on_the_floor_or_a_deny`.
+  - 2 (`if yolo && !gate.is_floor()` ahead of the `deny` branch) → the same test.
+  - 3 (`on` → `Override::Ask`) → `daemon::approval::command::tests::approvals_on_and_ask_set_a_session_override`.
+  - 4 (`yolo_turned_on = false`) → `daemon::approval::command::tests::approvals_yolo_on_warns_and_names_the_floor`.
+  - 5 (the command run on `&mut SessionGrants::default()`) → `daemon::server::approvals::tests::the_approvals_request_acts_on_the_session`.
+- `view.rs` against `decide()`: `deny` → floor → override → whole-gate grant → config `allow` → YOLO on `ask`/`safe` → config mode, the order Edit 3 names. Safe+YOLO reads `allow` / `yolo`. `decide` allows that either as `Safe` or as `Yolo`, so the two agree. An `Ask` override beats YOLO in both. The two disagreements are bug-07a-1: `yolo_source` is `config` when the session turned YOLO off over `[approvals] yolo = true`, and a grant scoped `"*"` reads as a whole-gate grant. The per-request floor for a `Config` edit that touches `[approvals]` and `preapproved` cannot show in a per-gate view. `YOLO_WARNING` names the first; accepted.
+- Handler: a ghost id is refused before any lock. The session lock is taken inside `spawn_blocking` through `with_sessions`, and nothing is awaited while it is held. An unknown session gets `Error: no such session` with `ApprovalState::default()`. `config::current()` is read before the blocking section. No `unwrap`/`expect`/`panic!` in production code, no `#[allow]`, no `unsafe`.
+- Files: only the closed list plus the three new `*_tests.rs` files. `approvals_sees_the_config_deny` takes `test_home()` once and writes only to its temp HOME. The HOME-leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`) shows only the two `memory/knowledge/` files the user's own running daemon wrote; nothing from the suite.
+- Tests: the named ten assert behaviour, mostly state and `decide`-visible modes, with few restated strings. Two nits, optional, which the executor may decline. `the_view_reports_an_override_and_a_grant` (`approvals_tests.rs`) seeds no grant, and its `!outcome.lines.is_empty()` adds nothing that `the_view_names_each_gates_mode_and_source` does not already hold. The Update Log pins per-test `… ok` lines, which the Spec's Evidence step says not to do.
+- **Calibration:** the spec named no test for a session YOLO `off` over a config `on`. Its "`*` for a whole-gate grant" also invited the display-string check. Recorded as `spec_bug`.
