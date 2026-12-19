@@ -1,7 +1,7 @@
 # Bug 1 on phase-07b: a failed `/approvals` or `--yolo` reply is drawn as a panel, `ask.rs` keeps a dead config load behind `_`, and the evidence misses three deleted tests
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-19)
 **Filed:** 2026-12-19
 
 ## What's wrong

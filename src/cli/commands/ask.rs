@@ -9,7 +9,6 @@ use tokio::io::BufReader;
 
 use crate::cli::input::AsyncStdin;
 use crate::cli::render::terminal_width;
-use crate::config::Config;
 use crate::ipc::{PROTOCOL_VERSION, Request, Response};
 
 use super::ipc_client::{connect, recv, send_request};
@@ -21,7 +20,6 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
     }
 
     let stdin = AsyncStdin::new()?;
-    let _ask_config = Config::load().unwrap_or_default();
 
     let mut renderer = match crate::cli::render_ratatui::RatatuiRendererStdout::new() {
         Ok(r) => r,

@@ -399,8 +399,8 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         chat_width,
         &crate::cli::palette::Palette::from_env(),
     ));
-    if let Some(lines) = yolo_panel {
-        let _ = renderer.commit_panel("approvals", &lines, false);
+    if let Some(shown) = yolo_panel {
+        super::slash::show_approvals(&mut renderer, shown);
     }
     run_greeting_turn(
         &session_id,

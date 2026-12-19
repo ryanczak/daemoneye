@@ -219,7 +219,7 @@ struct RatatuiCtx<'a> {
     /// The turn number a resumed chat counts on: the daemon's count for the
     /// session, seeded by `run_chat_inner` before the first turn.
     turn_seed: usize,
-    yolo_panel: Option<Vec<String>>,
+    yolo_panel: Option<super::slash::ApprovalsShown>,
     tmux_session: Option<String>,
     /// The parked presence connection (M27 phase 03b): its background task
     /// forwards every pushed `Response::SystemMsg` onto the channel; the chat
@@ -236,7 +236,7 @@ struct RatatuiCtx<'a> {
 struct RawChatArgs<'a> {
     handles: InputHandles<'a>,
     term: TerminalCtx,
-    yolo_panel: Option<Vec<String>>,
+    yolo_panel: Option<super::slash::ApprovalsShown>,
     tmux: TmuxCtx,
     renderer: RatatuiRendererStdout,
     parked: Option<super::chat_presence::ParkedPresence>,
@@ -287,7 +287,7 @@ use chat_loop::{resumed_turn, run_chat_ratatui};
 // The loop reaches these sibling modules as `super::…`, through this import.
 use super::ipc_client::request_once;
 use super::{agents, ipc_client, resume_hint};
-use crate::ipc::{Request, Response};
+use crate::ipc::Request;
 
 /// The chat's attach-and-park step, shared by startup and `/clear`/`/new`:
 /// attach to the named session and park the connection with the production
@@ -316,16 +316,10 @@ fn yolo_request(session_id: &str) -> Request {
     }
 }
 
-/// Send `yolo_request` and return the daemon's reply lines for the panel; a
-/// failed request or an unexpected reply becomes one note line instead.
-async fn yolo_panel(session_id: &str) -> Vec<String> {
-    let reply = request_once(yolo_request(session_id)).await;
-    match reply {
-        Ok(Response::Approvals { lines, .. }) => lines,
-        Ok(Response::Error(e)) => vec![format!("✗ {e}")],
-        Ok(other) => vec![format!("✗ unexpected reply from daemon ({})", other.kind())],
-        Err(e) => vec![format!("✗ {e}")],
-    }
+/// Send `yolo_request` and return what the chat shows: the daemon's lines
+/// as the panel, or one note line for a failure (the chat goes on).
+async fn yolo_panel(session_id: &str) -> super::slash::ApprovalsShown {
+    super::slash::approvals_shown(request_once(yolo_request(session_id)).await)
 }
 
 fn banner_lines(chat_width: usize, palette: &crate::cli::palette::Palette) -> Vec<Line<'static>> {

@@ -485,17 +485,33 @@ fn cmd_approvals(ctx: SlashCtx<'_>, rest: &str) -> impl Future<Output = ()> {
         args: rest.trim().to_string(),
     });
     async move {
-        let lines = approvals_reply_lines(reply.await);
-        let _ = ctx.renderer.commit_panel("approvals", &lines, false);
+        show_approvals(ctx.renderer, approvals_shown(reply.await));
     }
 }
 
-fn approvals_reply_lines(reply: anyhow::Result<Response>) -> Vec<String> {
+/// What a `Request::Approvals` reply shows: the daemon's lines as the
+/// `approvals` panel, or one note line for a refusal, a foreign reply or a
+/// failed request. `/approvals` and `chat --yolo` both read it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ApprovalsShown {
+    Panel(Vec<String>),
+    Note(String),
+}
+
+pub(super) fn approvals_shown(reply: anyhow::Result<Response>) -> ApprovalsShown {
     match reply {
-        Ok(Response::Approvals { lines, .. }) => lines,
-        Ok(Response::Error(e)) => vec![format!("✗ {e}")],
-        Ok(other) => vec![format!("✗ unexpected reply from daemon ({})", other.kind())],
-        Err(e) => vec![format!("✗ {e}")],
+        Ok(Response::Approvals { lines, .. }) => ApprovalsShown::Panel(lines),
+        Ok(other) => ApprovalsShown::Note(error_line(&other)),
+        Err(e) => ApprovalsShown::Note(format!("✗ {e}")),
+    }
+}
+
+pub(super) fn show_approvals(r: &mut RatatuiRendererStdout, shown: ApprovalsShown) {
+    match shown {
+        ApprovalsShown::Panel(lines) => {
+            let _ = r.commit_panel("approvals", &lines, false);
+        }
+        ApprovalsShown::Note(line) => note(r, &line),
     }
 }
 
@@ -1035,41 +1051,43 @@ mod tests {
             "the exact empty-list lines: {rows:?}"
         );
     }
-}
 
-#[test]
-fn approvals_reply_lines_render_the_daemons_answer() {
-    let ok = approvals_reply_lines(Ok(Response::Approvals {
-        lines: vec!["approvals: commands auto".to_string()],
-        state: Default::default(),
-    }));
-    assert_eq!(
-        ok,
-        vec!["approvals: commands auto".to_string()],
-        "an Approvals reply passes its lines through unchanged"
-    );
+    #[test]
+    fn approvals_reply_lines_render_the_daemons_answer() {
+        let shown = approvals_shown(Ok(Response::Approvals {
+            lines: vec!["approvals: commands auto".to_string()],
+            state: Default::default(),
+        }));
+        assert_eq!(
+            shown,
+            ApprovalsShown::Panel(vec!["approvals: commands auto".to_string()]),
+            "an Approvals reply passes its lines through unchanged, as the panel"
+        );
+    }
 
-    let denied = approvals_reply_lines(Ok(Response::Error("unknown gate".to_string())));
-    assert_eq!(denied.len(), 1, "an Error reply is one note line");
-    assert!(
-        denied[0].contains("unknown gate"),
-        "the note carries the daemon's message: {:?}",
-        denied[0]
-    );
-
-    let foreign = approvals_reply_lines(Ok(Response::Ok));
-    assert_eq!(foreign.len(), 1, "a foreign variant is one note line");
-    assert!(
-        !foreign[0].contains("Ok {") && !foreign[0].contains("Ok\n"),
-        "the note names the variant without a Debug dump: {:?}",
-        foreign[0]
-    );
-
-    let failed = approvals_reply_lines(Err(anyhow::anyhow!("socket missing")));
-    assert_eq!(failed.len(), 1, "a failed request is one note line");
-    assert!(
-        failed[0].contains("socket missing"),
-        "the note names the failure: {:?}",
-        failed[0]
-    );
+    #[test]
+    fn a_failed_approvals_reply_is_a_note_line() {
+        // /approvals and chat --yolo both show a reply through approvals_shown.
+        match approvals_shown(Ok(Response::Error("unknown gate".to_string()))) {
+            ApprovalsShown::Note(line) => assert!(
+                line.contains("unknown gate"),
+                "the note carries the daemon's message: {line}"
+            ),
+            other => panic!("an Error reply is one note line, got {other:?}"),
+        }
+        match approvals_shown(Ok(Response::Ok)) {
+            ApprovalsShown::Note(line) => assert!(
+                line.contains("unexpected reply") && !line.contains('{'),
+                "a foreign variant is named without a Debug dump: {line}"
+            ),
+            other => panic!("a foreign variant is one note line, got {other:?}"),
+        }
+        match approvals_shown(Err(anyhow::anyhow!("socket missing"))) {
+            ApprovalsShown::Note(line) => assert!(
+                line.contains("socket missing"),
+                "the note names the failure: {line}"
+            ),
+            other => panic!("a failed request is one note line, got {other:?}"),
+        }
+    }
 }

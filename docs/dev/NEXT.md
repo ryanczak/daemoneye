@@ -24,8 +24,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 07b approvals-client](milestones/M51-approvals/phase-07b-approvals-client.md)
-(todo) — `/approvals` and `chat --yolo` over IPC; `SessionApproval` retired.
+**Active phase:** none drafted — phase 07c approvals-status is next to
+draft (`/rexymcp:architect next`).
+Phase 07b approvals-client
+([`phase-07b-approvals-client.md`](milestones/M51-approvals/phase-07b-approvals-client.md)),
+done 2026-12-19 (escalated: one bounce, taken over).
 Phase 07a approvals-daemon
 ([`phase-07a-approvals-daemon.md`](milestones/M51-approvals/phase-07a-approvals-daemon.md)),
 done 2026-12-19 (escalated: one bounce, taken over).

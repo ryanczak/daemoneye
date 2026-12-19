@@ -1,7 +1,7 @@
 # Phase 07b — approvals-client: `/approvals` and `chat --yolo` over IPC; `SessionApproval` retired
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced: [bug-07b-1](bugs/bug-07b-1.md))
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 07a (`Request::Approvals` / `Response::Approvals`)
 **Estimated diff:** about −1100 / +200 lines. One file deleted, about nine edited.
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — reviewed: bounced to in-progress ([bug-07b-1](bugs/bug-07b-1.md) major). Criteria 6–10 and mutation 3 added.
+- 2026-12-19 — architect takeover fixed bug-07b-1; done (escalated).
 
 ## Goal
 
@@ -351,3 +352,38 @@ kill: (-3619296): No such process
 - Files: only the closed list changed. No `unwrap`/`expect`/`panic!` in production code, no `#[allow]`, no `unsafe`. `tests/hygiene_allowlist.txt` held no `approval.rs` entry.
 - HOME-leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`): no output.
 - **Findings → [bug-07b-1](bugs/bug-07b-1.md) (major):** (1) a failure is drawn as the `approvals` panel where Goals 1–2 say one note line, and the existing `error_line` / `render_error` was written out twice more; (2) `ask.rs:24` keeps `let _ask_config = Config::load()…`, a dead load whose `_` silences the lint, which the Update Log says was removed; (3) the new `slash.rs` test sits outside `mod tests`; (4) the deleted-test list misses three names. Criteria 6–10 and mutation 3 were added, and criteria 6–10 were run against `5e9dda63`. Each fails as stated.
+
+### 2026-12-19 — architect takeover of bug-07b-1 (Claude Opus 5.5)
+
+**Fixed:**
+- **Failures are note lines.** `slash.rs` has one `approvals_shown(Result<Response>) -> ApprovalsShown`: `Panel(lines)` for `Response::Approvals`, otherwise `Note` built from the existing `error_line` (or `✗ {e}` for an `Err`). `show_approvals` draws it. `/approvals` and `chat --yolo` (`chat.rs`'s `yolo_panel`, `chat_loop.rs`) both go through it, so the duplicated wording is gone.
+- `ask.rs`'s dead `let _ask_config = Config::load()…` and its import are removed.
+- The stray top-level test now lives inside `slash.rs`'s `mod tests` as `approvals_reply_lines_render_the_daemons_answer`, and is joined by `a_failed_approvals_reply_is_a_note_line`.
+
+**Deleted by `c6d53753`**, completing the list. These three tests in `approval.rs` tested the deleted `SessionApproval` (`summary()`, `host_approval_lines`, `/approvals host …`): `summary_counts_each_kind`, `host_approval_lines_list_each_granted_host_with_its_scope` and `approvals_cmd_host_grants_on_off`.
+
+**Mutations.** Each file was copied, mutated, restored and checked with `cmp`. Every one failed with `test result: FAILED. 0 passed; 1 failed`:
+- 1: `approvals_shown` returns `Panel(Vec::new())` for `Response::Approvals` (the function replacing `approvals_reply_lines`): `approvals_reply_lines_render_the_daemons_answer ... FAILED`.
+- 2: `yolo_request` sends `"yolo off"`: `the_yolo_request_turns_yolo_on ... FAILED`.
+- 3: an `Err` is drawn as `Panel`: `a_failed_approvals_reply_is_a_note_line ... FAILED`.
+
+**Gates.**
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: exit 0, 16 `test result:` lines, all `ok.`; the lib suite reports `test result: ok. 4786 passed; 0 failed; 10 ignored`.
+
+**Criteria 6–10:**
+- 6: prints `0`.
+- 7: prints nothing.
+- 8: `slash.rs:1`, `chat.rs:0`.
+- 9: prints `0`.
+- 10: prints nothing.
+- Criterion 1 still prints nothing.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-07b-1](bugs/bug-07b-1.md), `masked_diagnostic`), then a session takeover.
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct takeover).
+- **Scope deviations:** none.
+- **Calibration:** when two paths share a reply's rendering, the spec should name the one helper both call. The executor wrote the error wording out three times.
