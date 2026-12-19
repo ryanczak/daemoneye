@@ -1,7 +1,7 @@
 # Phase 06a — retire-old-frames: delete the fourteen approval frames and bump the protocol
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-19
 **Depends on:** phases 05a1–05e2. Every approval now goes through `ApprovalPrompt`, and no daemon code sends an old frame.
 **Estimated diff:** about −2500 / +80 lines. Deletion driven by the compiler, plus one fix and three tests.
@@ -217,3 +217,159 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4787 filtered ou
 Gate commands: `cargo fmt --all -- --check` clean; `cargo build --all-targets`
 zero warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
 `cargo test` all green. Net diff: 31 files, +167 / −4943 lines.
+
+### Update — 2026-12-19 05:13 (complete, server-authored)
+
+**Summary:** Phase 06a is implemented and committed (`feat: retire the fourteen per-tool approval frames, bump the protocol to 2`, net +167/−4943 across 31 files). All five edits landed: the fourteen `Response` variants and their fourteen `Request` variants are gone from `src/ipc.rs` with `PROTOCOL_VERSION` bumped to 2; the client's `stream_ask.rs` handles only `ApprovalPrompt` / `CredentialPrompt` (plus the silent frames), the five `stream_prompts_{mcp,restart,trial,apply_fit,sandbox}.rs` files are deleted; `ask --raw` answers only `ApprovalPrompt` with `Deny` and `CredentialPrompt` with an empty credential; `program_status_emit.rs` now maps `ApprovalPrompt` to `Blocked`/`Permission`, restoring the OSC 7501 report the old frames used to send; and the three new named tests exist and pass. Three tests were added (`an_approval_prompt_reports_blocked_permission`, `raw_mode_denies_an_approval_prompt`, `the_retired_frames_no_longer_decode`), all three mutation checks confirmed each named test fails against its mutation, and all seven acceptance criteria were run once against the real tree (evidence pasted into the phase's Update Log).
+
+**Notes for review**
+
+- Fallout beyond the closed file list (all allowed under "any other file that fails to compile", each named in the Update Log): `tests/integration.rs` (one round-trip test of `ToolCallResponse`), `src/cli/diff.rs` deleted whole (its only consumers were the deleted write/edit prompts), `render_ratatui_tests.rs`'s `approval_diff` test, `status_sections.rs`/`ingress.rs` test strings pinning `protocol 1`, and `file_ops/ops_tests.rs`'s fake client that answered both prompt kinds.
+- Clippy named `PromptKind`, `prompt_auto_approves`, `mcp_key`, `mcp_tools`, `sandbox_profiles` and `tool_call_panel_*`/`approval_session_label` dead once the frames went; deleted with their tests. `SessionApproval` itself survives as required (phase 07), and `auto_approves` is kept `#[cfg(test)]`-gated only because `dispatch_send_input.rs`'s test seam pins the shipped-default sudo decision through it.
+- `tests/hygiene_allowlist.txt`: both `ipc_tests.rs` (now 1523 lines) and `stream_prompts.rs` (236) fit under their caps, so their entries were deleted; `cargo test --test hygiene` passes.
+- Doc comments in `daemon/server/mod.rs`, `daemon/executor/mod.rs`, `ai/types/pending.rs` and `ipc_types.rs` reworded to `ApprovalPrompt`; the phase doc's status is left at `in-progress` and no completion entry was written, per the lifecycle split.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 36.35s
+
+
+LINT
+    Checking daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.69s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.69s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3146252): No such process
+kill: (-3146963): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-06a-retire-old-frames.md` — +87 -1
+- `src/ai/types/pending.rs` — +1 -1
+- `src/cli/commands/approval.rs` — +6 -549
+- `src/cli/commands/ask.rs` — +29 -127
+- `src/cli/commands/slash.rs` — +4 -13
+- `src/cli/commands/stream.rs` — +3 -393
+- `src/cli/commands/stream_ask.rs` — +1 -367
+- `src/cli/commands/stream_prompts.rs` — +33 -663
+- `src/cli/commands/stream_prompts_apply_fit.rs` — +0 -135
+- `src/cli/commands/stream_prompts_mcp.rs` — +0 -168
+- `src/cli/commands/stream_prompts_restart.rs` — +0 -123
+- `src/cli/commands/stream_prompts_sandbox.rs` — +0 -382
+- `src/cli/commands/stream_prompts_trial.rs` — +0 -115
+- `src/cli/diff.rs` — +0 -382
+- `src/cli/mod.rs` — +0 -1
+- `src/cli/program_status_emit.rs` — +2 -29
+- `src/cli/program_status_emit_tests.rs` — +26 -88
+- `src/cli/render_ratatui_tests.rs` — +0 -73
+- `src/cli/status_sections.rs` — +2 -2
+- `src/daemon/executor/file_ops/ops_config_tests.rs` — +1 -1
+- `src/daemon/executor/file_ops/ops_tests.rs` — +9 -25
+- `src/daemon/executor/knowledge/artifact_gate.rs` — +1 -1
+- `src/daemon/executor/mod.rs` — +1 -1
+- `src/daemon/server/ingress.rs` — +2 -2
+- `src/daemon/server/mod.rs` — +1 -1
+- `src/ipc.rs` — +41 -631
+- `src/ipc_tests.rs` — +45 -666
+- `src/ipc_types.rs` — +2 -16
+- `tests/hygiene_allowlist.txt` — +0 -9
+- `tests/integration.rs` — +0 -26
+
+**Commit:** 92187c947e25ea663007db7b31acf2633f234df1
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
