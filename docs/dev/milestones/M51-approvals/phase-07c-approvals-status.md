@@ -1,7 +1,7 @@
 # Phase 07c — approvals-status: the status bar's grants and YOLO badge from a daemon push
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced: [bug-07c-1](bugs/bug-07c-1.md))
 **Drafted:** 2026-12-19
 **Depends on:** phases 07a (the view) and 07b (`SessionApproval` gone)
 **Estimated diff:** about +400 lines, most of it tests. One IPC variant, one push helper, one client mapping, and a badge.
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — started (in-progress).
+- 2026-12-19 — reviewed: bounced to in-progress ([bug-07c-1](bugs/bug-07c-1.md) major). Criteria 6–9 and mutations 7–9 added.
 
 ## Goal
 
@@ -92,6 +93,11 @@ Since phase 07b the status bar's grants segment stays at its default, which is h
 4. `yolo_notice` ignores `was_on` → `yolo_notice_fires_only_when_yolo_turns_on` fails.
 5. `handle_approvals` skips the push → `the_approvals_request_pushes_the_new_state` fails.
 6. `chat_presence.rs` drops `ApprovalState` frames → `parked_presence_forwards_approval_state_frames` fails.
+7. (Bounce 1, [bug-07c-1](bugs/bug-07c-1.md)) `push_approval_state` sends nothing (its `presence_push_to_session` call removed) → `the_approval_state_push_reaches_the_session` FAILS, exit 101 under `timeout 120`, not 124.
+8. (Bounce 1) `push_approval_state` loses its ghost check → `an_unknown_session_or_a_ghost_gets_no_push` fails.
+9. (Bounce 1) `push_approval_state` pushes `ApprovalState::default()` for a session the store does not hold → `an_unknown_session_or_a_ghost_gets_no_push` fails.
+
+Run every mutated test under `timeout 120`. A test that reads a pushed frame bounds its wait (`try_recv` or a `tokio::time::timeout`): exit 124 is a hang, and a hang is not a failure.
 
 **Do not report a mutation as failing unless the kept, named test is what failed.**
 
@@ -109,6 +115,10 @@ Since phase 07b the status bar's grants segment stays at its default, which is h
 3. `grep -c 'RANK_YOLO' src/cli/status_bar_fit.rs` prints `1`.
 4. (Preservation) `grep -c 'test src/cli/status_bar_tests.rs 2008' tests/hygiene_allowlist.txt` prints `1`; the file does not grow.
 5. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+6. ([bug-07c-1](bugs/bug-07c-1.md)) `grep -cE 'rx\.recv\(\)\.await' src/daemon/server/approvals_tests.rs` prints `0`. Today it prints `1`: `the_approval_state_push_reaches_the_session` reads the push with no bound, so a missing push hangs it.
+7. ([bug-07c-1](bugs/bug-07c-1.md)) `grep -cE '^\s*\(\),$' src/daemon/server/approvals_tests.rs` prints `0`. Today it prints `2`: the "pushes nothing" asserts compare `push_approval_state`'s `()` with `()`.
+8. ([bug-07c-1](bugs/bug-07c-1.md)) `grep -rqE "fn an_unknown_session_or_a_ghost_gets_no_push\b" src/daemon/server || echo missing` prints nothing. Today it prints `missing`. The test registers a connection, with its receiver kept, under an id the store does not hold and under a `ghost-` id that has a session entry. It calls `push_approval_state` for each and asserts `try_recv()` is `Err(TryRecvError::Empty)`. Today an unknown session is pushed `ApprovalState::default()`, which the client draws as gated commands.
+9. ([bug-07c-1](bugs/bug-07c-1.md)) Mutations 1–9 each make their named test FAIL. Paste each `FAILED` name and its `test result:` line.
 
 ## Authorizations
 
@@ -267,3 +277,32 @@ kill: (-3848823): No such process
 **Commit:** 06cd0617714d7ce8e972a4168658217021aee293
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-19 (bounced)
+
+- Gates, re-run independently at `15c20594`: `cargo fmt --all -- --check` clean; `cargo build` exit 0, no warnings; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, 16 `test result: ok.` lines and none other.
+- Mutations 1–6, re-run by the reviewer. Each was made from a scratchpad copy, restored from it and confirmed with `cmp`, and each mutated test ran under `timeout 120`. Each named test FAILED with `FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4801 filtered out`:
+  - 1 (`s.yolo = false`) → `cli::status_bar::grants::tests::the_grant_summary_reads_the_daemons_state` (`status_grants_tests.rs:86`).
+  - 2 (a config `allow` reads as `All`) → the same test (`:71`, `scripts: All`).
+  - 3 (badge at `RANK_GRANT_DETAIL`) → `cli::status_bar::grants::tests::the_yolo_badge_shows_at_every_width`.
+  - 4 (`yolo_notice` ignores `was_on`) → `cli::commands::chat::chat_loop::tests::yolo_notice_fires_only_when_yolo_turns_on` ("(true, on) is silent").
+  - 5 (`handle_approvals` skips the push) → `daemon::server::approvals::tests::the_approvals_request_pushes_the_new_state`, in 5.01 s through its timeout. It does not hang.
+  - 6 (`chat_presence.rs` drops the frame) → `cli::commands::chat_presence::tests::parked_presence_forwards_approval_state_frames`.
+- Reviewer mutations beyond the doc's six:
+  - X1: the ghost check removed from `push_approval_state`. `the_approval_state_push_reaches_the_session` still passes (`ok. 1 passed`), so its "pushes nothing" half is vacuous (finding 2).
+  - X2: `push_approval_state`'s push removed. `the_approval_state_push_reaches_the_session` ran until `timeout 120` killed it (exit 124, "running for over 60 seconds"). It hangs rather than failing (finding 1).
+- Criteria 1–5 re-run: 1 prints nothing; 2 prints `1` and `1`; 3 prints `1`; 4 prints `1`; 5 prints `0`.
+- `GrantSummary::from_state` follows Goal 4. `cmds` regular is `allow`/`safe` from any source, sudo is `allow` with source `session`, and the default config stays `Auto` and hidden. The class-wide gates are `All` only on `allow`/`session` and `Named` for non-`*` scopes. A config `allow` or YOLO's `allow`/`yolo` is not a grant.
+- `status_bar_tests.rs` is 2008 lines and its allowlist line is unchanged. The diff adds `yolo: false` to two literals and removes two blank lines. No assertion changed.
+- `drop_ranks_below` now drops the grants segment with its last part. Without YOLO, the core (rank 15) outranks its details (rank 1), so the old behaviour holds.
+- Locking: `push_approval_state` builds the view inside `with_sessions` and pushes after the closure returns. `handle_approvals`' `spawn_blocking` lock is released before its push. The attach and the after-turn push hold no lock. A `ghost-` id returns before any work.
+- Push points: the attach (`server/chat_presence.rs:166`), `handle_approvals` after its reply, and `push_after_turn` after `run_conversation_loop` in `server/ask.rs`.
+- Files: everything is inside the closed list except `src/ipc_types.rs` (+1, the `kind()` arm the exhaustive match forces, accepted). No `unwrap`/`expect`/`panic!` in production code, no `#[allow]`, no `unsafe`.
+- Evidence: the Update Log pastes no mutation output (Spec step 4).
+- HOME-leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`): only `etc/config.schema.json` at 10:40:00.496Z. The user's running daemon wrote it during its scheduled job, so it is not a leak.
+- **Findings → [bug-07c-1](bugs/bug-07c-1.md) (major):**
+  1. `the_approval_state_push_reaches_the_session` reads its push with an unbounded `rx.recv().await`, so a missing push hangs it.
+  2. Its "unknown session / ghost pushes nothing" asserts compare `()` with `()`.
+  3. `push_approval_state` pushes `ApprovalState::default()` to a session the store does not hold. That breaks Goal 1 and its own doc comment, and the client would draw it as gated commands.
+
+  Criteria 6–9 and mutations 7–9 were added. Criteria 6–8 were run against `15c20594`, and each fails as stated.
