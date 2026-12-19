@@ -1,7 +1,7 @@
 # Bug 1 on phase-07c: the push tests hang on a missing push and assert nothing for an unknown session or a ghost; an unknown session gets a default state pushed
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-19)
 **Filed:** 2026-12-19
 
 ## What's wrong

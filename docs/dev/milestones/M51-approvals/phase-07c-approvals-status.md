@@ -1,7 +1,7 @@
 # Phase 07c — approvals-status: the status bar's grants and YOLO badge from a daemon push
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced: [bug-07c-1](bugs/bug-07c-1.md))
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phases 07a (the view) and 07b (`SessionApproval` gone)
 **Estimated diff:** about +400 lines, most of it tests. One IPC variant, one push helper, one client mapping, and a badge.
@@ -12,6 +12,7 @@
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — started (in-progress).
 - 2026-12-19 — reviewed: bounced to in-progress ([bug-07c-1](bugs/bug-07c-1.md) major). Criteria 6–9 and mutations 7–9 added.
+- 2026-12-19 — bug-07c-1 fixed by architect takeover; done (escalated).
 
 ## Goal
 
@@ -306,3 +307,33 @@ kill: (-3848823): No such process
   3. `push_approval_state` pushes `ApprovalState::default()` to a session the store does not hold. That breaks Goal 1 and its own doc comment, and the client would draw it as gated commands.
 
   Criteria 6–9 and mutations 7–9 were added. Criteria 6–8 were run against `15c20594`, and each fails as stated.
+
+### Update — 2026-12-19 (architect takeover, bug-07c-1)
+
+- **Fix.** `push_approval_state` (`src/daemon/server/approvals.rs`) now returns without a push when the store does not hold the session. It still builds the view under the session lock and pushes after the lock is released.
+- **Tests** (`src/daemon/server/approvals_tests.rs`):
+  - `the_approval_state_push_reaches_the_session` bounds its read with a 5 s `tokio::time::timeout`. Its two `assert_eq!(…, ())` lines are gone.
+  - The new `an_unknown_session_or_a_ghost_gets_no_push` registers a connection, with its receiver kept, under an id the store does not hold and under a `ghost-` id that has a session entry. It asserts that each `try_recv()` is `Err(TryRecvError::Empty)`.
+- **Mutations 7–9.** Each was made from a scratchpad copy, run under `timeout 180`, restored and confirmed with `cmp`:
+  - 7: the `presence_push_to_session` call removed → `the_approval_state_push_reaches_the_session` FAILED (`approvals_tests.rs:144`) in 5.01 s, exit 101, not 124. `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4802 filtered out`.
+  - 8: the ghost check removed → `an_unknown_session_or_a_ghost_gets_no_push` FAILED (`:182`, "a ghost id is pushed nothing"), exit 101. `test result: FAILED. 0 passed; 1 failed; …`.
+  - 9: `view.unwrap_or_default()` pushed → `an_unknown_session_or_a_ghost_gets_no_push` FAILED (`:177`, "a session the store does not hold is pushed nothing"), exit 101. `test result: FAILED. 0 passed; 1 failed; …`.
+  - Mutations 1–6 were re-run by the reviewer at `15c20594`, and each FAILED its named test (see the review above). This fix does not touch their code.
+- **Criteria:**
+  - 6: `grep -cE 'rx\.recv\(\)\.await' …` prints `0`.
+  - 7: `grep -cE '^\s*\(\),$' …` prints `0`.
+  - 8: prints nothing.
+  - 4: `status_bar_tests.rs` is 2008 lines.
+- **Gates:**
+  - `cargo fmt --all -- --check`: clean.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test --no-fail-fast`: exit 0, 16 `test result: ok.` lines and 0 others. lib: `test result: ok. 4793 passed; 0 failed; 10 ignored`.
+- **HOME-leak check:** the only hit is `etc/config.schema.json`, which the user's daemon wrote during its 10:40Z scheduled job.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07c-1, major)
+- **Executor:** GLM-5.3-Flash; the bounce was fixed by Claude Code (architect takeover)
+- **Scope deviations:** `src/ipc_types.rs` +1, the `kind()` arm the exhaustive match forces (accepted). The executor's note claiming it removed `deletes: true,` from `status_bar_tests.rs` is false: it removed two blank lines.
+- **Calibration:** a test that reads a pushed frame needs a bounded wait. One unbounded `recv().await` turned a mutation into a hang. A "pushes nothing" check needs a kept receiver and `try_recv`, not a comparison of `()` with `()`.

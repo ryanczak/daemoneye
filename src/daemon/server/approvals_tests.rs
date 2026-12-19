@@ -139,22 +139,50 @@ async fn the_approval_state_push_reaches_the_session() {
     });
 
     push_approval_state(&state, "s1");
-    let line = rx.recv().await.expect("the push arrives");
+    let line = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the push arrives within 5 s")
+        .expect("a pushed line");
     let frame: Response = serde_json::from_str(&line).expect("the pushed frame parses");
     let Response::ApprovalState { state: view } = frame else {
         panic!("wrong frame: {frame:?}");
     };
     assert!(view.yolo, "the pushed state carries yolo on");
+}
+
+#[tokio::test]
+async fn an_unknown_session_or_a_ghost_gets_no_push() {
+    let state = state_with_session();
+    let (missing_tx, mut missing_rx) = tokio::sync::mpsc::channel::<String>(8);
+    state.presence.register(
+        "missing",
+        crate::daemon::session::PresenceConnection { push: missing_tx },
+    );
+    let ghost = "ghost-x-0";
+    with_sessions(&state.sessions, |store| {
+        store.insert(
+            ghost.to_string(),
+            crate::daemon::session::SessionEntry::new_interactive(),
+        );
+    });
+    let (ghost_tx, mut ghost_rx) = tokio::sync::mpsc::channel::<String>(8);
+    state.presence.register(
+        ghost,
+        crate::daemon::session::PresenceConnection { push: ghost_tx },
+    );
+
+    push_approval_state(&state, "missing");
+    push_approval_state(&state, ghost);
 
     assert_eq!(
-        push_approval_state(&state, "missing"),
-        (),
-        "an unknown session pushes nothing"
+        missing_rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty),
+        "a session the store does not hold is pushed nothing"
     );
     assert_eq!(
-        push_approval_state(&state, "ghost-x-0"),
-        (),
-        "a ghost id pushes nothing"
+        ghost_rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty),
+        "a ghost id is pushed nothing"
     );
 }
 

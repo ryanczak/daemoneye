@@ -17,14 +17,17 @@ pub(crate) fn push_approval_state(state: &crate::daemon::state::DaemonState, ses
         return;
     }
     let cfg = crate::config::current();
+    // Built under the session lock, pushed after it is released. A session
+    // the store does not hold gets nothing: a default state would draw as
+    // gated commands on a client that never asked for it.
     let view = crate::daemon::session::with_sessions(&state.sessions, |store| {
-        store
-            .get(session_id)
-            .map(|entry| {
-                crate::daemon::approval::view::approval_state(&cfg.approvals, &entry.approvals)
-            })
-            .unwrap_or_default()
+        store.get(session_id).map(|entry| {
+            crate::daemon::approval::view::approval_state(&cfg.approvals, &entry.approvals)
+        })
     });
+    let Some(view) = view else {
+        return;
+    };
     crate::daemon::counters::presence_push_to_session(
         &state.presence,
         session_id,
