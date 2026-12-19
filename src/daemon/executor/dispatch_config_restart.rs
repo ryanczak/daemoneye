@@ -59,9 +59,11 @@ where
     .await
 }
 
-/// The gate ask and the intent record: ask the restart gate (a floor gate,
-/// so `human` cannot be false), and on approval record
-/// `Some(cancel_running)` as the session's intent. Nothing restarts here.
+/// The gate ask and the intent record: ask the restart gate, and on
+/// approval record `Some(cancel_running)` as the session's intent. The
+/// restart gate is a floor gate: config and YOLO never approve it, so it is
+/// asked when a person can answer and refused with no frame when `human`
+/// is false. Nothing restarts here.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn ask_and_record<C>(
     id: &str,

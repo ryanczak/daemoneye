@@ -793,8 +793,12 @@ async fn the_restart_route_carries_the_turns_human() {
         other => panic!("expected a refusal, got {other:?}"),
     };
     assert!(
-        text.contains("/approvals") || text.contains("nobody is there"),
-        "{text}"
+        text.contains("gate is always asked and nobody is there"),
+        "an unattended restart gets the floor refusal: {text}"
+    );
+    assert!(
+        !text.contains("/approvals"),
+        "a floor gate's refusal offers no /approvals hint: {text}"
     );
     assert!(
         writer.is_empty(),

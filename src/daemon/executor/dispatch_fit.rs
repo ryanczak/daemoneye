@@ -343,8 +343,9 @@ enum TrialKind {
 }
 
 /// Step 10: the target's first trial of the session asks the fit gate,
-/// naming the draft's masked grants. `Ok(false)` is a refusal or an
-/// unattended turn; the caller runs nothing and counts no trial.
+/// naming the draft's masked grants. `Ok(Ok(()))` is an approval;
+/// `Ok(Err(outcome))` is a denial, a config deny or an unattended refusal,
+/// and the caller returns that outcome, runs nothing and counts no trial.
 async fn ask_once<C: ToolClient>(
     call_id: &str,
     target: &FitTarget,

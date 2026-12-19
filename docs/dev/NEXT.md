@@ -24,8 +24,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 05d2 gate-fit-restart](milestones/M51-approvals/phase-05d2-gate-fit-restart.md)
-(in-progress — bounced 2026-12-18: bug-05d2-1 minor; re-dispatch with `/rexymcp:dispatch 05d2`) — `trial_sandbox`, `apply_sandbox_fit` and `restart_daemon` through the one gate.
+**Active phase:** none drafted — phase 05e gate-skills-kits-config is next to
+draft (`/rexymcp:architect next`).
+Phase 05d2 gate-fit-restart
+([`phase-05d2-gate-fit-restart.md`](milestones/M51-approvals/phase-05d2-gate-fit-restart.md)),
+done 2026-12-19 (escalated: one bounce, taken over).
 Phase 05d1 gate-sandboxes
 ([`phase-05d1-gate-sandboxes.md`](milestones/M51-approvals/phase-05d1-gate-sandboxes.md)),
 done 2026-12-18 (escalated: one bounce, taken over).

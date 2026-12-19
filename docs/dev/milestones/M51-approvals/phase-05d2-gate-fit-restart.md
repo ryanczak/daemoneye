@@ -1,7 +1,7 @@
 # Phase 05d2 — gate-fit-restart: `trial_sandbox`, `apply_sandbox_fit` and `restart_daemon` through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced 2026-12-18 — [bug-05d2-1](bugs/bug-05d2-1.md))
+**Status:** done
 **Drafted:** 2026-12-18
 **Depends on:** phase 05d1 (the `artifact_gate` helper and its `Asker`, and the route-test pattern)
 **Estimated diff:** about +550 lines, most of it tests. There are three prompt sites, one argument and two struct fields to thread, and three route lines.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-19 — bounce taken over by the architect; done (escalated).
 - 2026-12-18 — reviewed: bounced to in-progress ([bug-05d2-1](bugs/bug-05d2-1.md) minor). Criteria 7–8 and mutation 8 added.
 
 ## Goal
@@ -413,3 +414,36 @@ kill: (-2040219): No such process
   - `ask_and_record`'s doc comment says the floor gate means "`human` cannot be false", which is false.
   - `ask_once`'s doc comment still says `Ok(false)`.
   - `the_restart_route_carries_the_turns_human` accepts the non-floor `/approvals` refusal.
+
+### Update — 2026-12-19 00:33 (architect takeover of the bounce: bug-05d2-1)
+
+The bounce was taken over directly (assist 1 of 3): two doc comments and one assertion, no production code change. Part of the root cause was the spec's own: its test list said the unattended restart text "contains `/approvals`", which a floor gate's refusal never does.
+
+- `ask_and_record`'s comment now says the restart gate is a floor gate. Config and YOLO never approve it, so it is asked when a person can answer and refused with no frame when `human` is false.
+- `ask_once`'s comment now names its real return: `Ok(Ok(()))` approves; `Ok(Err(outcome))` is a denial, a config deny or an unattended refusal.
+- `the_restart_route_carries_the_turns_human` asserts the floor refusal (`gate is always asked and nobody is there`) and that the text does not contain `/approvals`.
+
+**Criteria:**
+
+- The three `grep -c` checks (`cannot be false`, `Ok(false)`, `/approvals") ||`) print `0`, `0`, `0`.
+- `grep -cF 'gate is always asked and nobody is there' src/daemon/executor/dispatch_config_tests.rs` → `1`.
+
+**Mutation 8** (run once from a scratchpad copy, restored, `cmp` identical): `ask.rs:125` `if floor {` → `if false && floor {` → `the_restart_route_carries_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4871 filtered out`.
+
+**Gates:**
+
+- `cargo fmt --all -- --check` is clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+- `cargo test --no-fail-fast`: 16 `test result:` lines, all `ok.`; lib `ok. 4862 passed; 0 failed; 10 ignored`.
+- `sbx ls` shows only the user's two sandboxes.
+- The real-HOME `find` lists only `memory/knowledge/fitgirl-repack-freearc-extraction.md`, which the user's running daemon wrote (confirmed at review), not a test.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05d2-1 minor; failure class false_completion)
+- **Executor:** GLM-5.3-Flash. The bounce fix was an architect takeover (Claude Code, direct).
+- **Scope deviations (nit):**
+  - `ops_config_tests.rs` took one line of signature fallout the spec's file list missed.
+  - `the_fit_routes_carry_the_turns_human` lives in `dispatch_sandboxes.rs`, to reuse its route-test helpers.
+- **Calibration:** a test list must state a floor gate's unattended text (`… gate is always asked and nobody is there …`), never `/approvals`. An executor handed an unsatisfiable assertion writes an `||`.
