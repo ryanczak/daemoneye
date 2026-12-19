@@ -1,7 +1,7 @@
 # Phase 06a — retire-old-frames: delete the fourteen approval frames and bump the protocol
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced: [bug-06a-1](bugs/bug-06a-1.md))
 **Drafted:** 2026-12-19
 **Depends on:** phases 05a1–05e2. Every approval now goes through `ApprovalPrompt`, and no daemon code sends an old frame.
 **Estimated diff:** about −2500 / +80 lines. Deletion driven by the compiler, plus one fix and three tests.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — reviewed: bounced to in-progress ([bug-06a-1](bugs/bug-06a-1.md) major). Criteria 8–9 and mutations 4–8 added.
 
 ## Goal
 
@@ -96,6 +97,11 @@ Then write the three tests below.
 1. `program_status_emit.rs`: drop `ApprovalPrompt` from the `Blocked` arm → `an_approval_prompt_reports_blocked_permission` fails.
 2. `ask.rs`: the `ApprovalPrompt` arm answers `ApprovalAnswer::Once` → `raw_mode_denies_an_approval_prompt` fails.
 3. `ipc.rs`: `PROTOCOL_VERSION` back to `1` → `the_retired_frames_no_longer_decode` fails.
+4. (Bounce 1, [bug-06a-1](bugs/bug-06a-1.md)) `approval.rs` `summary()`: `hosts: self.hosts_regular.union(&self.hosts_sudo).count() as u32` → `hosts: 0` → `summary_counts_each_kind` fails (today the whole suite stays green).
+5. (Bounce 1) `approval.rs` `summary()`'s `scope_of`: `Scope::Named(named as u32)` → `Scope::Named(1)` → `summary_counts_each_kind` fails.
+6. (Bounce 1) `approval.rs` `host_approval_lines`: `(true, true) => "commands + sudo"` → `(true, true) => "commands"` → `host_approval_lines_list_each_granted_host_with_its_scope` fails.
+7. (Bounce 1) `approval.rs` `host_switch`: in the `"on"` arm, `set.insert(name.to_string());` → `let _ = name;` → `approvals_cmd_host_grants_on_off` fails.
+8. (Bounce 1) `approval.rs` `approvals_cmd`'s `"all off"` arm: add `hosts_regular: a.hosts_regular.clone(), hosts_sudo: a.hosts_sudo.clone(),` before `..SessionApproval::default()` → `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything` fails (today it stays green, because the test no longer fills a host set).
 
 **Do not report a mutation as failing unless the kept, named test is what failed.**
 
@@ -118,6 +124,8 @@ Then write the three tests below.
 5. `grep -c 'PROTOCOL_VERSION: u32 = 2;' src/ipc.rs` prints `1`.
 6. (Preservation) `grep -c 'ApprovalPrompt' src/cli/commands/stream_ask.rs` prints at least `1`, and `grep -c 'CredentialPrompt' src/cli/commands/stream_ask.rs` prints at least `1`.
 7. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+8. ([bug-06a-1](bugs/bug-06a-1.md)) `for t in summary_counts_each_kind host_approval_lines_list_each_granted_host_with_its_scope approvals_cmd_host_grants_on_off; do grep -qE "fn $t\b" src/cli/commands/approval.rs || echo "missing: $t"; done` prints nothing. Today it prints three `missing:` lines. These are tests of live code (`summary()`, `host_approval_lines`, `/approvals host`). Restore them with the state set directly on the `hosts_regular` / `hosts_sudo` sets instead of the deleted `record_session_approval`. Also put the host seeding back into `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything`. Mutations 4–8 must each FAIL: paste each `FAILED` name and its `test result:` line.
+9. ([bug-06a-1](bugs/bug-06a-1.md)) Every test function that `92187c94` deleted is named in the Update Log, with the deleted variant or item it pinned. A restored test is named as restored. `f=docs/dev/milestones/M51-approvals/phase-06a-retire-old-frames.md; log=$(tail -n +$(grep -n '^## Update Log' $f | cut -d: -f1) $f); git show 92187c94 -- src tests | grep -A3 -E '^-\s*#\[(tokio::)?test' | grep -oP '^-\s*(async\s+)?fn\s+\K\w+' | sort -u | while read t; do grep -qw "$t" <<<"$log" || echo "unlisted: $t"; done` prints nothing. Today it prints 54 `unlisted:` lines.
 
 ## Authorizations
 
@@ -373,3 +381,29 @@ kill: (-3146963): No such process
 **Commit:** 92187c947e25ea663007db7b31acf2633f234df1
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-19 (bounced)
+
+- Gates, re-run independently at `3aac358b`: `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0 (`ok. 4778 passed; 0 failed; 10 ignored` for the lib), 16 `test result:` lines, none of them non-`ok.`.
+- Acceptance criteria 1–6, re-run from `bash -c`: 1 prints nothing; 2 prints nothing (grep exit 1); 3 prints `2`; 4 prints nothing; 5 prints `1`; 6 prints `2` and `2`.
+- Mutations 1–3, re-run by the reviewer. Each was made from a scratchpad copy, restored from it and confirmed with `cmp`:
+  - 1 → `cli::program_status_emit::tests::an_approval_prompt_reports_blocked_permission` FAILED, `FAILED. 0 passed; 1 failed`.
+  - 2 → `cli::commands::ask::tests::raw_mode_denies_an_approval_prompt` FAILED, `FAILED. 0 passed; 1 failed`.
+  - 3 → `ipc::tests::the_retired_frames_no_longer_decode` FAILED, `FAILED. 0 passed; 1 failed`.
+- `ApprovalPrompt` maps to blocked/permission: `frame_state` has `R::ApprovalPrompt(_) | R::CredentialPrompt { .. } => Some(State::Blocked)`, and `frame_kind` has `R::ApprovalPrompt(_) => Some(Kind::Permission)`. `CredentialPrompt` keeps `Auth`.
+- `SessionApproval` stays. `summary()` feeds the status bar (`stream_ask.rs:40/62/381`, `chat_loop.rs:16/205`), and `approvals_cmd` backs `/approvals` (`slash.rs:484`). Only `PromptKind`, `prompt_auto_approves`, `record_session_approval`, `mcp_key`, `mcp_tools` and `sandbox_profiles` went. `auto_approves` is now `#[cfg(test)]`, kept for `dispatch_send_input.rs`'s seam through `approval_for_tests`, which is `#[cfg(test)]` too.
+- `src/cli/diff.rs`: at `92187c94^` its only callers were `stream_prompts.rs`'s write and edit-file prompt paths (`:254`, `:302`, `:342`, `:533`, `:776`), which were deleted, plus the one `render_ratatui_tests.rs` test. To check, the reviewer restored the file and its `pub(crate) mod diff;` line on the current tree. Clippy `-D warnings` then fails with 10 `dead_code` errors (`DiffView` is never constructed; `render_diff`, `render_new_file`, `render_unified`, … are never used). Both were removed again, and `mod.rs` was confirmed identical with `cmp`. **Phase 07** (the panel's diff coloured and clipped, 80 rows, Ctrl+O) can restore it with `git show 92187c94^:src/cli/diff.rs`, together with `render_ratatui_tests.rs`'s `approval_diff_long_line_wraps_at_commit` and `commit_diff_rows`. Fact 2's claim that "the diff viewer" was a shared primitive of the `ApprovalPrompt` path was wrong: `stream_prompts_approval.rs` uses only `read_approval_input_panel` and `parse_approval_response`. This is a drafting slip, not executor fault.
+- Fallout outside the closed list: `src/daemon/server/ingress.rs` and `src/cli/status_sections.rs` each change only two test strings, `protocol 1` → `protocol 2` and `this client 1` → `this client 2`, which the bump forced. `ops_tests.rs` drops the dead `EditFilePrompt` arm of its fake client and rewords seven messages; every assertion stays. `ops_config_tests.rs` and `artifact_gate.rs` change wording only. `tests/integration.rs` drops only `ipc_tool_call_response_round_trip` (`ToolCallResponse`). `render_ratatui_tests.rs` drops only the `render_diff` test and its helper. `ApprovalPromptFrame` gained `#[derive(Default)]`, which only tests use. All accepted.
+- Hygiene allowlist: `test src/ipc_tests.rs 2145` and `file src/cli/commands/stream_prompts.rs 811` and their comment blocks are removed. The files are now 1524 and 236 lines, within their caps. No other allowlisted file was touched except `tests/integration.rs`, whose entry (3016) already had slack before the phase (2979 lines at `92187c94^`). Correct.
+- **Deleted-test audit:** `92187c94` deletes 97 test functions. Of these, 94 pin a deleted variant, a deleted item, or a deleted file's own helpers. That covers `ipc_tests.rs`, the `ipc.rs` inline modules, `integration.rs`, `ask.rs`, every `stream.rs` test (each calls `tool_call_panel_*`, `approval_session_label`, `edit_file_auto_approved`, `edit_file_grants_session` or `build_approval_prompt`), the `stream_prompts.rs` `takes_effect_line` / `schedule_write_heading` tests, the five deleted files, `diff.rs` and `render_ratatui_tests.rs`. The `auto_approves` tests in `approval.rs` test code that is now test-only, so they are accepted. Three deleted tests pinned live code, and one surviving test was hollowed out (bug-06a-1):
+  - `summary_counts_each_kind`
+  - `host_approval_lines_list_each_granted_host_with_its_scope`
+  - `approvals_cmd_host_grants_on_off`
+  - the hollowed test: `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything`
+
+  Four mutations of live `approval.rs` code (`summary()` hosts → 0, `Named(n)` → `Named(1)`, the host-lines `commands + sudo` scope, `host_switch` "on" not inserting) leave the **whole** lib suite green: `ok. 4778 passed; 0 failed`. Separately, keeping the host sets through "all off" leaves the hollowed test green. `slash.rs`'s `error_line_names_unexpected_variant_without_dump` lost its leak assertion (a nit). The Update Log names 41 of the 97 deleted tests, and it attributes `approvals_cmd_host_grants_on_off` to `PromptKind`, which that test never used.
+- No new `unwrap`/`expect`/`panic!` in production, no `#[allow]`, no `TODO`. The phase is a net deletion.
+
+**Bugs filed:**
+
+- [bug-06a-1](bugs/bug-06a-1.md) (major, scope_deviation): tests of surviving `SessionApproval` behaviour were deleted (`summary_counts_each_kind`, `host_approval_lines_list_each_granted_host_with_its_scope`, `approvals_cmd_host_grants_on_off`) and `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything` was hollowed out; the Update Log omits 56 of the 97 deleted tests.
