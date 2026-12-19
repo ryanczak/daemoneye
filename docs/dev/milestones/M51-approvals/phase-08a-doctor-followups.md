@@ -1,7 +1,7 @@
 # Phase 08a — doctor-followups: the doctor approvals row, and two fixes to the 07d diff view
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phases 03 (`[approvals]` config) and 07d (`src/cli/diff.rs`)
 **Estimated diff:** about +250 lines, most of them tests.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — reviewed: approved_first_try (done).
 
 ## Goal
 
@@ -269,3 +270,20 @@ kill: (-4048596): No such process
 **Commit:** 9b64026010ce6fb227da2e3a8a4019fde530a7b9
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. The diff touches only the closed file list; the one hygiene allowlist line (`file src/cli/doctor.rs 807`) is Fact 3's — with it removed the gate reports `file src/cli/doctor.rs 807 # over the cap of 800 and not allowlisted`, and `doctor.rs`'s added production lines are wiring only (the `mod`/`use`, the `DoctorInputs.approvals` field and its default, the `gather` tuple arm, the `evaluate` entry). `DoctorInputs` dropped `Eq` (`ApprovalsConfig` is `PartialEq` only); nothing needed it.
+- **Calibration:** `render_unified_text`, `added_lines` and `removed_lines` each carry their own `seen_hunk` loop. The three agree for every input (green ⇔ `+` and not a header ⇔ counted; the same for `-`), and mutating the styling alone or the counts alone each fails `a_content_line_starting_with_dashes_is_a_removed_line`, so drift is caught; a shared helper would make it one rule. Not filed.
+
+Reviewer re-runs (2026-12-19): `cargo fmt --all -- --check` exit 0; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, `grep 'test result' | grep -vc 'ok\.'` → `0`. Mutations, each under `timeout 180`, file copied first and restored (`cmp` exit 0):
+
+1. `approvals_check` ignores `yolo` → `doctor_approvals_warns_while_yolo_is_set ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+2. The deny list always `none` → `doctor_approvals_summarises_the_gates ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+3. The header rule back to any `---`/`+++` line (styling and counts) → `a_content_line_starting_with_dashes_is_a_removed_line ... FAILED`; the styling alone fails at the red assertion (diff.rs:269), the counts alone at the `+1 -1` summary (diff.rs:285).
+4. `viewer_text` back on `trim_start_matches` → `the_viewer_keeps_a_context_lines_own_indent ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+
+No existing test was renamed or removed (`fn` names compared with `git show` per file); the only changed existing assertion is `"approvals"` appended to `doctor_orders_the_checks`. HOME-leak check: `find ~/.daemoneye -newer m51-p08a-marker -type f -not -path '*/var/*'` empty.
