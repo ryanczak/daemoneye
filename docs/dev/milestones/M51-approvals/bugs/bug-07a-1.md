@@ -1,7 +1,7 @@
 # Bug 1 on phase-07a: the view reports YOLO's source as `config` while YOLO is off, and reads a grant scoped `*` as a whole-gate grant
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-19)
 **Filed:** 2026-12-19
 
 ## What's wrong

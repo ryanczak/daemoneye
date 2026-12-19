@@ -93,3 +93,82 @@ fn the_view_counts_every_gate_in_table_order() {
     assert_eq!(keys.len(), 24);
     assert_eq!(state.yolo_source, "off");
 }
+
+fn row<'a>(state: &'a ApprovalState, name: &str) -> &'a GateState {
+    state
+        .gates
+        .iter()
+        .find(|g| g.gate == name)
+        .unwrap_or_else(|| panic!("no {name} row"))
+}
+
+#[test]
+fn the_view_reports_yolo_off_when_the_session_turns_it_off() {
+    let cfg = ApprovalsConfig {
+        yolo: true,
+        ..ApprovalsConfig::default()
+    };
+
+    // The config turns YOLO on and nothing in the session says otherwise.
+    let session = SessionGrants::default();
+    let state = approval_state(&cfg, &session);
+    assert!(state.yolo);
+    assert_eq!(state.yolo_source, "config");
+    let file_edits = row(&state, "file_edits");
+    assert_eq!(
+        (file_edits.mode.as_str(), file_edits.source.as_str()),
+        ("allow", "yolo"),
+        "an ask gate under the config's YOLO"
+    );
+
+    // The session turns it off: off, whatever the config says.
+    let mut session = SessionGrants::default();
+    session.set_yolo(false);
+    let state = approval_state(&cfg, &session);
+    assert!(!state.yolo);
+    assert_eq!(state.yolo_source, "off", "YOLO off reads off");
+    let out = crate::daemon::approval::command::run_approvals_command(&cfg, &mut session, "");
+    assert_eq!(
+        out.lines.last().map(String::as_str),
+        Some("yolo: off"),
+        "the list's last line says YOLO is off: {:?}",
+        out.lines
+    );
+}
+
+#[test]
+fn a_scope_named_star_is_not_a_whole_gate_grant() {
+    use crate::daemon::approval::gate::{AllowSource, Decision, GateRequest, decide};
+    let cfg = ApprovalsConfig::default();
+    let request = GateRequest::scoped(Gate::Scripts, "deploy.sh");
+
+    let mut star = SessionGrants::default();
+    star.grant(Gate::Scripts, Some("*".to_string()))
+        .expect("scripts is grantable");
+    let scripts = row(&approval_state(&cfg, &star), "scripts").clone();
+    assert_eq!(
+        (scripts.mode.as_str(), scripts.source.as_str()),
+        ("ask", "config"),
+        "a grant scoped \"*\" covers only that scope"
+    );
+    assert!(
+        matches!(decide(&cfg, &star, &request), Decision::Ask { .. }),
+        "decide agrees: another script still asks"
+    );
+
+    let mut whole = SessionGrants::default();
+    whole
+        .grant(Gate::Scripts, None)
+        .expect("scripts is grantable");
+    let scripts = row(&approval_state(&cfg, &whole), "scripts").clone();
+    assert_eq!(
+        (scripts.mode.as_str(), scripts.source.as_str()),
+        ("allow", "session"),
+        "a whole-gate grant allows the gate"
+    );
+    assert_eq!(
+        decide(&cfg, &whole, &request),
+        Decision::Allow(AllowSource::Session),
+        "decide agrees"
+    );
+}

@@ -11,12 +11,14 @@ use crate::ipc::{ApprovalState, GateState};
 /// grant, the config's `allow`, YOLO, then the config's mode.
 pub fn approval_state(cfg: &ApprovalsConfig, session: &SessionGrants) -> ApprovalState {
     let yolo = session.yolo_effective(cfg);
-    let yolo_source = if session.yolo_setting() == Some(true) {
-        "session"
-    } else if cfg.yolo {
-        "config"
-    } else {
+    // The source of the YOLO that applies: off whenever it is off, even
+    // with `[approvals] yolo = true` and the session's setting at off.
+    let yolo_source = if !yolo {
         "off"
+    } else if session.yolo_setting() == Some(true) {
+        "session"
+    } else {
+        "config"
     };
     let gates = Gate::ALL
         .iter()
@@ -31,8 +33,11 @@ pub fn approval_state(cfg: &ApprovalsConfig, session: &SessionGrants) -> Approva
 
 fn gate_state(cfg: &ApprovalsConfig, session: &SessionGrants, gate: Gate, yolo: bool) -> GateState {
     let mode = gate.setting(cfg).mode();
-    let scopes = session
-        .scopes(gate)
+    let granted = session.scopes(gate);
+    // A whole-gate grant is a `None` scope; a grant scoped literally "*"
+    // covers only that scope, as `decide` reads it.
+    let whole_gate = granted.iter().any(Option::is_none);
+    let scopes = granted
         .into_iter()
         .map(|scope| scope.unwrap_or_else(|| "*".to_string()))
         .collect::<Vec<_>>();
@@ -46,7 +51,7 @@ fn gate_state(cfg: &ApprovalsConfig, session: &SessionGrants, gate: Gate, yolo: 
             Override::Allow => ("allow", "session"),
             Override::Ask => ("ask", "session"),
         }
-    } else if scopes.iter().any(|s| s == "*") {
+    } else if whole_gate {
         ("allow", "session")
     } else if mode == ApprovalMode::Allow {
         ("allow", "config")

@@ -1,7 +1,7 @@
 # Phase 07a — approvals-daemon: `/approvals` against the daemon's state
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced: [bug-07a-1](bugs/bug-07a-1.md))
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 06b
 **Estimated diff:** about +450 lines, most of it tests. Two new modules, one IPC pair and one handler. No client change.
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — reviewed: bounced to in-progress ([bug-07a-1](bugs/bug-07a-1.md) major). Criteria 6–7 and mutations 6–7 added.
+- 2026-12-19 — architect takeover fixed bug-07a-1; done (escalated).
 
 ## Goal
 
@@ -371,3 +372,34 @@ kill: (-3451519): No such process
 - Files: only the closed list plus the three new `*_tests.rs` files. `approvals_sees_the_config_deny` takes `test_home()` once and writes only to its temp HOME. The HOME-leak check (`find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'`) shows only the two `memory/knowledge/` files the user's own running daemon wrote; nothing from the suite.
 - Tests: the named ten assert behaviour, mostly state and `decide`-visible modes, with few restated strings. Two nits, optional, which the executor may decline. `the_view_reports_an_override_and_a_grant` (`approvals_tests.rs`) seeds no grant, and its `!outcome.lines.is_empty()` adds nothing that `the_view_names_each_gates_mode_and_source` does not already hold. The Update Log pins per-test `… ok` lines, which the Spec's Evidence step says not to do.
 - **Calibration:** the spec named no test for a session YOLO `off` over a config `on`. Its "`*` for a whole-gate grant" also invited the display-string check. Recorded as `spec_bug`.
+
+### 2026-12-19 — architect takeover of bug-07a-1 (Claude Opus 5.5)
+
+**Fixed** in `view.rs`:
+- `yolo_source` now reads `off` whenever the YOLO in effect is off. Otherwise it reads `session` when the session turned YOLO on, else `config`.
+- Rule 4 now tests for a `None` scope (`whole_gate`) rather than the rendered `*`, so a grant scoped literally `"*"` covers only that scope, as `decide` reads it.
+
+**Tests** in `view_tests.rs`:
+- `the_view_reports_yolo_off_when_the_session_turns_it_off`;
+- `a_scope_named_star_is_not_a_whole_gate_grant`, which also checks that `decide` agrees.
+
+**Criterion 6:** prints nothing.
+
+**Mutations 6–7.** Each file was copied, mutated, restored and checked with `cmp`. Each failed with `test result: FAILED. 0 passed; 1 failed`:
+- 6: `if !yolo {` → `if !yolo && !cfg.yolo {`, which brings back `config` for a session that turned YOLO off: `the_view_reports_yolo_off_when_the_session_turns_it_off ... FAILED`.
+- 7: `whole_gate` → `scopes.iter().any(|s| s == "*")`: `a_scope_named_star_is_not_a_whole_gate_grant ... FAILED`.
+
+**Gates.**
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: exit 0, 16 `test result:` lines, all `ok.`; the lib suite reports `test result: ok. 4805 passed; 0 failed; 10 ignored`.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-07a-1](bugs/bug-07a-1.md), `spec_bug`), then a session takeover.
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct takeover).
+- **Scope deviations:** none.
+- **Calibration:**
+  - When a spec gives a display form (`*` for a whole-gate grant), it must say the logic reads the underlying value, not the rendered string.
+  - Name the "config on, session off" case for any value with two sources.
