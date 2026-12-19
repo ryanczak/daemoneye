@@ -1522,3 +1522,59 @@ fn the_retired_frames_no_longer_decode() {
         "ApprovalResponse round-trips: {back:?}"
     );
 }
+
+// ── Approvals (M51 phase-07a) ────────────────────────────────────────────
+
+/// `Request::Approvals` and `Response::Approvals` survive the wire, with a
+/// `GateState` row of each shape in the payload.
+#[test]
+fn approvals_request_and_reply_round_trip() {
+    match roundtrip_req(&Request::Approvals {
+        session_id: "s1".to_string(),
+        args: "file_edits on".to_string(),
+    }) {
+        Request::Approvals { session_id, args } => {
+            assert_eq!(session_id, "s1");
+            assert_eq!(args, "file_edits on");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let resp = Response::Approvals {
+        lines: vec![
+            "file_edits set to allow for this session.".to_string(),
+            "restart          ask (floor)".to_string(),
+            "yolo: on (session)".to_string(),
+        ],
+        state: crate::ipc::ApprovalState {
+            yolo: true,
+            yolo_source: "session".to_string(),
+            gates: vec![
+                crate::ipc::GateState {
+                    gate: "commands".to_string(),
+                    mode: "safe".to_string(),
+                    source: "config".to_string(),
+                    scopes: vec!["build.sh".to_string()],
+                },
+                crate::ipc::GateState {
+                    gate: "mcp".to_string(),
+                    mode: "allow".to_string(),
+                    source: "session".to_string(),
+                    scopes: vec!["*".to_string()],
+                },
+            ],
+        },
+    };
+    match roundtrip_resp(&resp) {
+        Response::Approvals { lines, state } => {
+            assert_eq!(lines.len(), 3, "every line survives the wire");
+            assert_eq!(lines[0], "file_edits set to allow for this session.");
+            assert!(state.yolo);
+            assert_eq!(state.yolo_source, "session");
+            assert_eq!(state.gates.len(), 2);
+            assert_eq!(state.gates[0].scopes, vec!["build.sh"]);
+            assert_eq!(state.gates[1].scopes, vec!["*"]);
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}

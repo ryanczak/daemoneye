@@ -488,6 +488,7 @@ impl Response {
             Response::Ok => "Ok",
             Response::SessionCounters { .. } => "SessionCounters",
             Response::McpServers { .. } => "McpServers",
+            Response::Approvals { .. } => "Approvals",
             Response::ShellList { .. } => "ShellList",
             Response::ShellLogList { .. } => "ShellLogList",
             Response::ShellLog { .. } => "ShellLog",
@@ -620,6 +621,32 @@ pub struct ApprovalPromptFrame {
     /// it; `None` when the gate offers no grant.
     #[serde(default)]
     pub session_offer: Option<String>,
+}
+
+/// One gate's view as `/approvals` reports it (M51 07a): its effective
+/// mode, where that mode comes from, and the scopes granted.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GateState {
+    /// The gate's config key (`Gate::key()`).
+    pub gate: String,
+    /// The effective mode: `ApprovalMode::as_str()`.
+    pub mode: String,
+    /// `config`, `session`, `yolo` or `floor`.
+    pub source: String,
+    /// The scopes granted this gate: each grant's name, `*` for a
+    /// whole-gate grant.
+    pub scopes: Vec<String>,
+}
+
+/// The whole approval view (M51 07a): every gate plus the session's YOLO.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ApprovalState {
+    /// Whether YOLO is in effect for this session.
+    pub yolo: bool,
+    /// `config`, `session` or `off`.
+    pub yolo_source: String,
+    /// One entry per gate, in `Gate::ALL` order.
+    pub gates: Vec<GateState>,
 }
 
 /// The answer a panel sends for one `ApprovalPromptFrame`.

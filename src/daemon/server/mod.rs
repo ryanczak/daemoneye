@@ -2,6 +2,7 @@
 //! quick-return handlers, and the `handle_ask` orchestrator.
 //! Split across submodules in phase-08; the public surface is re-exported here.
 
+mod approvals;
 mod ask;
 mod catchup;
 mod chat_presence;
@@ -180,6 +181,9 @@ where
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,
         Request::McpList => {
             mcp::handle_mcp_list(tx, state).await?;
+        }
+        Request::Approvals { session_id, args } => {
+            approvals::handle_approvals(tx, state, session_id, args).await?;
         }
         Request::ScheduleSetSandbox { job_id, sandbox } => {
             schedules::handle_schedule_set_sandbox(tx, state, job_id, sandbox).await?;

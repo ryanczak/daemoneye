@@ -1,7 +1,7 @@
 # Phase 07a — approvals-daemon: `/approvals` against the daemon's state
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phase 06b
 **Estimated diff:** about +450 lines, most of it tests. Two new modules, one IPC pair and one handler. No client change.
@@ -142,3 +142,74 @@ Every change answers with a confirmation line, then the list.
 - Docs (08).
 
 ## Update Log
+
+### Update — 2026-12-19 06:14 (started)
+
+Work begun: wire types, `SessionGrants` accessors, the view, the command
+interpreter, the IPC handler and the ten named tests.
+
+### Update — 2026-12-19 07:32 (end-to-end verification)
+
+All five edits landed and the ten named tests exist and pass. Evidence below is
+pinned from real runs; each acceptance criterion was run as its own command.
+
+**Acceptance criterion 1 — the ten named tests exist** (`for t in …; do grep
+-rqE "fn $t\b" src || echo "missing: $t"; done`): no output — every name is
+present.
+
+**Acceptance criterion 2 — the IPC variants** (`grep -c 'Approvals {'
+src/ipc.rs`): `2` (one on `Request`, one on `Response`).
+
+**Acceptance criterion 3 — the three new modules** (`ls
+src/daemon/approval/view.rs src/daemon/approval/command.rs
+src/daemon/server/approvals.rs`): all three listed.
+
+**Acceptance criterion 4 — the client untouched** (`grep -c 'SessionApproval'
+src/cli/commands/approval.rs`): `42` — preserved for phase 07b.
+
+**Acceptance criterion 5 — no failing suite** (`cargo test 2>&1 | grep 'test
+result' | grep -vc 'ok\.'`): `0` — 16 `test result: ok.` lines, none failing.
+
+**The named tests, from the live `cargo test --lib` run:**
+
+```
+test daemon::approval::command::tests::approvals_list_names_every_gate ... ok
+test daemon::approval::command::tests::approvals_rejects_an_unknown_gate_or_verb ... ok
+test daemon::approval::command::tests::approvals_on_and_ask_set_a_session_override ... ok
+test daemon::approval::command::tests::approvals_refuses_the_floor_and_a_config_deny ... ok
+test daemon::approval::command::tests::approvals_yolo_on_warns_and_names_the_floor ... ok
+test daemon::approval::command::tests::approvals_revoke_clears_a_gate_and_all ... ok
+test daemon::approval::view::tests::the_view_names_each_gates_mode_and_source ... ok
+test daemon::approval::view::tests::yolo_shows_in_the_view_but_not_on_the_floor_or_a_deny ... ok
+test daemon::server::approvals::tests::the_approvals_request_acts_on_the_session ... ok
+test ipc::tests::approvals_request_and_reply_round_trip ... ok
+```
+
+**Mutation checks** (each applied once to the file, named test confirmed
+FAILING, file restored and `cmp`-confirmed):
+
+1. `view.rs` skips the floor rule → `test
+   daemon::approval::view::tests::yolo_shows_in_the_view_but_not_on_the_floor_or_a_deny
+   ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0
+   measured; 4812 filtered out`.
+2. `view.rs` checks YOLO before `deny` → same named test `FAILED` — `test
+   result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4812 filtered
+   out`.
+3. `command.rs` maps `<gate> on` to `Override::Ask` → `test
+   daemon::approval::command::tests::approvals_on_and_ask_set_a_session_override
+   ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0
+   measured; 4812 filtered out`.
+4. `command.rs` leaves `yolo_turned_on` false on `yolo on` → `test
+   daemon::approval::command::tests::approvals_yolo_on_warns_and_names_the_floor
+   ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0
+   measured; 4812 filtered out`.
+5. The handler runs the command on a fresh `SessionGrants::default()` → `test
+   daemon::server::approvals::tests::the_approvals_request_acts_on_the_session
+   ... FAILED` — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0
+   measured; 4812 filtered out`.
+
+**Positive control.** Mutation 5 is the positive control for the handler test:
+running the command on a throwaway grants object — the state a broken handler
+would report — turns `the_approvals_request_acts_on_the_session` red, so the
+green run proves the handler acted on the session's own `SessionGrants` and the
+reply's view is derived from it.

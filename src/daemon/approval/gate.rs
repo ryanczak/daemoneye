@@ -317,9 +317,25 @@ impl SessionGrants {
         self.yolo = None;
     }
 
+    /// The scopes granted `gate`, in grant order: `None` for a whole-gate
+    /// grant, `Some(name)` for a scoped one.
+    pub fn scopes(&self, gate: Gate) -> Vec<Option<String>> {
+        self.grants.get(&gate).cloned().unwrap_or_default()
+    }
+
+    /// The session's override of `gate`, if any.
+    pub fn override_of(&self, gate: Gate) -> Option<Override> {
+        self.overrides.get(&gate).copied()
+    }
+
+    /// The session's YOLO setting, independent of `cfg.yolo`.
+    pub fn yolo_setting(&self) -> Option<bool> {
+        self.yolo
+    }
+
     /// Whether YOLO is in effect for this session: the session's setting,
     /// else `cfg.yolo`.
-    fn yolo_effective(&self, cfg: &ApprovalsConfig) -> bool {
+    pub fn yolo_effective(&self, cfg: &ApprovalsConfig) -> bool {
         self.yolo.unwrap_or(cfg.yolo)
     }
 }

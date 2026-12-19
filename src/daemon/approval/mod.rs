@@ -9,6 +9,8 @@
 
 pub mod ask;
 pub mod budget;
+pub mod command;
 pub mod gate;
 pub mod safe;
 mod safe_words;
+pub mod view;

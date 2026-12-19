@@ -227,6 +227,14 @@ pub enum Request {
     ConfigRunning,
     /// Subscribe this connection to the notice bus.
     Subscribe { filter: crate::bus::Filter },
+    /// Run one `/approvals <args>` command against a session's approval
+    /// state (M51 07a). Answered with `Response::Approvals`.
+    Approvals {
+        /// The chat session whose approval state the command acts on.
+        session_id: String,
+        /// The command's arguments, e.g. `""`, `"file_edits on"`, `"yolo off"`.
+        args: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -247,6 +255,14 @@ pub enum Response {
     Ok,
     /// Every configured MCP server, with its state, transport and tools (M44 04b).
     McpServers { servers: Vec<McpServerInfo> },
+    /// The `/approvals` panel (M51 07a): the command's lines and the
+    /// session's resulting approval state.
+    Approvals {
+        /// The panel lines, confirmations first, then the list.
+        lines: Vec<String>,
+        /// The session's approval state after the command ran.
+        state: ApprovalState,
+    },
     /// Every PTY shell the daemon runs, with its state and last command (M23).
     ShellList { shells: Vec<ShellInfo> },
     /// The recordings `ShellLogList` matched, newest first and capped at its
