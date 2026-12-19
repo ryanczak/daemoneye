@@ -1,7 +1,7 @@
 # Phase 07a — approvals-daemon: `/approvals` against the daemon's state
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-19
 **Depends on:** phase 06b
 **Estimated diff:** about +450 lines, most of it tests. Two new modules, one IPC pair and one handler. No client change.
@@ -213,3 +213,141 @@ running the command on a throwaway grants object — the state a broken handler
 would report — turns `the_approvals_request_acts_on_the_session` red, so the
 green run proves the handler acted on the session's own `SessionGrants` and the
 reply's view is derived from it.
+
+### Update — 2026-12-19 07:36 (complete, server-authored)
+
+**Summary:** Phase 07a is implemented and committed (`7baedd9`, 14 files, +969). The three new modules are in place: `view.rs` builds an `ApprovalState` per gate in `Gate::ALL` order following `decide`'s precedence (deny → floor → session override → whole-gate grant → config allow → YOLO → config mode), `command.rs` interprets the `/approvals` grammar (list, `<gate> on/ask/off`, `revoke <gate>` / `revoke all` / `all off` / `reset`, `yolo on/off` with the `YOLO_WARNING` const and `yolo_turned_on`), and `server/approvals.rs` dispatches `Request::Approvals` beside `McpList` — ghost ids refused, unknown sessions get `Error: no such session` with `ApprovalState::default()`, and the command runs under `with_sessions` (off the `.await`, via `spawn_blocking`) against the running config's `[approvals]`. `SessionGrants` gained the three read accessors plus a public `yolo_effective`; the two wire structs landed in `ipc_types.rs` with the `Response` kind-name arm updated; `Request`/`Response::Approvals` variants added with no protocol bump.
+
+**Notes for review**
+
+- **Adaptation:** the spec said `src/daemon/approval/gate.rs` is 434 lines; it now carries the accessors inline (~455), well under the 800 cap. `server/approvals.rs` uses `spawn_blocking` around the lock section because `with_sessions` is a blocking std-mutex closure — this satisfies "never hold the session lock across an `.await`" while keeping the handler async.
+- **Handler test config:** `approvals_sees_the_config_deny` pins the deny behavior through a temp-HOME config file rather than installing a global `ConfigHandle` — installing the process-wide handle leaked into unrelated HOME-based tests (sandbox_open, ask_skill, shell::session) and broke 7 of them; uninstalled `config::current()` re-reads the file per call, which is the documented test behavior.
+- **Mutation checks:** all five ran; each named test FAILED under its mutation and passed after restore (`cmp`-verified). Mutation 5 doubles as the positive control for the handler test.
+- **Verification:** `cargo fmt --all -- --check` clean, clippy `-D warnings` clean, full `cargo test` green (16 suites, all `ok.`, AC5 count 0). Status left `in-progress` per the lifecycle; completion bookkeeping is the server's.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.22.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.09s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.70s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3450804): No such process
+kill: (-3451519): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-07a-approvals-daemon.md` — +72 -1
+- `src/daemon/approval/command.rs` — +180 -0
+- `src/daemon/approval/command_tests.rs` — +227 -0
+- `src/daemon/approval/gate.rs` — +17 -1
+- `src/daemon/approval/mod.rs` — +2 -0
+- `src/daemon/approval/view.rs` — +69 -0
+- `src/daemon/approval/view_tests.rs` — +95 -0
+- `src/daemon/server/approvals.rs` — +76 -0
+- `src/daemon/server/approvals_tests.rs` — +127 -0
+- `src/daemon/server/mod.rs` — +4 -0
+- `src/ipc.rs` — +16 -0
+- `src/ipc_tests.rs` — +56 -0
+- `src/ipc_types.rs` — +27 -0
+
+**Commit:** 7baedd922a96de0fb9ed0282722882b30a7d5ed7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
