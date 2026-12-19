@@ -1,6 +1,7 @@
-**Active milestone:** M51 One approval gate
-([`README.md`](milestones/M51-approvals/README.md)), scoped 2026-12-17,
-release 2.23.0. DaemonEye as an MCP server moves after M51.
+**Active milestone:** none. Next: DaemonEye as an MCP server (not yet scoped).
+M51 One approval gate
+([`README.md`](milestones/M51-approvals/README.md)) closed 2026-12-19 as
+`2.23.0`.
 M50 Live sandboxes
 ([`README.md`](milestones/M50-live-sandboxes/README.md)) closed 2026-12-17 as
 `2.22.0`.
@@ -24,9 +25,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none — every M51 phase is done (phase 10 approved 2026-12-19,
-phase 09 closed). The milestone close (retrospective, CHANGELOG, 2.23.0) waits
-on the PE's sign-off.
+**Active phase:** none — M51 closed 2026-12-19 as `2.23.0` (tagged, not yet
+pushed). The next milestone (DaemonEye as an MCP server) waits on the PE.
 Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
 done 2026-12-19 (architect, directly; `architecture.md` § 1 / § 4 wording PE-approved).

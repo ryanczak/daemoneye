@@ -988,11 +988,12 @@ model    = "claude-sonnet-4-6"
 # extra_patterns = ["MYCO-[A-Z0-9]{32}", "sk_live_[A-Za-z0-9]{32}"]
 
 # [approvals]
-# commands       = true    # non-sudo terminal commands auto-approve at session start
-# sudo           = false
-# scripts        = false
-# runbooks       = false
-# file_edits     = false
+# commands       = "safe"  # read-only commands run unasked, the rest ask
+# sudo           = "ask"   # every gate: "ask" | "allow" | "deny"
+# scripts        = "ask"
+# file_edits     = "ask"
+# deletes        = "ask"
+# yolo           = false   # true starts every chat in YOLO (the floor still asks)
 # ghost_commands = false
 
 # [ghost]
@@ -1191,16 +1192,18 @@ The default analyze route runs the runbook analysis for webhook alerts at `warni
 
 ### `[approvals]` section
 
-Seeds the approval state at the start of every session — for `daemoneye chat` and `daemoneye ask` alike. Setting a class to `true` pre-grants approval for that whole class, so the per-call `[Y]es / [A]pprove session / [N]o` prompt is skipped for it. `/approvals revoke` gates everything again for the rest of the session, regardless of these defaults. See § **Collaborative Execution & Safety** for the runtime `/approvals` controls.
+One key per approval gate, 24 in all. § **Collaborative Execution & Safety** lists every gate, its default, the floor and the order in which a call is decided; `daemoneye config explain approvals.<gate>` explains one. A change applies on `daemoneye reload`, with no restart. Session grants, `/approvals` overrides and YOLO live in the daemon for the session and are never written here.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `commands` | bool | `true` | Non-sudo terminal commands. Defaults to `true` because they run as the daemon user and are bounded by OS file permissions — the same trust model ghost shells use. |
-| `sudo` | bool | `false` | Sudo terminal commands. |
-| `scripts` | bool | `false` | All `write_script` calls. |
-| `runbooks` | bool | `false` | All `write_runbook` calls. |
-| `file_edits` | bool | `false` | All `edit_file` calls. |
-| `ghost_commands` | bool | `false` | Let ghost shells run non-sudo commands without the script being listed in the runbook's `auto_approve_scripts`. OR-ed with the per-runbook `auto_approve_commands` frontmatter field. |
+| `commands` | mode | `"safe"` | `run_terminal_command` on the daemon host, not sudo. `"safe"` runs what the read-only classifier passes and asks the rest. In 2.22.0 every such command ran unasked. |
+| `remote_commands` | mode | `"ask"` | The same on a configured `[hosts.*]` host; also takes `"safe"`. |
+| every other gate (`sudo`, `file_edits`, `scripts`, `runbooks`, `agents`, `deletes`, `schedules`, …) | mode | `"ask"` | `"ask"`, `"allow"` or `"deny"`. A floor gate (`new_hosts`, `sandbox_escape`, `restart`) takes only `"ask"` or `"deny"`: `"allow"` refuses the config. |
+| `yolo` | bool | `false` | Start every chat in YOLO. `doctor` warns while it is set. |
+| `safe_commands.add` / `safe_commands.remove` | list | `[]` | Commands added to or removed from the classifier's built-in list; an entry in `remove` is never safe. |
+| `ghost_commands` | bool | `false` | Let ghost shells run non-sudo commands without the script being listed in the runbook's `auto_approve_scripts`. OR-ed with the per-runbook `auto_approve_commands` frontmatter field. Ghosts are not on the gate. |
+
+A legacy boolean still loads, with a warning naming the string to write: `true` reads as `"allow"` and `false` as `"ask"`.
 
 ### `[webhook]` section
 
