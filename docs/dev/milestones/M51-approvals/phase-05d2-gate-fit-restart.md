@@ -1,7 +1,7 @@
 # Phase 05d2 — gate-fit-restart: `trial_sandbox`, `apply_sandbox_fit` and `restart_daemon` through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** in-progress (bounced 2026-12-18 — [bug-05d2-1](bugs/bug-05d2-1.md))
 **Drafted:** 2026-12-18
 **Depends on:** phase 05d1 (the `artifact_gate` helper and its `Asker`, and the route-test pattern)
 **Estimated diff:** about +550 lines, most of it tests. There are three prompt sites, one argument and two struct fields to thread, and three route lines.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-18 — drafted (todo).
+- 2026-12-18 — reviewed: bounced to in-progress ([bug-05d2-1](bugs/bug-05d2-1.md) minor). Criteria 7–8 and mutation 8 added.
 
 ## Goal
 
@@ -132,6 +133,7 @@ In `dispatch_config_tests.rs`:
 5. `ask_and_record` uses `Gate::Fit` instead of `Gate::Restart` → `yolo_never_approves_a_restart` fails.
 6. The trial caller drops `count == 0 &&` → `the_first_trial_asks_and_a_later_one_does_not` (an existing test) fails.
 7. The apply gate call's `Asker` gets `human: true` → `an_unattended_apply_refuses` fails.
+8. (Bounce 1, [bug-05d2-1](bugs/bug-05d2-1.md)) `src/daemon/approval/ask.rs`'s `no_human_text` `if floor {` → `if false && floor {` → `the_restart_route_carries_the_turns_human` fails (today it stays green). Other tests may fail too.
 
 Mutations 2–4 sit in `route.rs`, which only a route test reaches. If a mutation leaves its named test green, the test is wrong: fix the test. **Do not report a mutation as failing unless the kept, named test is what failed.**
 
@@ -155,6 +157,8 @@ Mutations 2–4 sit in `route.rs`, which only a route test reaches. If a mutatio
 4. (Preservation) `grep -c 'fn the_first_trial_asks_and_a_later_one_does_not' src/daemon/executor/dispatch_fit.rs` prints `1`.
 5. (Preservation) `grep -c 'PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` prints `1`.
 6. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+7. ([bug-05d2-1](bugs/bug-05d2-1.md)) `grep -c 'cannot be false' src/daemon/executor/dispatch_config_restart.rs; grep -c 'Ok(false)' src/daemon/executor/dispatch_fit.rs; grep -c '/approvals") ||' src/daemon/executor/dispatch_config_tests.rs` prints `0` three times. Today it prints `1` three times. The two doc comments are rewritten, not deleted: `ask_and_record`'s says the floor gate is never approved by config or YOLO and refuses an unattended turn; `ask_once`'s names `Ok(Ok(()))` and `Ok(Err(outcome))`.
+8. ([bug-05d2-1](bugs/bug-05d2-1.md)) `grep -cF 'gate is always asked and nobody is there' src/daemon/executor/dispatch_config_tests.rs` prints `1`. Today it prints `0`. `the_restart_route_carries_the_turns_human` also asserts that the text does not contain `/approvals`. Mutation 8 makes it FAIL (paste the `FAILED` name and the `test result:` line).
 
 ## Authorizations
 
@@ -379,3 +383,33 @@ kill: (-2040219): No such process
 **Commit:** c6606e68adea14664e031a4bb9ea2ec82b689f82
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-18 (bounced)
+
+- Gates, re-run independently at `ba7a2f0e`: `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` exit 0 (`ok. 4862 passed; 0 failed; 10 ignored` for the lib), with no non-`ok.` `test result:` line.
+- Acceptance criteria 1–6, re-run from `bash -c`: 1 and 2 print nothing; 3 prints `2`; 4 prints `1`; 5 prints `1`; 6 prints `0`.
+- The reviewer re-ran mutations 2, 3 and 4 (`route.rs`). Each was made from a scratchpad copy, restored from it, and confirmed with `cmp`.
+  - 2 (`TrialEnv` `human: true`) → `dispatch_sandboxes::tests::the_fit_routes_carry_the_turns_human` FAILED at its trial call (`:2079`), `FAILED. 0 passed; 1 failed`.
+  - 3 (`ApplyEnv` `human: true`) → the same test FAILED at its apply call (`:2125`), `FAILED. 0 passed; 1 failed`.
+  - 4 (config arm `true`) → `dispatch_config::tests::the_restart_route_carries_the_turns_human` FAILED, `FAILED. 0 passed; 1 failed`.
+  - An extra probe: `ask.rs`'s `no_human_text` `if floor {` → `if false && floor {` leaves `the_restart_route_carries_the_turns_human` green. Its `/approvals || nobody is there` assertion accepts the non-floor text (bug-05d2-1, item 3).
+- Inline tests at `d96aad1f`: no test fn was removed from `dispatch_fit.rs`, `dispatch_fit_apply.rs` or `dispatch_config_tests.rs`. These conversions are accepted:
+  - `TrialPrompt`, `ApplyFitPrompt` and `RestartPrompt` fields became `ApprovalPrompt` frame fields (target → `where_label`, grants/plan/keys → `lines`), with gate, tool and `session_offer: None` added.
+  - The "declined" and "not restarted" texts became the gate's `Error: <tool> was denied by the user.`.
+  - `a_reply_for_another_prompt_is_a_denial` still refuses, now asserting `answered another prompt`.
+- `a_restart_asks_the_restart_gate` drives `ask_and_record` directly. That reasoning is confirmed: `config::pending_restart_keys()` (`src/config/handle.rs:201`) is `HANDLE…map(…).unwrap_or_default()`, so it is empty with no installed handle. The test still checks gate `restart`, `floor`, `session_offer: None` and a `waiting for a restart: sandbox.enabled` line. `Once` records the intent and `Deny` (through `run_restart`) records none.
+- No sbx call, write or intent before an approval. `trial_sandbox` writes its draft and runs `check_draft` before asking, as M49 designed. The sbx trial and the `fit_trials` count come after `ask_once`. `apply_sandbox_fit` only reads and plans before the gate, and `commit_apply` follows it. `restart_daemon` records `pending_restart` only after the gate's `Ok(())`.
+- Masking: the trial grants, the apply plan and unproven lines, and the restart key and ghost-run lines all go through `mask_sensitive`. The scope, subject and where-label is the parsed `FitTarget`, a job id or runbook name.
+- Files outside the closed list:
+  - `file_ops/ops_config_tests.rs` (+1, a `true` argument) is necessary fallout. It calls `dispatch_config::dispatch`, whose signature the spec changed. The closed list missed it, which is a spec gap.
+  - `the_fit_routes_carry_the_turns_human` was put in `dispatch_sandboxes.rs` rather than next to `dispatch_fit.rs`'s trial tests, to reuse that module's `fake`, `PortWriter` and `tokio_block` route-test helpers (05d1's pattern). It is test-only and mutation-proven, but the Update Log does not say so. Accepted as a nit scope deviation; no move is asked.
+- A new `#[allow(clippy::too_many_arguments)]` on `dispatch_config::dispatch`, which now has 8 parameters because of the `human` argument the spec mandated. The crate has 76 of these, so this is accepted.
+- Real-HOME check: `find ~/.daemoneye -newer …/m51-p05d2-marker -type f -not -path '*/var/*'` prints `memory/knowledge/fitgirl-repack-freearc-extraction.md`. It was modified 14:53, `updated: 2026-12-18T22:53:34Z`, by the user's live daemon (a knowledge memory about `~/Downloads/foo`). It is not a test leak.
+- `sbx ls --json`: only `de-chat-9e6c18979ef2ea3c` and `de-shell-8f5ba0d983ee`, the user's own.
+
+**Bugs filed:**
+
+- [bug-05d2-1](bugs/bug-05d2-1.md) (minor):
+  - `ask_and_record`'s doc comment says the floor gate means "`human` cannot be false", which is false.
+  - `ask_once`'s doc comment still says `Ok(false)`.
+  - `the_restart_route_carries_the_turns_human` accepts the non-floor `/approvals` refusal.
