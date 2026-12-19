@@ -1,14 +1,16 @@
 //! The skill writers' executor arm (M47 phase 07b): `install_skill`,
-//! `update_skill` and `remove_skill`, behind the install pipeline's
-//! always-asked file-edit panel. A refusal — an invalid or dangerous skill,
+//! `update_skill`, `remove_skill` and `write_skill`, behind the one `skills`
+//! gate, never session-granted. A refusal — an invalid or dangerous skill,
 //! a name already installed, a modified skill without `force`, an unknown
 //! name — comes back with no prompt. A child module of
 //! `src/daemon/executor/mod.rs`.
 
 use super::client::with_keepalive_client;
-use super::file_ops::await_edit_file_response;
 use super::*;
 use crate::ai::types::SkillCall;
+use crate::daemon::approval::gate::Gate;
+use crate::daemon::executor::knowledge::artifact_gate;
+use crate::daemon::session::SessionStore;
 
 /// The prologue every writer shares: skills disabled, then a ghost. The
 /// wording follows `dispatch_skill_call`'s and `write_kit`'s.
@@ -74,6 +76,8 @@ pub(super) async fn dispatch_skill_call_write<C>(
     client: &mut C,
     is_ghost: bool,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -83,12 +87,33 @@ where
     }
     match call {
         SkillCall::Install { source, name } => {
-            install_skill(id, source, name.as_deref(), session_id, client).await
+            install_skill(
+                id,
+                source,
+                name.as_deref(),
+                session_id,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
         SkillCall::Update { name, r#ref, force } => {
-            update_skill(id, name, r#ref.as_deref(), *force, session_id, client).await
+            update_skill(
+                id,
+                name,
+                r#ref.as_deref(),
+                *force,
+                session_id,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
-        SkillCall::Remove { name } => remove_skill(id, name, session_id, client).await,
+        SkillCall::Remove { name } => {
+            remove_skill(id, name, session_id, sessions, human, client).await
+        }
         SkillCall::Write {
             name,
             path,
@@ -100,6 +125,8 @@ where
                 path.as_deref().unwrap_or("SKILL.md"),
                 content,
                 session_id,
+                sessions,
+                human,
                 client,
             )
             .await
@@ -155,6 +182,8 @@ async fn install_skill<C>(
     source: &str,
     name: Option<&str>,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -198,20 +227,22 @@ where
     let content = crate::ai::mask_sensitive(&content);
 
     let target = crate::config::skills_dir().join(&selected);
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: format!("{}/ (the whole skill directory)", target.display()),
-            operation: "create".to_string(),
-            existing_content: None,
-            new_content: Some(content),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = format!("{}/ (the whole skill directory)", target.display());
+    let mut call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        "install_skill",
+        Gate::Skills,
+        &selected,
+        "Install skill",
+        &selected,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(&where_label, None, &content);
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
 
@@ -255,12 +286,15 @@ fn read_selected_skill_md(
 }
 
 /// `update_skill(name, ref?, force?)`.
+#[allow(clippy::too_many_arguments)]
 async fn update_skill<C>(
     id: &str,
     name: &str,
     new_ref: Option<&str>,
     force: bool,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -321,23 +355,25 @@ where
         .ok()
         .map(|s| crate::ai::mask_sensitive(&s));
 
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: format!(
-                "{}/ (the whole skill directory)",
-                crate::config::skills_dir().join(name).display()
-            ),
-            operation: "edit".to_string(),
-            existing_content: existing,
-            new_content: Some(content),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = format!(
+        "{}/ (the whole skill directory)",
+        crate::config::skills_dir().join(name).display()
+    );
+    let mut call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        "update_skill",
+        Gate::Skills,
+        name,
+        "Update skill",
+        name,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(&where_label, existing.as_deref(), &content);
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
 
@@ -382,6 +418,8 @@ async fn remove_skill<C>(
     id: &str,
     name: &str,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -394,25 +432,31 @@ where
     let existing = std::fs::read_to_string(skills_dir.join(name).join("SKILL.md"))
         .map(|s| crate::ai::mask_sensitive(&s))
         .ok();
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: format!(
-                "{}/ (the whole skill directory)",
-                skills_dir.join(name).display()
-            ),
-            operation: "delete".to_string(),
-            existing_content: Some(existing.unwrap_or_else(|| {
-                "The directory is already gone; only the lock entry is removed.".to_string()
-            })),
-            new_content: None,
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = format!(
+        "{}/ (the whole skill directory)",
+        skills_dir.join(name).display()
+    );
+    let mut call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        "remove_skill",
+        Gate::Skills,
+        name,
+        "Remove skill",
+        name,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(
+        &where_label,
+        Some(&existing.unwrap_or_else(|| {
+            "The directory is already gone; only the lock entry is removed.".to_string()
+        })),
+        "",
+    );
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
 
@@ -442,12 +486,15 @@ where
 }
 
 /// `write_skill(name, path?, content)` — the model authors one skill file.
+#[allow(clippy::too_many_arguments)]
 async fn write_skill<C>(
     id: &str,
     name: &str,
     path: &str,
     content: &str,
     session_id: Option<&str>,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -472,27 +519,24 @@ where
         Err(text) => return Ok(send_text(client, id, &text).await),
     };
 
-    let operation = if plan.existing.is_some() {
-        "edit"
-    } else {
-        "create"
-    };
     let existing = plan.existing.as_deref().map(crate::ai::mask_sensitive);
     let new_content = crate::ai::mask_sensitive(content);
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: plan.target.display().to_string(),
-            operation: operation.to_string(),
-            existing_content: existing,
-            new_content: Some(new_content),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = plan.target.display().to_string();
+    let mut call = artifact_gate::gate_call(
+        artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        "write_skill",
+        Gate::Skills,
+        name,
+        "Write skill file",
+        name,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(&where_label, existing.as_deref(), &new_content);
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
 

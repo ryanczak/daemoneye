@@ -64,9 +64,28 @@ pub(in crate::daemon::executor) async fn ask<C: ToolClient>(
     )
 }
 
+/// Ask the gate and bump the file-edit counters on the answer — the same
+/// counting `await_edit_file_response` does for the panel it replaces.
+pub(in crate::daemon::executor) async fn ask_counted<C: ToolClient>(
+    call: &GateCall,
+    sessions: &SessionStore,
+    client: &mut C,
+) -> anyhow::Result<Result<(), ToolCallOutcome>> {
+    let outcome = ask(call, sessions, client).await?;
+    match &outcome {
+        Ok(()) => crate::daemon::stats::inc_file_edits_approved(),
+        Err(_) => crate::daemon::stats::inc_file_edits_denied(),
+    }
+    Ok(outcome)
+}
+
 /// A writer's diff: the existing text → the new text (empty → new for a
 /// new file); `None` when nothing changes.
-pub(super) fn writer_diff(label: &str, old: Option<&str>, new: &str) -> Option<String> {
+pub(in crate::daemon::executor) fn writer_diff(
+    label: &str,
+    old: Option<&str>,
+    new: &str,
+) -> Option<String> {
     let old = old.unwrap_or("");
     if old == new {
         return None;

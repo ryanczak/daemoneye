@@ -5,6 +5,7 @@
 use super::*;
 use crate::ai::types::SkillCall;
 use crate::daemon::executor::client::StreamClient;
+use crate::ipc::ApprovalAnswer;
 use crate::ipc::Request;
 use std::io::Cursor;
 
@@ -23,12 +24,11 @@ fn home_with_source(body: &str) -> (crate::TestHomeGuard, tempfile::TempDir, std
     (guard, dir, src)
 }
 
-/// The reply line the client reads: an `EditFileResponse` for `id`.
-fn reply(id: &str, approved: bool) -> Vec<u8> {
-    let line = serde_json::to_string(&Request::EditFileResponse {
+/// The reply line the client reads: an `ApprovalResponse` for `id`.
+fn reply(id: &str, answer: ApprovalAnswer) -> Vec<u8> {
+    let line = serde_json::to_string(&Request::ApprovalResponse {
         id: id.to_string(),
-        approved,
-        user_message: None,
+        answer,
     })
     .expect("reply serialises");
     format!("{line}\n").into_bytes()
@@ -59,9 +59,17 @@ async fn run_writer_id(
     let mut reader = tokio::io::BufReader::new(Cursor::new(reply_line));
     let mut out = Vec::new();
     let mut client = StreamClient::new(&mut out, &mut reader);
-    let outcome = dispatch_skill_call_write(call, id, &mut client, false, Some("s1"))
-        .await
-        .expect("dispatch returns Ok");
+    let outcome = dispatch_skill_call_write(
+        call,
+        id,
+        &mut client,
+        false,
+        Some("s1"),
+        &SessionStore::default(),
+        true,
+    )
+    .await
+    .expect("dispatch returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
         panic!("expected a Result, got {outcome:?}");
     };
@@ -97,14 +105,14 @@ async fn remove_skill_refuses_an_unknown_name_with_no_prompt() {
         &SkillCall::Remove {
             name: "nope".into(),
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("no skill named"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt for an unknown name: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt for an unknown name: {sent:?}"
     );
 }
 
@@ -120,44 +128,45 @@ async fn remove_skill_removes_after_approval() {
         &SkillCall::Remove {
             name: "probe".into(),
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert_eq!(text, "removed probe", "got: {text}");
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    let crate::ipc::Response::EditFilePrompt {
-        operation,
-        always_asked,
-        existing_content,
-        new_content,
-        path,
-        ..
-    } = prompt
-    else {
+    let crate::ipc::Response::ApprovalPrompt(frame) = prompt else {
         unreachable!()
     };
     {
-        assert_eq!(operation, "delete");
-        assert!(*always_asked, "a skill remove is never session-approved");
+        assert_eq!(frame.tool, "remove_skill");
+        assert_eq!(frame.gate, "skills");
+        assert_eq!(
+            frame.session_offer, None,
+            "a skill remove is never session-approved"
+        );
+        let diff = frame.diff.as_deref().expect("the panel shows the diff");
         assert!(
-            existing_content
+            diff.contains("Remove me."),
+            "the panel shows the SKILL.md: {diff}"
+        );
+        assert!(
+            !diff
+                .lines()
+                .any(|l| l.starts_with('+') && l.contains("Remove me.")),
+            "a delete carries only the existing content, as delete_kit does: {diff}"
+        );
+        assert!(
+            frame
+                .where_label
                 .as_deref()
-                .is_some_and(|c| c.contains("Remove me.")),
-            "the panel shows the SKILL.md: {existing_content:?}"
-        );
-        assert!(
-            new_content.is_none(),
-            "a delete carries only the existing content, as delete_kit does: {new_content:?}"
-        );
-        assert!(
-            path.starts_with(&format!("{}", skills.join("probe").display())),
-            "the panel names the skill directory: {path}"
+                .is_some_and(|p| p.starts_with(&format!("{}", skills.join("probe").display()))),
+            "the panel names the skill directory: {:?}",
+            frame.where_label
         );
     }
     assert!(!skills.join("probe").exists(), "the directory is gone");
@@ -173,24 +182,21 @@ async fn remove_skill_denied_removes_nothing() {
         &SkillCall::Remove {
             name: "probe".into(),
         },
-        reply("c1", false),
+        reply("c1", ApprovalAnswer::Deny),
     )
     .await;
     assert!(text.contains("denied"), "got: {text}");
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
     assert!(
         matches!(
             prompt,
-            crate::ipc::Response::EditFilePrompt {
-                operation,
-                ..
-            } if operation == "delete"
+            crate::ipc::Response::ApprovalPrompt(f) if f.tool == "remove_skill" && f.gate == "skills"
         ),
         "the prompt is a delete panel: {prompt:?}"
     );
@@ -198,8 +204,6 @@ async fn remove_skill_denied_removes_nothing() {
         crate::config::skills_dir().join("probe").exists(),
         "nothing was removed"
     );
-    assert!(lock_has("probe"), "the lock entry stayed");
-    assert!(lock_has("probe"), "the lock entry stayed");
     assert!(lock_has("probe"), "the lock entry stayed");
 }
 
@@ -212,27 +216,26 @@ async fn install_skill_installs_from_a_local_directory_after_approval() {
             source: spec.clone(),
             name: None,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     let prompts: Vec<_> = sent
         .iter()
         .filter_map(|f| match f {
-            crate::ipc::Response::EditFilePrompt {
-                operation,
-                new_content,
-                always_asked,
-                ..
-            } => Some((operation.clone(), new_content.clone(), *always_asked)),
+            crate::ipc::Response::ApprovalPrompt(f) => Some(f.clone()),
             _ => None,
         })
         .collect();
-    let [(operation, content, always_asked)] = &prompts[..] else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+    let [frame] = &prompts[..] else {
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    assert!(always_asked, "the panel is always asked");
-    assert_eq!(operation, "create");
-    let content = content.as_deref().expect("panel content");
+    assert_eq!(frame.tool, "install_skill");
+    assert_eq!(frame.gate, "skills");
+    assert_eq!(
+        frame.session_offer, None,
+        "a skill install is never session-approved"
+    );
+    let content = frame.diff.as_deref().expect("panel content");
     assert!(
         content.contains(&spec),
         "the plan names the source: {content}"
@@ -267,21 +270,21 @@ async fn install_skill_shows_the_audit_warning_line() {
             source: src.to_string_lossy().into_owned(),
             name: None,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    let crate::ipc::Response::EditFilePrompt { new_content, .. } = prompt else {
+    let crate::ipc::Response::ApprovalPrompt(frame) = prompt else {
         unreachable!()
     };
     {
-        let content = new_content.as_deref().expect("panel content");
+        let content = frame.diff.as_deref().expect("panel content");
         assert!(
             content.contains("runs sudo"),
             "the plan carries the audit warning: {content}"
@@ -301,7 +304,7 @@ async fn install_skill_denied_installs_nothing_and_empties_the_quarantine() {
             source: src.to_string_lossy().into_owned(),
             name: None,
         },
-        reply("c1", false),
+        reply("c1", ApprovalAnswer::Deny),
     )
     .await;
     assert!(
@@ -334,14 +337,14 @@ async fn install_skill_refuses_a_dangerous_skill_with_no_prompt() {
             source: src.join("evil").to_string_lossy().into_owned(),
             name: None,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("dangerous"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt for a dangerous skill: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt for a dangerous skill: {sent:?}"
     );
     assert!(
         !crate::config::skills_dir().join("evil").exists(),
@@ -367,14 +370,14 @@ async fn install_skill_refuses_an_installed_name_with_no_prompt() {
             source: src.to_string_lossy().into_owned(),
             name: None,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("already exists"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt: {sent:?}"
     );
     assert_eq!(
         std::fs::read_to_string(crate::config::skills_dir().join("probe").join("SKILL.md"))
@@ -396,14 +399,14 @@ async fn update_skill_up_to_date_sends_no_prompt() {
             r#ref: None,
             force: false,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("probe is up to date ("), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt when up to date: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt when up to date: {sent:?}"
     );
 }
 
@@ -422,39 +425,36 @@ async fn update_skill_replaces_the_skill_after_approval() {
             r#ref: None,
             force: false,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    let crate::ipc::Response::EditFilePrompt {
-        operation,
-        always_asked,
-        existing_content,
-        new_content,
-        ..
-    } = prompt
-    else {
+    let crate::ipc::Response::ApprovalPrompt(frame) = prompt else {
         unreachable!()
     };
     {
-        assert_eq!(operation, "edit");
-        assert!(*always_asked, "an update is never session-approved");
-        assert!(
-            existing_content
-                .as_deref()
-                .is_some_and(|c| c.contains("Old body.")),
-            "the panel shows the installed SKILL.md: {existing_content:?}"
+        assert_eq!(frame.tool, "update_skill");
+        assert_eq!(frame.gate, "skills");
+        assert_eq!(
+            frame.session_offer, None,
+            "an update is never session-approved"
         );
-        let content = new_content.as_deref().expect("panel content");
+        let diff = frame.diff.as_deref().expect("panel diff");
         assert!(
-            content.contains("New body."),
-            "the panel carries the new SKILL.md: {content}"
+            diff.lines()
+                .any(|l| l.starts_with('-') && l.contains("Old body.")),
+            "the panel shows the installed SKILL.md: {diff}"
+        );
+        assert!(
+            diff.lines()
+                .any(|l| l.starts_with('+') && l.contains("New body.")),
+            "the panel carries the new SKILL.md: {diff}"
         );
     }
     assert!(
@@ -484,15 +484,15 @@ async fn update_skill_refuses_a_modified_skill_without_force_with_no_prompt() {
             r#ref: None,
             force: false,
         },
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("modified"), "got: {text}");
     assert!(text.contains("--force"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt: {sent:?}"
     );
     assert!(
         crate::config::skills_dir()
@@ -530,9 +530,17 @@ async fn skill_writers_refuse_a_ghost() {
         let mut out = Vec::new();
         let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
         let mut client = StreamClient::new(&mut out, &mut reader);
-        let outcome = dispatch_skill_call_write(&call, "c1", &mut client, true, Some("g1"))
-            .await
-            .expect("Ok");
+        let outcome = dispatch_skill_call_write(
+            &call,
+            "c1",
+            &mut client,
+            true,
+            Some("g1"),
+            &SessionStore::default(),
+            true,
+        )
+        .await
+        .expect("Ok");
         let ToolCallOutcome::Result(text) = outcome else {
             panic!("expected a Result, got {outcome:?}");
         };
@@ -544,8 +552,8 @@ async fn skill_writers_refuse_a_ghost() {
         assert!(
             !frames(&out)
                 .iter()
-                .any(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-            "no EditFilePrompt for a ghost: {:?}",
+                .any(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+            "no ApprovalPrompt for a ghost: {:?}",
             frames(&out)
         );
     }
@@ -578,9 +586,17 @@ async fn skill_writers_refuse_when_disabled() {
         let mut out = Vec::new();
         let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
         let mut client = StreamClient::new(&mut out, &mut reader);
-        let outcome = dispatch_skill_call_write(&call, "c1", &mut client, false, Some("s1"))
-            .await
-            .expect("Ok");
+        let outcome = dispatch_skill_call_write(
+            &call,
+            "c1",
+            &mut client,
+            false,
+            Some("s1"),
+            &SessionStore::default(),
+            true,
+        )
+        .await
+        .expect("Ok");
         let ToolCallOutcome::Result(text) = outcome else {
             panic!("expected a Result, got {outcome:?}");
         };
@@ -588,8 +604,8 @@ async fn skill_writers_refuse_when_disabled() {
         assert!(
             !frames(&out)
                 .iter()
-                .any(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-            "no EditFilePrompt when disabled: {:?}",
+                .any(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+            "no ApprovalPrompt when disabled: {:?}",
             frames(&out)
         );
     }
@@ -616,37 +632,47 @@ fn lock_entry_for(name: &str) -> Option<crate::skills::lock::LockEntry> {
 #[tokio::test]
 async fn write_skill_creates_a_skill_after_approval() {
     let (_guard, _dir) = crate::test_home();
-    let (text, sent) = run_writer(&write_call(None, WRITTEN_SKILL_MD), reply("c1", true)).await;
+    let (text, sent) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    let crate::ipc::Response::EditFilePrompt {
-        operation,
-        always_asked,
-        existing_content,
-        new_content,
-        path,
-        ..
-    } = prompt
-    else {
+    let crate::ipc::Response::ApprovalPrompt(frame) = prompt else {
         unreachable!()
     };
     {
-        assert_eq!(operation, "create");
-        assert!(*always_asked, "a skill write is never session-approved");
+        assert_eq!(frame.tool, "write_skill");
+        assert_eq!(frame.gate, "skills");
+        assert_eq!(
+            frame.session_offer, None,
+            "a skill write is never session-approved"
+        );
+        let diff = frame.diff.as_deref().expect("panel diff");
         assert!(
-            existing_content.is_none(),
+            diff.lines()
+                .any(|l| l.starts_with('+') && l.contains("Do the thing.")),
+            "{diff}"
+        );
+        assert!(
+            !diff
+                .lines()
+                .any(|l| l.starts_with('-') && l.contains("Do the thing.")),
             "a create has no existing content"
         );
-        let content = new_content.as_deref().expect("panel content");
-        assert!(content.contains("Do the thing."), "{content}");
         assert!(
-            path.ends_with("skills/written/SKILL.md"),
-            "the panel names the target: {path}"
+            frame
+                .where_label
+                .as_deref()
+                .is_some_and(|p| p.ends_with("skills/written/SKILL.md")),
+            "the panel names the target: {:?}",
+            frame.where_label
         );
     }
     assert!(
@@ -669,44 +695,41 @@ async fn write_skill_creates_a_skill_after_approval() {
 #[tokio::test]
 async fn write_skill_edits_a_file_with_the_old_content_in_the_panel() {
     let (_guard, _dir) = crate::test_home();
-    let (_t, _f) = run_writer(&write_call(None, WRITTEN_SKILL_MD), reply("c1", true)).await;
+    let (_t, _f) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
     let (text, sent) = run_writer_id(
         &write_call(
             None,
             "---\nname: written\ndescription: A skill the model wrote.\n---\n\nBetter.\n",
         ),
         "c2",
-        reply("c2", true),
+        reply("c2", ApprovalAnswer::Once),
     )
     .await;
     let [prompt] = sent
         .iter()
-        .filter(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. }))
+        .filter(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_)))
         .collect::<Vec<_>>()[..]
     else {
-        panic!("expected one EditFilePrompt, got {sent:?}");
+        panic!("expected one ApprovalPrompt, got {sent:?}");
     };
-    let crate::ipc::Response::EditFilePrompt {
-        operation,
-        existing_content,
-        new_content,
-        ..
-    } = prompt
-    else {
+    let crate::ipc::Response::ApprovalPrompt(frame) = prompt else {
         unreachable!()
     };
     {
-        assert_eq!(operation, "edit");
+        assert_eq!(frame.tool, "write_skill");
+        let diff = frame.diff.as_deref().expect("panel diff");
         assert!(
-            existing_content
-                .as_deref()
-                .is_some_and(|c| c.contains("Do the thing.")),
-            "the panel shows the old content: {existing_content:?}"
+            diff.lines()
+                .any(|l| l.starts_with('-') && l.contains("Do the thing.")),
+            "the panel shows the old content: {diff}"
         );
         assert!(
-            new_content
-                .as_deref()
-                .is_some_and(|c| c.contains("Better.")),
+            diff.lines()
+                .any(|l| l.starts_with('+') && l.contains("Better.")),
             "the panel shows the new content"
         );
     }
@@ -724,11 +747,15 @@ async fn write_skill_edits_a_file_with_the_old_content_in_the_panel() {
 #[tokio::test]
 async fn write_skill_denied_writes_nothing() {
     let (_guard, _dir) = crate::test_home();
-    let (text, sent) = run_writer(&write_call(None, WRITTEN_SKILL_MD), reply("c1", false)).await;
+    let (text, sent) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Deny),
+    )
+    .await;
     assert!(text.contains("denied"), "got: {text}");
     assert!(
         sent.iter()
-            .any(|f| matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
+            .any(|f| matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
         "the panel was sent"
     );
     assert!(
@@ -741,7 +768,11 @@ async fn write_skill_denied_writes_nothing() {
 #[tokio::test]
 async fn write_skill_commit_records_an_authored_lock_entry() {
     let (_guard, _dir) = crate::test_home();
-    let (_t, _f) = run_writer(&write_call(None, WRITTEN_SKILL_MD), reply("c1", true)).await;
+    let (_t, _f) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
     let entry = lock_entry_for("written").expect("lock entry");
     assert_eq!(entry.origin, crate::skills::lock::Origin::Authored);
     assert!(entry.source.is_none(), "authored has no source: {entry:?}");
@@ -758,7 +789,7 @@ async fn write_skill_commit_records_an_authored_lock_entry() {
     let (_t, _f) = run_writer_id(
         &write_call(Some("NOTES.md"), "notes\n"),
         "c2",
-        reply("c2", true),
+        reply("c2", ApprovalAnswer::Once),
     )
     .await;
     let entry = lock_entry_for("written").expect("lock entry");
@@ -775,11 +806,15 @@ async fn write_skill_commit_records_an_authored_lock_entry() {
 #[tokio::test]
 async fn write_skill_returns_the_audit_findings() {
     let (_guard, _dir) = crate::test_home();
-    let (_t, _f) = run_writer(&write_call(None, WRITTEN_SKILL_MD), reply("c1", true)).await;
+    let (_t, _f) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
     let (text, _sent) = run_writer_id(
         &write_call(Some("scripts/x.sh"), "#!/bin/sh\nsudo apt install jq\n"),
         "c2",
-        reply("c2", true),
+        reply("c2", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("runs sudo"), "the sudo finding: {text}");
@@ -796,7 +831,8 @@ async fn write_skill_result_carries_the_validation_warnings() {
         "---\nname: written\ndescription: {}\n---\n\nDo the thing.\n",
         "d".repeat(2000)
     );
-    let (text, _sent) = run_writer(&write_call(None, &long), reply("c1", true)).await;
+    let (text, _sent) =
+        run_writer(&write_call(None, &long), reply("c1", ApprovalAnswer::Once)).await;
     assert!(
         text.contains("wrote skills/written/SKILL.md") && text.contains("the standard allows 1024"),
         "the description warning rides in the result: {text}"
@@ -805,7 +841,7 @@ async fn write_skill_result_carries_the_validation_warnings() {
     let (text, _sent) = run_writer_id(
         &write_call(Some("scripts/x.sh"), "#!/bin/sh\nsudo apt install jq\n"),
         "c2",
-        reply("c2", true),
+        reply("c2", ApprovalAnswer::Once),
     )
     .await;
     assert!(
@@ -815,7 +851,7 @@ async fn write_skill_result_carries_the_validation_warnings() {
     let (text, _sent) = run_writer_id(
         &write_call(Some("scripts/x.sh"), "#!/bin/sh\necho hi\n"),
         "c3",
-        reply("c3", true),
+        reply("c3", ApprovalAnswer::Once),
     )
     .await;
     assert!(
@@ -829,14 +865,14 @@ async fn write_skill_refuses_a_new_skill_without_skill_md_first_with_no_prompt()
     let (_guard, _dir) = crate::test_home();
     let (text, sent) = run_writer(
         &write_call(Some("scripts/x.sh"), "#!/bin/sh\necho hi\n"),
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("SKILL.md"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt for a refusal: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt for a refusal: {sent:?}"
     );
     assert!(!crate::config::skills_dir().join("written").exists());
     assert!(!lock_has("written"));
@@ -850,14 +886,14 @@ async fn write_skill_refuses_an_invalid_skill_md_with_no_prompt() {
             None,
             "---\nname: other\ndescription: A test skill.\n---\nbody\n",
         ),
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("install strictness"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt for a refusal: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt for a refusal: {sent:?}"
     );
     assert!(!crate::config::skills_dir().join("written").exists());
 }
@@ -870,7 +906,7 @@ async fn write_skill_refuses_an_installed_name_with_no_prompt() {
         std::fs::read_to_string(crate::config::skills_dir().join("probe").join("SKILL.md"))
             .expect("installed SKILL.md");
     let mut out = Vec::new();
-    let mut reader = tokio::io::BufReader::new(Cursor::new(reply("c1", true)));
+    let mut reader = tokio::io::BufReader::new(Cursor::new(reply("c1", ApprovalAnswer::Once)));
     let mut client = StreamClient::new(&mut out, &mut reader);
     let outcome = dispatch_skill_call_write(
         &SkillCall::Write {
@@ -882,6 +918,8 @@ async fn write_skill_refuses_an_installed_name_with_no_prompt() {
         &mut client,
         false,
         Some("s1"),
+        &SessionStore::default(),
+        true,
     )
     .await
     .expect("Ok");
@@ -892,8 +930,8 @@ async fn write_skill_refuses_an_installed_name_with_no_prompt() {
     assert!(
         frames(&out)
             .iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt: {:?}",
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt: {:?}",
         frames(&out)
     );
     assert_eq!(
@@ -909,14 +947,14 @@ async fn write_skill_refuses_a_path_with_dot_dot_with_no_prompt() {
     let (_guard, _dir) = crate::test_home();
     let (text, sent) = run_writer(
         &write_call(Some("../escape.md"), "body\n"),
-        reply("c1", true),
+        reply("c1", ApprovalAnswer::Once),
     )
     .await;
     assert!(text.contains("escape the skill directory"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt: {sent:?}"
     );
     assert!(!crate::config::skills_dir().join("escape.md").exists());
 }
@@ -934,6 +972,8 @@ async fn write_skill_refuses_a_ghost() {
             &mut client,
             true,
             Some("g1"),
+            &SessionStore::default(),
+            true,
         )
         .await
         .expect("Ok");
@@ -948,8 +988,8 @@ async fn write_skill_refuses_a_ghost() {
     );
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt for a ghost: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt for a ghost: {sent:?}"
     );
     assert!(
         !crate::config::skills_dir().join("written").exists(),
@@ -972,6 +1012,8 @@ async fn write_skill_refuses_when_disabled() {
             &mut client,
             false,
             Some("s1"),
+            &SessionStore::default(),
+            true,
         )
         .await
         .expect("Ok");
@@ -983,11 +1025,222 @@ async fn write_skill_refuses_when_disabled() {
     assert!(text.contains("enabled = false"), "got: {text}");
     assert!(
         sent.iter()
-            .all(|f| !matches!(f, crate::ipc::Response::EditFilePrompt { .. })),
-        "no EditFilePrompt when disabled: {sent:?}"
+            .all(|f| !matches!(f, crate::ipc::Response::ApprovalPrompt(_))),
+        "no ApprovalPrompt when disabled: {sent:?}"
     );
     assert!(
         !crate::config::skills_dir().join("written").exists(),
         "nothing was written"
+    );
+}
+
+// the one gate (M51 05e1) -----------------------------------------------------
+
+use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
+use crate::daemon::executor::command_gate::approvals_guard;
+
+fn skills_ask() -> ApprovalsConfig {
+    ApprovalsConfig {
+        skills: GateSetting::new(ApprovalMode::Ask),
+        ..ApprovalsConfig::default()
+    }
+}
+
+/// Count the `ApprovalPrompt` frames a run sent.
+fn prompts(sent: &[crate::ipc::Response]) -> Vec<crate::ipc::ApprovalPromptFrame> {
+    sent.iter()
+        .filter_map(|f| match f {
+            crate::ipc::Response::ApprovalPrompt(frame) => Some(frame.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_skill_writers_ask_the_skills_gate() {
+    // One HOME guard for the whole test: the guard is not reentrant.
+    let (_guard, _dir, src) = home_with_source("Remove me.");
+    // `write_skill` for a new authored skill sends one frame.
+    let _approvals = approvals_guard(skills_ask());
+    let (text, sent) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
+    let [frame] = &prompts(&sent)[..] else {
+        panic!("expected one ApprovalPrompt, got {sent:?}");
+    };
+    assert_eq!(frame.gate, "skills");
+    assert_eq!(frame.tool, "write_skill");
+    assert_eq!(frame.session_offer, None);
+    let diff = frame.diff.as_deref().expect("the panel shows the diff");
+    assert!(
+        diff.lines()
+            .any(|l| l.starts_with('+') && l.contains("Do the thing.")),
+        "the panel shows the new SKILL.md: {diff}"
+    );
+    assert!(
+        text.contains("wrote skills/written/SKILL.md"),
+        "the approval writes: {text}"
+    );
+    assert!(crate::config::skills_dir().join("written").exists());
+
+    // `remove_skill` for an installed skill sends one frame with its tool.
+    install_from(&src);
+    let (text, sent) = run_writer_id(
+        &SkillCall::Remove {
+            name: "probe".into(),
+        },
+        "c2",
+        reply("c2", ApprovalAnswer::Deny),
+    )
+    .await;
+    let [frame] = &prompts(&sent)[..] else {
+        panic!("expected one ApprovalPrompt, got {sent:?}");
+    };
+    assert_eq!(frame.gate, "skills");
+    assert_eq!(frame.tool, "remove_skill");
+    assert_eq!(frame.session_offer, None);
+    assert!(
+        text.contains("remove_skill was denied by the user"),
+        "the gate's denial text: {text}"
+    );
+    assert!(
+        crate::config::skills_dir().join("probe").exists(),
+        "a Deny removes nothing"
+    );
+}
+
+#[tokio::test]
+async fn an_unattended_skill_writer_refuses() {
+    let (_guard, _dir, src) = home_with_source("Unattended.");
+    let _approvals = approvals_guard(skills_ask());
+    let cases: Vec<SkillCall> = vec![
+        SkillCall::Install {
+            source: src.to_string_lossy().into_owned(),
+            name: None,
+        },
+        SkillCall::Update {
+            name: "probe".into(),
+            r#ref: None,
+            // A modified skill refuses an update without --force; force it
+            // past the modified check so the update reaches the gate.
+            force: true,
+        },
+        SkillCall::Remove {
+            name: "probe".into(),
+        },
+        write_call(None, WRITTEN_SKILL_MD),
+    ];
+    for (i, call) in cases.iter().enumerate() {
+        let mut out = Vec::new();
+        let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let outcome = dispatch_skill_call_write(
+            call,
+            &format!("c{i}"),
+            &mut client,
+            false,
+            Some("s1"),
+            &SessionStore::default(),
+            false,
+        )
+        .await
+        .expect("Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result, got {outcome:?}");
+        };
+        assert!(text.contains("/approvals"), "{call:?}: {text}");
+        assert!(
+            prompts(&frames(&out)).is_empty(),
+            "no frame for {call:?}: {:?}",
+            frames(&out)
+        );
+        if matches!(call, SkillCall::Install { .. }) {
+            install_from(&src);
+        }
+    }
+    assert!(
+        !crate::config::skills_dir().join("written").exists(),
+        "nothing was written"
+    );
+    assert!(
+        crate::config::skills_dir().join("probe").exists(),
+        "nothing was removed"
+    );
+    let (lock, _) = crate::skills::lock::read_lock(&crate::config::skills_dir());
+    let entry = lock.skills.get("probe").expect("the installed entry");
+    assert_eq!(entry.origin, crate::skills::lock::Origin::Installed);
+}
+
+#[tokio::test]
+async fn the_skill_writer_route_carries_the_turns_human() {
+    let (_guard, _dir) = crate::test_home();
+    let _approvals = approvals_guard(skills_ask());
+    let sessions = crate::daemon::session::SessionStore::default();
+    let mut out = Vec::new();
+    let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
+    let outcome = {
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        crate::daemon::executor::execute_tool_call(
+            &crate::ai::types::PendingCall {
+                id: "rw-1".to_string(),
+                thought_signature: None,
+                kind: crate::ai::types::CallKind::Skill(write_call(None, WRITTEN_SKILL_MD)),
+            },
+            &mut client,
+            crate::daemon::executor::SessionCtx {
+                session_id: Some("sess-a"),
+                sessions: &sessions,
+                shells: &crate::shell::ShellRegistry::default(),
+                bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
+                human: false,
+            },
+            &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("the route must not error")
+    };
+    let text = match &outcome {
+        ToolCallOutcome::Result(t) => t.clone(),
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(text.contains("/approvals"), "{text}");
+    assert!(
+        prompts(&frames(&out)).is_empty(),
+        "no ApprovalPrompt is sent: {:?}",
+        frames(&out)
+    );
+    assert!(
+        !crate::config::skills_dir().join("written").exists(),
+        "nothing is written"
+    );
+}
+
+#[tokio::test]
+async fn yolo_approves_a_skill_write() {
+    let (_guard, _dir) = crate::test_home();
+    let _approvals = approvals_guard(ApprovalsConfig {
+        yolo: true,
+        ..ApprovalsConfig::default()
+    });
+    let (text, sent) = run_writer(
+        &write_call(None, WRITTEN_SKILL_MD),
+        reply("c1", ApprovalAnswer::Once),
+    )
+    .await;
+    assert!(prompts(&sent).is_empty(), "YOLO sends no frame: {sent:?}");
+    assert!(
+        text.contains("wrote skills/written/SKILL.md"),
+        "got: {text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(crate::config::skills_dir().join("written").join("SKILL.md"))
+            .expect("the file is written"),
+        WRITTEN_SKILL_MD
     );
 }

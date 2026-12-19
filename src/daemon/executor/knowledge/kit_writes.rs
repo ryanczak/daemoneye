@@ -1,16 +1,17 @@
 //! `write_kit` and `delete_kit`: the approval-gated write side of the sbx kit
 //! store (M45 02d). A kit runs install hooks as root inside every sandbox that
 //! names it, so every write is validated by sbx first and then asked through
-//! the file-edit panel with `always_asked`: no session approval covers one.
-//! A child module of `knowledge/mod.rs`.
+//! the one `kits` gate: no session approval covers one. A child module of
+//! `knowledge/mod.rs`.
 
 use super::super::ToolCallOutcome;
-use super::super::file_ops::await_edit_file_response;
 use super::ArtifactCtx;
+use super::artifact_gate::{self, Asker};
 use crate::config::kits as store;
+use crate::daemon::approval::gate::Gate;
 use crate::daemon::executor::sbx::{self, KitValidation};
+use crate::daemon::session::SessionStore;
 use crate::daemon::utils::log_event;
-use crate::ipc::Response;
 use crate::shell::SbxRunner;
 use std::path::Path;
 
@@ -46,7 +47,8 @@ fn judge(name: &str, answer: KitValidation) -> Result<Vec<String>, String> {
 /// Create or replace kit `name`'s `kit.yaml`. In order: a ghost is refused;
 /// the store's refusals (bad name, `daemoneye`, a symlink); sbx validates the
 /// content in a staging dir (an invalid or unchecked kit is refused with no
-/// prompt); the always-asked prompt; the write.
+/// prompt); the `kits` gate, never session-granted; the write.
+#[allow(clippy::too_many_arguments)]
 pub async fn write_kit<C>(
     id: &str,
     name: &str,
@@ -54,6 +56,8 @@ pub async fn write_kit<C>(
     artifact_ctx: &ArtifactCtx<'_>,
     run: &SbxRunner,
     kits_dir: &Path,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -85,20 +89,29 @@ where
 
     let existing = store::read_kit(kits_dir, name).ok();
     let spec_path = kits_dir.join(name).join("kit.yaml");
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: spec_path.display().to_string(),
-            operation: if existing.is_some() { "edit" } else { "create" }.to_string(),
-            existing_content: existing.map(|e| crate::ai::filter::mask_sensitive(&e)),
-            new_content: Some(crate::ai::filter::mask_sensitive(content)),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = spec_path.display().to_string();
+    let mut call = artifact_gate::gate_call(
+        Asker {
+            id,
+            session_id: artifact_ctx.session_id,
+            human,
+        },
+        "write_kit",
+        Gate::Kits,
+        name,
+        "Write kit",
+        name,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(
+        &where_label,
+        existing
+            .as_deref()
+            .map(crate::ai::filter::mask_sensitive)
+            .as_deref(),
+        &crate::ai::filter::mask_sensitive(content),
+    );
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
 
@@ -129,6 +142,8 @@ pub async fn delete_kit<C>(
     name: &str,
     artifact_ctx: &ArtifactCtx<'_>,
     kits_dir: &Path,
+    sessions: &SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -146,23 +161,29 @@ where
         Ok(spec) => spec,
         Err(e) => return result(format!("Kit '{name}' not deleted: {e}")),
     };
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: format!(
-                "{}/ (the whole kit directory)",
-                kits_dir.join(name).display()
-            ),
-            operation: "delete".to_string(),
-            existing_content: Some(crate::ai::filter::mask_sensitive(&existing)),
-            new_content: None,
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: None,
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    let where_label = format!(
+        "{}/ (the whole kit directory)",
+        kits_dir.join(name).display()
+    );
+    let mut call = artifact_gate::gate_call(
+        Asker {
+            id,
+            session_id: artifact_ctx.session_id,
+            human,
+        },
+        "delete_kit",
+        Gate::Kits,
+        name,
+        "Delete kit",
+        name,
+        where_label.clone(),
+    );
+    call.diff = artifact_gate::writer_diff(
+        &where_label,
+        Some(&crate::ai::filter::mask_sensitive(&existing)),
+        "",
+    );
+    if let Err(outcome) = artifact_gate::ask_counted(&call, sessions, client).await? {
         return Ok(outcome);
     }
     match store::delete_kit_dir(kits_dir, name) {

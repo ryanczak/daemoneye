@@ -88,11 +88,31 @@ where
                 crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string()),
             );
             let kits_dir = crate::config::kits_dir();
-            knowledge::write_kit(id, name, content, artifact_ctx, &run, &kits_dir, client).await
+            knowledge::write_kit(
+                id,
+                name,
+                content,
+                artifact_ctx,
+                &run,
+                &kits_dir,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
 
         ArtifactCall::DeleteKit { name } => {
-            knowledge::delete_kit(id, name, artifact_ctx, &crate::config::kits_dir(), client).await
+            knowledge::delete_kit(
+                id,
+                name,
+                artifact_ctx,
+                &crate::config::kits_dir(),
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
 
         ArtifactCall::CreateAgent(call) => {

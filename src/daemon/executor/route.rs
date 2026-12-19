@@ -191,7 +191,7 @@ where
         }
         CallKind::Skill(c) => {
             dispatch_skills_write::dispatch_skill_call_write(
-                c, &call.id, client, is_ghost, session_id,
+                c, &call.id, client, is_ghost, session_id, sessions, ctx.human,
             )
             .await
         }

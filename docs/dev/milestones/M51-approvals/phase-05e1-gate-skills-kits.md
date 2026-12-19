@@ -1,7 +1,7 @@
 # Phase 05e1 — gate-skills-kits: the skill and kit writers through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 05d2 (the `artifact_gate` helper, its `Asker`, and the route-test pattern)
 **Estimated diff:** about +450 lines, most of it tests. Six prompt sites, one argument pair threaded through the skill route, and one pair through the two kit writers.
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — started: edit 1 (ask_counted) underway; will thread the two argument pairs through the six writers next.
+- 2026-12-19 — executor hard_fail (NoProgressStall at turn 456); architect takeover finished the phase (done).
 
 ## Goal
 
@@ -150,3 +152,66 @@ If a mutation leaves its named test green, the test is wrong: fix the test. **Do
 - The client's `EditFilePrompt` arm (phase 06).
 
 ## Update Log
+
+### 2026-12-19 — executor run 866f0d07 (GLM-5.3-Flash): hard_fail
+
+The governor ended the run at turn 456 on `NoProgressStall` (100 read-only turns in a row). By then the executor had done this:
+
+- Made the six production sites, `ask_counted`, the two argument pairs and the route call.
+- Converted the inline tests.
+- Written the four skill-gate tests.
+
+It wrote none of the three kit tests.
+
+The stall started when `the_skill_writers_ask_the_skills_gate` hung. The test took `crate::test_home()` and then `home_with_source()`, which takes the non-reentrant HOME guard a second time, so it deadlocked. The executor spent its last ~100 turns on `strace` (futex, fsync) instead of on the test body.
+
+### 2026-12-19 — architect takeover (Claude Opus 5.5)
+
+**Fixed:**
+- `the_skill_writers_ask_the_skills_gate` now takes one HOME guard, from `home_with_source`. Its second call answers with its own id (`run_writer_id(…, "c2", …)`).
+- `an_unattended_skill_writer_refuses`: the update case sets `force: true` in its literal instead of indexing in a loop, which clippy's `needless_range_loop` flagged.
+- `write_skill` lost a dead `_operation` binding.
+- `install_skill` now uses the imported `artifact_gate` path, like the other sites.
+- `update_skill`, `write_skill` and `write_kit` carry `#[allow(clippy::too_many_arguments)]`, the crate's convention (76 uses). The `sessions` and `human` pair took them past 7 arguments.
+- The module docs of `dispatch_skills_write.rs` and `write_kit` now name the `skills` / `kits` gate instead of the always-asked file-edit panel.
+
+**Added** to `knowledge/kit_writes_tests.rs`:
+- `the_kit_writers_ask_the_kits_gate`
+- `an_unattended_kit_writer_refuses`
+- `the_kit_delete_route_carries_the_turns_human`, which drives `execute_tool_call` for `delete_kit` with `human: false` on a kit in `kits_dir()`.
+
+**Acceptance criteria:**
+1. Prints nothing.
+2. `dispatch_skills_write.rs:0`, `kit_writes.rs:0`.
+3. Prints nothing.
+4. `2`.
+5. `1`.
+6. `0`: 16 `test result:` lines, all ok; lib `test result: ok. 4869 passed; 0 failed; 10 ignored`.
+
+**Mutations.** Each file was copied, mutated, tested with `cargo test --lib -- <test>`, restored and checked with `cmp`:
+
+1. `install_skill` `human: true`: `an_unattended_skill_writer_refuses ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+2. `remove_skill` `human: true`: `an_unattended_skill_writer_refuses ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+3. The route skill arm passes `true`: `the_skill_writer_route_carries_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+4. `dispatch_artifacts` `DeleteKit` passes `true`: `the_kit_delete_route_carries_the_turns_human ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+5. `write_kit` uses `Gate::Skills`: `the_kit_writers_ask_the_kits_gate ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+6. `ask_counted` returns `Ok(Ok(()))` without asking: `the_skill_writers_ask_the_skills_gate ... FAILED`, `test result: FAILED. 0 passed; 1 failed`.
+
+Mutations 1 and 2 were run again after the test change and failed again.
+
+**Gates:**
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test --no-fail-fast`: exit 0.
+- Hygiene: green. The `route` allowlist line stays at 219, because the call kept its one line.
+- HOME-leak check: `find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** none (hard_fail → session takeover)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct takeover)
+- **Scope deviations:** none
+- **Calibration:**
+  - A hung test reads to GLM as an infrastructure mystery, not as its own test body. Future specs that add a test taking the HOME guard should say: "take `test_home()` once per test. Helpers such as `home_with_source` take it themselves. A test that does not return within 60 s is a deadlock in the test, not a slow test."
+  - Name the `too_many_arguments` allow when a spec adds parameters to a writer that already takes 6.
