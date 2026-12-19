@@ -131,12 +131,24 @@ fn no_human_text(call: &GateCall, floor: bool) -> String {
             tool = call.tool,
         );
     }
-    format!(
-        "Error: {tool} is refused because the {key} gate asks and nobody is there \
-         to answer. Allow it with `/approvals {key} on` in a chat, or set \
-         [approvals] {key} = \"allow\" in the config.",
-        tool = call.tool,
-    )
+    // A one-shot `daemoneye ask` has no session, and a chat's `/approvals`
+    // cannot reach it — name only the config setting there.
+    let chat_hint = call
+        .session_id
+        .as_ref()
+        .map(|_| format!(" Allow it with `/approvals {key} on` in a chat, or set "));
+    match chat_hint {
+        Some(hint) => format!(
+            "Error: {tool} is refused because the {key} gate asks and nobody is \
+             there to answer.{hint}[approvals] {key} = \"allow\" in the config.",
+            tool = call.tool,
+        ),
+        None => format!(
+            "Error: {tool} is refused because the {key} gate asks and nobody is \
+             there to answer. Set [approvals] {key} = \"allow\" in the config.",
+            tool = call.tool,
+        ),
+    }
 }
 
 /// The refusal text when the tool-call budget is spent and nobody can

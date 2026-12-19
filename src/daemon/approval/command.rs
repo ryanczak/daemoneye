@@ -13,6 +13,11 @@ pub const YOLO_WARNING: &str = "YOLO auto-approves every grantable gate, but sti
      the floor (restart, new_hosts, sandbox_escape), credential prompts, and any \
      [approvals] config change — and every gate set to \"deny\" is still refused.";
 
+/// The chat loop's one-line version: at most 80 characters with the `⚠ `
+/// prefix, naming YOLO, the floor, `deny` and `/approvals`.
+pub const YOLO_NOTICE: &str = "YOLO on — the floor still asks, \"deny\" still refuses; \
+     /approvals lists it all";
+
 /// The interpreter's answer: the panel lines and whether this command
 /// turned YOLO on (so the client can highlight it).
 #[derive(Debug, Clone, PartialEq, Eq)]

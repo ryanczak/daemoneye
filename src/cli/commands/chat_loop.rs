@@ -633,7 +633,7 @@ pub(crate) fn yolo_notice(was_on: bool, state: &crate::ipc::ApprovalState) -> Op
     if !was_on && state.yolo {
         Some(format!(
             "⚠ {}",
-            crate::daemon::approval::command::YOLO_WARNING
+            crate::daemon::approval::command::YOLO_NOTICE
         ))
     } else {
         None
@@ -987,6 +987,26 @@ mod tests {
     }
 
     #[test]
+    fn the_yolo_notice_fits_80_columns() {
+        let on = crate::ipc::ApprovalState {
+            yolo: true,
+            ..crate::ipc::ApprovalState::default()
+        };
+        let notice = yolo_notice(false, &on).expect("(false, on) notices");
+        assert!(
+            notice.chars().count() <= 80,
+            "the notice fits the chat width: {} chars: {notice:?}",
+            notice.chars().count()
+        );
+        for needle in ["YOLO", "floor", "deny", "/approvals"] {
+            assert!(
+                notice.contains(needle),
+                "the notice names {needle}: {notice:?}"
+            );
+        }
+    }
+
+    #[test]
     fn yolo_notice_fires_only_when_yolo_turns_on() {
         let on = crate::ipc::ApprovalState {
             yolo: true,
@@ -995,7 +1015,7 @@ mod tests {
         let off = crate::ipc::ApprovalState::default();
         let notice = yolo_notice(false, &on).expect("(false, on) notices");
         assert!(
-            notice.contains("restart"),
+            notice.contains("floor"),
             "the notice names the floor: {notice:?}"
         );
         assert_eq!(yolo_notice(true, &on), None, "(true, on) is silent");

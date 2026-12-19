@@ -41,6 +41,7 @@ pub(super) mod word {
     pub const SANDBOXES: &str = "sandboxes";
 
     pub const SUDO: &str = "sudo";
+    pub const CMDS: &str = "cmds";
     pub const SCRIPTS: &str = "scripts";
     pub const RUNBOOKS: &str = "runbooks";
     pub const FILES: &str = "files";

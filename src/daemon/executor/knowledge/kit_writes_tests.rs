@@ -482,13 +482,19 @@ async fn an_unattended_kit_writer_refuses() {
     let (run, _calls) = runner(answer(Some(0), VALID));
 
     let (text, sent) = run_kit(true, tmp.path(), &run, false, Vec::new()).await;
-    assert!(text.contains("/approvals"), "write_kit: {text}");
+    assert!(
+        text.contains("[approvals] kits = \"allow\""),
+        "write_kit names the config setting: {text}"
+    );
     assert!(approval_frames(&sent).is_empty(), "no frame: {sent:?}");
     assert!(!tmp.path().join("mine").exists(), "nothing was written");
 
     store::write_kit_yaml(tmp.path(), "mine", KIT).unwrap();
     let (text, sent) = run_kit(false, tmp.path(), &run, false, Vec::new()).await;
-    assert!(text.contains("/approvals"), "delete_kit: {text}");
+    assert!(
+        text.contains("[approvals] kits = \"allow\""),
+        "delete_kit names the config setting: {text}"
+    );
     assert!(approval_frames(&sent).is_empty(), "no frame: {sent:?}");
     assert_eq!(
         store::read_kit(tmp.path(), "mine").unwrap(),

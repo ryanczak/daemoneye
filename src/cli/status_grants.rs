@@ -14,14 +14,15 @@ use crate::cli::status_glyphs::GlyphSet;
 /// carries no glyph; a gated session and a sudo grant both show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CmdGrant {
-    /// Non-sudo commands prompt; no grant.
-    Gated,
-    /// Non-sudo commands auto-approve; the default state.
+    /// No command grant: a mode of `safe`, `ask` or `deny`, or an `allow`
+    /// whose source is `yolo` (YOLO has its own badge).
     #[default]
-    Auto,
-    /// Sudo commands auto-approve.
+    None,
+    /// The `commands` gate reads `allow` from the session or the config.
+    Cmds,
+    /// The `sudo` gate reads `allow` from the session or the config.
     Sudo,
-    /// Both classes auto-approve.
+    /// Both gates do.
     All,
 }
 
@@ -64,10 +65,10 @@ pub struct GrantSummary {
 }
 
 impl GrantSummary {
-    /// Whether this is the shipped default state (`Auto` cmds, nothing
+    /// Whether this is the shipped default state (no command grant, nothing
     /// granted): the segment hides entirely.
     pub fn is_default(&self) -> bool {
-        self.cmds == CmdGrant::Auto
+        self.cmds == CmdGrant::None
             && self.scripts == Scope::None
             && self.runbooks == Scope::None
             && self.files == Scope::None
@@ -92,18 +93,21 @@ impl GrantSummary {
         };
         let mut s = Self::default();
 
-        // cmds: `regular` when the commands gate reads allow/safe from any
-        // source; `sudo` only on a session sudo allow. The default config's
-        // `safe` commands gate stays `Auto` and hidden.
+        // A grant is an `allow` whose source is `session` or `config`; YOLO's
+        // `allow`s have their own badge and a mode of safe/ask/deny is no
+        // grant at all.
         let cmds = gate("commands");
         let sudo = gate("sudo");
-        let regular = matches!(cmds.map(|c| c.mode.as_str()), Some("allow" | "safe"));
-        let sudo_on = sudo.is_some_and(|g| g.mode == "allow" && g.source == "session");
-        s.cmds = match (regular, sudo_on) {
+        let granted = |g: Option<&crate::ipc::GateState>| {
+            g.is_some_and(|g| g.mode == "allow" && g.source != "yolo")
+        };
+        let cmds_on = granted(cmds);
+        let sudo_on = granted(sudo);
+        s.cmds = match (cmds_on, sudo_on) {
             (true, true) => CmdGrant::All,
             (false, true) => CmdGrant::Sudo,
-            (true, false) => CmdGrant::Auto,
-            (false, false) => CmdGrant::Gated,
+            (true, false) => CmdGrant::Cmds,
+            (false, false) => CmdGrant::None,
         };
 
         // Class-wide write gates: `All` when the gate reads allow from the
@@ -150,11 +154,11 @@ impl GrantSummary {
     }
 }
 
-/// The grants segment: hidden in the default state (`Auto` cmds, nothing
-/// else); otherwise the lead glyph coloured by the riskiest grant, the word
-/// `grants` and the count of active kinds (tier 1, the word exempt), plus —
-/// droppable — one part per active kind, glyph then word then count (tier
-/// 3). Flush right, as the hint was.
+/// The grants segment: hidden in the default state (no command grant,
+/// nothing else); otherwise the lead glyph coloured by the riskiest grant,
+/// the word `grants` and the count of active kinds (tier 1, the word
+/// exempt), plus — droppable — one part per active kind, glyph then word
+/// then count (tier 3). Flush right, as the hint was.
 pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette) -> Vec<Part> {
     let s = model.grants;
     if s.is_default() {
@@ -168,8 +172,8 @@ pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette)
         parts.push(part_two_form(
             Style::default().fg(palette.red()),
             "YOLO",
-            "YOLO".to_string(),
-            Some(("YOLO".to_string(), false)),
+            String::new(),
+            None,
             super::fit::RANK_YOLO,
         ));
     }
@@ -189,8 +193,13 @@ pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette)
             RANK_GRANT_DETAIL,
         )
     };
-    parts.push(core);
-    if s.cmds == CmdGrant::Sudo || s.cmds == CmdGrant::All {
+    if kinds > 0 {
+        parts.push(core);
+    }
+    if matches!(s.cmds, CmdGrant::Cmds | CmdGrant::All) {
+        parts.push(detail(g.grant_cmds, word::CMDS.into(), String::new()));
+    }
+    if matches!(s.cmds, CmdGrant::Sudo | CmdGrant::All) {
         parts.push(detail(g.grant_sudo, word::SUDO.into(), String::new()));
     }
     for (scope, glyph, kind) in [
@@ -250,13 +259,12 @@ pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette)
 }
 
 /// The lead colour the grants segment speaks for `s`, over `palette`: red
-/// when the riskiest grant is sudo/All cmds, deletes or a whole-class scope,
-/// amber when only per-name scopes or hosts are held, green when the session
-/// is gated and nothing else. Public for the colour tests.
+/// when the riskiest grant is any command grant, deletes or a whole-class
+/// scope, amber when only per-name scopes or hosts are held, green when
+/// nothing risky is held. Public for the colour tests.
 pub fn grants_lead_colour(s: &GrantSummary, palette: &Palette) -> Color {
     let any_named = |sc: Scope| matches!(sc, Scope::Named(_));
-    let red = s.cmds == CmdGrant::Sudo
-        || s.cmds == CmdGrant::All
+    let red = s.cmds != CmdGrant::None
         || s.deletes
         || s.scripts == Scope::All
         || s.runbooks == Scope::All
@@ -277,10 +285,10 @@ pub fn grants_lead_colour(s: &GrantSummary, palette: &Palette) -> Color {
     }
 }
 
-/// The number of active grant kinds the core counts: gated or sudo/All cmds,
-/// each non-`None` scope, each boolean, and hosts when granted.
+/// The number of active grant kinds the core counts: `Cmds`, `Sudo` or `All`
+/// cmds, each non-`None` scope, each boolean, and hosts when granted.
 pub fn grants_active_kinds(s: &GrantSummary) -> u32 {
-    (s.cmds != CmdGrant::Auto) as u32
+    (s.cmds != CmdGrant::None) as u32
         + (s.scripts != Scope::None) as u32
         + (s.runbooks != Scope::None) as u32
         + (s.files != Scope::None) as u32

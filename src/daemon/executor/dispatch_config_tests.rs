@@ -1053,8 +1053,8 @@ async fn an_unattended_config_writer_refuses() {
         let (text, frames) = run_human(call, false, false, Vec::new()).await;
         assert!(frames.is_empty(), "no frame to nobody: {frames:?}");
         assert!(
-            text.contains("/approvals"),
-            "the refusal hints the allow: {text}"
+            text.contains("[approvals] config = \"allow\""),
+            "the refusal names the config setting: {text}"
         );
         assert_eq!(std::fs::read(&path).expect("config"), before);
     }
@@ -1065,7 +1065,7 @@ async fn an_unattended_config_writer_refuses() {
         frames.is_empty(),
         "no frame and no CredentialPrompt: {frames:?}"
     );
-    assert!(text.contains("/approvals"), "{text}");
+    assert!(text.contains("[approvals] config = \"allow\""), "{text}");
     assert_eq!(std::fs::read(&path).expect("config"), before);
     let secrets = std::env::var("HOME")
         .expect("HOME")

@@ -1042,20 +1042,20 @@ fn grants_lead_colour_follows_the_riskiest_grant() {
     let now = Instant::now();
     let p = palette();
 
-    // Gated commands and nothing else: green.
-    let gated = GrantSummary {
-        cmds: CmdGrant::Gated,
+    // A commands grant and nothing else: red — every command grant is risky.
+    let cmds = GrantSummary {
+        cmds: CmdGrant::Cmds,
         ..GrantSummary::default()
     };
     assert_eq!(
-        grants_lead_colour(&gated, &p),
-        p.green(),
-        "gated-only is green"
+        grants_lead_colour(&cmds, &p),
+        p.red(),
+        "a commands grant is red"
     );
 
     // One named script: amber.
     let named = GrantSummary {
-        cmds: CmdGrant::Auto,
+        cmds: CmdGrant::None,
         scripts: Scope::Named(1),
         ..GrantSummary::default()
     };
@@ -1067,7 +1067,7 @@ fn grants_lead_colour_follows_the_riskiest_grant() {
 
     // Files all: red.
     let files_all = GrantSummary {
-        cmds: CmdGrant::Auto,
+        cmds: CmdGrant::None,
         files: Scope::All,
         ..GrantSummary::default()
     };
@@ -1113,7 +1113,7 @@ fn grants_lead_colour_follows_the_riskiest_grant() {
     m.ghosts = 0;
     m.tools_total = 0;
     m.shells = 0;
-    m.grants = gated;
+    m.grants = cmds;
     let line = status_bar_line(&m, now, &p, 120);
     let lead = line
         .spans
@@ -1122,8 +1122,8 @@ fn grants_lead_colour_follows_the_riskiest_grant() {
         .expect("the lead glyph is in the line");
     assert_eq!(
         lead.style.fg,
-        Some(p.green()),
-        "the drawn lead is green: {lead:?}"
+        Some(p.red()),
+        "the drawn lead is red: {lead:?}"
     );
 }
 
@@ -1228,7 +1228,7 @@ fn grants_speak_each_dialect() {
     m.tools_total = 0;
     m.shells = 0;
     m.grants = GrantSummary {
-        cmds: CmdGrant::Gated,
+        cmds: CmdGrant::Cmds,
         ..GrantSummary::default()
     };
 
@@ -1258,7 +1258,7 @@ fn grants_sit_flush_right() {
     m.turn_started_at = None;
     m.state = ChatState::Idle;
     m.grants = GrantSummary {
-        cmds: CmdGrant::Gated,
+        cmds: CmdGrant::Cmds,
         agents: Scope::Named(1),
         schedules: true,
         ..GrantSummary::default()
@@ -1287,7 +1287,7 @@ fn grants_detail_orders_schedules_before_agents() {
     m.turn_started_at = None;
     m.state = ChatState::Idle;
     m.grants = GrantSummary {
-        cmds: CmdGrant::Auto,
+        cmds: CmdGrant::None,
         agents: Scope::Named(1),
         schedules: true,
         ..GrantSummary::default()
@@ -1409,7 +1409,7 @@ fn wide_form_carries_the_words() {
     // Grants (task 4): lead, per-kind words, `all`, hosts.
     let mut granted = m.clone();
     granted.grants = GrantSummary {
-        cmds: CmdGrant::Gated,
+        cmds: CmdGrant::All,
         scripts: Scope::Named(2),
         runbooks: Scope::All,
         files: Scope::All,
@@ -1432,10 +1432,8 @@ fn wide_form_carries_the_words() {
     ] {
         assert!(g.contains(part), "grants wide part {part}: {g:?}");
     }
-    assert!(
-        !g.contains("sudo"),
-        "gated commands say gated, not sudo: {g:?}"
-    );
+    assert!(g.contains("💻 cmds"), "the cmds kind word: {g:?}");
+    assert!(g.contains("🔑 sudo"), "the All grant shows sudo: {g:?}");
     let mut sudo = granted.clone();
     sudo.grants.cmds = CmdGrant::Sudo;
     assert!(
@@ -1616,7 +1614,7 @@ fn plural_forms_follow_the_count() {
 
     // `scripts 2` stays a label then a count.
     g.grants = GrantSummary {
-        cmds: CmdGrant::Auto,
+        cmds: CmdGrant::None,
         scripts: Scope::Named(2),
         ..GrantSummary::default()
     };
@@ -1636,7 +1634,7 @@ fn scope_all_reads_all_wide_and_star_compact() {
     let now = Instant::now();
     let mut m = busy_model();
     m.grants = GrantSummary {
-        cmds: CmdGrant::Auto,
+        cmds: CmdGrant::None,
         files: Scope::All,
         ..GrantSummary::default()
     };
@@ -1945,25 +1943,25 @@ fn the_bar_shows_sandboxes_wide_and_compact() {
     // Wide: glyph, count, plural word.
     assert_eq!(
         line_at(&m, now, 400),
-        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 2 sandboxes · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                          🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 2 sandboxes · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                  🔒 grants 8 💻 cmds 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
     );
     // Wide, symbols dialect.
     m.glyphs = &SYMBOLS;
     assert_eq!(
         line_at(&m, now, 400),
-        "○ idle · ◕ ctx 20% ↗ +3.1k · ?0.42 ?0.4/h · ↻ turn 12 » 38 tok/s · ⧖ 2 bg ⚒ 7 tools ◆ 1 ghost ⌨ 3 shells ⊡ 2 sandboxes · ⟡ model sonnet-4-6 · ▣ incident-42                                                                                                                                                  ⚡ grants 8 # sudo § scripts 2 ¶ runbooks all ▤ files all ◷ schedules ⚉ agents 1 ⌫ deletes ⌂ 1 host"
+        "○ idle · ◕ ctx 20% ↗ +3.1k · ?0.42 ?0.4/h · ↻ turn 12 » 38 tok/s · ⧖ 2 bg ⚒ 7 tools ◆ 1 ghost ⌨ 3 shells ⊡ 2 sandboxes · ⟡ model sonnet-4-6 · ▣ incident-42                                                                                                                                           ⚡ grants 8 ▸ cmds # sudo § scripts 2 ¶ runbooks all ▤ files all ◷ schedules ⚉ agents 1 ⌫ deletes ⌂ 1 host"
     );
     m.glyphs = &EMOJI;
     // Compact: glyph and count, no word.
     assert_eq!(
         compact_line(&m, now),
-        "💤 idle · 🌓20% 📈3.1k · 💰?0.42 💸?0.4/h · 🔄12 🐇38t/s · ⏳2 🔧7 👻1 🐚3 📦2 · ⟡ sonnet-4-6 · 📌 incident-42           🔒8 🔑 📜2 📖∗ 📄∗ 📅 🤖1 🗑 🌐1"
+        "💤 idle · 🌓20% 📈3.1k · 💰?0.42 💸?0.4/h · 🔄12 🐇38t/s · ⏳2 🔧7 👻1 🐚3 📦2 · ⟡ sonnet-4-6 · 📌 incident-42        🔒8 💻 🔑 📜2 📖∗ 📄∗ 📅 🤖1 🗑 🌐1"
     );
     // Singular.
     m.sandboxes = 1;
     assert_eq!(
         line_at(&m, now, 400),
-        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 1 sandbox · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                            🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 1 sandbox · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                    🔒 grants 8 💻 cmds 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
     );
 }
 
@@ -1973,7 +1971,7 @@ fn a_zero_sandbox_count_is_absent() {
     // The bar with no sandboxes is the pre-05c bar, pinned whole.
     assert_eq!(
         line_at(&sandboxes_model(0), now, 400),
-        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                                         🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                                 🔒 grants 8 💻 cmds 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
     );
 }
 

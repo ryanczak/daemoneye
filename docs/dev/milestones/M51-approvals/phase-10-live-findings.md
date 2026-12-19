@@ -1,7 +1,7 @@
 # Phase 10 — live-findings: the status bar's command grant and YOLO badge, the YOLO notice, the no-human hint
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phase 09 (the live session that found F1–F4)
 **Estimated diff:** about +200 lines, most of them tests.
@@ -94,3 +94,84 @@ Update `yolo_notice_fires_only_when_yolo_turns_on` if it pins `YOLO_WARNING`; ke
 - The phase 09 observations (relative hunk numbers, the no-op compaction notice, a local `ssh` under YOLO).
 
 ## Update Log
+
+### Update — 2026-12-19 10:52 (started)
+
+Work has begun: F4 is in (`no_human_text` branches on `session_id`, both new
+tests pass). Next: F3, F1, F2, then the mutation checks.
+
+### Update — 2026-12-19 12:15 (progress)
+
+All four fixes are in and the full suite is green. Notes:
+
+- **F1:** `CmdGrant` is now `None | Cmds | Sudo | All`; `from_state` counts an
+  `allow` with source `session` or `config` as a grant and YOLO's `yolo`
+  source as none. `grants_parts` pushes the `grant_cmds` (💻) detail for
+  `Cmds`/`All` before the `sudo` detail, and `grants_lead_colour` speaks red
+  for any command grant. Test changes forced by the new rule (Fact 2):
+  `grants_lead_colour_follows_the_riskiest_grant`'s green "gated-only" case
+  became a red `Cmds` case (the assertion the rule changed is the colour;
+  the test still shows the drawn lead follows the riskiest grant), and
+  `the_bar_shows_sandboxes_wide_and_compact`'s whole-class grants model moved
+  from `Cmds` to `All` so its pinned bar strings (which name `🔑 sudo`)
+  still hold; its expected strings gained the `💻 cmds` part.
+- **F2:** the badge passes `word = None`, so it renders `YOLO` once; the core
+  only shows when `active_kinds() > 0`, and the fit drops the badge last
+  (`RANK_YOLO` unchanged).
+- **F4:** the config-gate unattended refusals in
+  `dispatch_config_tests.rs` and `kit_writes_tests.rs` asserted the old
+  `/approvals` hint with `session_id: None`; they now assert
+  `[approvals] <key> = "allow"` (the same one-line assertion change, nothing
+  else).
+- Hygiene: `status_bar_tests.rs` is at 2006 test lines (allowlist 2008, no
+  new allowlist entry needed); `chat_loop.rs` production is unchanged at
+  746 + one test, within its cap.
+
+Mutation checks (each once, then restored from a copy and confirmed with
+`cmp`):
+
+1. `cmds_on = false` → `a_session_command_allow_shows_as_a_red_cmds_grant`
+   FAILED, `test result: FAILED. 0 passed; 1 failed`.
+2. `granted` drops `source != "yolo"` →
+   `a_yolo_command_allow_is_not_a_cmds_grant` FAILED,
+   `test result: FAILED. 0 passed; 1 failed`.
+3. Badge passes `YOLO` as both glyph and word again →
+   `the_yolo_badge_renders_once_with_no_empty_core` FAILED,
+   `test result: FAILED. 0 passed; 1 failed`.
+4. `grants_parts` pushes the core unconditionally →
+   `the_yolo_badge_renders_once_with_no_empty_core` FAILED,
+   `test result: FAILED. 0 passed; 1 failed`.
+5. `yolo_notice` commits `YOLO_WARNING` → `the_yolo_notice_fits_80_columns`
+   FAILED, `test result: FAILED. 0 passed; 1 failed`.
+6. `no_human_text` ignores `session_id` →
+   `no_human_without_a_session_names_only_the_config` FAILED,
+   `test result: FAILED. 0 passed; 1 failed`.
+
+Gates: `cargo fmt --all -- --check` clean, `cargo clippy --all-targets
+--all-features -- -D warnings` clean, `cargo build` clean (zero new
+warnings), full `cargo test` green (4812 lib tests + the integration and
+hygiene suites; `grep 'test result' | grep -vc 'ok\.'` = 0).
+
+### Update — 2026-12-19 12:20 (end-to-end verification)
+
+Run from `bash -c`, once each, output captured to files:
+
+- AC1 (`grep -rqE "fn $t\b" src` over the eight named tests): printed
+  nothing — `/tmp/ac1.txt` is empty.
+- AC2 (`rg -c 'CmdGrant::(Gated|Auto)' src`): no matches, exit 1.
+- AC3 (`grep -c 'YOLO_NOTICE' src/cli/commands/chat_loop.rs`): `1`.
+- AC4 (`grep -c 'grant_cmds' src/config/glyphs.rs`): `5` (field, three
+  dialects, the sample).
+- AC5 (`cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'`): `0`
+  (grep's exit 1 — no failing `test result:` line).
+- Named tests, from `cargo test --lib grants::tests` and
+  `cargo test --lib no_human`: `a_session_command_allow_shows_as_a_red_cmds_grant`,
+  `ask_and_safe_commands_hide_the_segment`,
+  `a_yolo_command_allow_is_not_a_cmds_grant`,
+  `the_yolo_badge_renders_once_with_no_empty_core`,
+  `yolo_with_a_grant_shows_the_badge_and_the_core` — all `... ok` in the
+  grants module's `test result: ok. 11 passed`;
+  `no_human_without_a_session_names_only_the_config`,
+  `no_human_in_a_session_names_the_chat_override` — `... ok` in
+  `test result: ok. 3 passed`; `the_yolo_notice_fits_80_columns` — `... ok`
+  in `test result: ok. 1 passed`.

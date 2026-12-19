@@ -584,3 +584,32 @@ async fn a_spent_budget_withholds_auto_approval() {
         );
     }
 }
+
+#[test]
+fn no_human_without_a_session_names_only_the_config() {
+    let mut one_shot = call(Gate::FileEdits, Some("/etc/hosts"), None, false);
+    one_shot.session_id = None;
+    let text = super::no_human_text(&one_shot, false);
+    assert!(
+        text.contains("[approvals] file_edits = \"allow\""),
+        "the one-shot refusal names the config setting: {text}"
+    );
+    assert!(
+        !text.contains("/approvals"),
+        "a one-shot has no chat to grant in: {text}"
+    );
+}
+
+#[test]
+fn no_human_in_a_session_names_the_chat_override() {
+    let chat = call(Gate::FileEdits, Some("/etc/hosts"), None, false);
+    let text = super::no_human_text(&chat, false);
+    assert!(
+        text.contains("/approvals file_edits on"),
+        "a chat refusal names the chat override: {text}"
+    );
+    assert!(
+        text.contains("[approvals] file_edits = \"allow\""),
+        "the chat refusal keeps the config setting: {text}"
+    );
+}

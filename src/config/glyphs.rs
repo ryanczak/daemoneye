@@ -57,6 +57,8 @@ pub struct GlyphSet {
     pub grant_hosts: &'static str,
     /// The "every one" mark after a kind whose grant covers the whole class.
     pub grant_all: &'static str,
+    /// The commands-gate grant (an `allow` from the session or the config).
+    pub grant_cmds: &'static str,
 }
 
 /// The emoji dialect: the default.
@@ -103,6 +105,7 @@ pub static EMOJI: GlyphSet = GlyphSet {
     grant_deletes: "🗑",
     grant_hosts: "🌐",
     grant_all: "∗",
+    grant_cmds: "💻",
 };
 
 /// The symbols dialect.
@@ -149,6 +152,7 @@ pub static SYMBOLS: GlyphSet = GlyphSet {
     grant_deletes: "⌫",
     grant_hosts: "⌂",
     grant_all: "∗",
+    grant_cmds: "▸",
 };
 
 /// The ascii dialect, forced when the locale is not UTF-8.
@@ -195,6 +199,7 @@ pub static ASCII: GlyphSet = GlyphSet {
     grant_deletes: "d",
     grant_hosts: "h",
     grant_all: "*",
+    grant_cmds: "x",
 };
 
 /// A one-line sample of `g`'s glyphs, for `doctor` — the user sees what their
@@ -229,6 +234,7 @@ pub fn glyph_sample(g: &GlyphSet) -> String {
         g.grant_deletes,
         g.grant_hosts,
         g.grant_all,
+        g.grant_cmds,
     ]
     .join(" ")
 }
