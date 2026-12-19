@@ -1,7 +1,7 @@
 # Phase 06b — budget-human: the budget exemption only for a human answer
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 06a (the one gate everywhere)
 **Estimated diff:** about +300 lines, most of it tests. One new module and two changed functions.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — executor hard_fail (NoProgressStall at turn 100, no edits); architect takeover; done (escalated).
 
 ## Goal
 
@@ -136,3 +137,55 @@ A person's `Once` or `Session` answer is never noted.
 - The ghost turn loop's budgets.
 
 ## Update Log
+
+### 2026-12-19 — architect takeover (Claude Opus 5.5)
+
+The executor (GLM-5.3-Flash) stopped with `NoProgressStall` after 100 read-only turns and changed no file. The architect implemented the phase directly.
+
+**Edits.**
+- `src/daemon/approval/budget.rs` (new): the `task_local!` `CALL_BUDGET`, plus `with_call_budget`, `budget_spent` and `note_auto_approved`.
+- `run_gate`'s `Allow` arm.
+  - When the budget is spent: with a person there, it prompts (`floor: false`); with nobody to answer, it refuses with `budget_spent_text` and audits `refused` / `budget`.
+  - Otherwise it notes the auto-approval.
+- `conversation_helpers.rs`.
+  - Adds `ToolBudgetDecision::Allowed { hint, spent }`, plus `session_tool_calls`, `caps_reached` and `count_auto_approved`.
+  - The batch runs `execute_tool_call` inside `with_call_budget`, and counts an auto-approved gated call.
+- Doc comments on `is_budget_exempt`, `APPROVAL_GATED_TOOLS` and `ApprovedBy`.
+
+**Deviations.**
+- The gate tests in `ask_tests.rs` use the `file_edits` gate, because the file's `cfg_with` helper covers four gates; the batch tests use `scripts` as the spec says.
+- `approvals_guard` went from `pub(super)` to `pub(crate)`, and `executor/mod.rs` re-exports it `#[cfg(test)]`, so that the stream tests can set `[approvals]`.
+- The batch tests live in `src/daemon/stream/budget_tests.rs` (Fact 7). They are declared from `conversation_helpers.rs` and run as `daemon::stream::conversation::helpers::budget_tests`.
+
+**Acceptance criteria.**
+- 1: prints nothing (all six tests exist).
+- 2: `1`.
+- 3: `1`.
+- 4: `1`.
+- 5: `0`.
+
+**Mutations.** Each file was copied, mutated, restored and checked with `cmp`. Every one failed with `test result: FAILED. 0 passed; 1 failed`:
+- 1: `budget_spent()` → `false`: `a_spent_budget_withholds_auto_approval ... FAILED`.
+- 2: `note_auto_approved()` removed: `an_allowed_call_is_noted_as_auto_approved ... FAILED`.
+- 3: `>=` → `>` on the session cap: `the_caps_are_reached_at_their_limits ... FAILED`.
+- 4: the exempt branch's `spent` → `false`: `a_gated_call_past_a_cap_is_marked_spent ... FAILED`.
+- 5: `with_call_budget(false, …)`: `the_batch_refuses_a_gated_call_once_the_budget_is_spent ... FAILED`.
+- 6: `count_auto_approved` not called: `the_batch_counts_an_auto_approved_gated_call ... FAILED`.
+
+**Gates.**
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: exit 0, 16 `test result:` lines, all `ok.`; the lib suite reports `test result: ok. 4787 passed; 0 failed; 10 ignored`.
+  - The first full run hit a one-off failure in `ghost_sandbox::tests::run_ghost_in_sandbox_reuses_its_shell`, a PTY timing test this phase does not touch. It passed alone and with its group, and the full rerun was green.
+
+**HOME-leak check.** `find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` found only `scripts/extract-status.py`. That file was written by the user's running daemon (pid 3234696, a `script_write` event at 05:45:02Z), not by a test.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** none (hard_fail → session takeover)
+- **Executor:** GLM-5.3-Flash (no edits), then Claude Code (direct takeover)
+- **Scope deviations:** the `approvals_guard` visibility change and its re-export (test-only).
+- **Calibration:**
+  - Read paralysis again, despite the "edit 1 by turn 5" rule and pre-verified facts. The executor spent its 100 turns reading the test seams for the batch tests.
+  - Next time, name the exact test seams (the `approvals_guard` path, `RunCancelSignal::new`, `SessionEntry::new_interactive`), or split the batch tests into a phase of their own.

@@ -50,6 +50,8 @@ pub mod shell_label;
 pub mod shell_sandbox;
 
 mod command_gate;
+#[cfg(test)]
+pub(crate) use command_gate::approvals_guard;
 use command_gate::ask_command_gate;
 
 use crate::ai::{CallKind, PendingCall, RunLogCall};

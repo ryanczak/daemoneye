@@ -59,8 +59,11 @@ fn routes_to_background(wait: Option<bool>, interactive: bool) -> bool {
     !interactive && wait == Some(false)
 }
 
-/// Whether this call skips the per-turn, per-session and per-tool caps: a
-/// non-`InvalidArgs` call to an approval-gated tool. A call whose arguments
+/// Whether this call skips the per-turn, per-session and per-tool caps on a
+/// person's answer: a non-`InvalidArgs` call to an approval-gated tool. The
+/// exemption holds only when a person answers — a call the gate approves on
+/// its own (`allow`, a session grant, `safe`, YOLO) is counted after it
+/// runs, and once a cap is reached the gate asks instead (M51 phase 06b). A call whose arguments
 /// failed schema validation prompts for nothing and runs nothing, so the
 /// model-visible mistake must still count against the caps — otherwise a
 /// model stuck sending bad arguments to `edit_file` is uncapped (M29

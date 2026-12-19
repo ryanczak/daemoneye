@@ -346,7 +346,12 @@ async fn finish_final_answer<W: AsyncWrite + Unpin>(
 }
 
 enum ToolBudgetDecision {
-    Allowed(Option<String>),
+    /// Run the call. `hint` is appended to its result; `spent` says a
+    /// tool-call cap is reached, so the gate withholds auto-approval.
+    Allowed {
+        hint: Option<String>,
+        spent: bool,
+    },
     Blocked(ToolResult),
 }
 
@@ -368,7 +373,14 @@ fn check_tool_call_budgets(
     state: &mut TurnLoopState,
 ) -> ToolBudgetDecision {
     if is_budget_exempt(call) {
-        return ToolBudgetDecision::Allowed(None);
+        let session_count = session_tool_calls(ctx);
+        let spent = caps_reached(
+            session_count,
+            crate::config::LimitsConfig::cap_usize(ctx.config.limits.max_tool_calls_per_session),
+            state.total_turn_call_count,
+            crate::config::LimitsConfig::cap_u32(ctx.config.limits.total_tool_calls_per_turn),
+        );
+        return ToolBudgetDecision::Allowed { hint: None, spent };
     }
     let tool_name = call.tool_name();
     state.total_turn_call_count += 1;
@@ -377,15 +389,7 @@ fn check_tool_call_budgets(
     if let Some(session_limit) =
         crate::config::LimitsConfig::cap_usize(ctx.config.limits.max_tool_calls_per_session)
     {
-        let session_tool_count = ctx
-            .session_id
-            .as_deref()
-            .and_then(|id| {
-                with_sessions(&ctx.state.sessions, |store| {
-                    store.get(id).map(|e| e.ledger.tool_calls_this_session)
-                })
-            })
-            .unwrap_or(0);
+        let session_tool_count = session_tool_calls(ctx);
         if session_tool_count >= session_limit {
             log::warn!(
                 "Per-session tool cap ({session_limit}) reached; \
@@ -450,7 +454,51 @@ fn check_tool_call_budgets(
             ));
         }
     }
-    ToolBudgetDecision::Allowed(tool_budget_hint)
+    ToolBudgetDecision::Allowed {
+        hint: tool_budget_hint,
+        spent: false,
+    }
+}
+
+/// This session's tool calls so far, from its ledger; 0 with no session.
+fn session_tool_calls(ctx: &ConversationLoopCtx<'_>) -> usize {
+    ctx.session_id
+        .as_deref()
+        .and_then(|id| {
+            with_sessions(&ctx.state.sessions, |store| {
+                store.get(id).map(|e| e.ledger.tool_calls_this_session)
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// Whether a tool-call cap is reached: either limit set and its count at or
+/// past it. A gated call past a cap runs only on a person's answer.
+pub(super) fn caps_reached(
+    session_count: usize,
+    session_limit: Option<usize>,
+    turn_count: u32,
+    turn_limit: Option<u32>,
+) -> bool {
+    session_limit.is_some_and(|limit| session_count >= limit)
+        || turn_limit.is_some_and(|limit| turn_count >= limit)
+}
+
+/// Count a gated call the gate approved without a person against the turn
+/// and session budgets, as a non-gated call is counted.
+fn count_auto_approved(
+    state: &mut TurnLoopState,
+    sessions: &crate::daemon::session::SessionStore,
+    session_id: Option<&str>,
+) {
+    state.total_turn_call_count += 1;
+    if let Some(id) = session_id {
+        with_sessions(sessions, |store| {
+            if let Some(entry) = store.get_mut(id) {
+                entry.ledger.tool_calls_this_session += 1;
+            }
+        });
+    }
 }
 
 fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, ghost_rb: String) {
@@ -465,6 +513,10 @@ fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, gh
         let _ = spawn::run_turn(&ghost_sid, &ghost_state, &ghost_config, &notices).await;
     });
 }
+
+#[cfg(test)]
+#[path = "budget_tests.rs"]
+mod budget_tests;
 
 pub(super) enum ToolBatchControl {
     ContinueNextModelTurn,
@@ -489,22 +541,28 @@ where
     let mut user_message_redirect: Option<String> = None;
 
     for call in pending_calls.iter() {
-        let tool_budget_hint = match check_tool_call_budgets(call, ctx, state) {
-            ToolBudgetDecision::Allowed(hint) => hint,
+        let (tool_budget_hint, spent) = match check_tool_call_budgets(call, ctx, state) {
+            ToolBudgetDecision::Allowed { hint, spent } => (hint, spent),
             ToolBudgetDecision::Blocked(blocked_res) => {
                 tool_results.push(blocked_res);
                 continue;
             }
         };
 
-        let outcome = match executor::execute_tool_call(
-            call,
-            &mut client,
-            ctx.tool_session_ctx().with_cancel(cancel),
-            &ctx.state.schedules,
+        let (outcome, auto_approved) = crate::daemon::approval::budget::with_call_budget(
+            spent,
+            executor::execute_tool_call(
+                call,
+                &mut client,
+                ctx.tool_session_ctx().with_cancel(cancel),
+                &ctx.state.schedules,
+            ),
         )
-        .await
-        {
+        .await;
+        if auto_approved && is_budget_exempt(call) {
+            count_auto_approved(state, &ctx.state.sessions, ctx.session_id.as_deref());
+        }
+        let outcome = match outcome {
             Ok(res) => res,
             Err(e) => {
                 let result_char_cap =

@@ -28,7 +28,7 @@ pub fn approvals_config() -> ApprovalsConfig {
 }
 
 #[cfg(test)]
-pub(super) fn approvals_guard(cfg: ApprovalsConfig) -> impl Drop {
+pub(crate) fn approvals_guard(cfg: ApprovalsConfig) -> impl Drop {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {

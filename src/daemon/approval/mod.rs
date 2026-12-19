@@ -8,6 +8,7 @@
 //! panel and route the tools through it.
 
 pub mod ask;
+pub mod budget;
 pub mod gate;
 pub mod safe;
 mod safe_words;

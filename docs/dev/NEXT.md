@@ -24,8 +24,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 06b budget-human](milestones/M51-approvals/phase-06b-budget-human.md)
-(todo) — the budget exemption only for a human answer.
+**Active phase:** none drafted — phase 07 approvals-surface is next to
+draft (`/rexymcp:architect next`).
+Phase 06b budget-human
+([`phase-06b-budget-human.md`](milestones/M51-approvals/phase-06b-budget-human.md)),
+done 2026-12-19 (escalated: hard_fail, taken over).
 Phase 06a retire-old-frames
 ([`phase-06a-retire-old-frames.md`](milestones/M51-approvals/phase-06a-retire-old-frames.md)),
 done 2026-12-19 (escalated: one bounce, taken over).

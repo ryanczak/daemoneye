@@ -4,6 +4,7 @@
 
 use super::{ApprovedBy, GateCall, GateOutcome, audit_fields, run_gate};
 use crate::config::approvals::{ApprovalMode, ApprovalsConfig, GateSetting};
+use crate::daemon::approval::budget::with_call_budget;
 use crate::daemon::approval::gate::{Gate, GateRequest};
 use crate::daemon::executor::client::StreamClient;
 use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
@@ -477,6 +478,109 @@ async fn a_whole_gate_session_answer_covers_the_gate() {
         assert!(
             scripted.frames().is_empty(),
             "a grant answers with no frame"
+        );
+    }
+}
+
+fn once_reply() -> String {
+    serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+        id: "call-1".to_string(),
+        answer: ApprovalAnswer::Once,
+    })
+    .expect("the reply serialises")
+}
+
+#[tokio::test]
+async fn an_allowed_call_is_noted_as_auto_approved() {
+    let (_home, _dir) = crate::test_home();
+    let sessions = SessionStore::new();
+    let gated = call(Gate::FileEdits, Some("/etc/hosts"), None, false);
+
+    // The config allows it: approved without a person, and noted.
+    let allow = cfg_with(Gate::FileEdits, ApprovalMode::Allow);
+    let mut scripted = Scripted::empty();
+    let (out, noted) = with_call_budget(
+        false,
+        run_gate(&allow, &sessions, &gated, &mut scripted.client()),
+    )
+    .await;
+    assert_eq!(
+        out.expect("an allowed call returns"),
+        GateOutcome::Approved(ApprovedBy::Config)
+    );
+    assert!(noted, "an approval without a person is noted");
+
+    // A person's answer is never noted.
+    let ask = cfg_with(Gate::FileEdits, ApprovalMode::Ask);
+    let mut scripted = Scripted::with_reply(&once_reply());
+    let asked = call(Gate::FileEdits, Some("/etc/hosts"), None, true);
+    let (out, noted) = with_call_budget(
+        false,
+        run_gate(&ask, &sessions, &asked, &mut scripted.client()),
+    )
+    .await;
+    assert_eq!(
+        out.expect("a prompted call returns"),
+        GateOutcome::Approved(ApprovedBy::User)
+    );
+    assert!(!noted, "a person's answer keeps the budget exemption");
+
+    // Outside any scope the gate still approves.
+    let mut scripted = Scripted::empty();
+    let out = run_gate(&allow, &sessions, &gated, &mut scripted.client())
+        .await
+        .expect("an allowed call returns");
+    assert_eq!(out, GateOutcome::Approved(ApprovedBy::Config));
+}
+
+#[tokio::test]
+async fn a_spent_budget_withholds_auto_approval() {
+    let (_home, _dir) = crate::test_home();
+    let sessions = SessionStore::new();
+    let allow = cfg_with(Gate::FileEdits, ApprovalMode::Allow);
+    let yolo = ApprovalsConfig {
+        yolo: true,
+        ..cfg_with(Gate::FileEdits, ApprovalMode::Ask)
+    };
+    for cfg in [allow, yolo] {
+        // Nobody to answer: refused, naming the budget, with no frame.
+        let mut scripted = Scripted::empty();
+        let unattended = call(Gate::FileEdits, Some("/etc/hosts"), None, false);
+        let (out, noted) = with_call_budget(
+            true,
+            run_gate(&cfg, &sessions, &unattended, &mut scripted.client()),
+        )
+        .await;
+        match out.expect("a refused call returns") {
+            GateOutcome::Refused(text) => assert!(
+                text.contains("budget"),
+                "the refusal names the spent budget: {text}"
+            ),
+            other => panic!("a spent budget refuses an unattended call, got {other:?}"),
+        }
+        assert!(!noted, "a refusal is not an auto-approval");
+        assert!(
+            prompts(&scripted.frames()).is_empty(),
+            "no frame for an unattended call"
+        );
+
+        // A person there: asked once, and their answer runs it.
+        let mut scripted = Scripted::with_reply(&once_reply());
+        let attended = call(Gate::FileEdits, Some("/etc/hosts"), None, true);
+        let (out, noted) = with_call_budget(
+            true,
+            run_gate(&cfg, &sessions, &attended, &mut scripted.client()),
+        )
+        .await;
+        assert_eq!(
+            out.expect("a prompted call returns"),
+            GateOutcome::Approved(ApprovedBy::User)
+        );
+        assert!(!noted, "a person's answer is never noted");
+        assert_eq!(
+            prompts(&scripted.frames()).len(),
+            1,
+            "a spent budget asks the person"
         );
     }
 }

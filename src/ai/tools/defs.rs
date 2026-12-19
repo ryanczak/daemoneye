@@ -12,8 +12,11 @@ use super::schema::{Category, ParamDef, ParamTy, ToolDef};
 /// **Single source of truth, used for two things.** `README.md` marks these
 /// tools with a `⚠` (held in sync by `tests/doc_truth.rs`), and
 /// `daemon::stream` exempts them from the per-turn, per-session and per-tool
-/// budget caps — the user's prompt is the gate instead, so a call cap would be
-/// redundant. `LimitsConfig::validate` reads the same list to warn about
+/// budget caps when a person answers the prompt — the person is the gate
+/// instead. A call the approval gate allows on its own (`allow`, a session
+/// grant, `safe`, YOLO) counts against the per-turn and per-session caps, and
+/// past a cap only a person's answer runs it (M51 phase 06b).
+/// `LimitsConfig::validate` reads the same list to warn about
 /// `per_tool` entries that can have no effect.
 ///
 /// Until 2026-08-08 the budget exemption was a hand-maintained copy that had

@@ -46,8 +46,9 @@ pub enum GateOutcome {
     Redirect(String),
 }
 
-/// Who allowed the call. `is_human()` is true only for [`ApprovedBy::User`],
-/// which phase 06's budget exemption reads.
+/// Who allowed the call. `is_human()` is true only for [`ApprovedBy::User`]:
+/// only a person's answer keeps a gated call outside the tool-call budget
+/// (see [`super::budget`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovedBy {
     /// The `[approvals]` config set the gate to `allow`.
@@ -81,7 +82,8 @@ impl From<AllowSource> for ApprovedBy {
 
 /// The audit event's fields, built pure so the masking and the first-line
 /// cut are tested without the event log. `decision` is `allow`, `deny` or
-/// `refused`; `source` is `config`, `session`, `safe`, `yolo` or `no_human`.
+/// `refused`; `source` is `config`, `session`, `safe`, `yolo`, `no_human` or
+/// `budget`.
 pub fn audit_fields(
     call: &GateCall,
     decision: &str,
@@ -137,6 +139,16 @@ fn no_human_text(call: &GateCall, floor: bool) -> String {
     )
 }
 
+/// The refusal text when the tool-call budget is spent and nobody can
+/// answer: an auto-approval is withheld past a cap.
+fn budget_spent_text(call: &GateCall) -> String {
+    format!(
+        "Error: {tool} is refused: the tool-call budget for this turn or session is \
+         spent ([limits]), and only a person can approve more calls.",
+        tool = call.tool,
+    )
+}
+
 /// The refusal text for a config `deny`.
 fn deny_text(call: &GateCall) -> String {
     let key = call.request.gate.key();
@@ -179,6 +191,19 @@ pub async fn run_gate<C: ToolClient>(
 
     match decide(cfg, &grants, &call.request) {
         Decision::Allow(source) => {
+            // A spent tool-call budget withholds every auto-approval: only
+            // a person's answer runs the call (phase 06b).
+            if super::budget::budget_spent() {
+                if !call.human {
+                    log_event(
+                        "approval",
+                        serde_json::Value::Object(audit_fields(call, "refused", "budget")),
+                    );
+                    return Ok(GateOutcome::Refused(budget_spent_text(call)));
+                }
+                return prompt_and_read(cfg, sessions, call, client, false, None).await;
+            }
+            super::budget::note_auto_approved();
             log_event(
                 "approval",
                 serde_json::Value::Object(audit_fields(call, "allow", allow_source(source))),
