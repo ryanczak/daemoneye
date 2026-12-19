@@ -129,7 +129,8 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 07d | approvals-diff ([phase-07d-approvals-diff.md](phase-07d-approvals-diff.md)): the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O), restoring `src/cli/diff.rs` from `92187c94^` (rendered from the frame's unified-diff text) | done        |
 | 08a | doctor-followups ([phase-08a-doctor-followups.md](phase-08a-doctor-followups.md)): the doctor approvals row; the 07d review's two diff-view follow-ups (a `--`/`++` content line, the viewer's indent) | done        |
 | 08b | docs ([phase-08b-docs.md](phase-08b-docs.md)): README, CLAUDE.md, `sre.toml` (architect, directly); `architecture.md` § 1 and § 4 with PE-approved wording | done |
-| 09 | live-close ([phase-09-live-close.md](phase-09-live-close.md)): a throwaway-HOME session driving each panel shape, `safe`, YOLO and its floor, `deny`, and a reload that changes a gate (architect) | in-progress (live session done; findings F1–F4 await the PE) |
+| 09 | live-close ([phase-09-live-close.md](phase-09-live-close.md)): a throwaway-HOME session driving each panel shape, `safe`, YOLO and its floor, `deny`, and a reload that changes a gate (architect) | in-progress (live session done; F1–F4 fixed in phase 10) |
+| 10 | live-findings ([phase-10-live-findings.md](phase-10-live-findings.md)): phase 09's F1–F4 — the status bar's command grant and YOLO badge, the short YOLO notice, the no-human hint without a session | todo |
 
 ## Notes
 

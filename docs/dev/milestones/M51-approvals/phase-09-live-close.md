@@ -74,3 +74,9 @@ Teardown: `daemoneye stop`, `tmux kill-server`; the `/proc` scan found the harne
 | F4 | **The no-human refusal names `/approvals <gate> on` in a chat** for every caller; that helps an unwatched auto-turn in that chat, never a one-shot `ask` (no session) | minor wording | fix in M51: name the chat override only when the call has a session |
 
 Observations (not M51 regressions, no proposal): an `edit_file` edit's diff is of `old_string` → `new_string`, so its hunk numbers are relative (`@@ -1 +1 @@` for line 2), as in 2.22.0; at a 32k context the chat prints a no-op `Session history compacted (N → N messages)` notice on most turns; under YOLO an `ssh` typed into a local shell is a `commands` call, as in 2.22.0 — the `new_hosts` floor covers the tools' `host` argument.
+
+### Update — 2026-12-19 (PE decision)
+
+The PE approved fixing F1–F4 in M51: phase 10
+([phase-10-live-findings.md](phase-10-live-findings.md)). This phase closes
+after phase 10's review.
