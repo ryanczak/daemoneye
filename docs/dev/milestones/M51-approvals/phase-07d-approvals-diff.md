@@ -1,7 +1,7 @@
 # Phase 07d — approvals-diff: the panel's diff coloured, clipped at 80 rows, Ctrl+O for all of it
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phase 04b (the one approval panel)
 **Estimated diff:** about +350 lines: one client module, its tests, and the panel flow.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — executor started (in-progress).
 
 ## Goal
 
@@ -108,3 +109,45 @@ In `stream_prompts_approval.rs`:
 - Docs (08).
 
 ## Update Log
+
+### Update — 2026-12-19 11:30 (started)
+
+Work begun: `src/cli/diff.rs` rendering from the frame's unified-diff text,
+the panel diff commit, and the Ctrl+O viewer flow.
+
+### Update — 2026-12-19 12:10 (end-to-end verification)
+
+**Acceptance criteria (each run once, from `bash -c`):**
+
+- AC1 (all six named tests exist):
+  ```
+  $ for t in the_diff_rows_are_styled_by_their_prefix the_summary_counts_added_and_removed_lines a_long_diff_is_clipped_at_80_rows_with_a_ctrl_o_footer the_full_view_is_uncapped a_short_diff_has_no_footer the_panel_offers_ctrl_o_only_with_a_diff; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+  (no output)
+  ```
+- AC2 (`commit_styled` in the panel flow): `AC2: 1`
+- AC3 (`run_transcript_viewer` in exactly one of the two files): `AC3: 1`
+- AC4 (preservation — no non-ok `test result` line in the full suite):
+  `grep 'test result' | grep -vc 'ok\.'` → `0`; full suite all `ok.`.
+
+**Mutation checks (each run once under `timeout 180`, restored from a copy
+afterwards, restore confirmed with `cmp`):**
+
+1. `+` rows lose green → `the_diff_rows_are_styled_by_their_prefix ... FAILED`
+   (`test result: FAILED. 0 passed; 1 failed`)
+2. summary counts the `+++` header → `the_summary_counts_added_and_removed_lines ... FAILED`
+   (`test result: FAILED. 0 passed; 1 failed`)
+3. `DIFF_ROW_CAP` becomes 81 → `a_long_diff_is_clipped_at_80_rows_with_a_ctrl_o_footer ... FAILED`
+   (`test result: FAILED. 0 passed; 1 failed`)
+4. `full` cut at the cap → `the_full_view_is_uncapped ... FAILED`
+   (`test result: FAILED. 0 passed; 1 failed`)
+5. `panel_view` accepts an empty diff → `the_panel_offers_ctrl_o_only_with_a_diff ... FAILED`
+   (`test result: FAILED. 0 passed; 1 failed`)
+
+**DoD commands:** `cargo fmt --all -- --check` clean; `cargo build` zero new
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` — every `test result:` line `ok.`.
+
+**Test change noted per the spec:** the panel-body test in
+`stream_prompts_approval.rs` no longer asserts the body contains
+`--- a/src/main.rs` / `+++ b/src/main.rs`; it asserts the body does **not**
+contain them and that `panel_view`'s rows do. No other test deleted.

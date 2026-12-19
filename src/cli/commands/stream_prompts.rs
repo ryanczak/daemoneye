@@ -139,7 +139,8 @@ async fn read_key_by(deadline: tokio::time::Instant, stdin: &AsyncStdin) -> Opti
 /// in the live region (not scrollback). Bounded by `deadline`: past it the
 /// function returns `None` (F7) so the caller commits the timeout and its
 /// denial reaches a daemon still waiting, and the next line typed never
-/// fails `Broken pipe`.
+/// fails `Broken pipe`. `offered` is whether Ctrl+O opens the diff viewer:
+/// a press returns [`VIEW_SIGNAL`] instead of an answer.
 pub(super) async fn read_approval_input_panel(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
     stdin: &AsyncStdin,
@@ -147,8 +148,9 @@ pub(super) async fn read_approval_input_panel(
     session_label: &str,
     status: &crate::cli::status_bar::StatusModel,
     deadline: tokio::time::Instant,
+    offered: bool,
 ) -> Option<String> {
-    read_approval_input_with(renderer, stdin, deadline, false, |r, line| {
+    read_approval_input_with(renderer, stdin, deadline, offered, |r, line| {
         let _ = r.draw_approval_panel(title, session_label, line, status);
     })
     .await

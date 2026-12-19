@@ -2,6 +2,7 @@
 
 pub mod attach;
 pub mod commands;
+pub(crate) mod diff;
 pub mod doctor;
 pub mod input;
 pub mod local_cmds;

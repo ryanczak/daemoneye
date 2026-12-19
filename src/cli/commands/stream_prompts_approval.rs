@@ -8,9 +8,18 @@
 use super::prompts::parse_approval_response;
 use super::*;
 
+/// The panel's diff view: `Some` exactly when the frame carries a diff to
+/// show (a `Some` but empty diff shows nothing and offers no Ctrl+O).
+pub(super) fn panel_view(
+    frame: &crate::ipc::ApprovalPromptFrame,
+) -> Option<crate::cli::diff::DiffView> {
+    let diff = frame.diff.as_deref().filter(|d| !d.is_empty())?;
+    Some(crate::cli::diff::render_unified_text(diff))
+}
+
 /// The panel body committed above the answer line: the title, each body
-/// line, the always-asked line on a floor gate, the not-safe reason, then
-/// the diff lines.
+/// line, the always-asked line on a floor gate, the not-safe reason. The
+/// diff is not here — `prompt_approval_ratatui` commits it as styled rows.
 pub(super) fn approval_panel_body(frame: &crate::ipc::ApprovalPromptFrame) -> String {
     let mut body = String::new();
     body.push_str(&format!("  {}\n", frame.title));
@@ -25,12 +34,49 @@ pub(super) fn approval_panel_body(frame: &crate::ipc::ApprovalPromptFrame) -> St
     if let Some(reason) = &frame.not_safe {
         body.push_str(&format!("  not auto-approved: {reason}\n"));
     }
-    if let Some(diff) = &frame.diff {
-        for line in diff.lines() {
-            body.push_str(&format!("  {line}\n"));
+    body
+}
+
+/// Open the transcript viewer on a transcript holding only the diff (one
+/// `Block::Output`, uncapped). The viewer runs expanded, is not capped at 80
+/// rows, and its teardown re-pins the inline viewport.
+async fn open_diff_viewer(
+    renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
+    stdin: &AsyncStdin,
+    view: &crate::cli::diff::DiffView,
+) {
+    let full_text: String = view
+        .full
+        .iter()
+        .map(|line| {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            text.trim_start_matches("  ").to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut transcript = crate::cli::transcript::Transcript::new();
+    transcript.push(crate::cli::transcript::Block::Output {
+        tool_call_id: String::new(),
+        full: full_text,
+        shown: 0,
+    });
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change()) {
+        Ok(mut sigwinch) => {
+            if let Err(e) = crate::cli::viewer::run_transcript_viewer(
+                stdin,
+                &mut sigwinch,
+                renderer,
+                &transcript,
+            )
+            .await
+            {
+                let _ = renderer.commit(&format!("  ✗ viewer: {e}\n"));
+            }
+        }
+        Err(e) => {
+            let _ = renderer.commit(&format!("  ✗ viewer unavailable (sigwinch: {e})\n"));
         }
     }
-    body
 }
 
 /// Map a typed answer (or `None` at the deadline / EOF) to the reply. `a`
@@ -66,18 +112,38 @@ pub(super) async fn prompt_approval_ratatui(
         .map(str::to_string)
         .collect();
     let _ = renderer.commit_panel(where_label, &body, false);
+    let view = panel_view(frame);
+    if let Some(view) = &view {
+        let width = renderer.width();
+        let rows: Vec<ratatui::text::Line<'static>> = view
+            .rows
+            .iter()
+            .flat_map(|line| crate::cli::render::wrap_line(line.clone(), width))
+            .collect();
+        let _ = renderer.commit_styled(&rows);
+    }
 
     let session_label = frame.session_offer.as_deref().unwrap_or("");
     let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
-    let input = prompts::read_approval_input_panel(
-        renderer,
-        stdin,
-        frame.gate.as_str(),
-        session_label,
-        status,
-        deadline,
-    )
-    .await;
+    let input = loop {
+        let input = prompts::read_approval_input_panel(
+            renderer,
+            stdin,
+            frame.gate.as_str(),
+            session_label,
+            status,
+            deadline,
+            view.is_some(),
+        )
+        .await;
+        if input.as_deref() == Some(prompts::VIEW_SIGNAL) {
+            if let Some(view) = &view {
+                open_diff_viewer(renderer, stdin, view).await;
+            }
+            continue;
+        }
+        break input;
+    };
 
     match input.as_deref() {
         None => {
@@ -134,8 +200,24 @@ mod tests {
             body.contains("not auto-approved: sudo edit"),
             "not_safe line: {body}"
         );
-        assert!(body.contains("--- a/src/main.rs"), "diff line 1: {body}");
-        assert!(body.contains("+++ b/src/main.rs"), "diff line 2: {body}");
+        assert!(
+            !body.contains("--- a/src/main.rs") && !body.contains("+++ b/src/main.rs"),
+            "the body carries no diff lines: {body}"
+        );
+        let view = panel_view(&frame(Some("file_edits"))).expect("a diff frame gives a view");
+        let text: Vec<String> = view
+            .rows
+            .iter()
+            .map(|r| r.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert!(
+            text.iter().any(|t| t.contains("--- a/src/main.rs")),
+            "the view rows carry the diff: {text:?}"
+        );
+        assert!(
+            text.iter().any(|t| t.contains("+++ b/src/main.rs")),
+            "the view rows carry the diff: {text:?}"
+        );
     }
 
     /// The frame a floor ask sends carries no offer, and its body promises
@@ -160,6 +242,26 @@ mod tests {
         let body = approval_panel_body(&plain);
         assert!(!body.contains("[approvals]"), "floor line: {body}");
         assert!(!body.contains("not auto-approved"), "not_safe line: {body}");
+    }
+
+    #[test]
+    fn the_panel_offers_ctrl_o_only_with_a_diff() {
+        assert!(
+            panel_view(&frame(Some("file_edits"))).is_some(),
+            "a diff frame offers Ctrl+O"
+        );
+        let mut no_diff = frame(None);
+        no_diff.diff = None;
+        assert!(
+            panel_view(&no_diff).is_none(),
+            "a frame without a diff offers none"
+        );
+        let mut empty_diff = frame(None);
+        empty_diff.diff = Some(String::new());
+        assert!(
+            panel_view(&empty_diff).is_none(),
+            "an empty diff offers none"
+        );
     }
 
     #[test]
