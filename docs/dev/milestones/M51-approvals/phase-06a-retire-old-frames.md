@@ -1,7 +1,7 @@
 # Phase 06a — retire-old-frames: delete the fourteen approval frames and bump the protocol
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress (bounced: [bug-06a-1](bugs/bug-06a-1.md))
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phases 05a1–05e2. Every approval now goes through `ApprovalPrompt`, and no daemon code sends an old frame.
 **Estimated diff:** about −2500 / +80 lines. Deletion driven by the compiler, plus one fix and three tests.
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — reviewed: bounced to in-progress ([bug-06a-1](bugs/bug-06a-1.md) major). Criteria 8–9 and mutations 4–8 added.
+- 2026-12-19 — architect takeover fixed bug-06a-1; done (escalated).
 
 ## Goal
 
@@ -407,3 +408,49 @@ kill: (-3146963): No such process
 **Bugs filed:**
 
 - [bug-06a-1](bugs/bug-06a-1.md) (major, scope_deviation): tests of surviving `SessionApproval` behaviour were deleted (`summary_counts_each_kind`, `host_approval_lines_list_each_granted_host_with_its_scope`, `approvals_cmd_host_grants_on_off`) and `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything` was hollowed out; the Update Log omits 56 of the 97 deleted tests.
+
+### 2026-12-19 — architect takeover of bug-06a-1 (Claude Opus 5.5)
+
+**Restored** in `src/cli/commands/approval.rs`. These tests cover live `SessionApproval` code: the status bar's `summary()`, `/approvals list`'s host rows and `/approvals host …`.
+- `summary_counts_each_kind`: as before.
+- `host_approval_lines_list_each_granted_host_with_its_scope`: the host sets are filled directly, in place of the deleted `record_session_approval`.
+- `approvals_cmd_host_grants_on_off`: as before, with the `remote()` helper back.
+
+**Re-seeded:** `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything` fills `hosts_regular` and `hosts_sudo` again before `all off`.
+
+**Declined:** the optional `slash.rs` nit. The `{` check already catches a `Debug` dump.
+
+**Mutations 4–8.** Each file was copied, mutated, restored and checked with `cmp`. Every one failed with `test result: FAILED. 0 passed; 1 failed`:
+- 4: `summary()` hosts → `0`: `summary_counts_each_kind ... FAILED`.
+- 5: `Scope::Named(named as u32)` → `Scope::Named(1)`: `summary_counts_each_kind ... FAILED`.
+- 6: `"commands + sudo"` → `"commands"`: `host_approval_lines_list_each_granted_host_with_its_scope ... FAILED`.
+- 7: `set.insert(name.to_string());` → `let _ = name;`: `approvals_cmd_host_grants_on_off ... FAILED`.
+- 8: `all off` keeps the host sets: `approvals_cmd_all_on_spares_sudo_and_all_off_clears_everything ... FAILED`.
+
+**Every test `92187c94` deleted (97).** The three above are the restored exceptions. The other 94, with what each pinned:
+
+- `src/cli/commands/approval.rs`, pinning the client-side grant recording and auto-approve the deleted frames used (`record_session_approval`, `PromptKind`, the MCP `server/tool` and agent-delete grant keys, the `ToolCallPrompt` classification auto-approve): `user_shell_is_always_asked`, `local_command_auto_approves_when_regular_is_set`, `local_sudo_needs_the_sudo_flag`, `a_remote_host_is_not_covered_by_the_local_session_grant`, `approving_a_host_covers_that_host`, `approving_one_host_does_not_cover_another`, `a_remote_sudo_command_is_not_covered_by_a_remote_non_sudo_grant`, `a_new_host_never_auto_approves`, `an_escape_hatch_never_auto_approves`, `approving_for_session_on_a_remote_host_records_only_that_host`, `recording_a_sudo_grant_lands_in_hosts_sudo`, `recording_on_a_new_host_and_escape_hatch_records_nothing`, `approvals_cmd_new_categories_auto_approve_their_prompts`, `approvals_cmd_agent_flag_round_trips`, `an_mcp_session_grant_is_per_server_and_tool`.
+- `src/cli/commands/ask.rs`, pinning `auto_deny_raw_prompt`'s `SandboxShellPrompt` / `McpCallPrompt` arms: `raw_mode_denies_a_sandbox_shell_prompt`, `raw_mode_denies_an_mcp_call_prompt`.
+- `src/cli/commands/stream.rs`, pinning the `ToolCallPrompt` / `EditFilePrompt` panel bodies, `edit_file_auto_approved`, `edit_file_grants_session` and `build_approval_prompt`: `a_root_edit_is_never_auto_approved`, `a_root_edit_never_grants_a_session_approval`, `config_edit_is_never_auto_approved`, `build_approval_prompt_session_with_redirect`, `build_approval_prompt_sudo_session_with_redirect`, `build_approval_prompt_session_without_redirect`, `the_user_shell_panel_names_the_shell_and_is_always_asked`, `the_local_command_panel_is_unchanged`, `the_launch_panel_says_the_command_keeps_the_shell`, `the_local_approval_flow_is_unchanged`, `a_remote_session_grant_records_against_the_host_not_the_daemon_flags`, `the_terminal_panel_names_user_host_and_shell`.
+- `src/cli/commands/stream_prompts.rs`, pinning `takes_effect_line` (`EditFilePrompt`) and `schedule_write_heading` (`ScheduleWritePrompt`): `a_live_change_prints_the_reload_line`, `a_restart_change_prints_the_next_daemon_start_line`, `no_reload_class_prints_nothing`, `an_unknown_value_prints_nothing`, `a_new_job_heading_is_unchanged`, `an_update_heading_names_the_change`.
+- `src/cli/commands/stream_prompts_apply_fit.rs`, pinning the deleted file (`ApplyFitPrompt`): `the_apply_fit_panel_names_the_target_and_each_line`, `a_runbook_apply_says_every_ghost_run_uses_the_sandbox`, `an_apply_fit_with_no_lines_says_so`, `only_yes_applies_a_fit`.
+- `src/cli/commands/stream_prompts_mcp.rs`, pinning the deleted file (`McpCallPrompt`): `mcp_prompt_lines_name_the_tool_server_and_hints`, `the_session_grant_check_uses_the_server_and_tool_key`.
+- `src/cli/commands/stream_prompts_restart.rs`, pinning the deleted file (`RestartPrompt`): `the_panel_names_each_waiting_key_and_each_run_to_cancel`, `the_panel_offers_no_session_approval`.
+- `src/cli/commands/stream_prompts_sandbox.rs`, pinning the deleted file (`SandboxShellPrompt`): `the_sandbox_panel_shows_each_line_once`, `the_sandbox_panel_grants_the_profile_for_the_session`, `the_sandbox_panel_redirects_a_typed_message`, `a_bare_yes_approves_once_without_a_grant`, `the_run_panel_is_asked_every_time`, `the_run_panel_shows_the_command_first`, `an_action_prompt_shows_the_action_and_lines`, `an_action_prompt_never_uses_the_session_grant`, `an_action_prompt_is_asked_even_with_the_profile_granted`.
+- `src/cli/commands/stream_prompts_trial.rs`, pinning the deleted file (`TrialPrompt`): `the_trial_panel_names_the_target_and_each_grant`, `the_trial_panel_offers_no_session_approval`.
+- `src/cli/diff.rs`, pinning the deleted `src/cli/diff.rs` (the old edit panel's diff renderer, dead once `EditFilePrompt` and the write prompts went; phase 07 restores it from `92187c94^`): `new_file_all_green`, `new_file_cap_at_80_lines`, `identical_content_no_changes`, `single_line_change`, `multi_hunk_diff`, `empty_to_nonempty`, `nonempty_to_empty`, `approval_diff_rows_carry_styles_not_escapes`, `approval_diff_header_counts_lines`, `approval_diff_clipped_footer_names_key`, `approval_diff_full_is_uncapped`.
+- `src/cli/render_ratatui_tests.rs`, pinning `render_diff` from the deleted `diff.rs`: `approval_diff_long_line_wraps_at_commit`.
+- `src/ipc.rs`, pinning the `TrialPrompt` / `TrialResponse`, `ApplyFitPrompt` / `ApplyFitResponse` and `SandboxShellPrompt` / `SandboxShellResponse` variants: `trial_prompt_and_response_round_trip`, `apply_fit_prompt_and_response_round_trip`, `a_sandbox_shell_prompt_round_trips`, `a_sandbox_prompt_with_a_command_round_trips`, `a_sandbox_prompt_with_an_action_round_trips`, `a_sandbox_shell_response_round_trips`.
+- `src/ipc_tests.rs`, pinning the deleted `ToolCallPrompt` / `ToolCallResponse`, `ScriptWrite*`, `RunbookWritePrompt`, `ScheduleWrite*`, `ScheduleRemovePrompt`, `GhostSpawnPrompt`, `McpCallPrompt`, `EditFilePrompt` and `RestartPrompt` / `RestartResponse` variants: `request_tool_call_response_roundtrip`, `request_tool_call_response_with_user_message_roundtrip`, `request_tool_call_response_backward_compat_no_user_message`, `response_tool_call_prompt_roundtrip`, `tool_call_prompt_round_trips_its_classification`, `tool_call_prompt_without_a_classification_defaults_to_command`, `tool_call_prompt_without_shell_label_parses_as_none`, `tool_call_prompt_without_interactive_parses_as_false`, `request_script_write_response_roundtrip`, `response_script_write_prompt_roundtrip`, `response_runbook_write_prompt_roundtrip`, `request_schedule_write_response_roundtrip`, `ghost_spawn_prompt_round_trips`, `ipc_mcp_call_prompt_round_trips`, `response_schedule_write_prompt_roundtrip`, `schedule_remove_prompt_round_trips`, `edit_file_prompt_root_flag_defaults_to_false`, `edit_file_prompt_without_the_flag_decodes`, `ipc_restart_prompt_round_trips`, `ipc_restart_response_round_trips`, `restart_prompt_and_response_carry_kind_names`.
+- `tests/integration.rs`, pinning the deleted `ToolCallResponse` variant: `ipc_tool_call_response_round_trip`.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-06a-1](bugs/bug-06a-1.md), `scope_deviation`), then a session takeover.
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct takeover).
+- **Scope deviations:** three tests of live `SessionApproval` code were deleted with a block of dead ones, now restored. `src/cli/diff.rs` was deleted as dead code, which is legitimate: clippy confirms it.
+- **Calibration:**
+  - A deletion phase must say "delete a test only when what it asserts is gone; a test that used a deleted helper for setup keeps its assertions".
+  - The deleted-test list should be generated from the diff, not written from memory.
+  - Fact 2 wrongly placed the diff viewer on the `ApprovalPrompt` path. Phase 07 restores `diff.rs` from `92187c94^`.

@@ -815,6 +815,8 @@ mod tests {
         assert!(!a.sudo, "'all on' never touches the sudo flag");
 
         a.sudo = true;
+        a.hosts_regular.insert("pinky".to_string());
+        a.hosts_sudo.insert("web01".to_string());
         let note = apply(&mut a, "all off");
         assert!(note.contains("✓"), "'all off' confirms: {note}");
         for category in [
@@ -914,5 +916,123 @@ mod tests {
                 "a rejected '{args}' forgets nothing"
             );
         }
+    }
+
+    // ── restored in the 06a takeover (bug-06a-1): live SessionApproval code ──
+
+    fn remote(host: &str) -> crate::ipc::Classification {
+        crate::ipc::Classification::RemoteShell {
+            host: host.to_string(),
+        }
+    }
+
+    #[test]
+    fn summary_counts_each_kind() {
+        let mut a = SessionApproval::default();
+        a.scripts.insert("foo.sh".to_string());
+        a.scripts.insert("bar.sh".to_string());
+        a.file_edits_all = true;
+        a.schedules = true;
+        a.hosts_regular.insert("web01".to_string());
+        a.hosts_sudo.insert("web01".to_string());
+        a.hosts_sudo.insert("db01".to_string());
+        let s = a.summary();
+        assert_eq!(s.cmds, CmdGrant::Auto, "default: commands auto-approved");
+        assert_eq!(s.scripts, Scope::Named(2), "two named scripts");
+        assert_eq!(s.files, Scope::All, "the whole class set");
+        assert!(s.schedules, "schedules is a boolean");
+        assert!(!s.deletes, "deletes untouched");
+        assert_eq!(
+            s.hosts, 2,
+            "web01 in both sets counts once; db01 adds the second"
+        );
+    }
+
+    #[test]
+    fn host_approval_lines_list_each_granted_host_with_its_scope() {
+        let mut a = SessionApproval::default();
+        assert!(
+            a.host_approval_lines().is_empty(),
+            "no grants, no host lines"
+        );
+        // The grants `/approvals host …` records, set directly.
+        a.hosts_regular.insert("web01".to_string());
+        a.hosts_sudo.insert("pinky".to_string());
+        a.hosts_regular.insert("pinky".to_string());
+        let lines = a.host_approval_lines();
+        assert_eq!(
+            lines,
+            vec![
+                "  pinky    : commands + sudo".to_string(),
+                "  web01    : commands".to_string()
+            ],
+            "hosts sort by name and carry the scopes they were granted"
+        );
+    }
+
+    #[test]
+    fn approvals_cmd_host_grants_on_off() {
+        let mut a = SessionApproval::default();
+        apply(&mut a, "host pinky on");
+        assert!(
+            a.hosts_regular.contains("pinky"),
+            "'host pinky on' grants pinky's commands"
+        );
+        assert!(!a.hosts_sudo.contains("pinky"));
+        assert!(
+            a.auto_approves(&remote("pinky"), false),
+            "the grant auto-approves a non-sudo command on pinky"
+        );
+        assert!(
+            !a.auto_approves(&remote("pinky"), true),
+            "the commands grant does not cover pinky's sudo commands"
+        );
+        let hosts_row = {
+            let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
+                panic!("list returns a panel");
+            };
+            lines
+                .iter()
+                .find(|l| l.contains("pinky"))
+                .cloned()
+                .unwrap_or_else(|| panic!("the list shows the pinky grant: {lines:?}"))
+        };
+        assert!(
+            hosts_row.contains("commands") && !hosts_row.contains("sudo"),
+            "the pinky row reads commands: {hosts_row}"
+        );
+
+        apply(&mut a, "host pinky sudo on");
+        assert!(a.hosts_sudo.contains("pinky"));
+        assert!(a.auto_approves(&remote("pinky"), true));
+        let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
+            panic!("list returns a panel");
+        };
+        let row = lines
+            .iter()
+            .find(|l| l.contains("pinky"))
+            .expect("the pinky row still shows");
+        assert!(
+            row.contains("commands + sudo"),
+            "both grants show on one row: {row}"
+        );
+
+        apply(&mut a, "host pinky sudo off");
+        assert!(
+            !a.hosts_sudo.contains("pinky"),
+            "'host pinky sudo off' clears the sudo grant"
+        );
+        apply(&mut a, "host pinky off");
+        assert!(
+            !a.hosts_regular.contains("pinky"),
+            "'host pinky off' clears the commands grant"
+        );
+        let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
+            panic!("list returns a panel");
+        };
+        assert!(
+            !lines.iter().any(|l| l.contains("per-host")),
+            "no grants left, no per-host block: {lines:?}"
+        );
     }
 }

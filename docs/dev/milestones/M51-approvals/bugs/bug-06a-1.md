@@ -1,7 +1,7 @@
 # Bug 1 on phase-06a: tests of surviving `SessionApproval` behaviour were deleted or weakened, and the Update Log's deleted-test list is incomplete and misattributed
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-19)
 **Filed:** 2026-12-19
 
 ## What's wrong
