@@ -24,8 +24,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — phase 07d approvals-diff is next to
-draft (`/rexymcp:architect next`).
+**Active phase:** [phase 07d approvals-diff](milestones/M51-approvals/phase-07d-approvals-diff.md)
+(todo) — the panel's diff coloured, clipped at 80 rows, Ctrl+O for all of it.
 Phase 07c approvals-status
 ([`phase-07c-approvals-status.md`](milestones/M51-approvals/phase-07c-approvals-status.md)),
 done 2026-12-19 (escalated: one bounce, taken over).
