@@ -1,7 +1,7 @@
 # Phase 07b — approvals-client: `/approvals` and `chat --yolo` over IPC; `SessionApproval` retired
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-19
 **Depends on:** phase 07a (`Request::Approvals` / `Response::Approvals`)
 **Estimated diff:** about −1100 / +200 lines. One file deleted, about nine edited.
@@ -190,3 +190,141 @@ Plus, in `src/cli/commands/stream.rs`: the `approval_for_tests` /
 `TestApprovalForTests` seam (no test of its own; its consumers' assertions in
 `dispatch_send_input.rs` — the four `!auto_approves(...)` client-decision
 asserts — went with the seam, and `prompt_of(&frames)` assertions stay).
+
+### Update — 2026-12-19 08:44 (complete, server-authored)
+
+**Summary:** Phase 07b is implemented and committed (`c6d5375`): `src/cli/commands/approval.rs` (1038 lines) and its seams are deleted; `/approvals` now sends `Request::Approvals { session_id, args }` over IPC via `request_once` and renders the reply through a pure `approvals_reply_lines` helper (Error/foreign-variant/failed-request each collapse to one note line); `chat --yolo` parses in `main.rs`, threads through `run_chat(resume, yolo)` → `run_chat_inner`, and after the presence attach sends `yolo_request(session_id)` (`args: "yolo on"`), committing the daemon's reply lines as the `approvals` panel before the first prompt, with a failure leaving YOLO off and chat continuing. The three named tests exist and pass; both mutation checks were run once with copy/restore confirmed by `cmp`, and in each run the named kept test is what FAILED. All five acceptance criteria verified from `bash -c`: the `SessionApproval`/`approval_for_tests`/`TestApprovalForTests` grep is empty, all three test names grep present, `Request::Approvals` count in slash.rs is 1, `prompt_of(&frames)` count is 7 (≥3), and zero non-`ok.` test-result lines. Gates clean: `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo build` (0 warnings), full `cargo test` green (4785 lib tests + integration suites).
+
+**Notes for review**
+
+- `cmd_approvals` and `yolo_panel` had to become async (`request_once` is async); `cmd_approvals` is now `.await`ed in `handle_slash`'s match arm.
+- In `dispatch_send_input.rs` I deleted the `auto_approves` helper and its four `!auto_approves(...)` assertions per Fact 2, keeping every other assertion (`prompt_of(&frames)` appears 7 times, criterion 4 passes with margin).
+- The `dispatch_send_input.rs` test `send_input_sees_sudo_through_every_spelling_of_space_and_enter` retained its per-keys `sudo` assertion; only the client-side auto-approve assert inside the loop was removed.
+- `stream_ask.rs` lost three `sb.grants = approval.summary()` assignments and `chat_loop.rs` two, so the grants segment holds `GrantSummary::default()` (hidden) until phase 07c, as the spec requires. `ask.rs`'s now-unused `ask_config` load was removed with the approval state.
+- The YOLO panel renders in `run_chat_ratatui` after the banner from a `yolo_panel: Option<Vec<String>>` carried on `RatatuiCtx`, so it appears before the first prompt.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.70s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3618567): No such process
+kill: (-3619296): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-07b-approvals-client.md` — +74 -1
+- `src/cli/commands/approval.rs` — +0 -1038
+- `src/cli/commands/ask.rs` — +1 -4
+- `src/cli/commands/chat.rs` — +50 -11
+- `src/cli/commands/chat_loop.rs` — +13 -26
+- `src/cli/commands/chat_turn.rs` — +1 -4
+- `src/cli/commands/mod.rs` — +2 -5
+- `src/cli/commands/slash.rs` — +55 -10
+- `src/cli/commands/stream.rs` — +0 -22
+- `src/cli/commands/stream_ask.rs` — +3 -11
+- `src/cli/status_grants.rs` — +1 -1
+- `src/daemon/executor/dispatch_send_input.rs` — +0 -26
+- `src/main.rs` — +29 -1
+
+**Commit:** c6d53753b1cf7bdac5730b9ffce873ea0ef36740
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
