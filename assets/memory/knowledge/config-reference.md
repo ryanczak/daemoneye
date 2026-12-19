@@ -60,11 +60,6 @@ with a warning naming the string to write. `allow` on a floor gate
 (`new_hosts`, `sandbox_escape`, `restart`) is a load error: a floor gate
 takes only `"ask"` or `"deny"`.
 
-`yolo`, `deny` and `safe` take effect as the gates move to the policy
-engine in M51; until then only `commands`, `sudo`, `scripts`, `runbooks`
-and `file_edits` set as `"allow"` skip a prompt, and everything else
-still asks exactly as it did.
-
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
 | `approvals.agents` | `GateSetting` | `ask` | reload | `create_agent`. |
@@ -94,7 +89,7 @@ still asks exactly as it did.
 | `approvals.sudo` | `GateSetting` | `ask` | reload | Sudo commands on the daemon host. |
 | `approvals.sudo_file_edits` | `GateSetting` | `ask` | reload | `edit_file` with `sudo: true`. |
 | `approvals.user_shell` | `GateSetting` | `ask` | reload | A command or `send_input` into the user's own `/shell` shell. |
-| `approvals.yolo` | boolean | `false` | reload | Approve every gate set to `"ask"` without prompting (the floor gates stay asked, and `deny` still refuses). Takes effect when the gates move to the policy engine in M51. Default: `false`. |
+| `approvals.yolo` | boolean | `false` | reload | Approve every call that would otherwise be asked, without prompting, in every chat session (the floor gates and credential prompts stay asked, and `deny` still refuses). One session turns it on with `daemoneye chat --yolo` or `/approvals yolo on`. Default: `false`. |
 
 ## `[budget]`
 

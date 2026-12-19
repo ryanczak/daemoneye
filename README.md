@@ -108,7 +108,7 @@ you type ──→ chat client ──→ daemon
 
 Three properties are load-bearing:
 
-- **Nothing runs without a gate.** Every command, script write, runbook write, and file edit goes through an explicit approval prompt. Typing a message instead of `Y`/`A`/`N` redirects the agent mid-stream.
+- **Nothing runs without a gate.** Every tool that can change something passes one approval gate, which you set per gate in `[approvals]` (`ask`, `allow`, `deny`, or `safe` for commands). A small floor is always asked, even in YOLO. Typing a message instead of `Y`/`A`/`N` redirects the agent mid-stream.
 - **Context is masked before it leaves the machine.** A regex filter scrubs credentials, keys, tokens, and connection strings before any provider sees them. See [Security](#security).
 - **Privilege escalation needs two keys.** A `sudo` command in an autonomous session requires *both* an `auto_approve_scripts` entry in the runbook *and* a matching NOPASSWD sudoers rule. Either alone is insufficient.
 
@@ -184,23 +184,98 @@ Expose an optional HTTP endpoint (default port 9393) to receive alerts from Prom
 
 ### 🛠️ Collaborative Execution & Safety
 
-The AI doesn't just suggest — it acts. Every proposed action goes through an explicit approval prompt before anything runs.
+The AI doesn't just suggest — it acts. Every tool that can change something passes **one approval gate**, decided in the daemon, with one panel in the chat.
 
-**Terminal commands** show a three-option prompt, `[Y]es [A]pprove for <label> [N]o` — one consistent format and option order shared across the command, script/runbook, and `edit_file` approval flows:
+**The panel.** It is titled with the gate and where the call runs (`user@host:s3` for a command). It shows what the call will do, then `[Y]es / [A]pprove for <scope> / [N]o`:
 
-- **`[Y]es`** — Approve a single execution.
-- **`[A]pprove for <label>`** — Trust the AI for this command class for the rest of the session.
-- **`[N]o`** — Reject, or type a message to redirect the AI mid-stream.
+- **`[Y]es`** — run this one call.
+- **`[A]pprove for <scope>`** — offered where a session grant makes sense, and named by what it covers: a script or runbook by name, a schedule by operation, a ghost spawn by runbook, an MCP tool as `server/tool`, a remote command by host. Gates whose calls are each different never offer it: `user_shell`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config` and the floor gates.
+- **`[N]o`** — refuse. Type a message instead to redirect the AI mid-stream.
 
-**Script and runbook writes** show an ANSI diff before asking for approval:
+A call that edits shows its diff in the panel: green `+`, red `-`, cyan `@@` hunk headers, and a `+A -R` summary. A long diff is clipped at 80 rows, and `ctrl+o` opens all of it in the transcript viewer. A floor gate's panel says it is always asked. A command the safe classifier would not pass says why.
 
-- New files display all lines in green with `+` prefixes so you can read exactly what will be written.
-- Modifications display a standard unified diff — red `-` for removed lines, green `+` for added lines, with `@@` hunk headers — so you can see precisely what changed. The diff wraps to the terminal by display width, and control characters are shown rather than mangled; `ctrl+o` opens the full file content from the approval prompt.
-- **`[A]pprove for session`** is available here too: once approved, future writes to that specific script or runbook auto-proceed (the diff is still shown, the gate is skipped).
+**Approval inputs read keys, not bytes.** The panel and the sudo password field read terminal keys: `y`/`n`/`a` commit on Enter, and a bracketed paste arrives as one value instead of one key per character. So a paste into either prompt can never act as a burst of separate answers.
 
-**Approval inputs read keys, not bytes.** The `[Y]es / [A]pprove / [N]o` prompts and the sudo password field read terminal keys — `y`/`n`/`a` commit on Enter, a bracketed paste arrives as one value instead of one key per character — so a paste into either prompt can no longer act as a burst of separate answers. A pasted sudo password arrives whole, and the prompt returns what was typed instead of an empty string.
+**Sudo is classified before the prompt.** The command is scanned as a whole before approval. `sudo` is recognised:
 
-**Sudo is classified before the prompt.** The command is scanned as a whole before approval: `sudo` is recognised behind wrapper commands (`env`, `nohup`, `timeout`, `xargs`, `watch`, …), shell keywords (`if`, `while`, `{`, …), variable assignments (`FOO=1 sudo …`) and paths (`/usr/bin/sudo`), and inside quoted text — `sh -c '…; sudo …'` is a sudo command. A command that hides `sudo` from a naive word scan therefore gets the sudo gate, not the free one.
+- behind wrapper commands (`env`, `nohup`, `timeout`, `xargs`, `watch`, …);
+- behind shell keywords (`if`, `while`, `{`, …);
+- behind variable assignments (`FOO=1 sudo …`);
+- behind paths (`/usr/bin/sudo`);
+- inside quoted text: `sh -c '…; sudo …'` is a sudo command.
+
+A command that hides `sudo` from a naive word scan therefore gets the `sudo` gate, not `commands`.
+
+**The gates.** There are 24, one per kind of action. Each one is a key in `[approvals]`:
+
+| Gate | What it covers |
+|---|---|
+| `commands` / `sudo` | Commands on the daemon host, without and with sudo |
+| `remote_commands` / `remote_sudo` | The same on a configured `[hosts.<name>]` host |
+| `user_shell` | A command or `send_input` into your own `/shell` shell |
+| `new_hosts` | A command to a destination `[hosts]` does not configure (floor) |
+| `sandbox_escape` | A ghost reaching outside its sandbox (floor) |
+| `file_edits` / `sudo_file_edits` | `edit_file`, without and with `sudo` |
+| `scripts`, `runbooks`, `agents`, `deletes` | The script, runbook and agent writers, and their deletes |
+| `schedules` | `schedule_command`, `update_schedule`, `cancel_schedule`, `delete_schedule` |
+| `ghost_spawn` | `spawn_ghost_shell` from chat |
+| `mcp` | MCP tool calls |
+| `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit` | Sandbox shells, `run_sandbox`, ports and templates, and sandbox fitting |
+| `skills`, `kits`, `config` | The skill, kit and config writers |
+| `restart` | `restart_daemon` (floor) |
+
+Each gate takes one mode:
+
+- `"ask"`, the default: every call is asked.
+- `"allow"`: never asked.
+- `"deny"`: refused without asking.
+- `"safe"`, for `commands` and `remote_commands` only: auto-approve what the read-only classifier passes, and ask the rest.
+
+`commands` defaults to `"safe"`. Tune the classifier with `[approvals.safe_commands] add = [...]` and `remove = [...]`; an entry in `remove` is never safe.
+
+```toml
+[approvals]
+commands  = "safe"    # the default: read-only commands run, the rest ask
+scripts   = "allow"   # never ask for a script write
+deletes   = "deny"    # the AI may never delete a script, runbook or agent
+yolo      = false     # see YOLO below
+
+[approvals.safe_commands]
+add    = ["kubectl"]
+remove = ["find"]
+```
+
+The legacy boolean form (`scripts = true`) still loads, with a warning naming the string to write. `allow` on a floor gate refuses the config.
+
+**How a call is decided.** The first rule that applies wins:
+
+1. a gate set to `deny` is refused;
+2. a floor call is asked;
+3. a session override or grant decides it;
+4. a gate set to `allow` runs it;
+5. a `safe` gate runs what the classifier passes;
+6. YOLO runs it;
+7. otherwise it is asked.
+
+Every decision that does not ask writes an `approval` event to the event log, naming the gate, the tool, the outcome (`allow`, `deny` or `refused`) and why. A call nobody can answer — `ask --raw` with no terminal — is refused, never approved by default. Ghost Shells are not on this gate: a ghost's commands are judged by its runbook's `GhostPolicy` and its agent's tool policy, as before.
+
+**The floor.** `new_hosts`, `sandbox_escape` and `restart`, and any `config` edit that touches `[approvals]`, are always asked. No config `allow`, session grant, override or YOLO covers them; only `deny` refuses them. Credential prompts (a sudo password, `set_config_secret`'s value) are always asked too.
+
+**YOLO.** YOLO auto-approves every call that would otherwise be asked, except the floor, credential prompts and any gate set to `deny`. It is off by default, and it is visible whenever it is on:
+
+- **Turning it on.** Use `daemoneye chat --yolo`, `/approvals yolo on`, or `[approvals] yolo = true` for every chat.
+- **While it is on.** The status bar shows a red `YOLO` badge, and the chat prints the warning when it turns on.
+- **Doctor.** `daemoneye doctor` warns while the config sets it.
+- **Budgets.** An auto-approved call counts against the `[limits]` tool-call budgets. Once a budget is spent, only a person can approve another call.
+
+**`/approvals`** lists every gate with its mode, where the mode came from (`config`, `session`, `yolo` or `floor`), and what the session has granted, then the YOLO line. It also changes the session:
+
+- `/approvals <gate> on` allows the gate for this session; `<gate> ask` or `off` asks it again. A floor gate refuses both, and a gate the config denies cannot be turned on.
+- `/approvals revoke <gate>` forgets that gate's grants and override.
+- `/approvals revoke all` (also `all off` and `reset`) forgets every grant and override, and YOLO.
+- `/approvals yolo on|off` turns YOLO on or off for this session.
+
+The status bar's grants segment draws the daemon's view of the same state, so you always know what the AI can do without opening `/approvals`. The lead glyph is coloured by the riskiest grant (red for sudo, deletes or a whole-gate grant). Each gate shows its glyph and word when there is room (`🔑 sudo`, `📜 scripts 2`, `🌐 2 hosts`).
 
 **Script headers:** Scripts carry an inline comment header immediately after the shebang (`# --- daemoneye ---` … `# --- /daemoneye ---`) that holds `tags`, `summary`, and `relates_to` fields. The field names are identical to memory YAML frontmatter, so the same mental model applies to all three artifact types. Tags are indexed by `list_scripts` and `search_repository` without any sidecar files.
 
@@ -211,24 +286,6 @@ The AI doesn't just suggest — it acts. Every proposed action goes through an e
 **Remote hosts — first connection** — The first connection to a configured `[hosts]` entry is made **before any shell opens there**: if no ControlMaster is running for the host, the daemon runs `ssh -M -N -f` itself and handles what comes back. A password or key-passphrase prompt is asked **in the chat** (never typed into a shell, so a shell's first command can never be eaten by ssh's own prompt); an unknown host key is refused — accept the fingerprint once from your own terminal, and later connections reuse it. Shells opened after that reuse the master for 10 minutes (`ControlPersist=10m`) without asking again. A Ghost Shell never asks: its connections run with `BatchMode=yes`, so a host that wants a credential fails for it at once with a clear error instead of hanging.
 
 **Tool call history** — For silent tools (reads, memory, search, terminal context, etc.) that don't require an approval prompt, DaemonEye renders a compact history line in chat: `▸ tool(args)` when the tool starts, then `⎿ detail · Xs` when it finishes. The spinner shows a live elapsed timer between the two lines so you always know what the AI is doing and how long it has been running.
-
-**Deletes** (`delete_script`, `delete_runbook`, `delete_agent`) ask a plain `[y/N]` question — the per-name session approval does not exist for deletes, so only the `deletes` category (`/approvals deletes on`) answers one without asking. Approving a delete never grants a write: the two share nothing.
-
-**`/approvals`** — type this at the chat prompt to inspect which approvals are currently active across the eight categories: `commands` (non-sudo terminal commands on the daemon host), `sudo` (sudo commands on the daemon host), `scripts` (script writes), `runbooks` (runbook writes), `files` (file edits), `schedules` (schedule writes), `agents` (agent config writes), and `deletes` (script, runbook and agent deletes). The list also shows the per-host grants (`/approvals host <name> on|off` for commands, `host <name> sudo on|off` for sudo) and the kinds nothing can auto-approve: a host `[hosts]` does not configure, a ghost reaching outside its sandbox, your own `/shell` shells, and a sudo file edit. `/approvals <category> on` approves the whole category for the session; `<category> off` gates it again and forgets any names approved under it. `/approvals all on` turns on every category **except sudo** (its reply says so); `/approvals all off` gates every category, sudo and per-host grants included — as does `/approvals revoke` (alias `/approvals reset`), and `/approvals revoke <category>` gates just that one. Bare `/approvals on` / `off` (aliases `auto` / `manual` / `gated`) still toggle the commands category. The status bar's grants segment carries the same state in the glyph grammar — a lead glyph coloured by the riskiest grant (red: sudo, deletes or a whole-class grant; amber: per-name grants or hosts; green: commands gated), the word `grants` and the count of active kinds, and one glyph per kind with its word when there's room (`🔑 sudo`, `📜 scripts 2`, `📜 scripts all`, `🌐 2 hosts`) — so you always know what the AI can do without opening `/approvals`. Cumulative write-approval and denial counts for scripts, runbooks, and file edits are tracked by the daemon and shown in `daemoneye status`.
-
-**Configurable defaults** — Add an `[approvals]` section to `~/.daemoneye/etc/config.toml` to seed the initial approval state at the start of every session (both `daemoneye chat` and `daemoneye ask`):
-
-```toml
-[approvals]
-commands    = true    # non-sudo terminal commands (default: true — the baseline)
-sudo        = false   # sudo commands (default: false)
-scripts     = false   # all script writes (default: false — per-script [A] still works)
-runbooks    = false   # all runbook writes (default: false)
-file_edits  = false   # all file edits (default: false)
-ghost_commands = false # explicitly tell ghost shells they may run investigation commands freely
-```
-
-When a class flag is `true`, approval is pre-granted for the entire class at session start — the `[A]pprove for session` prompt is suppressed since it would be redundant. `/approvals revoke` resets all flags back to fully-gated for the rest of the session.
 
 ---
 
@@ -631,7 +688,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/refresh` | Resync host context |
 | `/model` | List or switch the active model (alias: `/models`) |
 | `/prompt` | List or switch the system prompt |
-| `/approvals` | List every approval category with its state (`commands`, `sudo`, `scripts`, `runbooks`, `files`, `schedules`, `agents`, `deletes`), the per-host grants and the always-asked kinds; `<category> on\|off` toggles one, `all on\|off` all but sudo / everything, `revoke [category]` gates again (alias: `/approval`) |
+| `/approvals` | List every approval gate with its mode, where the mode came from, and the session's grants, then YOLO; `<gate> on\|ask\|off` overrides one gate for the session, `revoke <gate>` / `revoke all` (also `reset`) forgets grants and overrides, `yolo on\|off` turns YOLO on or off (alias: `/approval`) |
 | `/limits` | Show active limits and live session counters; `/limits reset` |
 | `/session` | `save`/`load`/`list`/`delete`/`rename`/`diff`/`tag` (alias: `/sessions`) |
 | `/shells` | The PTY shells the daemon runs: id, host, owner (`this session`, `user`, `ghost:…`), live or exited, age and last command |

@@ -45,13 +45,17 @@ Non-obvious annotations that require a behavioural response:
 
 ### Approvals (single source of truth)
 
-- Non-sudo `run_terminal_command` auto-approves in chat sessions (revocable via \
-  `/approvals revoke commands`).
-- Write/destructive tools — `edit_file`, `write_script`, `write_runbook`, \
-  `schedule_command`, `spawn_ghost_shell`, `delete_script`, `delete_runbook`, \
-  `cancel_schedule`, `delete_schedule` — and **all sudo commands** require one \
-  user confirmation per call.
-- Read-only tools (reads, memory CRUD, search) have no per-turn cap.
+- Every tool that changes something passes one approval gate, which the \
+  user configures per gate in `[approvals]`: `ask` (the default), `allow`, \
+  `deny`, or `safe` for commands (read-only commands run without asking, \
+  the rest ask — the default for `commands`). Make the call; the gate asks \
+  the user. Do not ask for permission in prose first.
+- A call the gate refuses (`[approvals] <gate> = "deny"`, nobody there to \
+  answer, or a spent tool-call budget) is final for this turn: say what you \
+  needed and why, and do not retry it or route around it with another tool.
+- `restart_daemon`, a command to an unconfigured host, a ghost leaving its \
+  sandbox, and any change to `[approvals]` are always asked, even in YOLO.
+- Read-only tools (reads, memory CRUD, search) have no gate and no per-turn cap.
 
 ### `run_terminal_command` — two modes
 
@@ -704,7 +708,9 @@ need a persistent identity.
 - `/prompt <name>` — switch persona; starts a new session.
 - `/refresh` — re-inject terminal snapshot without clearing history.
 - `/limits` / `/limits reset` — show or zero per-turn and per-session caps.
-- `/approvals revoke commands` — disable command auto-approval for the session.
+- `/approvals` — list each gate's mode and the session's grants; \
+  `/approvals <gate> on|ask`, `revoke <gate>|all`, `yolo on|off` change them \
+  for the session.
 - `/session save <name> [desc]` — name and persist the \
   current session; future memories/runbooks/scripts created here carry \
   `session_origin`.

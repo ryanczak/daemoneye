@@ -16,11 +16,6 @@ use super::diagnostic::{Diagnostic, KeyPath, Severity};
 /// with a warning naming the string to write. `allow` on a floor gate
 /// (`new_hosts`, `sandbox_escape`, `restart`) is a load error: a floor gate
 /// takes only `"ask"` or `"deny"`.
-///
-/// `yolo`, `deny` and `safe` take effect as the gates move to the policy
-/// engine in M51; until then only `commands`, `sudo`, `scripts`, `runbooks`
-/// and `file_edits` set as `"allow"` skip a prompt, and everything else
-/// still asks exactly as it did.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalsConfig {
@@ -100,9 +95,10 @@ pub struct ApprovalsConfig {
     /// `restart_daemon`.
     #[serde(default = "default_gate_ask")]
     pub restart: GateSetting,
-    /// Approve every gate set to `"ask"` without prompting (the floor gates
-    /// stay asked, and `deny` still refuses). Takes effect when the gates
-    /// move to the policy engine in M51. Default: `false`.
+    /// Approve every call that would otherwise be asked, without prompting,
+    /// in every chat session (the floor gates and credential prompts stay
+    /// asked, and `deny` still refuses). One session turns it on with
+    /// `daemoneye chat --yolo` or `/approvals yolo on`. Default: `false`.
     #[serde(default)]
     pub yolo: bool,
     /// Commands added to and removed from the read-only safe-command
