@@ -1,5 +1,5 @@
 use super::*;
-use crate::ipc::Request;
+use crate::ipc::{Request, Response};
 
 const LITERAL: &str = "sk-ant-literal-08c1-XYZ";
 
@@ -20,10 +20,14 @@ fn home_with_config() -> (crate::TestHomeGuard, tempfile::TempDir, std::path::Pa
 }
 
 fn reply(id: &str, approved: bool) -> Vec<u8> {
-    let line = serde_json::to_string(&Request::EditFileResponse {
+    let answer = if approved {
+        crate::ipc::ApprovalAnswer::Once
+    } else {
+        crate::ipc::ApprovalAnswer::Deny
+    };
+    let line = serde_json::to_string(&Request::ApprovalResponse {
         id: id.to_string(),
-        approved,
-        user_message: None,
+        answer,
     })
     .expect("reply serialises");
     format!("{line}\n").into_bytes()
@@ -38,8 +42,13 @@ fn frames(out: &[u8]) -> Vec<Response> {
 }
 
 /// Run one config call with `reply_line` waiting on the client; the result
-/// text and every frame sent.
-async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, Vec<Response>) {
+/// text and every frame sent. `human` is the turn's no-human signal.
+async fn run_human(
+    call: ConfigCall,
+    is_ghost: bool,
+    human: bool,
+    reply_line: Vec<u8>,
+) -> (String, Vec<Response>) {
     let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
     let mut out = Vec::new();
     let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
@@ -53,7 +62,7 @@ async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, 
         None,
         &runs,
         &sessions,
-        true,
+        human,
     )
     .await
     .expect("dispatch returns Ok");
@@ -61,6 +70,10 @@ async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, 
         panic!("expected a Result, got {outcome:?}");
     };
     (text, frames(&out))
+}
+
+async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, Vec<Response>) {
+    run_human(call, is_ghost, true, reply_line).await
 }
 
 fn set(key: &str, value: &str) -> ConfigCall {
@@ -144,26 +157,26 @@ async fn an_approved_set_prompts_once_always_asked_then_writes() {
     let (_g, _d, path) = home_with_config();
     let (text, frames) = run(set("webhook.port", "9501"), false, reply("c1", true)).await;
     assert_eq!(frames.len(), 1, "{frames:?}");
-    let Response::EditFilePrompt {
-        always_asked,
-        existing_content,
-        new_content,
-        takes_effect,
-        ..
-    } = &frames[0]
-    else {
-        panic!("expected an EditFilePrompt, got {:?}", frames[0]);
+    let Response::ApprovalPrompt(frame) = &frames[0] else {
+        panic!("expected an ApprovalPrompt, got {:?}", frames[0]);
     };
-    assert!(*always_asked);
+    assert_eq!(frame.gate, "config");
     assert_eq!(
-        takes_effect.as_deref(),
-        Some("restart"),
-        "webhook.port is a restart-class key"
+        frame.session_offer, None,
+        "the config gate is not grantable"
     );
-    for content in [existing_content, new_content] {
-        let content = content.as_deref().expect("content");
-        assert!(!content.contains(LITERAL), "the panel leaks: {content}");
-    }
+    let effect = frame
+        .lines
+        .iter()
+        .find(|l| l.starts_with("takes effect: "))
+        .expect("a takes-effect line");
+    assert!(
+        effect.ends_with("restart (at the next daemon start)"),
+        "{effect}"
+    );
+    let diff = frame.diff.as_deref().expect("a diff");
+    assert!(!diff.contains(LITERAL), "the panel leaks: {diff}");
+    assert!(diff.contains("9501"), "{diff}");
     assert!(text.contains("Set webhook.port."), "{text}");
     assert!(text.contains("takes effect: restart"), "{text}");
     let file = std::fs::read_to_string(&path).expect("config");
@@ -303,13 +316,11 @@ async fn set_config_secret_asks_the_edit_then_the_value_and_stores_it() {
     let (text, frames) = run(secret("models.default.api_key"), false, reply_lines).await;
     assert_value_absent(&text, &frames);
     assert_eq!(frames.len(), 2, "one edit panel, one credential prompt");
-    assert!(matches!(
-        frames[0],
-        Response::EditFilePrompt {
-            always_asked: true,
-            ..
-        }
-    ));
+    assert!(
+        matches!(frames[0], Response::ApprovalPrompt(ref f) if f.gate == "config"),
+        "expected an ApprovalPrompt first, got {:?}",
+        frames[0]
+    );
     let Response::CredentialPrompt { prompt, .. } = &frames[1] else {
         panic!("expected a CredentialPrompt second");
     };
@@ -451,13 +462,11 @@ async fn move_literal_moves_the_value_without_a_prompt() {
     let wire = serde_json::to_string(&frames).expect("frames serialise");
     assert!(!wire.contains(LITERAL), "a frame leaks the value");
     assert_eq!(frames.len(), 1, "one edit panel, no credential prompt");
-    assert!(matches!(
-        frames[0],
-        Response::EditFilePrompt {
-            always_asked: true,
-            ..
-        }
-    ));
+    assert!(
+        matches!(frames[0], Response::ApprovalPrompt(ref f) if f.gate == "config"),
+        "expected an ApprovalPrompt, got {:?}",
+        frames[0]
+    );
     let secrets = dir.path().join(".daemoneye/etc/secrets");
     let stored = secrets.join("models.default.api_key");
     assert_eq!(
@@ -889,4 +898,244 @@ async fn yolo_never_approves_a_restart() {
         matches!(frames.as_slice(), [Response::ApprovalPrompt(frame)] if frame.gate == "restart"),
         "YOLO still asks the restart gate: {frames:?}"
     );
+}
+
+// ── M51 05e2: the config writers through the one gate ───────────────────────
+
+fn gate_call_config() -> crate::config::approvals::ApprovalsConfig {
+    crate::config::approvals::ApprovalsConfig::default()
+}
+
+fn gate_call_allow() -> crate::config::approvals::ApprovalsConfig {
+    crate::config::approvals::ApprovalsConfig {
+        config: crate::config::approvals::GateSetting::new(
+            crate::config::approvals::ApprovalMode::Allow,
+        ),
+        ..crate::config::approvals::ApprovalsConfig::default()
+    }
+}
+
+fn gate_call_allow_yolo() -> crate::config::approvals::ApprovalsConfig {
+    crate::config::approvals::ApprovalsConfig {
+        yolo: true,
+        ..gate_call_allow()
+    }
+}
+
+fn unset(key: &str) -> ConfigCall {
+    ConfigCall::UnsetConfig {
+        key: key.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn the_config_writers_ask_the_config_gate() {
+    let (_g, _d, path) = home_with_config();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(gate_call_config());
+
+    // set_config: one frame, gate config, tool set_config, no offer, a
+    // takes-effect line and a diff holding the new value; Deny writes
+    // nothing.
+    let before = std::fs::read(&path).expect("config");
+    let (text, frames) = run(set("webhook.port", "9600"), false, reply("c1", false)).await;
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert_eq!(frame.gate, "config");
+    assert_eq!(frame.tool, "set_config");
+    assert!(!frame.floor, "webhook.port is not under approvals");
+    assert_eq!(
+        frame.session_offer, None,
+        "the config gate is not grantable"
+    );
+    assert!(
+        frame.lines.iter().any(|l| l.starts_with("takes effect: ")),
+        "{:?}",
+        frame.lines
+    );
+    let diff = frame.diff.as_deref().expect("a diff");
+    let diff_line = diff
+        .lines()
+        .find(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .expect("a + line");
+    assert!(diff_line.contains("9600"), "{diff}");
+    assert!(
+        text.contains("Error: set_config was denied by the user."),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+
+    // unset_config: one frame naming its tool.
+    let (text, frames) = run(unset("webhook.port"), false, reply("c1", false)).await;
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert_eq!(frame.gate, "config");
+    assert_eq!(frame.tool, "unset_config");
+    assert!(
+        text.contains("Error: unset_config was denied by the user."),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+
+    // set_config_secret: one frame naming its tool; a Deny is followed by
+    // no CredentialPrompt, writes no secret file and leaves the config.
+    let (text, frames) = run(secret("models.default.api_key"), false, reply("c1", false)).await;
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert_eq!(frame.gate, "config");
+    assert_eq!(frame.tool, "set_config_secret");
+    assert!(
+        text.contains("Error: set_config_secret was denied by the user."),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+    let secrets = std::env::var("HOME")
+        .expect("HOME")
+        .to_string()
+        .parse::<std::path::PathBuf>()
+        .expect("path")
+        .join(".daemoneye/etc/secrets");
+    assert!(!secrets.join("models.default.api_key").exists());
+}
+
+#[tokio::test]
+async fn an_approvals_key_is_on_the_floor() {
+    let (_g, _d, path) = home_with_config();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(gate_call_allow_yolo());
+    let before = std::fs::read(&path).expect("config");
+
+    // A plain approvals key: floor frame despite `allow` and YOLO.
+    let (text, frames) = run(set("approvals.yolo", "false"), false, reply("c1", false)).await;
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert_eq!(frame.gate, "config");
+    assert_eq!(frame.tool, "set_config");
+    assert!(frame.floor, "an approvals key is on the floor");
+    assert_eq!(frame.session_offer, None);
+    assert!(text.contains("denied") || text.contains("nobody"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+
+    // The quoted spelling parses to the same key path: still floor.
+    let (_text, frames) = run(
+        set("\"approvals\".yolo", "false"),
+        false,
+        reply("c1", false),
+    )
+    .await;
+    let [Response::ApprovalPrompt(frame)] = frames.as_slice() else {
+        panic!("expected one ApprovalPrompt, got {frames:?}");
+    };
+    assert!(frame.floor, "the quoted key is on the floor too: {frame:?}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+
+    // A non-approvals key under `allow` is written with no frame.
+    let (text, frames) = run(set("webhook.port", "9600"), false, Vec::new()).await;
+    assert!(frames.is_empty(), "no frame under allow: {frames:?}");
+    assert!(text.contains("Set webhook.port."), "{text}");
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("config")
+            .contains("port = 9600"),
+        "the value is written"
+    );
+}
+
+#[tokio::test]
+async fn an_unattended_config_writer_refuses() {
+    let (_g, _d, path) = home_with_config();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(gate_call_config());
+    let before = std::fs::read(&path).expect("config");
+
+    for call in [set("webhook.port", "9600"), unset("webhook.port")] {
+        let (text, frames) = run_human(call, false, false, Vec::new()).await;
+        assert!(frames.is_empty(), "no frame to nobody: {frames:?}");
+        assert!(
+            text.contains("/approvals"),
+            "the refusal hints the allow: {text}"
+        );
+        assert_eq!(std::fs::read(&path).expect("config"), before);
+    }
+
+    let (text, frames) =
+        run_human(secret("models.default.api_key"), false, false, Vec::new()).await;
+    assert!(
+        frames.is_empty(),
+        "no frame and no CredentialPrompt: {frames:?}"
+    );
+    assert!(text.contains("/approvals"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+    let secrets = std::env::var("HOME")
+        .expect("HOME")
+        .to_string()
+        .parse::<std::path::PathBuf>()
+        .expect("path")
+        .join(".daemoneye/etc/secrets");
+    assert!(!secrets.join("models.default.api_key").exists());
+
+    // The floor: the always-asked refusal, with no /approvals hint.
+    let (text, frames) = run_human(set("approvals.yolo", "true"), false, false, Vec::new()).await;
+    assert!(frames.is_empty(), "{frames:?}");
+    assert!(
+        text.contains("gate is always asked and nobody is there"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("/approvals"),
+        "no allow hint on the floor: {text}"
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+}
+
+#[tokio::test]
+async fn the_config_route_carries_the_turns_human() {
+    let (_g, _d, path) = home_with_config();
+    let _approvals = crate::daemon::executor::command_gate::approvals_guard(gate_call_config());
+    let before = std::fs::read(&path).expect("config");
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let mut writer = Vec::new();
+    let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+    let outcome = {
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        crate::daemon::executor::execute_tool_call(
+            &crate::ai::types::PendingCall {
+                id: "rh-config".to_string(),
+                thought_signature: None,
+                kind: crate::ai::types::CallKind::Config(set("webhook.port", "9600")),
+            },
+            &mut client,
+            crate::daemon::executor::SessionCtx {
+                session_id: Some("sess-08f1"),
+                sessions: &sessions,
+                shells: &crate::shell::ShellRegistry::default(),
+                bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &runs,
+                human: false,
+            },
+            &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("the route must not error")
+    };
+    let text = match outcome {
+        ToolCallOutcome::Result(text) => text,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(
+        text.contains("/approvals"),
+        "the refusal hints the allow: {text}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&writer).contains("ApprovalPrompt"),
+        "no ApprovalPrompt reaches an unattended turn: {:?}",
+        String::from_utf8_lossy(&writer)
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
 }

@@ -83,9 +83,9 @@ pub(super) fn file_op_panel(
 }
 
 /// Ask the one gate about one file operation and map the outcome to the
-/// tool's result, bumping the same counters `await_edit_file_response`
-/// bumps today. `session_id` ties the call — and any `Session` grant — to
-/// the chat session; `human` is the turn's no-human signal.
+/// tool's result, bumping the file-edit counters. `session_id` ties the
+/// call — and any `Session` grant — to the chat session; `human` is the
+/// turn's no-human signal.
 #[allow(clippy::too_many_arguments)] // 8 params: the one gate call's facts, each named by the phase spec
 pub(super) async fn ask_file_gate<C: ToolClient>(
     id: &str,

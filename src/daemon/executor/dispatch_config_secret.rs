@@ -19,12 +19,15 @@ use zeroize::Zeroizing;
 /// unless the key already names the file (a rotation); then take the value
 /// — asked through `CredentialPrompt`, or moved from the config's own
 /// literal with `move_literal` — write the file, then the config; reload.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn set_config_secret<C>(
     id: &str,
     key: &str,
     move_literal: bool,
     is_ghost: bool,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -63,7 +66,23 @@ where
         ));
     }
     let rotation = plan.diff.is_empty();
-    if !rotation && let Some(outcome) = ask_edit(id, &path, &current, &plan, client).await? {
+    if !rotation
+        && let Some(outcome) = ask_edit(
+            crate::daemon::executor::knowledge::artifact_gate::Asker {
+                id,
+                session_id,
+                human,
+            },
+            "set_config_secret",
+            "Set config secret",
+            key,
+            &path,
+            &plan,
+            sessions,
+            client,
+        )
+        .await?
+    {
         return Ok(outcome);
     }
 

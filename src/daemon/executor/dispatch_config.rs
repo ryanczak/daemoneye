@@ -8,13 +8,9 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::ToolCallOutcome;
-use super::file_ops::await_edit_file_response;
 use crate::ai::ConfigCall;
-use crate::config::edit::{
-    Edit, EditError, EditPlan, masked_text, plan_edit, write_config_atomically,
-};
+use crate::config::edit::{Edit, EditError, EditPlan, plan_edit, write_config_atomically};
 use crate::config::schema::ReloadClass;
-use crate::ipc::Response;
 
 /// The most rows `find_config_keys` returns.
 const FIND_LIMIT: usize = 20;
@@ -46,14 +42,24 @@ where
                 key: key.clone(),
                 value: value.clone(),
             };
-            change_config(id, edit, key, is_ghost, session_id, client).await
+            change_config(id, edit, key, is_ghost, session_id, sessions, human, client).await
         }
         ConfigCall::UnsetConfig { key } => {
             let edit = Edit::Unset { key: key.clone() };
-            change_config(id, edit, key, is_ghost, session_id, client).await
+            change_config(id, edit, key, is_ghost, session_id, sessions, human, client).await
         }
         ConfigCall::SetConfigSecret { key, move_literal } => {
-            secret::set_config_secret(id, key, *move_literal, is_ghost, session_id, client).await
+            secret::set_config_secret(
+                id,
+                key,
+                *move_literal,
+                is_ghost,
+                session_id,
+                sessions,
+                human,
+                client,
+            )
+            .await
         }
         ConfigCall::RestartDaemon { cancel_running } => {
             restart::restart_daemon(
@@ -231,38 +237,55 @@ fn refusal_text(e: EditError) -> String {
     }
 }
 
-/// The always-asked, masked panel for `plan`. `Some(outcome)` when the
-/// user denied it or redirected: the caller returns that.
+/// The one gate's panel for `plan`: the `config` gate asks about the edit,
+/// with the key's segment names as its key paths, the takes-effect line and
+/// the plan's masked diff. `Some(outcome)` when the gate refused or the
+/// user redirected: the caller returns that.
+#[allow(clippy::too_many_arguments)]
 async fn ask_edit<C>(
-    id: &str,
+    who: super::knowledge::artifact_gate::Asker<'_>,
+    tool: &str,
+    title: &str,
+    key: &str,
     path: &std::path::Path,
-    current: &str,
     plan: &EditPlan,
+    sessions: &crate::daemon::session::SessionStore,
     client: &mut C,
 ) -> anyhow::Result<Option<ToolCallOutcome>>
 where
     C: super::client::ToolClient,
 {
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: path.display().to_string(),
-            operation: "edit".to_string(),
-            existing_content: Some(masked_text(current)),
-            new_content: Some(masked_text(&plan.candidate)),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: Some(
-                match plan.reload {
-                    ReloadClass::Live => "live",
-                    ReloadClass::Restart => "restart",
-                }
-                .to_string(),
-            ),
-        })
-        .await?;
-    Ok(await_edit_file_response(id, client).await?.err())
+    use super::knowledge::artifact_gate;
+    let mut call = artifact_gate::gate_call(
+        who,
+        tool,
+        crate::daemon::approval::gate::Gate::Config,
+        key,
+        title,
+        key,
+        path.display().to_string(),
+    );
+    call.request.key_paths = match crate::config::explain::key_segments(key) {
+        Ok(segments) => vec![
+            segments
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+                .join("."),
+        ],
+        Err(_) => vec![key.to_string()],
+    };
+    call.lines = vec![
+        match plan.reload {
+            ReloadClass::Live => "takes effect: live (on reload)",
+            ReloadClass::Restart => "takes effect: restart (at the next daemon start)",
+        }
+        .to_string(),
+    ];
+    call.diff = Some(plan.diff.clone());
+    Ok(artifact_gate::ask_counted(&call, sessions, client)
+        .await?
+        .err())
 }
 
 /// The result after a write: `head`, the `takes effect:` line, the plan's
@@ -286,12 +309,15 @@ fn applied_text(head: &str, plan: &EditPlan) -> String {
 /// `set_config` / `unset_config`: refuse a ghost; plan through the edit
 /// core (a refusal or an empty diff returns with no prompt); ask, always,
 /// with secrets masked; write; reload.
+#[allow(clippy::too_many_arguments)]
 async fn change_config<C>(
     id: &str,
     edit: Edit,
     key: &str,
     is_ghost: bool,
     session_id: Option<&str>,
+    sessions: &crate::daemon::session::SessionStore,
+    human: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -316,7 +342,27 @@ where
     if plan.diff.is_empty() {
         return result("nothing changed".to_string());
     }
-    if let Some(outcome) = ask_edit(id, &path, &current, &plan, client).await? {
+    let tool = match op {
+        "set" => "set_config",
+        _ => "unset_config",
+    };
+    let title = format!("{done} config");
+    if let Some(outcome) = ask_edit(
+        super::knowledge::artifact_gate::Asker {
+            id,
+            session_id,
+            human,
+        },
+        tool,
+        &title,
+        key,
+        &path,
+        &plan,
+        sessions,
+        client,
+    )
+    .await?
+    {
         return Ok(outcome);
     }
     if let Err(e) = write_config_atomically(&path, &current, &plan.candidate) {

@@ -1,7 +1,7 @@
 # Phase 05e2 — gate-config: the config writers through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phase 05e1 (`artifact_gate::ask_counted`) and 05d2 (`dispatch_config::dispatch` already takes `sessions` and `human`)
 **Estimated diff:** about +350 / −150 lines, most of it tests. One prompt helper replaced, one helper and its test deleted, and two arguments threaded.
@@ -159,3 +159,23 @@ If a mutation leaves its named test green, the test is wrong: fix the test. **Do
 - An unattended `set_config_secret` rotation, which asks no edit and goes straight to `CredentialPrompt`. That is today's behaviour; phase 06 settles unattended credential prompts.
 
 ## Update Log
+
+### Update — 2026-12-19 02:55 (started)
+
+Work has begun on phase 05e2: replacing `ask_edit` with the one-gate helper,
+threading `sessions`/`human` into `change_config` and `set_config_secret`,
+retiring `await_edit_file_response`, fixing the inline-test fallout and adding
+the named tests and mutation checks.
+
+### Update — 2026-12-19 03:15 (progress)
+
+- Deleted `await_edit_file_response` from `file_ops/write.rs`, its re-export in
+  `file_ops/mod.rs`, and its one unit test in `write.rs`:
+  `edit_reply_refuses_an_oversized_reply_within_budget` — the only test that
+  called the deleted function; it pinned nothing else.
+- Two stale doc mentions of the deleted helper (`artifact_gate.rs`,
+  `file_gate.rs`) reworded so `grep await_edit_file_response src` is empty
+  (criterion 3).
+- Inline-test fallout: `reply()` sends `ApprovalResponse`; the three
+  `EditFilePrompt` matches became `ApprovalPrompt` matches; `run()` now takes
+  `human` through a `run_human` sibling (all old assertions kept).

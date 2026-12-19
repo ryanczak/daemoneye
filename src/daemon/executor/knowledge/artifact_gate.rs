@@ -65,7 +65,8 @@ pub(in crate::daemon::executor) async fn ask<C: ToolClient>(
 }
 
 /// Ask the gate and bump the file-edit counters on the answer — the same
-/// counting `await_edit_file_response` does for the panel it replaces.
+/// counting the pre-M51 `EditFileResponse` reader did for the panel this
+/// replaces.
 pub(in crate::daemon::executor) async fn ask_counted<C: ToolClient>(
     call: &GateCall,
     sessions: &SessionStore,
