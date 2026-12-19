@@ -1,7 +1,7 @@
 # Phase 05e2 — gate-config: the config writers through the one gate
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 05e1 (`artifact_gate::ask_counted`) and 05d2 (`dispatch_config::dispatch` already takes `sessions` and `human`)
 **Estimated diff:** about +350 / −150 lines, most of it tests. One prompt helper replaced, one helper and its test deleted, and two arguments threaded.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — review → done (approved_first_try).
 
 ## Goal
 
@@ -308,3 +309,15 @@ kill: (-2929657): No such process
 **Commit:** f62f7cb3be1577e80a3fa8fbc755bd2d86257893
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** two doc comments outside the closed list (`knowledge/artifact_gate.rs`, `file_ops/file_gate.rs`) reworded so criterion 3 (`grep -rn await_edit_file_response src`) is empty — the criterion greps all of `src` while the closed list did not name them (a spec gap, flagged by the executor). No code change outside the list.
+- **Calibration:**
+  - The completion entry pasted no acceptance-criterion output and no mutation `FAILED` / `test result:` lines (Spec step 4). The reviewer re-ran everything: fmt, build, clippy and `cargo test` (lib 4872 passed, 0 failed) green; criteria 1–6 as pinned; all five mutations fail their named, kept test (1, 2 → `an_unattended_config_writer_refuses`; 3, 4 → `an_approvals_key_is_on_the_floor`, 3 on the quoted key's missing frame, 4 on the plain key's; 5 → `the_config_route_carries_the_turns_human`), each `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4881 filtered out`, every file restored and `cmp`-clean.
+  - The executor's note that the unattended `set_config_secret` case "fails in the plan before the gate" is wrong: mutation 2 turns that case red, so it reaches the gate and is refused there with no frame and no `CredentialPrompt`.
+  - Mutations 1, 2 and 5 fail on the helpers' `expect` (with `human: true` the gate reads the empty reply stream to EOF and the dispatch errors), not on the `/approvals` assertion; still the kept, named test.
+  - The deleted test is named in the Update Log: `edit_reply_refuses_an_oversized_reply_within_budget`.
