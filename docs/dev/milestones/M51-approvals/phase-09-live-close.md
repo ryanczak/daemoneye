@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted and started (in-progress, architect).
+- 2026-12-19 — live session run; every check passes; four findings wait on the PE.
 
 ## Goal
 
@@ -43,3 +44,33 @@ Prove M51's live exit criterion: a release build in a throwaway HOME, driven thr
 The executor; the sbx live contracts (M51 touches no sbx code path; the sandbox gates are covered by unit tests). Remote-host gates need a configured host and are exercised only if a check needs one.
 
 ## Update Log
+
+### Update — 2026-12-19 (architect): the live session
+
+Release build of `33fd35b6` in `/tmp/de51-live`, GLM-5.3-Flash at brain. Evidence was read from `capture-pane`, the `approval` events and the session JSONL.
+
+| # | Result |
+|---|---|
+| 1 | **Pass.** `uname -a` and `ls` ran with no panel; two `approval` events: `allow`, source `safe` |
+| 2 | **Pass.** `touch` gave the panel `matt@pinky:s0` / `run a command` / `not auto-approved: not listed as safe: touch`, answer line `[Y]es  [A]pprove for this session  [N]o  or type to redirect` under a `commands` header; **y** ran it |
+| 3 | **Pass.** **a** on the next `touch`; the third ran unasked (event source `session`); `/approvals` read `commands allow (session) — granted: *`. `/approvals revoke commands` restored the panel |
+| 4 | **Pass.** `edit_file` create and edit: the `file_edits` panel titled by the path, `changes: +3 -0` (bold), `@@` cyan, `+` green, `-` red, `[A]pprove for <path>`; Ctrl+O opened the transcript viewer on the whole diff, Esc returned to the panel |
+| 5 | **Pass.** A typed redirect at a `touch` panel: `↩ redirecting agent with your message…`, the file was not created, the message ran as the next turn |
+| 6 | **Pass** (as corrected: an `edit_file` delete is `file_edits` by the gate table; `deletes` covers `delete_script` / `delete_runbook` / `delete_agent`). `config set approvals.deletes deny`; `delete_script live51.sh` refused with no panel, `Error: delete_script is refused because [approvals] deletes = "deny".`, event `deny` / `config`; `/approvals deletes on` → `Error: deletes is set to "deny" in the config: it cannot be overridden to allow` |
+| 7 | **Pass.** `config set approvals.commands ask` (live reload); `uname -a` then asked, with no not-safe line; `/approvals` read `commands ask (config)` |
+| 8 | **Pass.** `/approvals yolo on` printed the warning and every grantable gate as `allow (yolo)` (`deletes` stayed `deny`), the status bar showed the red badge; a not-safe `touch` ran unasked (source `yolo`); `set_config approvals.file_edits` asked with `⚠ this gate is always asked …` and no `[A]`; `restart_daemon` asked the same way; `delete_script` still refused by config; `run_terminal_command(host: "nosuchhost")` asked under `new_hosts` with `nosuchhost is not a configured host` and the floor line. `chat --yolo` in a second window started with the badge |
+| 9 | **Pass.** `ask --raw` asking for an `edit_file` create: no file, event `refused` / `no_human` on `file_edits`. (A `run_terminal_command` from `ask` is refused earlier, for having no PTY shell, as in 2.22.0) |
+| 10 | **Pass.** With `yolo = true`: `WARN  approvals: yolo = true — every chat session starts in YOLO (the floor still asks)` plus a fix line; with it off: `OK  approvals: commands ask; allow: none; deny: deletes` |
+
+Teardown: `daemoneye stop`, `tmux kill-server`; the `/proc` scan found the harness `shell-host` and its bash (shell hosts outlive the daemon, as in M33), stopped; a re-scan found nothing. `find ~/.daemoneye -newer <marker> -type f -not -path '*/var/*'` printed nothing.
+
+### Findings
+
+| # | Finding | Severity | Proposal |
+|---|---|---|---|
+| F1 | **The grants segment keeps 2.22.0's command semantics.** `GrantSummary::from_state` maps `commands` `allow` *and* `safe` to the hidden `CmdGrant::Auto`, so a session `[A]` on `commands` (every command auto-approved) shows nothing, while `commands = "ask"` shows as `🔒 grants 1` with nothing granted | user-facing: the widest command grant is invisible | fix in M51: `safe` (and `ask`) hidden, `allow` from any source shown as a red cmds grant |
+| F2 | **The YOLO badge renders twice and drags an empty core.** The status bar reads `YOLO YOLO 🔒 grants 0` (the badge's glyph and word are both `YOLO`; `is_default` is false under YOLO, so the grants core shows with 0) | cosmetic | fix in M51: one `YOLO`, no `grants 0` |
+| F3 | **The one-line YOLO notice is cut** at 180 columns (`… and every gate s…`), losing the `deny` clause | cosmetic | fix in M51: a shorter notice line, the full text stays in `/approvals` |
+| F4 | **The no-human refusal names `/approvals <gate> on` in a chat** for every caller; that helps an unwatched auto-turn in that chat, never a one-shot `ask` (no session) | minor wording | fix in M51: name the chat override only when the call has a session |
+
+Observations (not M51 regressions, no proposal): an `edit_file` edit's diff is of `old_string` → `new_string`, so its hunk numbers are relative (`@@ -1 +1 @@` for line 2), as in 2.22.0; at a 32k context the chat prints a no-op `Session history compacted (N → N messages)` notice on most turns; under YOLO an `ssh` typed into a local shell is a `commands` call, as in 2.22.0 — the `new_hosts` floor covers the tools' `host` argument.
