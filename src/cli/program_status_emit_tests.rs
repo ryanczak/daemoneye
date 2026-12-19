@@ -395,95 +395,10 @@ fn program_status_emit_frame_mapping() {
     // Every prompt frame named in Behaviour 1 maps to its `blocked` kind.
     let prompts: Vec<(R, Kind)> = vec![
         (
-            R::ToolCallPrompt {
+            R::ApprovalPrompt(crate::ipc::ApprovalPromptFrame {
                 id: String::new(),
-                command: String::new(),
-                background: false,
-                classification: crate::ipc::Classification::Command,
-                interactive: false,
-                shell_label: None,
-                sudo: false,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::EditFilePrompt {
-                id: String::new(),
-                path: String::new(),
-                operation: "edit".to_string(),
-                existing_content: None,
-                new_content: None,
-                dest_path: None,
-                sudo: false,
-                always_asked: false,
-                takes_effect: None,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::ScriptDeletePrompt {
-                id: String::new(),
-                script_name: String::new(),
-                agent: false,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::ScriptWritePrompt {
-                id: String::new(),
-                script_name: String::new(),
-                content: String::new(),
-                existing_content: None,
-                agent: false,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::ScheduleWritePrompt {
-                id: String::new(),
-                name: String::new(),
-                kind: String::new(),
-                action: String::new(),
-                change: None,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::ScheduleRemovePrompt {
-                id: String::new(),
-                job_id: String::new(),
-                name: String::new(),
-                kind: String::new(),
-                action: String::new(),
-                delete: false,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::GhostSpawnPrompt {
-                id: String::new(),
-                runbook: String::new(),
-                agent: None,
-                host: None,
-                message: String::new(),
-            },
-            Kind::Permission,
-        ),
-        (
-            R::RunbookWritePrompt {
-                id: String::new(),
-                runbook_name: String::new(),
-                content: String::new(),
-                existing_content: None,
-            },
-            Kind::Permission,
-        ),
-        (
-            R::RunbookDeletePrompt {
-                id: String::new(),
-                runbook_name: String::new(),
-                active_jobs: Vec::new(),
-            },
+                ..Default::default()
+            }),
             Kind::Permission,
         ),
         (
@@ -617,5 +532,28 @@ fn program_status_emit_idle_on_drop_reports_idle() {
         held.snapshot().is_empty(),
         "no report yet: the dropped guard writes nothing: {:?}",
         held.snapshot()
+    );
+}
+
+// ── The one approval frame maps to blocked/permission (M51 06a) ─────────────
+
+#[test]
+fn an_approval_prompt_reports_blocked_permission() {
+    use crate::ipc::Response as R;
+    let frame = R::ApprovalPrompt(crate::ipc::ApprovalPromptFrame {
+        id: "t1".to_string(),
+        ..Default::default()
+    });
+    assert_eq!(
+        frame_state(&frame),
+        Some(State::Blocked),
+        "{} maps to blocked",
+        frame.kind()
+    );
+    assert_eq!(
+        frame_kind(&frame),
+        Some(Kind::Permission),
+        "{} maps to kind permission",
+        frame.kind()
     );
 }

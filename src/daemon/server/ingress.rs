@@ -143,7 +143,7 @@ mod tests {
             "names the client's protocol: {msg}"
         );
         assert!(
-            msg.contains("protocol 1"),
+            msg.contains("protocol 2"),
             "names the daemon's protocol: {msg}"
         );
         assert!(msg.contains("daemoneye stop"), "names the restart: {msg}");
@@ -158,7 +158,7 @@ mod tests {
             "names the client's protocol: {msg}"
         );
         assert!(
-            msg.contains("protocol 1"),
+            msg.contains("protocol 2"),
             "names the daemon's protocol: {msg}"
         );
         assert!(msg.contains("daemoneye stop"), "names the restart: {msg}");

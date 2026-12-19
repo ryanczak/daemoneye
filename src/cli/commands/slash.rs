@@ -926,21 +926,12 @@ mod tests {
 
     #[test]
     fn error_line_names_unexpected_variant_without_dump() {
-        let resp = Response::ToolCallPrompt {
+        let resp = Response::ApprovalPrompt(crate::ipc::ApprovalPromptFrame {
             id: "x".into(),
-            command: "rm -rf /secret".into(),
-            background: false,
-            classification: crate::ipc::Classification::default(),
-            interactive: false,
-            shell_label: None,
-            sudo: false,
-        };
+            ..Default::default()
+        });
         let line = error_line(&resp);
-        assert!(line.contains("ToolCallPrompt"), "should name variant");
-        assert!(
-            !line.contains("rm -rf /secret"),
-            "should not leak field value"
-        );
+        assert!(line.contains("ApprovalPrompt"), "should name variant");
         assert!(
             !line.contains('{'),
             "should not contain debug-struct braces"

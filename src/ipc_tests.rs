@@ -251,62 +251,6 @@ fn ask_from_a_2_14_client_still_parses() {
 }
 
 #[test]
-fn request_tool_call_response_roundtrip() {
-    let req = Request::ToolCallResponse {
-        id: "tc_1".to_string(),
-        approved: true,
-        user_message: None,
-    };
-    match roundtrip_req(&req) {
-        Request::ToolCallResponse {
-            id,
-            approved,
-            user_message,
-        } => {
-            assert_eq!(id, "tc_1");
-            assert!(approved);
-            assert!(user_message.is_none());
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn request_tool_call_response_with_user_message_roundtrip() {
-    let req = Request::ToolCallResponse {
-        id: "tc_2".to_string(),
-        approved: false,
-        user_message: Some("don't do that, try a safer approach".to_string()),
-    };
-    match roundtrip_req(&req) {
-        Request::ToolCallResponse {
-            id,
-            approved,
-            user_message,
-        } => {
-            assert_eq!(id, "tc_2");
-            assert!(!approved);
-            assert_eq!(
-                user_message.as_deref(),
-                Some("don't do that, try a safer approach")
-            );
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn request_tool_call_response_backward_compat_no_user_message() {
-    // Old clients omit user_message; default should be None.
-    let json = r#"{"ToolCallResponse":{"id":"tc_3","approved":false}}"#;
-    let parsed: Request = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Request::ToolCallResponse { user_message, .. } => assert!(user_message.is_none()),
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
 fn request_credential_response_roundtrip() {
     let req = Request::CredentialResponse {
         id: "tc_2".to_string(),
@@ -410,153 +354,6 @@ fn response_token_roundtrip() {
 }
 
 #[test]
-fn response_tool_call_prompt_roundtrip() {
-    let resp = Response::ToolCallPrompt {
-        id: "tc_3".to_string(),
-        command: "ls -la".to_string(),
-        background: false,
-        classification: Classification::default(),
-        interactive: false,
-        shell_label: Some("matt@pinky:s3".to_string()),
-        sudo: false,
-    };
-    match roundtrip_resp(&resp) {
-        Response::ToolCallPrompt {
-            id,
-            command,
-            background,
-            classification,
-            interactive,
-            shell_label,
-            ..
-        } => {
-            assert_eq!(id, "tc_3");
-            assert_eq!(command, "ls -la");
-            assert!(!background);
-            assert!(!interactive);
-            assert_eq!(
-                shell_label.as_deref(),
-                Some("matt@pinky:s3"),
-                "the shell label survives the wire"
-            );
-            assert_eq!(
-                classification,
-                Classification::Command,
-                "the plain roundtrip carries the default class"
-            );
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn tool_call_prompt_round_trips_its_classification() {
-    let resp = Response::ToolCallPrompt {
-        id: "tc_3".to_string(),
-        command: "uptime".to_string(),
-        background: false,
-        classification: Classification::NewHost {
-            host: "nope".to_string(),
-        },
-        interactive: false,
-        shell_label: None,
-        sudo: false,
-    };
-    match roundtrip_resp(&resp) {
-        Response::ToolCallPrompt {
-            id,
-            command,
-            background,
-            classification,
-            interactive,
-            ..
-        } => {
-            assert_eq!(id, "tc_3");
-            assert_eq!(command, "uptime");
-            assert!(!interactive);
-            assert!(!background);
-            assert_eq!(
-                classification,
-                Classification::NewHost {
-                    host: "nope".to_string()
-                },
-                "the class and its host name must survive the wire"
-            );
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn tool_call_prompt_without_a_classification_defaults_to_command() {
-    // An older client's frame: no `classification`. The `#[serde(default)]`
-    // is what keeps it deserialising.
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::ToolCallPrompt { classification, .. } => {
-            assert_eq!(
-                classification,
-                Classification::Command,
-                "an unclassified frame is by definition an ordinary local command"
-            );
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn tool_call_prompt_without_shell_label_parses_as_none() {
-    // An older daemon's frame: no `shell_label` key. The `#[serde(default)]`
-    // on the field is what keeps it deserialising, as `None` — the client
-    // then falls back to today's `terminal · visible to you` title.
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::ToolCallPrompt { shell_label, .. } => {
-            assert!(shell_label.is_none(), "an unlabelled frame is None");
-        }
-        _ => panic!("wrong variant"),
-    }
-
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false,"shell_label":"matt@pinky:s3"}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("deserialize labelled frame");
-    match parsed {
-        Response::ToolCallPrompt { shell_label, .. } => {
-            assert_eq!(
-                shell_label.as_deref(),
-                Some("matt@pinky:s3"),
-                "the label survives the wire"
-            );
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn tool_call_prompt_without_interactive_parses_as_false() {
-    // An older daemon's frame: no `interactive` key. The `#[serde(default)]`
-    // on the field is what keeps it deserialising, as `false`.
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::ToolCallPrompt { interactive, .. } => {
-            assert!(!interactive, "an unlabelled frame is not a launch");
-        }
-        _ => panic!("wrong variant"),
-    }
-
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"claude","background":false,"interactive":true}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("deserialize labelled frame");
-    match parsed {
-        Response::ToolCallPrompt { interactive, .. } => {
-            assert!(interactive, "the launch flag survives the wire");
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
 fn classification_serialises_in_snake_case() {
     let wire = serde_json::to_string(&Classification::RemoteShell {
         host: "pinky".to_string(),
@@ -608,323 +405,6 @@ fn response_tool_result_roundtrip() {
         json.contains("tool_call_id"),
         "wire should carry tool_call_id"
     );
-}
-
-#[test]
-fn request_script_write_response_roundtrip() {
-    let req = Request::ScriptWriteResponse {
-        id: "sw_1".to_string(),
-        approved: true,
-    };
-    match roundtrip_req(&req) {
-        Request::ScriptWriteResponse { id, approved } => {
-            assert_eq!(id, "sw_1");
-            assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn response_script_write_prompt_roundtrip() {
-    // New file: no existing content
-    let resp = Response::ScriptWritePrompt {
-        id: "sw_2".to_string(),
-        script_name: "check-disk.sh".to_string(),
-        content: "#!/bin/bash\ndf -h".to_string(),
-        existing_content: None,
-        agent: false,
-    };
-    match roundtrip_resp(&resp) {
-        Response::ScriptWritePrompt {
-            id,
-            script_name,
-            content,
-            existing_content,
-            agent,
-        } => {
-            assert_eq!(id, "sw_2");
-            assert_eq!(script_name, "check-disk.sh");
-            assert!(content.contains("df -h"));
-            assert!(existing_content.is_none());
-            assert!(!agent, "a script write serialises agent: false");
-        }
-        _ => panic!("wrong variant"),
-    }
-
-    // Modified file: existing content provided
-    let resp2 = Response::ScriptWritePrompt {
-        id: "sw_3".to_string(),
-        script_name: "check-disk.sh".to_string(),
-        content: "#!/bin/bash\ndf -h\necho done".to_string(),
-        existing_content: Some("#!/bin/bash\ndf -h".to_string()),
-        agent: false,
-    };
-    match roundtrip_resp(&resp2) {
-        Response::ScriptWritePrompt {
-            existing_content, ..
-        } => {
-            assert!(existing_content.is_some());
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn response_runbook_write_prompt_roundtrip() {
-    // New runbook: no existing content
-    let resp = Response::RunbookWritePrompt {
-        id: "rw_1".to_string(),
-        runbook_name: "disk-alert".to_string(),
-        content: "# Runbook: disk-alert\n## Alert Criteria\ndf -h".to_string(),
-        existing_content: None,
-    };
-    match roundtrip_resp(&resp) {
-        Response::RunbookWritePrompt {
-            id,
-            runbook_name,
-            content,
-            existing_content,
-        } => {
-            assert_eq!(id, "rw_1");
-            assert_eq!(runbook_name, "disk-alert");
-            assert!(content.contains("df -h"));
-            assert!(existing_content.is_none());
-        }
-        _ => panic!("wrong variant"),
-    }
-
-    // Modified runbook: existing content provided
-    let resp2 = Response::RunbookWritePrompt {
-        id: "rw_2".to_string(),
-        runbook_name: "disk-alert".to_string(),
-        content: "# Runbook: disk-alert\n## Alert Criteria\ndf -h\nnew line".to_string(),
-        existing_content: Some("# Runbook: disk-alert\n## Alert Criteria\ndf -h".to_string()),
-    };
-    match roundtrip_resp(&resp2) {
-        Response::RunbookWritePrompt {
-            existing_content, ..
-        } => {
-            assert!(existing_content.is_some());
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn request_schedule_write_response_roundtrip() {
-    let req = Request::ScheduleWriteResponse {
-        id: "sch_1".to_string(),
-        approved: true,
-    };
-    match roundtrip_req(&req) {
-        Request::ScheduleWriteResponse { id, approved } => {
-            assert_eq!(id, "sch_1");
-            assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn ghost_spawn_prompt_round_trips() {
-    let with_both = Response::GhostSpawnPrompt {
-        id: "gs_1".to_string(),
-        runbook: "rb06b".to_string(),
-        agent: Some("agent-7".to_string()),
-        host: Some("web-1".to_string()),
-        message: "Spawning ghost".to_string(),
-    };
-    match roundtrip_resp(&with_both) {
-        Response::GhostSpawnPrompt {
-            id,
-            runbook,
-            agent,
-            host,
-            message,
-        } => {
-            assert_eq!(id, "gs_1");
-            assert_eq!(runbook, "rb06b");
-            assert_eq!(agent.as_deref(), Some("agent-7"));
-            assert_eq!(host.as_deref(), Some("web-1"));
-            assert_eq!(message, "Spawning ghost");
-        }
-        _ => panic!("wrong variant"),
-    }
-    let bare = Response::GhostSpawnPrompt {
-        id: "gs_2".to_string(),
-        runbook: "rb06b".to_string(),
-        agent: None,
-        host: None,
-        message: "Spawning ghost".to_string(),
-    };
-    match roundtrip_resp(&bare) {
-        Response::GhostSpawnPrompt { agent, host, .. } => {
-            assert!(agent.is_none());
-            assert!(host.is_none());
-        }
-        _ => panic!("wrong variant"),
-    }
-    let req = Request::GhostSpawnResponse {
-        id: "gs_1".to_string(),
-        approved: true,
-    };
-    match roundtrip_req(&req) {
-        Request::GhostSpawnResponse { id, approved } => {
-            assert_eq!(id, "gs_1");
-            assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn ipc_mcp_call_prompt_round_trips() {
-    let prompt = Response::McpCallPrompt {
-        id: "mc_1".to_string(),
-        server: "srv".to_string(),
-        tool: "echo".to_string(),
-        arguments: "{\n  \"text\": \"hi\"\n}".to_string(),
-        read_only_hint: Some(true),
-        destructive_hint: None,
-    };
-    match roundtrip_resp(&prompt) {
-        Response::McpCallPrompt {
-            id,
-            server,
-            tool,
-            arguments,
-            read_only_hint,
-            destructive_hint,
-        } => {
-            assert_eq!(id, "mc_1");
-            assert_eq!(server, "srv");
-            assert_eq!(tool, "echo");
-            assert!(arguments.contains("\"text\""));
-            assert_eq!(read_only_hint, Some(true));
-            assert!(destructive_hint.is_none());
-        }
-        other => panic!("wrong variant: {other:?}"),
-    }
-    let reply = Request::McpCallResponse {
-        id: "mc_1".to_string(),
-        approved: false,
-        user_message: Some("use the other tool".to_string()),
-    };
-    match roundtrip_req(&reply) {
-        Request::McpCallResponse {
-            id,
-            approved,
-            user_message,
-        } => {
-            assert_eq!(id, "mc_1");
-            assert!(!approved);
-            assert_eq!(user_message.as_deref(), Some("use the other tool"));
-        }
-        other => panic!("wrong variant: {other:?}"),
-    }
-    // A reply without `user_message` (an older or minimal client) parses.
-    let bare: Request =
-        serde_json::from_str(r#"{"McpCallResponse":{"id":"mc_2","approved":true}}"#)
-            .expect("a reply without user_message parses");
-    assert!(matches!(
-        bare,
-        Request::McpCallResponse {
-            approved: true,
-            user_message: None,
-            ..
-        }
-    ));
-}
-
-#[test]
-fn response_schedule_write_prompt_roundtrip() {
-    let resp = Response::ScheduleWritePrompt {
-        id: "sch_2".to_string(),
-        name: "MyJob".to_string(),
-        kind: "every 5m".to_string(),
-        action: "echo Hello".to_string(),
-        change: None,
-    };
-    let Response::ScheduleWritePrompt {
-        id,
-        name,
-        kind,
-        action,
-        change,
-    } = roundtrip_resp(&resp)
-    else {
-        panic!("wrong variant");
-    };
-    assert_eq!(id, "sch_2");
-    assert_eq!(name, "MyJob");
-    assert_eq!(kind, "every 5m");
-    assert_eq!(action, "echo Hello");
-    assert_eq!(change, None);
-}
-
-#[test]
-fn schedule_remove_prompt_round_trips() {
-    let cancel = Response::ScheduleRemovePrompt {
-        id: "sr_1".to_string(),
-        job_id: "job-1".to_string(),
-        name: "MyJob".to_string(),
-        kind: "every 5m".to_string(),
-        action: "echo Hello".to_string(),
-        delete: false,
-    };
-    match roundtrip_resp(&cancel) {
-        Response::ScheduleRemovePrompt {
-            id,
-            job_id,
-            name,
-            kind,
-            action,
-            delete,
-        } => {
-            assert_eq!(id, "sr_1");
-            assert_eq!(job_id, "job-1");
-            assert_eq!(name, "MyJob");
-            assert_eq!(kind, "every 5m");
-            assert_eq!(action, "echo Hello");
-            assert!(!delete);
-        }
-        _ => panic!("wrong variant"),
-    }
-    let delete = Response::ScheduleRemovePrompt {
-        id: "sr_2".to_string(),
-        job_id: "job-2".to_string(),
-        name: "Other".to_string(),
-        kind: "once at 2026-01-01".to_string(),
-        action: "cmd: df -h".to_string(),
-        delete: true,
-    };
-    match roundtrip_resp(&delete) {
-        Response::ScheduleRemovePrompt { delete, .. } => assert!(delete),
-        _ => panic!("wrong variant"),
-    }
-    let deny = Request::ScheduleRemoveResponse {
-        id: "sr_1".to_string(),
-        approved: false,
-    };
-    match roundtrip_req(&deny) {
-        Request::ScheduleRemoveResponse { id, approved } => {
-            assert_eq!(id, "sr_1");
-            assert!(!approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-    let approve = Request::ScheduleRemoveResponse {
-        id: "sr_2".to_string(),
-        approved: true,
-    };
-    match roundtrip_req(&approve) {
-        Request::ScheduleRemoveResponse { id, approved } => {
-            assert_eq!(id, "sr_2");
-            assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
 }
 
 #[test]
@@ -1514,74 +994,6 @@ fn a_new_host_still_never_auto_approves() {
 }
 
 #[test]
-fn edit_file_prompt_root_flag_defaults_to_false() {
-    // An older daemon's line carries no root-edit key; the client must read
-    // it as false, or every pre-09b edit prompt would look like a root edit.
-    let json = r#"{"EditFilePrompt":{"id":"ef_1","path":"/etc/hosts","operation":"edit","existing_content":"a","new_content":"b","dest_path":null}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::EditFilePrompt { sudo, .. } => assert!(
-            !sudo,
-            "a prompt without the key is not a root edit: sudo={sudo}"
-        ),
-        _ => panic!("wrong variant"),
-    }
-
-    let resp = Response::EditFilePrompt {
-        id: "ef_2".to_string(),
-        path: "/etc/hosts".to_string(),
-        operation: "edit".to_string(),
-        existing_content: Some("a".to_string()),
-        new_content: Some("b".to_string()),
-        dest_path: None,
-        sudo: true,
-        always_asked: true,
-        takes_effect: None,
-    };
-    match roundtrip_resp(&resp) {
-        Response::EditFilePrompt { sudo, .. } => assert!(
-            sudo,
-            "a root edit's flag survives the wire round trip: sudo={sudo}"
-        ),
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn edit_file_prompt_without_the_flag_decodes() {
-    // An older daemon's line carries no always-asked key; the client must
-    // read it as false, or every pre-20a edit prompt would be un-sessionable.
-    let json = r#"{"EditFilePrompt":{"id":"ef_3","path":"/etc/hosts","operation":"edit","existing_content":"a","new_content":"b","dest_path":null}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::EditFilePrompt { always_asked, .. } => assert!(
-            !always_asked,
-            "a prompt without the key is not always asked: always_asked={always_asked}"
-        ),
-        _ => panic!("wrong variant"),
-    }
-
-    let resp = Response::EditFilePrompt {
-        id: "ef_4".to_string(),
-        path: "/etc/hosts".to_string(),
-        operation: "edit".to_string(),
-        existing_content: Some("a".to_string()),
-        new_content: Some("b".to_string()),
-        dest_path: None,
-        sudo: false,
-        always_asked: true,
-        takes_effect: None,
-    };
-    match roundtrip_resp(&resp) {
-        Response::EditFilePrompt { always_asked, .. } => assert!(
-            always_asked,
-            "a config edit's flag survives the wire round trip: always_asked={always_asked}"
-        ),
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
 fn chat_attach_request_round_trip() {
     let req = Request::ChatAttach {
         session_id: "0a1b2c3d4e5f6071".to_string(),
@@ -1879,84 +1291,6 @@ fn status_report_without_exe_replaced_parses_as_false() {
     }
 }
 
-// ── Restart prompt (M46 08f1) ────────────────────────────────────────────
-
-#[test]
-fn ipc_restart_prompt_round_trips() {
-    let prompt = Response::RestartPrompt {
-        id: "rs_1".to_string(),
-        restart_required: vec!["sandbox.enabled".to_string()],
-        cancel_runs: vec!["run-1 (ghost-run-1)".to_string()],
-    };
-    match roundtrip_resp(&prompt) {
-        Response::RestartPrompt {
-            id,
-            restart_required,
-            cancel_runs,
-        } => {
-            assert_eq!(id, "rs_1");
-            assert_eq!(restart_required, vec!["sandbox.enabled".to_string()]);
-            assert_eq!(cancel_runs, vec!["run-1 (ghost-run-1)".to_string()]);
-        }
-        other => panic!("wrong variant: {other:?}"),
-    }
-    let empty = Response::RestartPrompt {
-        id: "rs_2".to_string(),
-        restart_required: Vec::new(),
-        cancel_runs: Vec::new(),
-    };
-    match roundtrip_resp(&empty) {
-        Response::RestartPrompt {
-            restart_required,
-            cancel_runs,
-            ..
-        } => {
-            assert!(restart_required.is_empty());
-            assert!(cancel_runs.is_empty());
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn ipc_restart_response_round_trips() {
-    let reply = Request::RestartResponse {
-        id: "rs_1".to_string(),
-        approved: true,
-    };
-    match roundtrip_req(&reply) {
-        Request::RestartResponse { id, approved } => {
-            assert_eq!(id, "rs_1");
-            assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-    let denial = Request::RestartResponse {
-        id: "rs_2".to_string(),
-        approved: false,
-    };
-    match roundtrip_req(&denial) {
-        Request::RestartResponse { id, approved } => {
-            assert_eq!(id, "rs_2");
-            assert!(!approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn restart_prompt_and_response_carry_kind_names() {
-    assert_eq!(
-        Response::RestartPrompt {
-            id: "rs_1".to_string(),
-            restart_required: Vec::new(),
-            cancel_runs: Vec::new(),
-        }
-        .kind(),
-        "RestartPrompt"
-    );
-}
-
 #[test]
 fn ask_without_auto_decodes_as_typed() {
     // An Ask with no `auto` key — an older client, or any typed turn —
@@ -2142,4 +1476,49 @@ fn the_ask_request_carries_unattended() {
         }
         _ => panic!("wrong variant"),
     }
+}
+
+/// Phase 06a: the fourteen retired approval frames no longer decode, the
+/// protocol is at version 2, and the one gate's frames still round-trip.
+#[test]
+fn the_retired_frames_no_longer_decode() {
+    assert_eq!(PROTOCOL_VERSION, 2, "the protocol bumped with the frames");
+    let old_response: Result<Response, _> =
+        serde_json::from_str(r#"{"EditFilePrompt":{"id":"x"}}"#);
+    assert!(
+        old_response.is_err(),
+        "a retired Response frame must not decode: {old_response:?}"
+    );
+    let old_request: Result<Request, _> =
+        serde_json::from_str(r#"{"ToolCallResponse":{"id":"x","approved":true}}"#);
+    assert!(
+        old_request.is_err(),
+        "a retired Request frame must not decode: {old_request:?}"
+    );
+
+    let prompt = Response::ApprovalPrompt(crate::ipc::ApprovalPromptFrame {
+        id: "ap-1".to_string(),
+        ..Default::default()
+    });
+    let back: Response =
+        serde_json::from_str(&serde_json::to_string(&prompt).expect("serialize")).expect("decode");
+    assert_eq!(back, prompt, "ApprovalPrompt round-trips");
+    assert_eq!(back.kind(), "ApprovalPrompt");
+
+    let reply = Request::ApprovalResponse {
+        id: "ap-1".to_string(),
+        answer: crate::ipc::ApprovalAnswer::Deny,
+    };
+    let back: Request =
+        serde_json::from_str(&serde_json::to_string(&reply).expect("serialize")).expect("decode");
+    assert!(
+        matches!(
+            back,
+            Request::ApprovalResponse {
+                ref id,
+                answer: crate::ipc::ApprovalAnswer::Deny
+            } if id == "ap-1"
+        ),
+        "ApprovalResponse round-trips: {back:?}"
+    );
 }

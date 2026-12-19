@@ -46,7 +46,7 @@ pub(crate) use crate::ipc::peer::{check_peer_identity, peer_euid};
 ///
 /// ## Tool call execution
 /// Each tool call goes through an approval gate:
-/// - The client is sent a `ToolCallPrompt`; the user approves or denies.
+/// - The client is sent an `ApprovalPrompt`; the user approves or denies.
 /// - **Background** (`background: true`): the daemon runs the command as a
 ///   subprocess (`tokio::process`). If sudo is needed a `CredentialPrompt` is sent
 ///   and the credential is piped to `sudo -S`.

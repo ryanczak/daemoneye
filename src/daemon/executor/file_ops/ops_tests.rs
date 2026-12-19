@@ -99,22 +99,6 @@ async fn prompt_pump(credential: Option<&'static str>) -> anyhow::Result<Channel
                     let whole: Vec<u8> = pending.drain(..=last_nl).collect();
                     let text = String::from_utf8_lossy(&whole).to_string();
                     for line in text.lines() {
-                        // The config/skill/kit writers keep the old frame
-                        // until phases 05d–05e; answer both prompts.
-                        if let Ok(Response::EditFilePrompt { id, .. }) =
-                            serde_json::from_str::<Response>(line)
-                        {
-                            prompt_ref.lock().unwrap().push(format!("edit:{id}"));
-                            let reply = Request::EditFileResponse {
-                                id,
-                                approved: true,
-                                user_message: None,
-                            };
-                            let mut wire = serde_json::to_string(&reply).unwrap();
-                            wire.push('\n');
-                            let _ = pump_out.write_all(wire.as_bytes()).await;
-                            continue;
-                        }
                         if let Ok(Response::ApprovalPrompt(frame)) =
                             serde_json::from_str::<Response>(line)
                         {
@@ -910,7 +894,7 @@ fn the_edit_payloads_restore_ownership() {
 }
 
 /// Test 10, the security preservation: a **host** write is still gated by
-/// `EditFilePrompt` before anything runs. The transport must not create an
+/// `ApprovalPrompt` before anything runs. The transport must not create an
 /// unapproved write path.
 #[tokio::test]
 async fn a_remote_write_still_prompts_for_approval() {
@@ -937,7 +921,7 @@ async fn a_remote_write_still_prompts_for_approval() {
     assert_eq!(
         got.len(),
         1,
-        "exactly one EditFilePrompt must fire before the host run: {got:?}"
+        "exactly one ApprovalPrompt must fire before the host run: {got:?}"
     );
     assert!(
         got[0].starts_with("edit:web01:"),
@@ -1044,7 +1028,7 @@ async fn create_on_a_named_host_runs_through_the_shell() {
     assert_eq!(
         prompts.lock().unwrap().len(),
         1,
-        "the create is gated by exactly one EditFilePrompt"
+        "the create is gated by exactly one ApprovalPrompt"
     );
 }
 
@@ -1083,7 +1067,7 @@ async fn delete_on_a_named_host_runs_through_the_shell() {
     assert_eq!(
         prompts.lock().unwrap().len(),
         1,
-        "the delete is gated by exactly one EditFilePrompt"
+        "the delete is gated by exactly one ApprovalPrompt"
     );
 }
 
@@ -1158,7 +1142,7 @@ async fn copy_on_a_named_host_reports_an_existing_destination_like_local() {
     assert_eq!(
         prompts.lock().unwrap().len(),
         1,
-        "the copy is gated by exactly one EditFilePrompt"
+        "the copy is gated by exactly one ApprovalPrompt"
     );
 }
 
@@ -1204,7 +1188,7 @@ async fn copy_on_a_named_host_runs_through_the_shell() {
     assert_eq!(
         prompts.lock().unwrap().len(),
         1,
-        "the copy is gated by exactly one EditFilePrompt"
+        "the copy is gated by exactly one ApprovalPrompt"
     );
 }
 
@@ -1250,7 +1234,7 @@ async fn edit_on_a_named_host_runs_through_the_shell() {
     assert_eq!(
         prompts.lock().unwrap().len(),
         1,
-        "the edit is gated by exactly one EditFilePrompt"
+        "the edit is gated by exactly one ApprovalPrompt"
     );
 }
 
@@ -1497,7 +1481,7 @@ async fn edit_file_on_pinky_end_to_end() {
     assert_eq!(
         got.len(),
         1,
-        "exactly one EditFilePrompt fired before the remote run: {got:?}"
+        "exactly one ApprovalPrompt fired before the remote run: {got:?}"
     );
     assert!(
         got[0].starts_with("edit:pinky:"),
@@ -1705,7 +1689,7 @@ async fn a_local_edit_refuses_a_file_over_the_read_cap() {
     );
     assert!(
         prompts.lock().unwrap().is_empty(),
-        "no EditFilePrompt may be sent for an unreadable file: {:?}",
+        "no ApprovalPrompt may be sent for an unreadable file: {:?}",
         prompts.lock().unwrap()
     );
 }

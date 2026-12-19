@@ -438,7 +438,7 @@ where
 
     // Emit ToolStarted for silent tools so the client can show a history entry
     // and animate an elapsed timer.  Approval-gated and panel tools are excluded
-    // because they have their own richer UI (ToolCallPrompt, EditFilePrompt, …).
+    // because they have their own richer UI (ApprovalPrompt).
     let emit_feedback = call.should_emit_tool_feedback();
     if emit_feedback
         && let Err(e) = client

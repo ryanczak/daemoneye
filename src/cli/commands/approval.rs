@@ -2,28 +2,6 @@
 
 use std::collections::HashSet;
 
-/// A write or delete prompt the client answers, and the name it would
-/// record for the session when approved with `A`. Built from the wire
-/// frames in the prompt arms; the auto-approve question lives on
-/// [`SessionApproval::prompt_auto_approves`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PromptKind<'a> {
-    /// `write_script`.
-    ScriptWrite(&'a str),
-    /// `write_runbook`.
-    RunbookWrite(&'a str),
-    /// `create_agent` — the agent config write.
-    AgentWrite(&'a str),
-    /// `schedule_command`.
-    ScheduleWrite,
-    /// `delete_script`.
-    ScriptDelete(&'a str),
-    /// `delete_runbook`.
-    RunbookDelete(&'a str),
-    /// `delete_agent`.
-    AgentDelete(&'a str),
-}
-
 /// Per-session auto-approval state.
 ///
 /// - `regular` / `sudo`: class-wide approval for terminal commands **on the
@@ -68,14 +46,6 @@ pub(super) struct SessionApproval {
     pub(super) hosts_regular: HashSet<String>,
     /// Sudo commands auto-approved for a named remote host.
     pub(super) hosts_sudo: HashSet<String>,
-    /// MCP tools auto-approved for the rest of this session via `A` (M44 06b).
-    /// Keyed `"<server>/<tool>"` so a grant on one server's tool never
-    /// covers another server's tool of the same name.
-    pub(super) mcp_tools: HashSet<String>,
-    /// Sandbox profiles auto-approved for the rest of this session via `A`
-    /// (M50 03a). Keyed by the profile name; a grant on one profile covers
-    /// later shell opens of that profile only, never another profile.
-    pub(super) sandbox_profiles: HashSet<String>,
 }
 
 impl Default for SessionApproval {
@@ -95,17 +65,11 @@ impl Default for SessionApproval {
             deletes: false,
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
-            mcp_tools: HashSet::new(),
-            sandbox_profiles: HashSet::new(),
         }
     }
 }
 
 impl SessionApproval {
-    /// The session-grant key for one MCP tool: `"<server>/<tool>"`.
-    pub(super) fn mcp_key(server: &str, tool: &str) -> String {
-        format!("{server}/{tool}")
-    }
     /// Build initial approval state from `config.toml [approvals]` settings.
     /// Called once at session start (chat/ask entry). Never re-derive this
     /// mid-session: runtime state (`/approvals`, prompt answers) must win —
@@ -122,20 +86,12 @@ impl SessionApproval {
         }
     }
 
-    /// Task 1's scope rule, in one place: does this session already hold the
-    /// approval a tool call of `class` / `is_sudo` needs to skip the prompt?
-    ///
-    /// | Classification | non-sudo | sudo |
-    /// |---|---|---|
-    /// | `Command` | `regular` | `sudo` |
-    /// | `RemoteShell { host }` | host in `hosts_regular` | host in `hosts_sudo` |
-    /// | `NewHost { .. }` | never | never |
-    /// | `EscapeHatch` | never | never |
-    ///
-    /// Per host, not global: a grant on the daemon host covers only the daemon
-    /// host, a grant on `pinky` only `pinky`. `NewHost` and `EscapeHatch` read
-    /// nothing — no session state, and no config default, can auto-approve
-    /// them.
+    /// The scope rule the client's auto-approve decision uses, kept for the
+    /// test seams that pin the shipped-default decision: does this session
+    /// already hold the approval a tool call of `class` / `is_sudo` needs to
+    /// skip the prompt? `NewHost`, `EscapeHatch` and the user's own shell are
+    /// always asked.
+    #[cfg(test)]
     pub(super) fn auto_approves(&self, class: &crate::ipc::Classification, is_sudo: bool) -> bool {
         match class {
             crate::ipc::Classification::Command => {
@@ -152,66 +108,9 @@ impl SessionApproval {
                     self.hosts_regular.contains(host)
                 }
             }
-            // An unconfigured destination, a ghost shell reaching outside
-            // its sandbox, and the user's own shell are always asked.
             crate::ipc::Classification::NewHost { .. }
             | crate::ipc::Classification::EscapeHatch
             | crate::ipc::Classification::UserShell { .. } => false,
-        }
-    }
-
-    /// The kinds of write/delete prompt the client answers, and the one
-    /// auto-approve question each has: does this session already hold the
-    /// approval that kind needs to skip its prompt? Schedule writes have
-    /// no per-name state; the whole category is the only grant.
-    pub(super) fn prompt_auto_approves(&self, kind: &PromptKind<'_>) -> bool {
-        match kind {
-            PromptKind::ScriptWrite(name) => self.scripts_all || self.scripts.contains(*name),
-            PromptKind::RunbookWrite(name) => self.runbooks_all || self.runbooks.contains(*name),
-            PromptKind::AgentWrite(name) => self.agents_all || self.agents.contains(*name),
-            PromptKind::ScheduleWrite => self.schedules,
-            PromptKind::ScriptDelete(_)
-            | PromptKind::RunbookDelete(_)
-            | PromptKind::AgentDelete(_) => self.deletes,
-        }
-    }
-
-    /// Record an `A` (approve for session) answer against the classification's
-    /// key. `Command` sets the daemon-host flags; `RemoteShell` inserts into
-    /// the per-host set; `NewHost` and `EscapeHatch` record nothing — they can
-    /// never auto-approve, so offering to widen the session for them would be
-    /// a lie. Returns the human-readable label of what was widened, or `None`
-    /// when nothing was recorded.
-    pub(super) fn record_session_approval(
-        &mut self,
-        class: &crate::ipc::Classification,
-        is_sudo: bool,
-    ) -> Option<String> {
-        match class {
-            crate::ipc::Classification::Command => {
-                if is_sudo {
-                    self.sudo = true;
-                    Some("sudo".to_string())
-                } else {
-                    self.regular = true;
-                    Some("regular".to_string())
-                }
-            }
-            crate::ipc::Classification::RemoteShell { host } => {
-                let set = if is_sudo {
-                    &mut self.hosts_sudo
-                } else {
-                    &mut self.hosts_regular
-                };
-                set.insert(host.clone());
-                Some(format!(
-                    "{host} ({})",
-                    if is_sudo { "sudo" } else { "commands" }
-                ))
-            }
-            crate::ipc::Classification::NewHost { .. }
-            | crate::ipc::Classification::EscapeHatch
-            | crate::ipc::Classification::UserShell { .. } => None,
         }
     }
 
@@ -513,7 +412,6 @@ mod tests {
     use crate::cli::status_bar::{CmdGrant, Scope};
     use crate::config::ApprovalsConfig;
     use crate::config::GateSetting;
-    use crate::ipc::Response;
 
     fn approvals_all() -> ApprovalsConfig {
         ApprovalsConfig {
@@ -584,22 +482,6 @@ mod tests {
         assert!(a.scripts_all);
         assert!(a.runbooks_all);
         assert!(a.file_edits_all);
-    }
-
-    #[test]
-    fn user_shell_is_always_asked() {
-        let mut a = SessionApproval::from_config(&approvals_all());
-        let class = crate::ipc::Classification::UserShell { shell: "s7".into() };
-        assert!(
-            !a.auto_approves(&class, false) && !a.auto_approves(&class, true),
-            "every grant on: the user's shell is still asked"
-        );
-        assert_eq!(
-            a.record_session_approval(&class, false),
-            None,
-            "[A] widens nothing for the user's shell"
-        );
-        assert!(!a.auto_approves(&class, false));
     }
 
     #[test]
@@ -688,8 +570,6 @@ mod tests {
             deletes: false,
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
-            mcp_tools: HashSet::new(),
-            sandbox_profiles: HashSet::new(),
         };
         assert!(!a.regular);
         assert!(!a.sudo);
@@ -726,214 +606,6 @@ mod tests {
             ..SessionApproval::default()
         };
         assert_eq!(a.summary().scripts, Scope::All);
-    }
-
-    // ── per-host approval scope (M21 phase-06b) ─────────────────────────────
-
-    fn remote(host: &str) -> crate::ipc::Classification {
-        crate::ipc::Classification::RemoteShell {
-            host: host.to_string(),
-        }
-    }
-
-    #[test]
-    fn local_command_auto_approves_when_regular_is_set() {
-        let cfg = ApprovalsConfig {
-            commands: GateSetting::from(true),
-            ..ApprovalsConfig::default()
-        };
-        let a = SessionApproval::from_config(&cfg);
-        assert!(
-            a.auto_approves(&crate::ipc::Classification::Command, false),
-            "a Command + non-sudo must follow regular, which commands = allow sets"
-        );
-    }
-
-    #[test]
-    fn local_sudo_needs_the_sudo_flag() {
-        let a = SessionApproval::from_config(&ApprovalsConfig::default());
-        assert!(
-            !a.auto_approves(&crate::ipc::Classification::Command, true),
-            "a Command + sudo must follow sudo, not regular (shipped default: sudo=false)"
-        );
-        let a = SessionApproval::from_config(&approvals_all());
-        assert!(
-            a.auto_approves(&crate::ipc::Classification::Command, true),
-            "with sudo=true a Command + sudo auto-approves"
-        );
-    }
-
-    #[test]
-    fn a_remote_host_is_not_covered_by_the_local_session_grant() {
-        let a = SessionApproval::from_config(&ApprovalsConfig::default());
-        assert!(
-            !a.auto_approves(&remote("pinky"), false),
-            "regular=true on the daemon host must not auto-approve a RemoteShell on pinky"
-        );
-    }
-
-    #[test]
-    fn approving_a_host_covers_that_host() {
-        let mut a = SessionApproval::from_config(&ApprovalsConfig::default());
-        a.record_session_approval(&remote("pinky"), false);
-        assert!(
-            a.auto_approves(&remote("pinky"), false),
-            "recording a session grant for pinky must auto-approve a non-sudo command on pinky"
-        );
-    }
-
-    #[test]
-    fn approving_one_host_does_not_cover_another() {
-        let mut a = SessionApproval::from_config(&ApprovalsConfig::default());
-        a.record_session_approval(&remote("pinky"), false);
-        assert!(
-            !a.auto_approves(&remote("web01"), false),
-            "a grant for pinky must not cover web01 - the grant is per host"
-        );
-    }
-
-    #[test]
-    fn a_remote_sudo_command_is_not_covered_by_a_remote_non_sudo_grant() {
-        let mut a = SessionApproval::from_config(&ApprovalsConfig::default());
-        a.record_session_approval(&remote("pinky"), false);
-        assert!(
-            !a.auto_approves(&remote("pinky"), true),
-            "a pinky non-sudo grant must not cover a sudo command on pinky - the class dimension survives the host dimension"
-        );
-    }
-
-    #[test]
-    fn a_new_host_never_auto_approves() {
-        let mut a = SessionApproval::from_config(&approvals_all());
-        a.hosts_regular.insert("nope".to_string());
-        a.hosts_sudo.insert("nope".to_string());
-        for is_sudo in [false, true] {
-            assert!(
-                !a.auto_approves(
-                    &crate::ipc::Classification::NewHost {
-                        host: "nope".to_string()
-                    },
-                    is_sudo
-                ),
-                "a NewHost must be asked whatever the session holds (is_sudo={is_sudo})"
-            );
-        }
-    }
-
-    #[test]
-    fn an_escape_hatch_never_auto_approves() {
-        let mut a = SessionApproval::from_config(&approvals_all());
-        a.hosts_regular.insert("anywhere".to_string());
-        a.hosts_sudo.insert("anywhere".to_string());
-        for is_sudo in [false, true] {
-            assert!(
-                !a.auto_approves(&crate::ipc::Classification::EscapeHatch, is_sudo),
-                "an EscapeHatch must be asked whatever the session holds (is_sudo={is_sudo})"
-            );
-        }
-    }
-
-    #[test]
-    fn approving_for_session_on_a_remote_host_records_only_that_host() {
-        let mut a = SessionApproval::from_config(&approvals_none());
-        let recorded = a.record_session_approval(&remote("pinky"), false);
-        assert_eq!(
-            recorded.as_deref(),
-            Some("pinky (commands)"),
-            "the recorded label names the host that was widened"
-        );
-        assert!(
-            a.hosts_regular.contains("pinky"),
-            "the A answer must land in hosts_regular for pinky"
-        );
-        assert!(
-            !a.regular,
-            "a remote grant must not widen the daemon-host flag"
-        );
-        assert!(a.hosts_sudo.is_empty());
-        assert!(
-            a.auto_approves(&remote("pinky"), false),
-            "after recording, pinky non-sudo auto-approves"
-        );
-    }
-
-    #[test]
-    fn recording_a_sudo_grant_lands_in_hosts_sudo() {
-        let mut a = SessionApproval::from_config(&ApprovalsConfig::default());
-        let recorded = a.record_session_approval(&remote("pinky"), true);
-        assert_eq!(
-            recorded.as_deref(),
-            Some("pinky (sudo)"),
-            "the recorded label names the class that was widened"
-        );
-        assert!(a.hosts_sudo.contains("pinky"));
-        assert!(!a.hosts_regular.contains("pinky"));
-        assert!(
-            !a.sudo,
-            "a remote sudo grant must not widen the daemon-host sudo flag"
-        );
-        assert!(a.auto_approves(&remote("pinky"), true));
-    }
-
-    #[test]
-    fn recording_on_a_new_host_and_escape_hatch_records_nothing() {
-        let mut a = SessionApproval::from_config(&approvals_all());
-        for class in [
-            crate::ipc::Classification::NewHost {
-                host: "nope".to_string(),
-            },
-            crate::ipc::Classification::EscapeHatch,
-        ] {
-            assert!(
-                a.record_session_approval(&class, false).is_none(),
-                "a class that can never auto-approve must record nothing"
-            );
-            assert!(a.hosts_regular.is_empty());
-            assert!(a.hosts_sudo.is_empty());
-        }
-    }
-
-    #[test]
-    fn host_approval_lines_list_each_granted_host_with_its_scope() {
-        let mut a = SessionApproval::default();
-        assert!(
-            a.host_approval_lines().is_empty(),
-            "no grants, no host lines"
-        );
-        a.record_session_approval(&remote("web01"), false);
-        a.record_session_approval(&remote("pinky"), true);
-        a.record_session_approval(&remote("pinky"), false);
-        let lines = a.host_approval_lines();
-        assert_eq!(
-            lines,
-            vec![
-                "  pinky    : commands + sudo".to_string(),
-                "  web01    : commands".to_string()
-            ],
-            "hosts sort by name and carry the scopes they were granted"
-        );
-    }
-
-    #[test]
-    fn summary_counts_each_kind() {
-        let mut a = SessionApproval::default();
-        a.scripts.insert("foo.sh".to_string());
-        a.scripts.insert("bar.sh".to_string());
-        a.file_edits_all = true;
-        a.schedules = true;
-        a.hosts_regular.insert("web01".to_string());
-        a.hosts_sudo.insert("web01".to_string());
-        a.hosts_sudo.insert("db01".to_string());
-        let s = a.summary();
-        assert_eq!(s.cmds, CmdGrant::Auto, "default: commands auto-approved");
-        assert_eq!(s.scripts, Scope::Named(2), "two named scripts");
-        assert_eq!(s.files, Scope::All, "the whole class set");
-        assert!(s.schedules, "schedules is a boolean");
-        assert!(!s.deletes, "deletes untouched");
-        assert_eq!(
-            s.hosts, 2,
-            "web01 in both sets counts once; db01 adds the second"
-        );
     }
 
     // ── the /approvals command (M36 phase-03) ────────────────────────────────
@@ -1143,8 +815,6 @@ mod tests {
         assert!(!a.sudo, "'all on' never touches the sudo flag");
 
         a.sudo = true;
-        a.record_session_approval(&remote("pinky"), false);
-        a.record_session_approval(&remote("web01"), true);
         let note = apply(&mut a, "all off");
         assert!(note.contains("✓"), "'all off' confirms: {note}");
         for category in [
@@ -1162,72 +832,6 @@ mod tests {
         assert!(
             a.hosts_regular.is_empty() && a.hosts_sudo.is_empty(),
             "'all off' clears the per-host grants too"
-        );
-    }
-
-    #[test]
-    fn approvals_cmd_host_grants_on_off() {
-        let mut a = SessionApproval::default();
-        apply(&mut a, "host pinky on");
-        assert!(
-            a.hosts_regular.contains("pinky"),
-            "'host pinky on' grants pinky's commands"
-        );
-        assert!(!a.hosts_sudo.contains("pinky"));
-        assert!(
-            a.auto_approves(&remote("pinky"), false),
-            "the grant auto-approves a non-sudo command on pinky"
-        );
-        assert!(
-            !a.auto_approves(&remote("pinky"), true),
-            "the commands grant does not cover pinky's sudo commands"
-        );
-        let hosts_row = {
-            let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
-                panic!("list returns a panel");
-            };
-            lines
-                .iter()
-                .find(|l| l.contains("pinky"))
-                .cloned()
-                .unwrap_or_else(|| panic!("the list shows the pinky grant: {lines:?}"))
-        };
-        assert!(
-            hosts_row.contains("commands") && !hosts_row.contains("sudo"),
-            "the pinky row reads commands: {hosts_row}"
-        );
-
-        apply(&mut a, "host pinky sudo on");
-        assert!(a.hosts_sudo.contains("pinky"));
-        assert!(a.auto_approves(&remote("pinky"), true));
-        let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
-            panic!("list returns a panel");
-        };
-        let row = lines
-            .iter()
-            .find(|l| l.contains("pinky"))
-            .expect("the pinky row still shows");
-        assert!(
-            row.contains("commands + sudo"),
-            "both grants show on one row: {row}"
-        );
-
-        apply(&mut a, "host pinky sudo off");
-        assert!(
-            !a.hosts_sudo.contains("pinky"),
-            "'host pinky sudo off' clears the sudo grant"
-        );
-        apply(&mut a, "host pinky off");
-        assert!(
-            !a.hosts_regular.contains("pinky"),
-            "'host pinky off' clears the commands grant"
-        );
-        let ApprovalCmdOutcome::Panel(lines) = approvals_cmd(&mut a.clone(), "list") else {
-            panic!("list returns a panel");
-        };
-        assert!(
-            !lines.iter().any(|l| l.contains("per-host")),
-            "no grants left, no per-host block: {lines:?}"
         );
     }
 
@@ -1310,152 +914,5 @@ mod tests {
                 "a rejected '{args}' forgets nothing"
             );
         }
-    }
-
-    #[test]
-    fn approvals_cmd_new_categories_auto_approve_their_prompts() {
-        let mut a = SessionApproval::default();
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::ScheduleWrite),
-            "schedules default to gated"
-        );
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::AgentWrite("a1")),
-            "agent writes default to gated"
-        );
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::ScriptDelete("s1")),
-            "deletes default to gated"
-        );
-        a.schedules = true;
-        assert!(
-            a.prompt_auto_approves(&PromptKind::ScheduleWrite),
-            "'schedules on' covers every schedule write"
-        );
-        a.deletes = true;
-        for kind in [
-            PromptKind::ScriptDelete("s1"),
-            PromptKind::RunbookDelete("r1"),
-            PromptKind::AgentDelete("a1"),
-        ] {
-            assert!(
-                a.prompt_auto_approves(&kind),
-                "'deletes on' covers {kind:?}"
-            );
-        }
-
-        // Categories do not cross: a script write is never covered by agents,
-        // an agent write never by scripts, and a delete is not a write.
-        a.agents_all = true;
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::ScriptWrite("s1")),
-            "agents does not cover a script write"
-        );
-        a.deletes = false;
-        a.agents_all = false;
-        a.scripts_all = true;
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::AgentWrite("a1")),
-            "scripts does not cover an agent write"
-        );
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::RunbookWrite("r1")),
-            "scripts does not cover a runbook write"
-        );
-
-        // A per-name agent grant works like scripts': A records the name.
-        let mut a = SessionApproval::default();
-        assert!(!a.prompt_auto_approves(&PromptKind::AgentWrite("a1")));
-        a.record_session_approval(&remote("unused"), false);
-        assert!(
-            a.agents.is_empty(),
-            "a command A records nothing under agents"
-        );
-        a.agents.insert("a1".to_string());
-        assert!(
-            a.prompt_auto_approves(&PromptKind::AgentWrite("a1")),
-            "the agent's name approved for the session covers its next write"
-        );
-        assert!(
-            !a.prompt_auto_approves(&PromptKind::AgentWrite("a2")),
-            "the name grant covers only that agent"
-        );
-    }
-
-    #[test]
-    fn approvals_cmd_agent_flag_round_trips() {
-        let resp = Response::ScriptWritePrompt {
-            id: "aw_1".to_string(),
-            script_name: "agents/deploy".to_string(),
-            content: "name = 'deploy'".to_string(),
-            existing_content: None,
-            agent: true,
-        };
-        let json = serde_json::to_string(&resp).expect("serialize");
-        assert!(
-            json.contains("\"agent\":true"),
-            "an agent write serialises agent: true: {json}"
-        );
-        let parsed: Response = serde_json::from_str(&json).expect("deserialize");
-        match parsed {
-            Response::ScriptWritePrompt { agent, .. } => {
-                assert!(agent, "the agent flag survives the round trip");
-            }
-            _ => panic!("wrong variant"),
-        }
-
-        let del = Response::ScriptDeletePrompt {
-            id: "ad_1".to_string(),
-            script_name: "agent: deploy".to_string(),
-            agent: true,
-        };
-        let json = serde_json::to_string(&del).expect("serialize");
-        assert!(
-            json.contains("\"agent\":true"),
-            "an agent delete serialises agent: true: {json}"
-        );
-
-        // An older daemon's frame has no agent field; it deserialises as a
-        // script prompt with agent false.
-        let old = r##"{"ScriptWritePrompt":{"id":"s_1","script_name":"check.sh","content":"#!/bin/sh"}}"##;
-        let parsed: Response = serde_json::from_str(old).expect("old frame deserialises");
-        match parsed {
-            Response::ScriptWritePrompt { agent, .. } => assert!(!agent),
-            _ => panic!("wrong variant"),
-        }
-        let old_del = r#"{"ScriptDeletePrompt":{"id":"d_1","script_name":"check.sh"}}"#;
-        let parsed: Response = serde_json::from_str(old_del).expect("old frame deserialises");
-        match parsed {
-            Response::ScriptDeletePrompt { agent, .. } => assert!(!agent),
-            _ => panic!("wrong variant"),
-        }
-    }
-
-    // ── MCP session grants (M44 06b) ────────────────────────────────────────
-
-    #[test]
-    fn an_mcp_session_grant_is_per_server_and_tool() {
-        assert_eq!(SessionApproval::mcp_key("srv", "echo"), "srv/echo");
-        let mut a = SessionApproval::default();
-        assert!(
-            a.mcp_tools.is_empty(),
-            "a default SessionApproval holds no MCP grant"
-        );
-        a.mcp_tools.insert(SessionApproval::mcp_key("srv", "echo"));
-        assert!(
-            a.mcp_tools
-                .contains(&SessionApproval::mcp_key("srv", "echo")),
-            "the granted key is held"
-        );
-        assert!(
-            !a.mcp_tools
-                .contains(&SessionApproval::mcp_key("srv", "fail")),
-            "srv/echo does not cover srv/fail"
-        );
-        assert!(
-            !a.mcp_tools
-                .contains(&SessionApproval::mcp_key("other", "echo")),
-            "srv/echo does not cover other/echo"
-        );
     }
 }

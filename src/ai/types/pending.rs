@@ -823,7 +823,7 @@ mod tests {
     #[test]
     fn should_emit_tool_feedback_approval_gated_tools_false() {
         // Approval-gated tools must NOT emit ToolStarted/ToolFinished — they have
-        // their own richer ToolCallPrompt UI.
+        // their own richer ApprovalPrompt UI.
         let cases: &[PendingCall] = &[
             mk_foreground("ls -la"),
             PendingCall {

@@ -17,12 +17,6 @@
 # construction onto `test_bus` (rt build + enter + the bus, ~6 lines x 7) and
 # adds the six bus-producer tests of the phase's test plan.
 test tests/integration.rs 3016
-# M50 phase-05b — the `SandboxOpen` wire test (`a_sandbox_open_round_trips`)
-# pushes src/ipc_tests.rs past the cap. M50 08 — the `change` field on
-# `ScheduleWritePrompt` adds two more. M51 04a — the `ApprovalPrompt` /
-# `ApprovalResponse` round-trip test (`approval_frames_round_trip`) adds more.
-# M51 05a2 — the `unattended` wire test (`the_ask_request_carries_unattended`).
-test src/ipc_tests.rs 2145
 # M36 phase-21b — the OSC 7501 watch/listing tests (12 named in the plan) grew the file past the cap.
 test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # M50 phase-05c — the three sandboxes tests (wide/compact, zero-absent, drop
@@ -97,9 +91,6 @@ file src/shell/registry.rs 835
 # M50 phase-05a — `handle_shell_list` fills `ShellInfo`'s new `sandbox` and
 # `profile` fields, which puts src/daemon/server/shells.rs one line over its cap.
 file src/daemon/server/shells.rs 801
-# M50 08: the update_schedule panel heading (schedule_write_heading plus its
-# tests) pushes stream_prompts.rs past its cap.
-file src/cli/commands/stream_prompts.rs 811
 # M50 10a — the four profile keys (env, env_file, workdir, user), their doc
 # lines, Default entries and the env_warnings / env_warnings_matching pair
 # push sandbox.rs past its cap, with the producer-side severity lookup

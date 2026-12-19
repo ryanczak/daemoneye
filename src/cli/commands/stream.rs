@@ -15,74 +15,6 @@ use super::approval::SessionApproval;
 use super::interrupt::{InterruptAction, InterruptState};
 use super::ipc_client::{connect, send_request};
 
-// The tool-call approval panel's text pieces, moved here from
-// `stream_prompts.rs` (M37 phase 10) so that file stays at its 810-line
-// allowlist. The prompt flow calls them through `prompts::*`.
-
-/// The session label the approval panel shows after `[A]pprove for`, naming
-/// the host (or the always-asked class) the grant would widen.
-pub(super) fn approval_session_label(
-    classification: &crate::ipc::Classification,
-    is_sudo: bool,
-) -> String {
-    let scope = if is_sudo { "sudo session" } else { "session" };
-    match classification {
-        crate::ipc::Classification::Command => scope.to_string(),
-        crate::ipc::Classification::RemoteShell { host } => format!("{host} {scope}"),
-        crate::ipc::Classification::NewHost { host } => {
-            format!("{host} (unconfigured) — always asked")
-        }
-        crate::ipc::Classification::EscapeHatch => "escape hatch — always asked".to_string(),
-        crate::ipc::Classification::UserShell { shell } => {
-            format!("your shell {shell} — always asked")
-        }
-    }
-}
-
-/// The approval-panel body a `ToolCallPrompt` renders, classification
-/// included. The tests pin the body text without driving the input loop.
-pub(super) fn tool_call_panel_body(
-    command: &str,
-    _background: bool,
-    classification: &crate::ipc::Classification,
-    interactive: bool,
-) -> Vec<String> {
-    let mut body = vec![format!("$ {}", command)];
-    if interactive {
-        body.push("→ interactive: the command keeps the shell; nothing waits for it".to_string());
-    }
-    match classification {
-        crate::ipc::Classification::Command => {}
-        crate::ipc::Classification::RemoteShell { host } => {
-            body.push(format!("→ host: {} (configured)", host));
-        }
-        crate::ipc::Classification::NewHost { host } => {
-            body.push(format!("→ host: {} (unconfigured)", host));
-        }
-        crate::ipc::Classification::EscapeHatch => {
-            body.push("→ ghost shell reaching outside its sandbox".to_string());
-        }
-        crate::ipc::Classification::UserShell { shell } => {
-            body.push(format!("→ your shell {shell} (opened with /shell)"));
-        }
-    }
-    body
-}
-
-/// The label above the approval-panel body. A foreground prompt names where
-/// the command runs — the `user@host:sN` label the frame carries; an older
-/// daemon's frame (no label) falls back to today's wording. A background
-/// prompt never names a shell.
-pub(super) fn tool_call_panel_label(background: bool, shell_label: Option<&str>) -> String {
-    if background {
-        "daemon · runs silently".to_string()
-    } else {
-        shell_label
-            .map(|l| l.to_string())
-            .unwrap_or_else(|| "terminal · visible to you".to_string())
-    }
-}
-
 /// Client-side silence bounds, derived from the daemon's
 /// `KEEPALIVE_PERIOD_SECS` (15 s) with >= 6x margin: while a turn is in
 /// flight the daemon sends *something* at least every 15 s, so 90 s of
@@ -184,16 +116,13 @@ pub(super) struct RatatuiQueryCtx<'a> {
 #[path = "stream_ask.rs"]
 mod ask;
 pub(super) use ask::ask_with_session_ratatui;
-// `ask` reaches `super::approval::…` through this import.
-use super::approval;
 
 /// Builds a `SessionApproval` from the shipped defaults, for tests outside
 /// this module tree that pin the client's approval decision against the
-/// production constructor, with the one method the decision needs exposed.
-/// Never called from production code.
+/// production constructor. Never called from production code.
 #[cfg(test)]
 pub fn approval_for_tests() -> TestApprovalForTests {
-    TestApprovalForTests(approval::SessionApproval::from_config(
+    TestApprovalForTests(super::approval::SessionApproval::from_config(
         &crate::config::ApprovalsConfig::default(),
     ))
 }
@@ -201,7 +130,7 @@ pub fn approval_for_tests() -> TestApprovalForTests {
 /// The test-facing view of a `SessionApproval`: only `auto_approves`, which
 /// is the client's whole per-call decision.
 #[cfg(test)]
-pub struct TestApprovalForTests(approval::SessionApproval);
+pub struct TestApprovalForTests(super::approval::SessionApproval);
 
 #[cfg(test)]
 impl TestApprovalForTests {
@@ -209,7 +138,6 @@ impl TestApprovalForTests {
         self.0.auto_approves(class, is_sudo)
     }
 }
-
 /// Read one newline-delimited `Response`, accumulating bytes into the
 /// **caller-owned** `buf`.
 ///
@@ -333,22 +261,6 @@ async fn select_stream(
 #[path = "stream_prompts.rs"]
 mod prompts;
 use prompts::*;
-
-#[path = "stream_prompts_mcp.rs"]
-mod prompts_mcp;
-pub(super) use prompts_mcp::prompt_mcp_call_ratatui;
-
-#[path = "stream_prompts_restart.rs"]
-mod prompts_restart;
-
-#[path = "stream_prompts_trial.rs"]
-mod prompts_trial;
-
-#[path = "stream_prompts_apply_fit.rs"]
-mod prompts_apply_fit;
-
-#[path = "stream_prompts_sandbox.rs"]
-mod prompts_sandbox;
 
 #[path = "stream_prompts_approval.rs"]
 mod prompts_approval;
@@ -497,76 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn a_root_edit_is_never_auto_approved() {
-        let mut a = super::super::approval::SessionApproval {
-            file_edits_all: true,
-            ..super::super::approval::SessionApproval::default()
-        };
-        a.file_edits.insert("/etc/x".to_string());
-        assert!(
-            !edit_file_auto_approved(&a, "/etc/x", true, false),
-            "the session-wide approval must not cover a root edit"
-        );
-        assert!(
-            edit_file_auto_approved(&a, "/etc/x", false, false),
-            "without the root flag the session approval covers the path as before"
-        );
-        assert!(
-            !edit_file_auto_approved(&a, "/etc/x", false, true),
-            "the session-wide approval must not cover a config edit either"
-        );
-    }
-
-    #[test]
-    fn a_root_edit_never_grants_a_session_approval() {
-        assert!(
-            !edit_file_grants_session(true, false, true, false),
-            "an approved-for-session answer on a root edit approves only this edit"
-        );
-        assert!(
-            !edit_file_grants_session(true, false, false, true),
-            "an approved-for-session answer on a config edit approves only this edit"
-        );
-        assert!(
-            edit_file_grants_session(true, false, false, false),
-            "an ordinary edit still grants its session approval"
-        );
-    }
-
-    #[test]
-    fn config_edit_is_never_auto_approved() {
-        let mut a = super::super::approval::SessionApproval {
-            file_edits_all: true,
-            ..Default::default()
-        };
-        a.file_edits.insert("/etc/x".to_string());
-        // Session-wide approval, per-path grant, and both together: an edit
-        // the daemon marks always-asked still prompts.
-        assert!(
-            !edit_file_auto_approved(&a, "/etc/x", false, true),
-            "file_edits_all must not cover a config edit"
-        );
-        assert!(
-            !edit_file_auto_approved(
-                &{
-                    let mut b = super::super::approval::SessionApproval::default();
-                    b.file_edits.insert("/etc/x".to_string());
-                    b
-                },
-                "/etc/x",
-                false,
-                true
-            ),
-            "the per-path session grant must not cover a config edit"
-        );
-        // And an approved answer on always-asked grants nothing for later asks.
-        assert!(
-            !edit_file_grants_session(true, false, false, true),
-            "an approved config edit approves only this edit"
-        );
-    }
-
-    #[test]
     fn parse_approval_decision_a_approves_session() {
         let (approved, is_session, msg) = parse_approval_response("a");
         assert!(approved);
@@ -588,30 +430,6 @@ mod tests {
         assert!(!approved);
         assert!(!is_session);
         assert_eq!(msg, Some("Fix the path please".to_string()));
-    }
-
-    #[test]
-    fn build_approval_prompt_session_with_redirect() {
-        assert_eq!(
-            build_approval_prompt("session", true),
-            "  Approve? [Y]es  [A]pprove for session  [N]o  or type a message › "
-        );
-    }
-
-    #[test]
-    fn build_approval_prompt_sudo_session_with_redirect() {
-        assert_eq!(
-            build_approval_prompt("sudo session", true),
-            "  Approve? [Y]es  [A]pprove for sudo session  [N]o  or type a message › "
-        );
-    }
-
-    #[test]
-    fn build_approval_prompt_session_without_redirect() {
-        assert_eq!(
-            build_approval_prompt("session", false),
-            "  Approve? [Y]es  [A]pprove for session  [N]o  › "
-        );
     }
 
     // ── silence_budget ─────────────────────────────────────────────────
@@ -1259,213 +1077,5 @@ mod stream_seam_tests {
             StreamOutcome::Reanchor => {} // expected
             other => panic!("expected Reanchor, got {other:?}"),
         }
-    }
-}
-
-// ── tool-call approval panel (M21 phase-06a) ─────────────────────────────
-
-#[cfg(test)]
-mod tool_call_panel_tests {
-    use super::*;
-    use crate::daemon::utils::command_has_sudo;
-
-    #[test]
-    fn the_user_shell_panel_names_the_shell_and_is_always_asked() {
-        let class = crate::ipc::Classification::UserShell { shell: "s7".into() };
-        assert_eq!(
-            tool_call_panel_body("uptime", false, &class, false),
-            vec![
-                "$ uptime".to_string(),
-                "→ your shell s7 (opened with /shell)".to_string()
-            ]
-        );
-        assert_eq!(
-            approval_session_label(&class, false),
-            "your shell s7 — always asked"
-        );
-    }
-
-    #[test]
-    fn the_local_command_panel_is_unchanged() {
-        let body =
-            tool_call_panel_body("uptime", false, &crate::ipc::Classification::Command, false);
-        assert_eq!(
-            body,
-            vec!["$ uptime".to_string()],
-            "a Command classification adds nothing to the panel body"
-        );
-        assert_eq!(
-            tool_call_panel_label(false, None),
-            "terminal · visible to you",
-            "the foreground label with no shell label is the pre-phase wording"
-        );
-        assert_eq!(
-            tool_call_panel_label(false, Some("matt@pinky:s3")),
-            "matt@pinky:s3",
-            "the foreground label names user, host and shell when the frame carries one"
-        );
-        assert_eq!(
-            tool_call_panel_label(true, None),
-            "daemon · runs silently",
-            "the background label is the pre-phase wording"
-        );
-        assert_eq!(
-            tool_call_panel_label(true, Some("matt@pinky:s3")),
-            "daemon · runs silently",
-            "the background label never names a shell"
-        );
-    }
-
-    /// D6: the approval panel must say that a launch keeps the shell — the
-    /// user sees the session open and must know nothing waits for it. The
-    /// line sits right after the command, before any classification line.
-    #[test]
-    fn the_launch_panel_says_the_command_keeps_the_shell() {
-        let class = crate::ipc::Classification::Command;
-        let body = tool_call_panel_body("claude", false, &class, true);
-        assert_eq!(
-            body,
-            vec![
-                "$ claude".to_string(),
-                "→ interactive: the command keeps the shell; nothing waits for it".to_string(),
-            ],
-            "a launch's body is the command then the keeps-the-shell line"
-        );
-
-        let body = tool_call_panel_body(
-            "ssh zoidberg",
-            false,
-            &crate::ipc::Classification::RemoteShell {
-                host: "zoidberg".into(),
-            },
-            true,
-        );
-        assert_eq!(
-            body,
-            vec![
-                "$ ssh zoidberg".to_string(),
-                "→ interactive: the command keeps the shell; nothing waits for it".to_string(),
-                "→ host: zoidberg (configured)".to_string(),
-            ],
-            "the launch line comes before the classification line"
-        );
-
-        let body = tool_call_panel_body("uptime", false, &class, false);
-        assert!(
-            !body.iter().any(|l| l.contains("interactive")),
-            "a non-launch's body has no interactive line: {body:?}"
-        );
-    }
-
-    #[test]
-    fn the_local_approval_flow_is_unchanged() {
-        let cfg = crate::config::ApprovalsConfig {
-            commands: crate::config::GateSetting::from(true),
-            ..crate::config::ApprovalsConfig::default()
-        };
-        let approval = SessionApproval::from_config(&cfg);
-        let command = "uptime";
-        let is_sudo = command_has_sudo(command);
-        let class = crate::ipc::Classification::Command;
-
-        assert!(
-            approval.auto_approves(&class, is_sudo),
-            "a non-sudo Command under commands = allow auto-approves as before this phase"
-        );
-        assert!(
-            !approval.auto_approves(&class, true),
-            "a sudo Command under the shipped default is still asked, as before this phase"
-        );
-
-        let body = tool_call_panel_body(command, false, &class, false);
-        assert_eq!(
-            body,
-            vec!["$ uptime".to_string()],
-            "the Command panel body is the command line alone"
-        );
-        assert_eq!(
-            approval_session_label(&class, false),
-            "session",
-            "the Command session label is the pre-phase wording"
-        );
-        assert_eq!(
-            approval_session_label(&class, true),
-            "sudo session",
-            "the Command sudo session label is the pre-phase wording"
-        );
-    }
-
-    #[test]
-    fn a_remote_session_grant_records_against_the_host_not_the_daemon_flags() {
-        let mut approval = SessionApproval::from_config(&crate::config::ApprovalsConfig::default());
-        let class = crate::ipc::Classification::RemoteShell {
-            host: "pinky".to_string(),
-        };
-        approval.record_session_approval(&class, false);
-        assert!(
-            approval.auto_approves(&class, false),
-            "after the A answer, non-sudo on pinky auto-approves"
-        );
-        assert!(
-            !approval.auto_approves(&crate::ipc::Classification::Command, true),
-            "the remote grant must not widen the daemon-host sudo flag"
-        );
-        assert!(
-            approval.host_approval_lines().len() == 1
-                && approval.host_approval_lines()[0].contains("pinky"),
-            "the per-host state holds exactly pinky"
-        );
-        assert_eq!(
-            approval_session_label(&class, false),
-            "pinky session",
-            "the remote session label names the host"
-        );
-        assert_eq!(
-            approval_session_label(
-                &crate::ipc::Classification::NewHost {
-                    host: "nope".to_string()
-                },
-                false
-            ),
-            "nope (unconfigured) — always asked",
-            "the unconfigured label names the host and the always-asked property"
-        );
-        assert_eq!(
-            approval_session_label(&crate::ipc::Classification::EscapeHatch, false),
-            "escape hatch — always asked",
-            "the escape-hatch label states the always-asked property"
-        );
-    }
-}
-
-#[cfg(test)]
-mod shell_title_tests {
-    use super::*;
-
-    /// The terminal panel's title names where the command runs: the frame's
-    /// `shell_label` when the daemon carries one, today's wording when an
-    /// older daemon's frame has none, and the background wording either way.
-    #[test]
-    fn the_terminal_panel_names_user_host_and_shell() {
-        assert_eq!(
-            tool_call_panel_label(false, Some("matt@pinky:s3")),
-            "matt@pinky:s3",
-            "a foreground prompt with a label names user, host and shell"
-        );
-        assert_eq!(
-            tool_call_panel_label(false, None),
-            "terminal · visible to you",
-            "an older daemon's frame (no label) falls back to today's wording"
-        );
-        assert_eq!(
-            tool_call_panel_label(true, Some("matt@pinky:s3")),
-            "daemon · runs silently",
-            "a background prompt never names a shell"
-        );
-        assert_eq!(
-            tool_call_panel_label(true, None),
-            "daemon · runs silently",
-            "a background prompt without a label reads as before"
-        );
     }
 }

@@ -632,7 +632,7 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
     .await
     .unwrap_or_else(|e| panic!("the approved write resolves: {e}"));
     let got = prompts.lock().unwrap().clone();
-    assert_eq!(got.len(), 1, "exactly one EditFilePrompt fires: {got:?}");
+    assert_eq!(got.len(), 1, "exactly one ApprovalPrompt fires: {got:?}");
     assert!(
         got[0].contains("hunter2-real"),
         "an ordinary file's prompt carries its real contents: {got:?}"

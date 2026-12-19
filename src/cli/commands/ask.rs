@@ -66,14 +66,8 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
 /// arriving during `--raw` mode. Returns `None` for non-prompt responses.
 fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
     match msg {
-        Response::ToolCallPrompt { id, .. } => Some(Request::ToolCallResponse {
-            id: id.clone(),
-            approved: false,
-            user_message: None,
-        }),
         // The panel needs a terminal to draw on; `--raw` has nobody to ask,
-        // so an `ApprovalPrompt` is refused the way a stray `ToolCallResponse`
-        // is.
+        // so an `ApprovalPrompt` is refused outright.
         Response::ApprovalPrompt(frame) => Some(Request::ApprovalResponse {
             id: frame.id.clone(),
             answer: crate::ipc::ApprovalAnswer::Deny,
@@ -81,61 +75,6 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
         Response::CredentialPrompt { id, .. } => Some(Request::CredentialResponse {
             id: id.clone(),
             credential: String::new().into(),
-        }),
-        Response::ScriptDeletePrompt { id, .. } => Some(Request::ScriptDeleteResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::ScriptWritePrompt { id, .. } => Some(Request::ScriptWriteResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::ScheduleWritePrompt { id, .. } => Some(Request::ScheduleWriteResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::ScheduleRemovePrompt { id, .. } => Some(Request::ScheduleRemoveResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::GhostSpawnPrompt { id, .. } => Some(Request::GhostSpawnResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::RunbookWritePrompt { id, .. } => Some(Request::RunbookWriteResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::EditFilePrompt { id, .. } => Some(Request::EditFileResponse {
-            id: id.clone(),
-            approved: false,
-            user_message: None,
-        }),
-        Response::McpCallPrompt { id, .. } => Some(Request::McpCallResponse {
-            id: id.clone(),
-            approved: false,
-            user_message: None,
-        }),
-        Response::RunbookDeletePrompt { id, .. } => Some(Request::RunbookDeleteResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::RestartPrompt { id, .. } => Some(Request::RestartResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::TrialPrompt { id, .. } => Some(Request::TrialResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::ApplyFitPrompt { id, .. } => Some(Request::ApplyFitResponse {
-            id: id.clone(),
-            approved: false,
-        }),
-        Response::SandboxShellPrompt { id, .. } => Some(Request::SandboxShellResponse {
-            id: id.clone(),
-            approved: false,
-            user_message: None,
         }),
         _ => None,
     }
@@ -203,83 +142,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raw_mode_denies_a_restart_prompt() {
-        let reply = auto_deny_raw_prompt(&Response::RestartPrompt {
-            id: "c9".to_string(),
-            restart_required: vec!["sandbox.enabled".to_string()],
-            cancel_runs: Vec::new(),
-        });
-        assert!(
-            matches!(reply, Some(Request::RestartResponse { ref id, approved: false }) if id == "c9"),
-            "raw mode denies a restart prompt: {reply:?}"
-        );
-    }
-
-    #[test]
-    fn raw_mode_denies_a_trial_prompt() {
-        let reply = auto_deny_raw_prompt(&Response::TrialPrompt {
-            id: "t9".to_string(),
-            target: "job:a1".to_string(),
-            grants: vec!["host: api.example.com:443".to_string()],
-        });
-        assert!(
-            matches!(reply, Some(Request::TrialResponse { ref id, approved: false }) if id == "t9"),
-            "raw mode denies a trial prompt: {reply:?}"
-        );
-    }
-
-    #[test]
-    fn raw_mode_denies_an_apply_fit_prompt() {
-        let reply = auto_deny_raw_prompt(&Response::ApplyFitPrompt {
-            id: "t9".to_string(),
-            target: "job:a1".to_string(),
-            lines: vec!["profile fit-job-a1: written to config.toml".to_string()],
-        });
-        assert!(
-            matches!(reply, Some(Request::ApplyFitResponse { ref id, approved: false }) if id == "t9"),
-            "raw mode denies an apply-fit prompt: {reply:?}"
-        );
-    }
-
-    #[test]
-    fn raw_mode_denies_a_sandbox_shell_prompt() {
-        let reply = auto_deny_raw_prompt(&Response::SandboxShellPrompt {
-            command: None,
-            action: None,
-            id: "s9".to_string(),
-            profile: "default".to_string(),
-            lines: vec!["profile: default".to_string()],
-        });
+    fn raw_mode_denies_an_approval_prompt() {
+        let reply =
+            auto_deny_raw_prompt(&Response::ApprovalPrompt(crate::ipc::ApprovalPromptFrame {
+                id: "ap-1".to_string(),
+                ..Default::default()
+            }));
         assert!(
             matches!(
                 reply,
-                Some(Request::SandboxShellResponse { ref id, approved: false, user_message: None })
-                    if id == "s9"
+                Some(Request::ApprovalResponse {
+                    ref id,
+                    answer: crate::ipc::ApprovalAnswer::Deny
+                }) if id == "ap-1"
             ),
-            "raw mode denies a sandbox-shell prompt: {reply:?}"
+            "raw mode denies an ApprovalPrompt with the frame's id: {reply:?}"
         );
     }
 
     #[test]
-    fn raw_mode_denies_an_mcp_call_prompt() {
-        let reply = auto_deny_raw_prompt(&Response::McpCallPrompt {
-            id: "mcp-7".to_string(),
-            server: "srv".to_string(),
-            tool: "echo".to_string(),
-            arguments: "{}".to_string(),
-            read_only_hint: None,
-            destructive_hint: None,
+    fn raw_mode_denies_a_credential_prompt_with_an_empty_credential() {
+        let reply = auto_deny_raw_prompt(&Response::CredentialPrompt {
+            id: "cp-1".to_string(),
+            prompt: "sudo password".to_string(),
         });
-        let Some(Request::McpCallResponse {
-            id,
-            approved,
-            user_message,
-        }) = reply
-        else {
-            panic!("raw mode must answer an McpCallPrompt, got {reply:?}");
+        let Some(Request::CredentialResponse { id, credential }) = reply else {
+            panic!("raw mode must answer a CredentialPrompt, got {reply:?}");
         };
-        assert_eq!(id, "mcp-7", "the reply carries the prompt's id");
-        assert!(!approved, "raw mode denies");
-        assert!(user_message.is_none(), "no user_message");
+        assert_eq!(id, "cp-1");
+        assert_eq!(credential, crate::ipc::Credential::from(String::new()));
+    }
+
+    #[test]
+    fn raw_mode_ignores_non_prompt_frames() {
+        assert!(
+            auto_deny_raw_prompt(&Response::Token("hi".into())).is_none(),
+            "a token gets no reply in raw mode"
+        );
+        assert!(
+            auto_deny_raw_prompt(&Response::KeepAlive).is_none(),
+            "a keep-alive gets no reply in raw mode"
+        );
     }
 }

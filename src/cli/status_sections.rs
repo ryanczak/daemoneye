@@ -444,7 +444,7 @@ mod tests {
         let (matching, mismatch) = version_line(PROTOCOL_VERSION, "2.14.0");
         assert!(!mismatch, "the current protocol is not a mismatch");
         assert_eq!(
-            matching, "daemoneye 2.14.0 · protocol 1",
+            matching, "daemoneye 2.14.0 · protocol 2",
             "the matching case names the version and the protocol"
         );
         let (pre, pre_mismatch) = version_line(0, "2.14.0");
@@ -460,7 +460,7 @@ mod tests {
         let (other, other_mismatch) = version_line(7, "2.14.0");
         assert!(other_mismatch, "a different protocol is a mismatch");
         assert!(
-            other.contains("protocol 7") && other.contains("this client 1"),
+            other.contains("protocol 7") && other.contains("this client 2"),
             "names both protocols: {other}"
         );
         assert!(

@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// What kind of approval a `ToolCallPrompt` is asking for, so the client can
+/// What kind of approval an `ApprovalPrompt` is asking for, so the client can
 /// render the stakes rather than showing every command identically.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -501,26 +501,12 @@ impl Response {
             Response::Token(_) => "Token",
             Response::SystemMsg(_) => "SystemMsg",
             Response::Wake { .. } => "Wake",
-            Response::ToolCallPrompt { .. } => "ToolCallPrompt",
             Response::ApprovalPrompt(_) => "ApprovalPrompt",
             Response::CredentialPrompt { .. } => "CredentialPrompt",
             Response::ToolResult { .. } => "ToolResult",
             Response::ToolStarted { .. } => "ToolStarted",
             Response::ToolFinished { .. } => "ToolFinished",
-            Response::ScriptDeletePrompt { .. } => "ScriptDeletePrompt",
-            Response::ScriptWritePrompt { .. } => "ScriptWritePrompt",
-            Response::ScheduleWritePrompt { .. } => "ScheduleWritePrompt",
-            Response::ScheduleRemovePrompt { .. } => "ScheduleRemovePrompt",
-            Response::GhostSpawnPrompt { .. } => "GhostSpawnPrompt",
-            Response::RestartPrompt { .. } => "RestartPrompt",
-            Response::TrialPrompt { .. } => "TrialPrompt",
-            Response::ApplyFitPrompt { .. } => "ApplyFitPrompt",
-            Response::SandboxShellPrompt { .. } => "SandboxShellPrompt",
-            Response::McpCallPrompt { .. } => "McpCallPrompt",
-            Response::RunbookWritePrompt { .. } => "RunbookWritePrompt",
-            Response::RunbookDeletePrompt { .. } => "RunbookDeletePrompt",
             Response::AlertState { .. } => "AlertState",
-            Response::EditFilePrompt { .. } => "EditFilePrompt",
             Response::UsageUpdate { .. } => "UsageUpdate",
             Response::KeepAlive => "KeepAlive",
             Response::ModelChanged { .. } => "ModelChanged",
@@ -605,7 +591,7 @@ impl PartialEq<&str> for Credential {
 /// caller wants, where it applies and what the gate says about it. Every
 /// optional and repeated field is defaulted so an older client's JSON still
 /// deserialises.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalPromptFrame {
     /// The tool call id the reply echoes back.
     pub id: String,

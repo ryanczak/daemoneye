@@ -96,32 +96,6 @@ fn ipc_ask_round_trip() {
     }
 }
 
-/// Verify that a ToolCallResponse survives round-trip using the production `Request` type.
-#[test]
-fn ipc_tool_call_response_round_trip() {
-    let req = Request::ToolCallResponse {
-        id: "tool-1".to_string(),
-        approved: true,
-        user_message: None,
-    };
-
-    let json = serde_json::to_string(&req).expect("serialize");
-    let back: Request = serde_json::from_str(&json).expect("deserialize");
-
-    match back {
-        Request::ToolCallResponse {
-            id,
-            approved,
-            user_message,
-        } => {
-            assert_eq!(id, "tool-1");
-            assert!(approved);
-            assert!(user_message.is_none());
-        }
-        _ => panic!("expected ToolCallResponse variant"),
-    }
-}
-
 /// Verify that a Cancel request survives round-trip with its session id
 /// intact, using the production `Request` type from `daemoneye::ipc`.
 #[test]

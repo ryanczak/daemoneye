@@ -90,21 +90,7 @@ pub fn frame_state(frame: &crate::ipc::Response) -> Option<crate::shell::program
     use crate::ipc::Response as R;
     use crate::shell::program_status::State;
     match frame {
-        R::ToolCallPrompt { .. }
-        | R::EditFilePrompt { .. }
-        | R::ScriptWritePrompt { .. }
-        | R::ScriptDeletePrompt { .. }
-        | R::ScheduleWritePrompt { .. }
-        | R::ScheduleRemovePrompt { .. }
-        | R::GhostSpawnPrompt { .. }
-        | R::McpCallPrompt { .. }
-        | R::RestartPrompt { .. }
-        | R::TrialPrompt { .. }
-        | R::ApplyFitPrompt { .. }
-        | R::SandboxShellPrompt { .. }
-        | R::RunbookWritePrompt { .. }
-        | R::RunbookDeletePrompt { .. }
-        | R::CredentialPrompt { .. } => Some(State::Blocked),
+        R::ApprovalPrompt(_) | R::CredentialPrompt { .. } => Some(State::Blocked),
         R::Token(_) | R::ToolStarted { .. } | R::ToolResult { .. } => Some(State::Working),
         _ => None,
     }
@@ -117,20 +103,7 @@ pub fn frame_kind(frame: &crate::ipc::Response) -> Option<crate::shell::program_
     use crate::shell::program_status::Kind;
     match frame {
         R::CredentialPrompt { .. } => Some(Kind::Auth),
-        R::ToolCallPrompt { .. }
-        | R::EditFilePrompt { .. }
-        | R::ScriptWritePrompt { .. }
-        | R::ScriptDeletePrompt { .. }
-        | R::ScheduleWritePrompt { .. }
-        | R::ScheduleRemovePrompt { .. }
-        | R::GhostSpawnPrompt { .. }
-        | R::McpCallPrompt { .. }
-        | R::RestartPrompt { .. }
-        | R::TrialPrompt { .. }
-        | R::ApplyFitPrompt { .. }
-        | R::SandboxShellPrompt { .. }
-        | R::RunbookWritePrompt { .. }
-        | R::RunbookDeletePrompt { .. } => Some(Kind::Permission),
+        R::ApprovalPrompt(_) => Some(Kind::Permission),
         _ => None,
     }
 }
