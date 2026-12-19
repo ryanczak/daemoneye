@@ -121,8 +121,9 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 05d2 | gate-fit-restart ([phase-05d2-gate-fit-restart.md](phase-05d2-gate-fit-restart.md)): `trial_sandbox`, `apply_sandbox_fit`, `restart_daemon` | done (escalated: one bounce, taken over) |
 | 05e1 | gate-skills-kits ([phase-05e1-gate-skills-kits.md](phase-05e1-gate-skills-kits.md)): the four skill writers and the two kit writers | done (escalated: hard_fail, taken over) |
 | 05e2 | gate-config ([phase-05e2-gate-config.md](phase-05e2-gate-config.md)): `set_config` / `unset_config` / `set_config_secret`'s plan with the `approvals.*` floor | done |
-| 06 | retire-old-frames: remove the fourteen frames, their requests and client arms, and `SessionApproval`; bump `PROTOCOL_VERSION`; budget exemption only for a human answer; `APPROVAL_GATED_TOOLS` and `doc_truth` follow | todo |
-| 07 | approvals-surface: the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O); `/approvals` over IPC (list with sources, set, revoke, `yolo on|off`), `chat --yolo`, the status bar's grants and YOLO badge from a daemon push, a `SystemMsg` when YOLO turns on | todo |
+| 06a | retire-old-frames ([phase-06a-retire-old-frames.md](phase-06a-retire-old-frames.md)): remove the fourteen frames, their requests, client arms and `ask --raw` arms; `ApprovalPrompt` reports `blocked`/`permission` over OSC 7501; bump `PROTOCOL_VERSION` | todo |
+| 06b | budget-human: budget exemption only for a human answer; `APPROVAL_GATED_TOOLS` and `doc_truth` follow | todo |
+| 07 | approvals-surface: retire `SessionApproval`; the panel's diff coloured and clipped as the old edit panel was (80 rows, Ctrl+O); `/approvals` over IPC (list with sources, set, revoke, `yolo on|off`), `chat --yolo`, the status bar's grants and YOLO badge from a daemon push, a `SystemMsg` when YOLO turns on | todo |
 | 08 | doctor-docs: the doctor approvals row; README, CLAUDE.md, `sre.toml`; `architecture.md` § 1 and § 4 (architect, PE-approved wording) | todo |
 | 09 | live-close: a throwaway-HOME session driving each panel shape, `safe`, YOLO and its floor, `deny`, and a reload that changes a gate | todo |
 

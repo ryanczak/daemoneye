@@ -24,8 +24,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — phase 06 retire-old-frames is next to
-draft (`/rexymcp:architect next`).
+**Active phase:** [phase 06a retire-old-frames](milestones/M51-approvals/phase-06a-retire-old-frames.md)
+(todo) — the fourteen old approval frames deleted; `PROTOCOL_VERSION` 2.
 Phase 05e2 gate-config
 ([`phase-05e2-gate-config.md`](milestones/M51-approvals/phase-05e2-gate-config.md)),
 done 2026-12-19 (approved_first_try).
