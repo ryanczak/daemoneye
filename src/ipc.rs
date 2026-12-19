@@ -263,6 +263,12 @@ pub enum Response {
         /// The session's approval state after the command ran.
         state: ApprovalState,
     },
+    /// The session's approval state pushed to the status bar (M51 07c): one
+    /// frame whenever the daemon records or clears a grant, or YOLO changes.
+    ApprovalState {
+        /// The session's current approval state.
+        state: ApprovalState,
+    },
     /// Every PTY shell the daemon runs, with its state and last command (M23).
     ShellList { shells: Vec<ShellInfo> },
     /// The recordings `ShellLogList` matched, newest first and capped at its

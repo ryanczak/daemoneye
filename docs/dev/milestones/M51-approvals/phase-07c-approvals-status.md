@@ -1,7 +1,7 @@
 # Phase 07c — approvals-status: the status bar's grants and YOLO badge from a daemon push
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phases 07a (the view) and 07b (`SessionApproval` gone)
 **Estimated diff:** about +400 lines, most of it tests. One IPC variant, one push helper, one client mapping, and a badge.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo).
+- 2026-12-19 — started (in-progress).
 
 ## Goal
 
@@ -122,3 +123,10 @@ Since phase 07b the status bar's grants segment stays at its default, which is h
 - Docs (08).
 
 ## Update Log
+
+### Update — 2026-12-19 09:03 (started)
+
+Work on phase 07c has begun: the `Response::ApprovalState` variant, the
+`push_approval_state` helper and its three call sites, the client forwarding,
+`GrantSummary::from_state`, the YOLO badge, and the six named tests are in;
+verification and mutation checks are running.

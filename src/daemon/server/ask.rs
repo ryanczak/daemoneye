@@ -115,6 +115,21 @@ fn auto_turn_cap() -> u32 {
     crate::config::current().chat.max_auto_turns
 }
 
+/// The turn-limit refusal: the cap the config names, with the remedy.
+async fn send_turn_limit_error<W>(tx: &mut W, config: &crate::config::Config) -> anyhow::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    send_response_split(
+        tx,
+        Response::Error(format!(
+            "Session turn limit ({}) reached. Start a new session to continue.",
+            crate::config::LimitsConfig::cap_usize(config.limits.max_turns).unwrap_or_default()
+        )),
+    )
+    .await
+}
+
 pub(super) async fn handle_ask<W, R>(
     mut req: AskRequest,
     ctx: AskContext<'_>,
@@ -186,14 +201,7 @@ where
         .and_then(|id| with_sessions(sessions, |store| store.get(id).map(|e| e.is_ghost())))
         .unwrap_or(false);
     if is_over_turn_limit(is_ghost_session, this_turn_count, config) {
-        send_response_split(
-            tx,
-            Response::Error(format!(
-                "Session turn limit ({}) reached. Start a new session to continue.",
-                crate::config::LimitsConfig::cap_usize(config.limits.max_turns).unwrap_or_default()
-            )),
-        )
-        .await?;
+        send_turn_limit_error(tx, config).await?;
         return Ok(());
     }
 
@@ -260,10 +268,22 @@ where
         cost_attribution,
     };
     let result = stream::run_conversation_loop(ctx, tx, rx).await;
+    push_after_turn(state, restart_session.as_deref());
     // Only now, with the loop returned and its run guards gone: started
     // inside the turn, the restart would wait on the asking turn and refuse.
     restart_after_turn(state, restart_session.as_deref());
     result
+}
+
+/// Push the session's approval state (M51 07c): a prompt answer may have
+/// recorded a grant, so the bar redraws from the fresh state.
+fn push_after_turn(
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
+    session_id: Option<&str>,
+) {
+    if let Some(id) = session_id {
+        crate::daemon::server::approvals::push_approval_state(state, id);
+    }
 }
 
 /// Start the restart `restart_daemon` recorded for this session, if any,

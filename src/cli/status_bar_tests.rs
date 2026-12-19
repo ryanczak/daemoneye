@@ -28,6 +28,7 @@ fn full_model() -> StatusModel {
             schedules: true,
             deletes: true,
             hosts: 1,
+            yolo: false,
         },
         model: "claude-sonnet-4-6".to_string(),
         turn: 12,
@@ -1331,13 +1332,11 @@ fn busy_model() -> StatusModel {
     m.grants = GrantSummary::default();
     m
 }
-
 #[test]
 fn wide_form_carries_the_words() {
     let now = Instant::now();
     let m = busy_model();
     let text = line_at(&m, now, 400);
-
     // State: the word beside the glyph; `thinking` names the seconds.
     assert!(text.contains("💤 idle"), "state idle: {text:?}");
     let mut working = m.clone();
@@ -1418,6 +1417,7 @@ fn wide_form_carries_the_words() {
         schedules: true,
         deletes: true,
         hosts: 2,
+        yolo: false,
     };
     let g = line_at(&granted, now, 400);
     for part in [

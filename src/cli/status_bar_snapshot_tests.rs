@@ -43,6 +43,7 @@ fn fixture() -> (StatusModel, Instant) {
             schedules: true,
             deletes: true,
             hosts: 1,
+            yolo: false,
         },
         model: "deepseek-v4.1-flash".to_string(),
         turn: 12,

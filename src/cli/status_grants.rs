@@ -59,6 +59,8 @@ pub struct GrantSummary {
     pub deletes: bool,
     /// Distinct remote hosts granted commands or sudo commands.
     pub hosts: u32,
+    /// YOLO is in effect for this session (M51 07c); the red badge.
+    pub yolo: bool,
 }
 
 impl GrantSummary {
@@ -73,12 +75,78 @@ impl GrantSummary {
             && !self.schedules
             && !self.deletes
             && self.hosts == 0
+            && !self.yolo
     }
 
     /// The number of active grant kinds the core counts: gated or sudo/All
     /// cmds, each non-`None` scope, each boolean, and hosts when granted.
     pub fn active_kinds(&self) -> u32 {
         grants_active_kinds(self)
+    }
+
+    /// Read the daemon's pushed `ApprovalState` (M51 07c). Only the
+    /// session's own grants count: a config `allow` is not a grant.
+    pub fn from_state(state: &crate::ipc::ApprovalState) -> Self {
+        let gate = |key: &str| -> Option<&crate::ipc::GateState> {
+            state.gates.iter().find(|g| g.gate == key)
+        };
+        let mut s = Self::default();
+
+        // cmds: `regular` when the commands gate reads allow/safe from any
+        // source; `sudo` only on a session sudo allow. The default config's
+        // `safe` commands gate stays `Auto` and hidden.
+        let cmds = gate("commands");
+        let sudo = gate("sudo");
+        let regular = matches!(cmds.map(|c| c.mode.as_str()), Some("allow" | "safe"));
+        let sudo_on = sudo.is_some_and(|g| g.mode == "allow" && g.source == "session");
+        s.cmds = match (regular, sudo_on) {
+            (true, true) => CmdGrant::All,
+            (false, true) => CmdGrant::Sudo,
+            (true, false) => CmdGrant::Auto,
+            (false, false) => CmdGrant::Gated,
+        };
+
+        // Class-wide write gates: `All` when the gate reads allow from the
+        // session (the whole-gate grant or the gate's session override),
+        // `Named(n)` for the scopes other than `*`, `None` otherwise.
+        let scope_of = |g: Option<&crate::ipc::GateState>| -> Scope {
+            let Some(g) = g else { return Scope::None };
+            if g.source == "session" && g.mode == "allow" {
+                return Scope::All;
+            }
+            let named = g.scopes.iter().filter(|s| s.as_str() != "*").count() as u32;
+            if named > 0 {
+                Scope::Named(named)
+            } else {
+                Scope::None
+            }
+        };
+        s.scripts = scope_of(gate("scripts"));
+        s.runbooks = scope_of(gate("runbooks"));
+        s.files = scope_of(gate("file_edits"));
+        s.agents = scope_of(gate("agents"));
+
+        // Booleans: a session allow read or any granted scope lights them.
+        let boolean = |g: Option<&crate::ipc::GateState>| -> bool {
+            g.is_some_and(|g| (g.source == "session" && g.mode == "allow") || !g.scopes.is_empty())
+        };
+        s.schedules = boolean(gate("schedules"));
+        s.deletes = boolean(gate("deletes"));
+
+        // Hosts: the distinct scopes of remote_commands and remote_sudo.
+        let mut hosts: Vec<&str> = Vec::new();
+        for key in ["remote_commands", "remote_sudo"] {
+            if let Some(g) = gate(key) {
+                for scope in &g.scopes {
+                    if scope != "*" && !hosts.contains(&scope.as_str()) {
+                        hosts.push(scope);
+                    }
+                }
+            }
+        }
+        s.hosts = hosts.len() as u32;
+        s.yolo = state.yolo;
+        s
     }
 }
 
@@ -95,6 +163,16 @@ pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette)
     let colour = grants_lead_colour(&s, palette);
     let kinds = s.active_kinds();
     let lead_style = Style::default().fg(colour);
+    let mut parts = Vec::new();
+    if s.yolo {
+        parts.push(part_two_form(
+            Style::default().fg(palette.red()),
+            "YOLO",
+            "YOLO".to_string(),
+            Some(("YOLO".to_string(), false)),
+            super::fit::RANK_YOLO,
+        ));
+    }
     let core = part_two_form(
         lead_style,
         g.grants,
@@ -111,7 +189,7 @@ pub(super) fn grants_parts(model: &StatusModel, g: &GlyphSet, palette: &Palette)
             RANK_GRANT_DETAIL,
         )
     };
-    let mut parts = vec![core];
+    parts.push(core);
     if s.cmds == CmdGrant::Sudo || s.cmds == CmdGrant::All {
         parts.push(detail(g.grant_sudo, word::SUDO.into(), String::new()));
     }
@@ -211,3 +289,7 @@ pub fn grants_active_kinds(s: &GrantSummary) -> u32 {
         + s.deletes as u32
         + (s.hosts > 0) as u32
 }
+
+#[cfg(test)]
+#[path = "status_grants_tests.rs"]
+mod tests;

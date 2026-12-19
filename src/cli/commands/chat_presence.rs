@@ -31,6 +31,9 @@ pub(crate) enum PresencePush {
     /// A background task this chat started finished (M48 10b): the wake's
     /// `query` is the automatic turn to submit at an empty prompt.
     Wake(String),
+    /// The session's approval state (M51 07c): the bar's grants segment and
+    /// the YOLO badge.
+    Approvals(crate::ipc::ApprovalState),
 }
 
 /// The channel the parked task forwards [`PresencePush`]es onto.
@@ -185,6 +188,9 @@ impl HeldPresence {
                         }
                         Ok(Response::Wake { query }) => {
                             let _ = push_tx.send(PresencePush::Wake(query));
+                        }
+                        Ok(Response::ApprovalState { state }) => {
+                            let _ = push_tx.send(PresencePush::Approvals(state));
                         }
                         _ => {}
                     }
@@ -692,6 +698,30 @@ mod tests {
         assert!(
             !parked.holds_presence(),
             "no parked connection → no hold, but the bundle still exists"
+        );
+    }
+
+    /// An `ApprovalState` frame (M51 07c) forwards as `PresencePush::Approvals`
+    /// carrying the state.
+    #[tokio::test]
+    async fn parked_presence_forwards_approval_state_frames() {
+        let mut parked = park_with_daemon_held(vec![
+            "{\"ApprovalState\":{\"state\":{\"yolo\":true,\"yolo_source\":\"session\",\"gates\":[]}}}\n"
+                .to_string(),
+        ])
+        .await;
+        let pushes = parked.pushes();
+        let push = tokio::time::timeout(std::time::Duration::from_secs(5), pushes.recv())
+            .await
+            .expect("the approval-state frame within 5 s")
+            .expect("a push");
+        let PresencePush::Approvals(state) = push else {
+            panic!("wrong push: {push:?}");
+        };
+        assert!(state.yolo, "the state carries yolo on");
+        assert!(
+            parked.holds_presence(),
+            "the guard is still live after the frame"
         );
     }
 }

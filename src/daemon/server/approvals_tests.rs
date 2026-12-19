@@ -125,3 +125,58 @@ fn the_view_reports_an_override_and_a_grant() {
     );
     assert!(!outcome.lines.is_empty());
 }
+
+#[tokio::test]
+async fn the_approval_state_push_reaches_the_session() {
+    let state = state_with_session();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+    state.presence.register(
+        "s1",
+        crate::daemon::session::PresenceConnection { push: tx },
+    );
+    with_sessions(&state.sessions, |store| {
+        store.get_mut("s1").expect("s1").approvals.set_yolo(true);
+    });
+
+    push_approval_state(&state, "s1");
+    let line = rx.recv().await.expect("the push arrives");
+    let frame: Response = serde_json::from_str(&line).expect("the pushed frame parses");
+    let Response::ApprovalState { state: view } = frame else {
+        panic!("wrong frame: {frame:?}");
+    };
+    assert!(view.yolo, "the pushed state carries yolo on");
+
+    assert_eq!(
+        push_approval_state(&state, "missing"),
+        (),
+        "an unknown session pushes nothing"
+    );
+    assert_eq!(
+        push_approval_state(&state, "ghost-x-0"),
+        (),
+        "a ghost id pushes nothing"
+    );
+}
+
+#[tokio::test]
+async fn the_approvals_request_pushes_the_new_state() {
+    let state = state_with_session();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+    state.presence.register(
+        "s1",
+        crate::daemon::session::PresenceConnection { push: tx },
+    );
+
+    let Response::Approvals { .. } = send(&state, "s1", "yolo on").await else {
+        panic!("wrong response");
+    };
+    let line = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the push arrives within 5 s")
+        .expect("a pushed line");
+    let frame: Response = serde_json::from_str(&line).expect("the pushed frame parses");
+    let Response::ApprovalState { state: view } = frame else {
+        panic!("wrong frame: {frame:?}");
+    };
+    assert!(view.yolo, "the pushed state carries yolo on");
+}

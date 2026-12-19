@@ -627,6 +627,19 @@ enum SubmittedLine {
     Auto(String),
 }
 
+/// The chat loop's YOLO notice (M51 07c): one line, committed when a pushed
+/// approval state turns YOLO on. `None` when it was already on or stays off.
+pub(crate) fn yolo_notice(was_on: bool, state: &crate::ipc::ApprovalState) -> Option<String> {
+    if !was_on && state.yolo {
+        Some(format!(
+            "⚠ {}",
+            crate::daemon::approval::command::YOLO_WARNING
+        ))
+    } else {
+        None
+    }
+}
+
 async fn read_input_line_inner_ratatui(
     ctx: RatatuiInputCtx<'_>,
 ) -> anyhow::Result<Option<SubmittedLine>> {
@@ -658,6 +671,12 @@ async fn read_input_line_inner_ratatui(
                         shells,
                         sandboxes,
                     } => sb.set_session_counters(background, ghosts, shells, sandboxes),
+                    super::chat_presence::PresencePush::Approvals(state) => {
+                        if let Some(notice) = yolo_notice(sb.grants.yolo, &state) {
+                            let _ = renderer.commit(&format!("\n{notice}\n"));
+                        }
+                        sb.grants = crate::cli::status_bar::GrantSummary::from_state(&state);
+                    }
                     super::chat_presence::PresencePush::Wake(query) => {
                         let empty = state.current_line().as_str().is_empty();
                         match wake_action(empty) {
@@ -729,6 +748,7 @@ fn settle_typeahead(typeahead: &Typeahead, queued: &mut Option<String>, input: &
 mod tests {
     use super::{
         QueryDispatch, WakeAction, resumed_turn, settle_typeahead, skill_dispatch, wake_action,
+        yolo_notice,
     };
     use crate::cli::commands::stream::Typeahead;
     use crate::cli::input::{InputState, Key};
@@ -964,5 +984,21 @@ mod tests {
             "kept",
             "an empty typeahead leaves the line alone"
         );
+    }
+
+    #[test]
+    fn yolo_notice_fires_only_when_yolo_turns_on() {
+        let on = crate::ipc::ApprovalState {
+            yolo: true,
+            ..crate::ipc::ApprovalState::default()
+        };
+        let off = crate::ipc::ApprovalState::default();
+        let notice = yolo_notice(false, &on).expect("(false, on) notices");
+        assert!(
+            notice.contains("restart"),
+            "the notice names the floor: {notice:?}"
+        );
+        assert_eq!(yolo_notice(true, &on), None, "(true, on) is silent");
+        assert_eq!(yolo_notice(false, &off), None, "(false, off) is silent");
     }
 }

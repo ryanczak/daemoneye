@@ -39,6 +39,8 @@ pub(super) const RANK_COST: u16 = 17;
 pub(super) const RANK_CONTEXT: u16 = 18;
 pub(super) const RANK_ALERTS: u16 = 19;
 pub(super) const RANK_STATE: u16 = 20;
+/// The YOLO badge (M51 07c): above `RANK_STATE`, so the fit drops it last.
+pub(super) const RANK_YOLO: u16 = 21;
 
 /// The five counters (background, tools, ghosts, shells, sandboxes — the
 /// PE's order, sandboxes after shells) as
@@ -140,7 +142,9 @@ fn drop_ranks_below(
         }
         if let Some(parts) = grants.as_mut() {
             parts.retain(|p| p.rank != rank);
-            if parts.iter().all(|p| p.rank != RANK_GRANTS) {
+            // The YOLO badge outranks the core, so it can outlive it; the
+            // segment dies only with its last part.
+            if parts.is_empty() {
                 *grants = None;
             }
         }

@@ -163,6 +163,7 @@ where
         // seeds the 1 s task's last-pushed record, so a session whose
         // counters are already stable gets no duplicate push a second later.
         record_attach_counters(&state, &session_id);
+        crate::daemon::server::approvals::push_approval_state(&state, &session_id);
 
         // Hold the connection for the client's lifetime. Any bytes the client
         // sends are read and discarded — the channel carries daemon→client

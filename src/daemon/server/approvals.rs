@@ -9,6 +9,29 @@ use crate::daemon::state::DaemonState;
 use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
 
+/// Build the session's current approval view and push it to the session's
+/// presence connections (M51 07c). An unknown session or a ghost id pushes
+/// nothing.
+pub(crate) fn push_approval_state(state: &crate::daemon::state::DaemonState, session_id: &str) {
+    if crate::daemon::is_ghost_session_id(session_id) {
+        return;
+    }
+    let cfg = crate::config::current();
+    let view = crate::daemon::session::with_sessions(&state.sessions, |store| {
+        store
+            .get(session_id)
+            .map(|entry| {
+                crate::daemon::approval::view::approval_state(&cfg.approvals, &entry.approvals)
+            })
+            .unwrap_or_default()
+    });
+    crate::daemon::counters::presence_push_to_session(
+        &state.presence,
+        session_id,
+        &Response::ApprovalState { state: view },
+    );
+}
+
 pub(super) async fn handle_approvals<W>(
     tx: &mut W,
     state: &DaemonState,
@@ -68,7 +91,9 @@ where
             state: approval_state,
         },
     )
-    .await
+    .await?;
+    push_approval_state(state, session_id);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -489,6 +489,7 @@ impl Response {
             Response::SessionCounters { .. } => "SessionCounters",
             Response::McpServers { .. } => "McpServers",
             Response::Approvals { .. } => "Approvals",
+            Response::ApprovalState { .. } => "ApprovalState",
             Response::ShellList { .. } => "ShellList",
             Response::ShellLogList { .. } => "ShellLogList",
             Response::ShellLog { .. } => "ShellLog",
