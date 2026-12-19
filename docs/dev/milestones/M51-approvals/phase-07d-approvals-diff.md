@@ -1,7 +1,7 @@
 # Phase 07d — approvals-diff: the panel's diff coloured, clipped at 80 rows, Ctrl+O for all of it
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-19
 **Depends on:** phase 04b (the one approval panel)
 **Estimated diff:** about +350 lines: one client module, its tests, and the panel flow.
@@ -151,3 +151,136 @@ warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean;
 `stream_prompts_approval.rs` no longer asserts the body contains
 `--- a/src/main.rs` / `+++ b/src/main.rs`; it asserts the body does **not**
 contain them and that `panel_view`'s rows do. No other test deleted.
+
+### Update — 2026-12-19 12:04 (complete, server-authored)
+
+**Summary:** Phase 07d is implemented and committed (`feat:` commit, working tree clean; phase status left `in-progress` for the server's completion tail).
+
+- **`src/cli/diff.rs` (new)**: `DiffView { rows, full }` and `render_unified_text(&str)` rendering the daemon's unified-diff text — bold `---`/`+++` headers, cyan `@@`, green `+`, red `-`, unstyled context, two-space indent on every row, a bold `changes: +A -R` summary (headers excluded from the counts), `DIFF_ROW_CAP = 80` with a dim `… (N more lines — ctrl+o to view all)` footer, `full` uncapped, no escape bytes in any span.
+- **Panel flow** (`stream_prompts_approval.rs`): `approval_panel_body` no longer carries diff lines; `prompt_approval_ratatui` commits the `DiffView.rows` via `wrap_line` + `commit_styled` when a diff exists, and loops on `read_approval_input_panel` with the new `offered` flag — each Ctrl+O opens the transcript viewer on `full` (one `Block::Output`, SIGWINCH stream) and returns to the same prompt and deadline. `read_approval_input_panel` in `stream_prompts.rs` gained the `offered` parameter (passed through to the existing `viewing` of `read_approval_input_with`); no-diff frames ignore Ctrl+O as before.
+- **Tests**: the five named `diff.rs` tests plus `the_panel_offers_ctrl_o_only_with_a_diff`; the old panel-body test was changed per the spec to assert the body does *not* contain the diff headers while `panel_view`'s rows do (no other test deleted or modified).
+- **DoD**: `cargo fmt --all -- --check`, `cargo build` (zero new warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and the full `cargo test` all pass (AC4: zero non-`ok.` `test result` lines). All five mutation checks ran once each and each failed **only** the named kept test, with the source restored and `cmp`-verified afterwards. Acceptance-criterion outputs and mutation `test result:` lines are pasted in the end-to-end verification Update Log entry.
+
+**Notes for review**
+
+- `open_diff_viewer` lives in `stream_prompts_approval.rs` (not `stream_prompts.rs`) so AC3's count of files containing `run_transcript_viewer` stays at exactly 1; it follows the `92187c94^` pattern (Transcript + `Block::Output`, sigwinch, viewer, `✗` commit on error).
+- `panel_view` is the pure seam (returns `Some` only for a non-empty `frame.diff`), and the reader's `offered` flag is `view.is_some()` from that same seam, so offer and rendering cannot drift.
+- `read_approval_input_panel`'s signature gained a 7th parameter; its only caller was updated — no other call sites existed.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.59s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3966251): No such process
+kill: (-3966936): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-07d-approvals-diff.md` — +44 -1
+- `src/cli/commands/stream_prompts.rs` — +4 -2
+- `src/cli/commands/stream_prompts_approval.rs` — +119 -17
+- `src/cli/diff.rs` — +232 -0
+- `src/cli/mod.rs` — +1 -0
+
+**Commit:** 86982d683d1e1ebc4b4f9bd00af7d9d585280d41
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
