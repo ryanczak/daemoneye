@@ -1,7 +1,7 @@
 # Phase 09 — live-close: the one gate in a throwaway-HOME session
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** 01–08b (done)
 **Tags:** language=markdown, kind=live, size=m
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted and started (in-progress, architect).
 - 2026-12-19 — live session run; every check passes; four findings wait on the PE.
+- 2026-12-19 — F1–F4 fixed in phase 10 (approved_first_try); closed (done).
 
 ## Goal
 
@@ -80,3 +81,11 @@ Observations (not M51 regressions, no proposal): an `edit_file` edit's diff is o
 The PE approved fixing F1–F4 in M51: phase 10
 ([phase-10-live-findings.md](phase-10-live-findings.md)). This phase closes
 after phase 10's review.
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** Claude Code (direct), the live session; the four findings fixed by phase 10 (GLM-5.3-Flash)
+- **Scope deviations:** check 6 first named the wrong gate (`edit_file` delete is `file_edits`); corrected in this doc and re-run against `deletes`
+- **Calibration:** none. F1–F4 are verified by phase 10's unit tests (the bar is rendered through `status_bar_line`), not by a second live session.

@@ -10,8 +10,8 @@ use super::{StatusModel, gray};
 use crate::cli::palette::Palette;
 use crate::cli::status_glyphs::GlyphSet;
 
-/// How the session's command grants stand. `Auto` is the shipped default and
-/// carries no glyph; a gated session and a sudo grant both show.
+/// How the session's command grants stand. `None` is the shipped default and
+/// carries no glyph; a commands grant and a sudo grant both show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CmdGrant {
     /// No command grant: a mode of `safe`, `ask` or `deny`, or an `allow`
@@ -79,8 +79,8 @@ impl GrantSummary {
             && !self.yolo
     }
 
-    /// The number of active grant kinds the core counts: gated or sudo/All
-    /// cmds, each non-`None` scope, each boolean, and hosts when granted.
+    /// The number of active grant kinds the core counts: a commands or sudo
+    /// grant, each non-`None` scope, each boolean, and hosts when granted.
     pub fn active_kinds(&self) -> u32 {
         grants_active_kinds(self)
     }

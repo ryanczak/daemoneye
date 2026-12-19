@@ -1,7 +1,7 @@
 # Phase 10 — live-findings: the status bar's command grant and YOLO badge, the YOLO notice, the no-human hint
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 09 (the live session that found F1–F4)
 **Estimated diff:** about +200 lines, most of them tests.
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-19 — drafted (todo), on the PE's go-ahead to fix phase 09's F1–F4 in M51.
+- 2026-12-19 — reviewed: done (approved_first_try).
 
 ## Goal
 
@@ -309,3 +310,11 @@ kill: (-240550): No such process
 **Commit:** 34252635b5077dd85a01a9ad309da3928a479507
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (345 turns)
+- **Scope deviations:** `dispatch_config_tests.rs` and `kit_writes_tests.rs` (outside the closed file list) each changed only their `/approvals` assertions to `[approvals] <key> = "allow"`, forced by F4 (their calls carry `session_id: None`). `from_state` tests `source != "yolo"` rather than `session`/`config`, the same set under `view.rs`'s sources today.
+- **Calibration:** reviewer re-ran fmt/build/clippy/test (4990 passed, 0 failing `test result:` lines), AC1–AC5, and mutations 1, 3, 6 (each failed its named test; restored, `cmp` identical). Nits left: two stale doc comments in `status_grants.rs` (the `CmdGrant` header still names `Auto`/gated, `active_kinds` still says "gated"); `wide_form_carries_the_words` went `Gated → All` and dropped its "not sudo" check where `Cmds` would have kept it; the Update Log credits the `Cmds → All` move to the sandboxes test, whose `full_model` already held `All`. `status_bar_tests.rs` is 2006 lines (allowlist 2008). The real-HOME marker check was not run (the review was told not to touch `~/.daemoneye`).

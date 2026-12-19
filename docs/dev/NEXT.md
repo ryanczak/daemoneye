@@ -24,9 +24,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** [phase 10 live-findings](milestones/M51-approvals/phase-10-live-findings.md)
-(todo) — fixes phase 09's findings F1–F4 (PE go-ahead 2026-12-19); phase 09
-(in-progress, architect) closes after it.
+**Active phase:** none — every M51 phase is done (phase 10 approved 2026-12-19,
+phase 09 closed). The milestone close (retrospective, CHANGELOG, 2.23.0) waits
+on the PE's sign-off.
 Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
 done 2026-12-19 (architect, directly; `architecture.md` § 1 / § 4 wording PE-approved).
