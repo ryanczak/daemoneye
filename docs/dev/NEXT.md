@@ -24,8 +24,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — phase 05e gate-skills-kits-config is next to
-draft (`/rexymcp:architect next`).
+**Active phase:** [phase 05e1 gate-skills-kits](milestones/M51-approvals/phase-05e1-gate-skills-kits.md)
+(todo) — the skill and kit writers through the one gate.
 Phase 05d2 gate-fit-restart
 ([`phase-05d2-gate-fit-restart.md`](milestones/M51-approvals/phase-05d2-gate-fit-restart.md)),
 done 2026-12-19 (escalated: one bounce, taken over).
