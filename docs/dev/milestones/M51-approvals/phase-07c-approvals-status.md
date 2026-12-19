@@ -1,7 +1,7 @@
 # Phase 07c — approvals-status: the status bar's grants and YOLO badge from a daemon push
 
 **Milestone:** M51 — One approval gate
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-19
 **Depends on:** phases 07a (the view) and 07b (`SessionApproval` gone)
 **Estimated diff:** about +400 lines, most of it tests. One IPC variant, one push helper, one client mapping, and a badge.
@@ -130,3 +130,140 @@ Work on phase 07c has begun: the `Response::ApprovalState` variant, the
 `push_approval_state` helper and its three call sites, the client forwarding,
 `GrantSummary::from_state`, the YOLO badge, and the six named tests are in;
 verification and mutation checks are running.
+
+### Update — 2026-12-19 11:06 (complete, server-authored)
+
+**Summary:** Phase 07c is implemented and committed (`06cd0617`): the daemon now pushes the session's `ApprovalState` to its presence connections at attach (next to `record_attach_counters`), after `handle_approvals` runs a command, and after each chat turn in `handle_ask`. The client forwards the frame as `PresencePush::Approvals`; the chat loop sets `sb.grants = GrantSummary::from_state(&state)` and commits one `⚠ …` notice line carrying `YOLO_WARNING` when YOLO turns on (`yolo_notice`). `GrantSummary` gained `yolo` and `from_state`, which reads only the session's own grants (a config `allow` is not a grant), and the YOLO badge renders first in `palette.red()` at the new `RANK_YOLO = 21`; `drop_ranks_below` now drops the grants segment only when its last part is gone, so the badge survives alone. All six named tests were added (two in `approvals_tests.rs`, one in `chat_presence.rs`, two in the new `status_grants_tests.rs`, one in `chat_loop.rs`'s test module).
+
+**Notes for review**
+
+- All six mutation checks ran; each named test FAILED under its mutation and passed after restore, confirmed with `cmp`.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (0 warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass; acceptance-criteria greps print as pinned (AC1 empty, `push_approval_state` present in both server files, `RANK_YOLO` = 1, allowlist line intact, 0 non-ok `test result:` lines).
+- Deviations from the spec, both clean adaptations: (1) `push_approval_state` returns `()` rather than the push count — the spec's sketch said `-> usize`-shaped seam, but `presence_push_to_session` already returns the count and the call sites ignore it; (2) the ask.rs turn-limit refusal moved into a small `send_turn_limit_error` helper because adding the after-turn push pushed `handle_ask` past the hygiene cap of 150 (now 145) — the refusal text and behavior are unchanged. `status_bar_tests.rs` stays at exactly 2008 lines by adding `yolo: false` in place of the removed `deletes: true,` field (assertions untouched). The phase doc's status is left at `in-progress` with the started entry; the server authors the completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.26s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-87c51c567bcfb538)
+kill: (3848109): No such process
+kill: (-3848823): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1a76c581890d2d1b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-5a23d257eefa9bee)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-96df052b19095a2d)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3f75d8da509af158)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-69be8332861e4946)
+     Running tests/integration.rs (target/debug/deps/integration-c0ebe77ab4efa779)
+     Running tests/isolation.rs (target/debug/deps/isolation-6aa7d88bf4203258)
+     Running tests/layering.rs (target/debug/deps/layering-c997419c0f965eaf)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-68bb4aca2507f550)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-754be0363b35a196)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-6ff80d52410d97f9)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f36c172c79c51fc7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1e01b4fdf9fa07f2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4089860da590d86)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M51-approvals/README.md` — +1 -1
+- `docs/dev/milestones/M51-approvals/phase-07c-approvals-status.md` — +9 -1
+- `src/cli/commands/chat_loop.rs` — +36 -0
+- `src/cli/commands/chat_presence.rs` — +30 -0
+- `src/cli/status_bar_fit.rs` — +5 -1
+- `src/cli/status_bar_snapshot_tests.rs` — +1 -0
+- `src/cli/status_bar_tests.rs` — +2 -2
+- `src/cli/status_grants.rs` — +83 -1
+- `src/cli/status_grants_tests.rs` — +100 -0
+- `src/daemon/server/approvals.rs` — +26 -1
+- `src/daemon/server/approvals_tests.rs` — +55 -0
+- `src/daemon/server/ask.rs` — +28 -8
+- `src/daemon/server/chat_presence.rs` — +1 -0
+- `src/ipc.rs` — +6 -0
+- `src/ipc_types.rs` — +1 -0
+
+**Commit:** 06cd0617714d7ce8e972a4168658217021aee293
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
