@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 pub(crate) const DIFF_ROW_CAP: usize = 80;
 
 /// The prompt's indent: two spaces before every diff row.
-const INDENT: &str = "  ";
+pub(crate) const INDENT: &str = "  ";
 
 /// One diff view: the styled rows the approval panel commits inline.
 ///
@@ -28,8 +28,12 @@ pub(crate) struct DiffView {
 /// Render a unified diff (the frame's `diff` text) into styled rows.
 pub(crate) fn render_unified_text(diff: &str) -> DiffView {
     let mut full: Vec<Line<'static>> = vec![summary_row(added_lines(diff), removed_lines(diff))];
+    let mut seen_hunk = false;
     for line in diff.lines() {
-        full.push(diff_row(line));
+        if line.starts_with("@@") {
+            seen_hunk = true;
+        }
+        full.push(diff_row(line, seen_hunk));
     }
 
     let cut = full.len().saturating_sub(1 + DIFF_ROW_CAP);
@@ -41,14 +45,26 @@ pub(crate) fn render_unified_text(diff: &str) -> DiffView {
 }
 
 fn added_lines(diff: &str) -> usize {
+    let mut seen_hunk = false;
     diff.lines()
-        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .filter(|l| {
+            if l.starts_with("@@") {
+                seen_hunk = true;
+            }
+            l.starts_with('+') && (seen_hunk || !l.starts_with("+++"))
+        })
         .count()
 }
 
 fn removed_lines(diff: &str) -> usize {
+    let mut seen_hunk = false;
     diff.lines()
-        .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+        .filter(|l| {
+            if l.starts_with("@@") {
+                seen_hunk = true;
+            }
+            l.starts_with('-') && (seen_hunk || !l.starts_with("---"))
+        })
         .count()
 }
 
@@ -62,8 +78,9 @@ fn summary_row(added: usize, removed: usize) -> Line<'static> {
     ])
 }
 
-fn diff_row(line: &str) -> Line<'static> {
-    let style = if line.starts_with("---") || line.starts_with("+++") {
+fn diff_row(line: &str, seen_hunk: bool) -> Line<'static> {
+    let header = (line.starts_with("---") || line.starts_with("+++")) && !seen_hunk;
+    let style = if header {
         Style::default().add_modifier(Modifier::BOLD)
     } else if line.starts_with("@@") {
         Style::default().fg(Color::Cyan)
@@ -228,5 +245,43 @@ mod tests {
             "a short diff has no footer: {:?}",
             view.rows.iter().map(row_text).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_content_line_starting_with_dashes_is_a_removed_line() {
+        let diff = "--- a\n+++ a\n@@ -1,2 +1,2 @@\n--- comment\n+++ added\n ctx\n";
+        let view = render_unified_text(diff);
+        let removed = view
+            .rows
+            .iter()
+            .find(|r| row_text(r).contains("--- comment"))
+            .expect("a `--- comment` row");
+        let added = view
+            .rows
+            .iter()
+            .find(|r| row_text(r).contains("+++ added"))
+            .expect("a `+++ added` row");
+        let header = view
+            .rows
+            .iter()
+            .find(|r| row_text(r).contains("--- a"))
+            .expect("a `--- a` header row");
+        assert_eq!(
+            span_style(removed, "--- comment").fg,
+            Some(Color::Red),
+            "a `---` content line after the hunk is a removed row: {removed:?}"
+        );
+        assert_eq!(
+            span_style(added, "+++ added").fg,
+            Some(Color::Green),
+            "a `+++` content line after the hunk is an added row: {added:?}"
+        );
+        assert_eq!(
+            span_style(header, "--- a").add_modifier,
+            Modifier::BOLD,
+            "the `--- a` file header is still bold: {header:?}"
+        );
+        let summary = row_text(&view.rows[0]);
+        assert!(summary.contains("+1 -1"), "summary counts: {summary:?}");
     }
 }

@@ -1,7 +1,7 @@
 # Phase 08a — doctor-followups: the doctor approvals row, and two fixes to the 07d diff view
 
 **Milestone:** M51 — One approval gate
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-19
 **Depends on:** phases 03 (`[approvals]` config) and 07d (`src/cli/diff.rs`)
 **Estimated diff:** about +250 lines, most of them tests.
@@ -93,3 +93,49 @@
 - Keeping text typed before Ctrl+O. The reader starts a fresh line after the viewer, as the pre-M51 panel did.
 
 ## Update Log
+
+### Update — 2026-12-19 12:15 (started)
+
+Work has begun: `src/cli/doctor_approvals.rs` (the `approvals` row), the
+`doctor.rs` wiring, the `diff.rs` header rule, and the `viewer_text` fix in
+`stream_prompts_approval.rs`, then the five named tests and the mutation
+checks.
+
+### Update — 2026-12-19 12:45 (end-to-end verification)
+
+The five named tests run against the real production functions
+(`approvals_check` in `src/cli/doctor_approvals.rs`, `render_unified_text`
+in `src/cli/diff.rs`, `viewer_text` in
+`src/cli/commands/stream_prompts_approval.rs`); the doctor wiring is pinned
+by `doctor_orders_the_checks`, which now ends `..., "sudo scripts",
+"approvals"`.
+
+**Mutation checks.** Each mutation was applied to a copy-then-restore cycle
+(restore confirmed with `cmp`); each kept, named test FAILED:
+
+1. `approvals_check` ignoring `yolo`:
+   `test cli::doctor::doctor_approvals::tests::doctor_approvals_warns_while_yolo_is_set ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4813 filtered out`
+2. The summary hard-coding `deny: none`:
+   `test cli::doctor::doctor_approvals::tests::doctor_approvals_summarises_the_gates ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4813 filtered out`
+3. `diff_row` styling any `---`/`+++` line as a header again:
+   `test cli::diff::tests::a_content_line_starting_with_dashes_is_a_removed_line ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4813 filtered out`
+4. `viewer_text` back on `trim_start_matches`:
+   `test cli::commands::stream::prompts_approval::tests::the_viewer_keeps_a_context_lines_own_indent ... FAILED`
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4813 filtered out`
+
+**Acceptance criteria.**
+
+1. The five `grep -rqE "fn $t\b" src` probes printed nothing (all present).
+2. `grep -c 'trim_start_matches' src/cli/commands/stream_prompts_approval.rs`
+   → `0`.
+3. `grep -c '"approvals"' src/cli/doctor.rs` → `1`.
+4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (full
+   suite green, one run).
+
+**Gates.** `cargo fmt --all -- --check` clean; `cargo build` finished with
+zero warnings; `cargo clippy --all-targets --all-features -- -D warnings`
+finished clean; `cargo test` all green (AC 4's count covers it). The hygiene
+gate's `file src/cli/doctor.rs 807` allowlist line was added per Fact 3.

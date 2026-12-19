@@ -11,6 +11,8 @@ use anyhow::Result;
 
 use crate::cli::palette::{self, ColorDepth};
 
+#[path = "doctor_approvals.rs"]
+mod doctor_approvals;
 #[path = "doctor_config.rs"]
 mod doctor_config;
 #[path = "doctor_daemon.rs"]
@@ -21,6 +23,7 @@ mod doctor_diagnose;
 mod doctor_secrets;
 #[path = "doctor_skills.rs"]
 mod doctor_skills;
+use doctor_approvals::approvals_check;
 use doctor_config::{binary_present, config_check};
 use doctor_daemon::{daemon_check, daemon_status};
 use doctor_diagnose::diagnose_check;
@@ -77,7 +80,7 @@ impl Check {
 
 /// The facts every check reads, gathered once by [`gather`]. Plain data, so
 /// `evaluate` stays pure and the tests can hand-build it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DoctorInputs {
     /// Each `Error` diagnostic's `Display` text from the config report.
     pub config_errors: Vec<String>,
@@ -153,6 +156,8 @@ pub struct DoctorInputs {
     pub skills: Option<SkillsForCheck>,
     /// `[skills] enabled`.
     pub skills_enabled: bool,
+    /// The `[approvals]` section, for the `approvals` row (M51 08a).
+    pub approvals: crate::config::ApprovalsConfig,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -201,6 +206,7 @@ impl Default for DoctorInputs {
             sandbox_diagnose: None,
             skills: None,
             skills_enabled: true,
+            approvals: crate::config::ApprovalsConfig::default(),
         }
     }
 }
@@ -231,6 +237,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         tmux_check(inputs),
         glyphs_check(inputs),
         sudo_scripts_check(inputs),
+        approvals_check(&inputs.approvals),
     ]
 }
 
@@ -580,6 +587,7 @@ pub async fn gather() -> DoctorInputs {
         host_count,
         mcp_servers,
         cfg_skills_enabled,
+        cfg_approvals,
     ) = match check.into_config(&path) {
         Ok(cfg) => {
             doctor_config::add_workspace(&cfg, &mut config_errors, &mut config_warnings);
@@ -593,6 +601,7 @@ pub async fn gather() -> DoctorInputs {
                 cfg.hosts.len(),
                 mcp_server_facts(&cfg),
                 skills_enabled,
+                cfg.approvals.clone(),
             )
         }
         // A broken config fails only the config check; the rest of the
@@ -605,6 +614,7 @@ pub async fn gather() -> DoctorInputs {
             0,
             Vec::new(),
             true,
+            crate::config::ApprovalsConfig::default(),
         ),
     };
 
@@ -651,6 +661,7 @@ pub async fn gather() -> DoctorInputs {
         sandbox_diagnose: None,
         skills: None,
         skills_enabled: cfg_skills_enabled,
+        approvals: cfg_approvals,
     };
 
     if inputs.sandbox_enabled {
@@ -827,6 +838,7 @@ mod tests {
             sandbox_diagnose: None,
             skills: None,
             skills_enabled: true,
+            approvals: crate::config::ApprovalsConfig::default(),
         }
     }
 
@@ -1057,7 +1069,8 @@ mod tests {
                 "skills",
                 "tmux",
                 "status bar glyphs",
-                "sudo scripts"
+                "sudo scripts",
+                "approvals"
             ],
             "the Spec's fixed order"
         );

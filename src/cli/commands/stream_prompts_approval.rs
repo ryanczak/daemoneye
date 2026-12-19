@@ -37,6 +37,22 @@ pub(super) fn approval_panel_body(frame: &crate::ipc::ApprovalPromptFrame) -> St
     body
 }
 
+/// The viewer transcript's text for a diff view: each row's spans joined,
+/// with only the row's one `INDENT` stripped so a content line keeps its
+/// own indentation. Pure, so the tests read it directly.
+pub(super) fn viewer_text(view: &crate::cli::diff::DiffView) -> String {
+    view.full
+        .iter()
+        .map(|line| {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            text.strip_prefix(crate::cli::diff::INDENT)
+                .unwrap_or(&text)
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Open the transcript viewer on a transcript holding only the diff (one
 /// `Block::Output`, uncapped). The viewer runs expanded, is not capped at 80
 /// rows, and its teardown re-pins the inline viewport.
@@ -45,15 +61,7 @@ async fn open_diff_viewer(
     stdin: &AsyncStdin,
     view: &crate::cli::diff::DiffView,
 ) {
-    let full_text: String = view
-        .full
-        .iter()
-        .map(|line| {
-            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            text.trim_start_matches("  ").to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let full_text = viewer_text(view);
     let mut transcript = crate::cli::transcript::Transcript::new();
     transcript.push(crate::cli::transcript::Block::Output {
         tool_call_id: String::new(),
@@ -311,5 +319,16 @@ mod tests {
                 "typed text redirects"
             );
         }
+    }
+
+    #[test]
+    fn the_viewer_keeps_a_context_lines_own_indent() {
+        let diff = "--- a\n+++ a\n@@ -1,2 +1,2 @@\n     indented\n";
+        let view = crate::cli::diff::render_unified_text(diff);
+        let text = viewer_text(&view);
+        assert!(
+            text.contains("\n     indented"),
+            "the context line keeps all five leading spaces: {text:?}"
+        );
     }
 }
