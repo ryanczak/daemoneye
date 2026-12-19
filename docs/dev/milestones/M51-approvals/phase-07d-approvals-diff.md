@@ -1,7 +1,7 @@
 # Phase 07d — approvals-diff: the panel's diff coloured, clipped at 80 rows, Ctrl+O for all of it
 
 **Milestone:** M51 — One approval gate
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-19
 **Depends on:** phase 04b (the one approval panel)
 **Estimated diff:** about +350 lines: one client module, its tests, and the panel flow.
@@ -11,6 +11,7 @@
 
 - 2026-12-19 — drafted (todo).
 - 2026-12-19 — executor started (in-progress).
+- 2026-12-19 — reviewed: approved (done).
 
 ## Goal
 
@@ -284,3 +285,12 @@ kill: (-3966936): No such process
 **Commit:** 86982d683d1e1ebc4b4f9bd00af7d9d585280d41
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-19
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. `open_diff_viewer` sits in `stream_prompts_approval.rs`, inside the closed file list.
+- **Reviewer re-run:** `cargo fmt --all -- --check` clean; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test`: 16 `test result:` lines, all `ok.`. AC1 printed nothing, AC2 `1`, AC3 `1`, AC4 `0`. Each of the five mutations was run under `timeout 180` and failed only its named test (`test result: FAILED. 0 passed; 1 failed`). The file was restored from a copy and `cmp` confirmed it. No test was removed: `stream_prompts_approval.rs` had 4 tests and now has 5. The only assertions removed are the two Fact 3 names. HOME-leak find: empty.
+- **Calibration:** the spec's prefix rule (`+++` / `---` = file header) misreads a content line that starts with `++` or `--`. For example, removing a SQL `-- comment` gives `--- comment`, which is styled bold and left out of the count. The old module counted by `ChangeTag`. A hunk-aware read (headers only before the first `@@` of a file) would fix this. Separately, `open_diff_viewer` uses `trim_start_matches("  ")`, copied from `92187c94^`. It strips every leading pair of spaces, so a context line's own indentation is cut in the Ctrl+O view; `strip_prefix(INDENT)` would not. Both follow the spec or its named pattern, so they are follow-ups, not bugs on this phase.
