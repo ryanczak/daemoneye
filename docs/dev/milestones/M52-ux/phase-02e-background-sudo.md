@@ -1,0 +1,89 @@
+# Phase 02e: background-sudo
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase-02d (done)
+**Estimated diff:** ~250 lines with tests
+**Tags:** language=rust, kind=bugfix, size=s
+
+## Goal
+
+A `wait: false` command that needs sudo gets its password when it starts, and one that asks later ends with a clear message.
+
+## The problem
+
+A background command runs in its own new shell. sudo keeps an authorization per terminal, so the one from the session's shell does not count there. The reader of a background command (`spawn_command`) never answers a prompt. `sudo apt upgrade` with `wait: false` therefore sits at sudo's prompt until sudo gives up, and the user never sees a question.
+
+## Design
+
+The background run keeps the whole existing password path, `run_sudo_command`, inside its spawned task. It talks to the user through a small relay client whose other end is held by the tool call. The tool call serves the relay for a short time after the start, then returns. A prompt after that reads EOF from the relay, which `credential_round_trip` already turns into a give-up.
+
+## Statement of work
+
+1. **A relay client** in `src/daemon/executor/client.rs`: `relay_client()` returns a pair. One half implements `ToolClient` and is owned (`Send + 'static`): `send` passes the frame to the other half, `read_reply` waits for a line from it, and both report a closed peer as the live client does (`send` an error, `read_reply` `Ok(0)`). The other half has `serve(&mut self, client, quiet)`: it forwards frames to the real client and reply lines back, and returns when no frame came for `quiet` and no reply is owed, or when the first half is dropped. A failed or EOF read from the real client closes the relay.
+2. **The start.** In `src/daemon/executor/bg_shell.rs`, `finish_start` takes an optional relay client and the prompt id. With one, the task runs `run_sudo_command` and delivers its result on the same `CommandHandle`. Without one, nothing changes.
+3. **The arm.** In `dispatch_background.rs`, `start_approved`: when the chat is **not** sandboxed and `command_has_sudo(cmd)`, start with a relay and serve it for 2 s of quiet (a named constant) before the `ToolResult` is sent. A relay that ends because the command ended is fine; the reply text stays as it is.
+4. **The late prompt.** In `await_and_notify`, an error whose chain holds `PromptGivenUp` is a known end: the shell is closed, and the completion message says that the command stopped at a password prompt and did not go on. It does not say that the command may still be running. The message tells the model what to do: put the sudo command first, or run it with `wait: true`.
+5. **The texts.** `run_terminal_command`'s description and the `wait=false` part of `assets/prompts/sre.toml`: a background sudo asks for its password right after the start, so sudo must come first in the command.
+
+You have 1200 turns (max_turns). Use them efficiently. Make your first edit within your first 20 turns: the relay client and its test in `client.rs`, which need nothing else. Edit order: 1, 2, 3, 4, 5.
+
+## Facts
+
+1. `ToolClient`, `NoClient` and `StreamClient` are in `client.rs`. Two `tokio::sync::mpsc` channels are enough for the relay.
+2. `run_sudo_command` and `SudoPromptArgs { id, client }` are in `shell_exec_auth.rs` / `shell_exec.rs`, `pub(super)` there. `client` is a borrow, so the task owns the relay client and borrows it. It strips sudo's prompts from the output and scrubs a typed password. Pass `"local"` and `true` for the host and the local shell.
+3. The typed command goes through `in_subshell` first, as `finish_start` does today.
+4. `CommandHandle { outcome, nonce }` is in `src/shell/client.rs`. Nothing outside a log needs its `nonce`: the index uses the outcome's own.
+5. `spawn_command` reports a socket it cannot reach at once, and `finish_start` then removes the shell. With a relay the connect happens in the task. Check the socket first (`crate::shell::status`), and roll back the same way.
+6. A password read waits up to `USER_PROMPT_TIMEOUT`. The quiet time must not end while a question is with the user.
+7. Fake sudos, as shell functions in a real bash, are `PROMPTING` and `SILENT` in `shell_exec_tests.rs`; an in-process host is `spawn_in_process_host` in `bg_shell.rs`'s tests. A test can put the function definition in front of the command, in the same line.
+8. Production lines, of 800: `client.rs` 96, `bg_shell.rs` 585, `dispatch_background.rs` 220. `shell_exec_tests.rs` is at its limit; put no test there.
+9. Never change a test's expectation to make it pass. No test may run the real `sudo`.
+
+**Closed file list:** `src/daemon/executor/client.rs`, `src/daemon/executor/bg_shell.rs`, `src/daemon/executor/dispatch_background.rs`, `src/daemon/executor/shell_exec.rs` and `shell_exec_auth.rs` (visibility only), `src/ai/tools/defs.rs`, `assets/prompts/sre.toml`, `README.md` and `CLAUDE.md` (the `run_terminal_command` rows), `tests/hygiene_allowlist.txt`, this phase doc.
+
+## Tests (names are fixed)
+
+- `a_relay_carries_a_question_and_its_answer` — both directions, then the quiet time ends `serve`.
+- `a_relay_waits_for_an_owed_reply` — with a paused clock, a reply that comes after 60 s still arrives.
+- `a_dropped_relay_reads_eof`
+- `a_background_sudo_asks_for_its_password` — through the start with a relay: one question, the answer reaches the fake sudo, the outcome holds its output and exit code 0, and the output holds no sentinel.
+- `a_late_background_sudo_is_stopped_and_says_so` — `sleep 1` and then a prompting sudo, with a served time shorter than that: the notice says it stopped at a password prompt, does not say "may still be running", and the shell is closed.
+- `a_background_command_without_sudo_starts_as_before` — no relay, no added wait.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore from the copy, and confirm with `cmp`; the named test must FAIL)
+
+1. `serve` ignores the owed reply → `a_relay_waits_for_an_owed_reply`.
+2. The task gets `NoClient` in place of the relay → `a_background_sudo_asks_for_its_password`.
+3. `PromptGivenUp` handled as any error → `a_late_background_sudo_is_stopped_and_says_so`.
+
+**Do not report a mutation as failing unless the named test is what failed. Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the five parts of the Statement of work and the six named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the three mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry, with each mutation's failed test name and its `test result:` line.
+
+## Acceptance criteria (1 and 2 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in a_relay_carries_a_question_and_its_answer a_relay_waits_for_an_owed_reply a_dropped_relay_reads_eof a_background_sudo_asks_for_its_password a_late_background_sudo_is_stopped_and_says_so a_background_command_without_sudo_starts_as_before; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing.
+2. `cargo test --lib a_background_sudo_asks 2>&1 | grep -c 'a_background_sudo_asks_for_its_password \.\.\. ok'` prints `1`.
+3. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+The reviewer drives a real chat in a throwaway HOME: a background sudo that asks at once, and one that asks late.
+
+## Authorizations
+
+- A hygiene allowlist line, only if a file passes its cap, with a reason. No new dependency. No IPC or shell-host protocol change.
+
+## Out of scope
+
+- Sandboxed background commands, ghosts, and remote hosts.
+- Asking the user after the tool call has returned.
+- A command that finds its own sudo later, such as a script that calls sudo inside: `command_has_sudo` does not see it.
+
+## Update Log
+
+<!-- entries appended below this line -->
