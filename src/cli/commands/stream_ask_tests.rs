@@ -937,7 +937,7 @@ fn live_lines_fit_every_width() {
                 );
             }
             let body = region[1..5].join("");
-            if line == &tabbed {
+            if line == tabbed {
                 assert!(
                     body.contains("col1    "),
                     "the tab expanded to the next 8-column stop: {body:?}"
