@@ -20,6 +20,9 @@ pub(super) struct RunningTool {
     /// Body lines from the approval frame or `ToolApproved` — the command
     /// the call runs.
     pub(super) lines: Vec<String>,
+    /// The live tail the daemon streams while the call runs (`ToolOutput`);
+    /// the newest line last. Cleared by the call's `ToolResult`.
+    pub(super) output_lines: Vec<String>,
     /// Which gate allowed the call without asking (`safe`, `session`,
     /// `config`, `yolo`); `None` when a person was asked or no approval
     /// frame arrived.
@@ -41,6 +44,7 @@ impl RunningTool {
             summary,
             where_label: None,
             lines: Vec::new(),
+            output_lines: Vec::new(),
             approved_by: None,
             asked: false,
             started_at: Instant::now(),

@@ -145,6 +145,7 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
                 && tool.id == tool_call_id
             {
                 tool.commit_panel(renderer, transcript, None);
+                tool.output_lines.clear();
             }
             let lines: Vec<String> = output.lines().map(|l| l.to_string()).collect();
             let total = lines.len();
@@ -162,10 +163,20 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
             }
             let _ = renderer.commit_panel("output", &body, true);
             transcript.push(crate::cli::transcript::Block::Output {
-                tool_call_id,
+                tool_call_id: tool_call_id.clone(),
                 full: output,
                 shown,
             });
+        }
+        Response::ToolOutput {
+            tool_call_id,
+            lines,
+        } => {
+            if let Some(tool) = running
+                && tool.id == tool_call_id
+            {
+                tool.output_lines = lines;
+            }
         }
         _ => {}
     }
@@ -316,6 +327,9 @@ fn apply_frame<B: ratatui::backend::Backend>(
             {
                 tool.asked = true;
                 tool.where_label = frame.where_label.clone();
+                if tool.lines.is_empty() {
+                    tool.lines = frame.lines.clone();
+                }
             }
             FrameOutcome::OpenPrompt(Box::new(msg))
         }
