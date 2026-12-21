@@ -386,6 +386,17 @@ pub enum Response {
         #[serde(default)]
         lines: Vec<String>,
     },
+    /// The last whole lines of a foreground command that is still running
+    /// (M52 03a), replacing the ones sent before. `tool_call_id` is the
+    /// running tool call's. The lines are already masked, cut and bounded
+    /// (`live_output::tail`); the client draws them under the running tool
+    /// until the `ToolResult` replaces them. A client that predates this
+    /// frame ignores it: an unknown `Response` variant never matched
+    /// anything.
+    ToolOutput {
+        tool_call_id: String,
+        lines: Vec<String>,
+    },
     /// The alerts the daemon currently holds as firing, worst first (response
     /// to `Request::AlertList`, M37 phase 01). Also pushed over the presence
     /// connection whenever the active-alert record changes.

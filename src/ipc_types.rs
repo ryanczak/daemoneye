@@ -508,6 +508,7 @@ impl Response {
             Response::ToolResult { .. } => "ToolResult",
             Response::ToolStarted { .. } => "ToolStarted",
             Response::ToolApproved { .. } => "ToolApproved",
+            Response::ToolOutput { .. } => "ToolOutput",
             Response::ToolFinished { .. } => "ToolFinished",
             Response::AlertState { .. } => "AlertState",
             Response::UsageUpdate { .. } => "UsageUpdate",

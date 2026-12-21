@@ -67,6 +67,13 @@ impl OutputCutter {
         }
     }
 
+    /// Where the command's own output starts in the buffer: one past the
+    /// begin marker, or `0` while the marker has not been seen. The live
+    /// tail never publishes the marker, only what the command printed.
+    pub(super) fn head_len(&self) -> usize {
+        self.head_end.unwrap_or(0)
+    }
+
     fn find_head(&mut self, buf: &[u8]) {
         if self.head_end.is_some() {
             return;
@@ -122,6 +129,11 @@ impl OutputCutter {
         Some(())
     }
 }
+
+/// The most bytes of one command's output the live tail is cut from: the
+/// read loop publishes this much of the tail after every chunk, and
+/// `live_output::tail` cuts its window from it.
+const LIVE_WINDOW_BYTES: usize = 64 * 1024;
 
 /// Handle a timeout slice in [`read_to_marker`]: poll whether the shell has
 /// exited or paused, extend `deadline` if paused, or type Ctrl-C into the PTY
@@ -341,6 +353,14 @@ where
 /// connection's write half while the read loop runs — the [`PromptReply`] on
 /// each chunk comes from `on_chunk`, which sees the accumulated output
 /// lossy-decoded.
+///
+/// `live` carries the run's output tail out as it arrives, when the caller
+/// wants to show it while the command still runs: after every chunk, the
+/// last [`LIVE_WINDOW_BYTES`] of what this command has printed since its
+/// begin marker are published through it. The command's end marker never
+/// reaches the window's bytes — `parse_outcome` has taken them out of `buf`
+/// before the tail is cut — and the tail is a snapshot, so a slow receiver
+/// never slows the read.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn read_to_marker<W, F, Fut>(
     reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
@@ -350,6 +370,7 @@ pub(super) async fn read_to_marker<W, F, Fut>(
     timeout: Duration,
     writer: &mut W,
     on_chunk: &mut F,
+    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<CommandOutcome>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
@@ -464,6 +485,16 @@ where
                         }
                         return Ok(outcome);
                     }
+                }
+                if let Some(live) = live {
+                    live.send_modify(|window| {
+                        window.clear();
+                        let tail = buf
+                            .len()
+                            .saturating_sub(LIVE_WINDOW_BYTES)
+                            .max(cutter.head_len());
+                        window.extend_from_slice(&buf[tail..]);
+                    });
                 }
                 if let Some(held) = &mut held {
                     held.extend();

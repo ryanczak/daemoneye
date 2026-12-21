@@ -22,7 +22,7 @@ use crate::shell::PromptReply;
 use crate::shell::{
     CommandOutcome, Foreground, MetaIndex, Owner, PROBE_TIMEOUT, ShellId, ShellRegistry,
     await_ready, host_entry_or_bare, marker_shell_name, master_running, meta_path_for, now_unix,
-    probe_foreground, run_command, run_command_with_prompts, shell_for_owner, socket_path,
+    probe_foreground, run_command, run_command_with_prompts_and_live, shell_for_owner, socket_path,
     spawn_for_on_host, which_ssh, with_shells,
 };
 use crate::shell::{CommandRecord, marked_inner_range};
@@ -93,8 +93,22 @@ async fn run_plain(
     marker: &str,
     applied_timeout: Duration,
     before: Option<u64>,
+    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
-    let result = run_command(socket, typed, marker, applied_timeout).await;
+    let result = match live {
+        Some(live) => {
+            crate::shell::run_command_with_prompts_and_live(
+                socket,
+                typed,
+                marker,
+                applied_timeout,
+                |_: &str| std::future::ready(crate::shell::PromptReply::Wait),
+                Some(live),
+            )
+            .await
+        }
+        None => run_command(socket, typed, marker, applied_timeout).await,
+    };
     match result {
         Ok(outcome) => return finish_run(reg, cmd, id, &outcome, before).await,
         Err(e) => {
@@ -196,6 +210,44 @@ where
     F: FnOnce(ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
+    run_in_shell_with_prompts_and_live(
+        reg,
+        owner,
+        cmd,
+        max_per_owner,
+        shell,
+        timeout_secs,
+        prompt_id,
+        client,
+        host,
+        None,
+        spawn,
+    )
+    .await
+}
+
+/// [`run_in_shell_with_prompts`], with the run's output tail published to
+/// `live` as it arrives (M52 03a). `None` is `run_in_shell_with_prompts`
+/// exactly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_in_shell_with_prompts_and_live<'p, C, F, Fut>(
+    reg: &ShellRegistry,
+    owner: Owner,
+    cmd: &str,
+    max_per_owner: u32,
+    shell: Option<&str>,
+    timeout_secs: Option<u64>,
+    prompt_id: &str,
+    client: &'p mut C,
+    host: crate::host::HostId,
+    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
+    spawn: F,
+) -> anyhow::Result<(ShellId, ShellRunResult)>
+where
+    C: super::client::ToolClient + 'p,
+    F: FnOnce(ShellId) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
     let has_sudo = command_has_sudo(cmd);
     let prompts = if has_sudo {
         Some(SudoPromptArgs {
@@ -215,6 +267,7 @@ where
         false,
         prompts,
         host,
+        live,
         spawn,
     )
     .await
@@ -247,6 +300,7 @@ where
         true,
         None::<SudoPromptArgs<'_, super::client::NoClient>>,
         host,
+        None,
         spawn,
     )
     .await
@@ -502,6 +556,7 @@ async fn run_in_shell_core<'p, C, F, Fut>(
     interactive: bool,
     prompts: Option<SudoPromptArgs<'p, C>>,
     host: crate::host::HostId,
+    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
     spawn: F,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
@@ -592,6 +647,7 @@ where
             &marker,
             applied_timeout,
             before,
+            live,
         )
         .await
         .map(marked);
@@ -605,6 +661,7 @@ where
         prompts,
         record_host.as_str(),
         SudoShell::of(local_shell),
+        live,
     )
     .await;
     match outcome {

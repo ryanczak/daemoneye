@@ -99,3 +99,16 @@ The reviewer runs a real chat in a throwaway HOME with a long plain command and 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-21 12:40 (progress)
+
+Work has begun. Task breakdown, in edit order:
+
+1. **Frame** — `Response::ToolOutput { id, lines }` in `src/ipc.rs`; ignored by `ask` and `stream_ask` for now (03b draws it).
+2. **Tail** — new `src/daemon/executor/live_output.rs`: pure `run` from the raw window to at most 5 lines of at most 400 characters, per "What the user may see"; registered in `src/daemon/executor/mod.rs` and CLAUDE.md.
+3. **Source** — `read_to_marker` publishes the last 64 KiB after the begin marker to an optional `watch::Sender`; `run_command`/`run_command_with_prompts` gain that form; `src/shell/mod.rs` re-exports.
+4. **Loop** — in `src/daemon/executor/client.rs`: drive the run's future, forward its frames and the user's replies, send the tail at most every 500 ms when it changed, send `KeepAlive` every `KEEPALIVE_PERIOD_SECS`, drain what the run left before returning.
+5. **Arms** — `run_approved` and `run_on_named_host` use the loop for sudo and plain runs alike; ghosts' frames discarded via `NoClient`; `interactive: true` and the connect step unchanged. `run_in_shell_with_prompts` passes its client on the non-sudo arm too.
+
+Then: `shell_exec_auth.rs` hands the sentinel and a watch sender to `run_sudo_command`'s transport form; the seven named tests (`live_output.rs` three, `client_read.rs` one, `client.rs` two, `dispatch_foreground.rs` one real-bash E2E); the three mutation checks; gates; end-to-end evidence entry.
+

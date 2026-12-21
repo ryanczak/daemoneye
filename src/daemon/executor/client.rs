@@ -176,6 +176,118 @@ impl RelayServer {
     }
 }
 
+/// How often the loop sends the tail at most: a changed tail goes out once
+/// per this interval at the most.
+const LIVE_TAIL_PERIOD: Duration = Duration::from_millis(500);
+
+/// Drive one foreground run against the chat: run `fut` to completion while
+/// forwarding every frame the run sends to `client`, taking the user's reply
+/// the run asks for, sending `Response::KeepAlive` every
+/// [`KEEPALIVE_PERIOD_SECS`] — including while a question is with the user —
+/// and sending `Response::ToolOutput { tool_call_id, lines }` with the tail
+/// [`live_rx`] carries at most every [`LIVE_TAIL_PERIOD`], only when it
+/// differs from the last one sent.
+///
+/// The loop owns `client` for the whole run: the run's prompts and replies
+/// go through the same connection, so the run can never silence the client
+/// past its patience — that is what `with_keepalive_client` was for the
+/// non-sudo arm, and what the sudo arm lacked.
+///
+/// `fut` ends when the command has, but its relay may still hold one last
+/// frame (the run's final result); the loop takes what is left in the relay
+/// before returning. A failed send means the client is gone — the error
+/// propagates, the same way [`with_keepalive_client`]'s does.
+pub async fn drive_run_with_live_output<C, F, T>(
+    client: &mut C,
+    relay_server: RelayServer,
+    mut live_rx: Option<tokio::sync::watch::Receiver<Vec<u8>>>,
+    tool_call_id: &str,
+    fut: F,
+) -> anyhow::Result<T>
+where
+    C: ToolClient,
+    F: std::future::Future<Output = T>,
+{
+    tokio::pin!(fut);
+    let RelayServer {
+        mut from_task,
+        replies,
+    } = relay_server;
+    let mut tick = tokio::time::interval(Duration::from_secs(KEEPALIVE_PERIOD_SECS));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.tick().await;
+    let mut tail_tick = tokio::time::interval(LIVE_TAIL_PERIOD);
+    tail_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tail_tick.tick().await;
+    let last_sent: Option<Vec<String>> = None;
+    loop {
+        // A changed tail is read before the select so the send happens even
+        // when nothing else wakes the loop: the tail tick fires it.
+        let changed = match live_rx.as_mut() {
+            Some(rx) => {
+                let tail = rx.borrow_and_update().clone();
+                let lines = crate::daemon::executor::live_output::tail(&tail);
+                if lines.is_empty() || last_sent.as_ref() == Some(&lines) {
+                    None
+                } else {
+                    Some(lines)
+                }
+            }
+            None => None,
+        };
+        tokio::select! {
+            out = &mut fut => {
+                // The run is over, but its relay may hold one last frame:
+                // take what is left before returning.
+                while let Ok(relayed) = from_task.try_recv() {
+                    match relayed {
+                        Relayed::Frame(frame) => {
+                            if client.send(*frame).await.is_err() {
+                                return Ok(out);
+                            }
+                        }
+                        Relayed::ReplyWanted => return Ok(out),
+                    }
+                }
+                return Ok(out);
+            }
+            _ = tick.tick() => {
+                client.send(Response::KeepAlive).await?;
+            }
+            _ = tail_tick.tick() => {
+                if let Some(lines) = changed {
+                    client
+                        .send(Response::ToolOutput {
+                            tool_call_id: tool_call_id.to_string(),
+                            lines,
+                        })
+                        .await?;
+                }
+            }
+            relayed = from_task.recv(), if from_task.capacity() > 0 => {
+                let Some(relayed) = relayed else {
+                    // The run's relay is gone; keep driving the future.
+                    continue;
+                };
+                match relayed {
+                    Relayed::Frame(frame) => client.send(*frame).await?,
+                    Relayed::ReplyWanted => {
+                        let mut line = Zeroizing::new(Vec::new());
+                        // The run waits for its answer, so the future cannot
+                        // finish while this read is pending; the select arm
+                        // below would never fire and is not written.
+                        let read = client.read_reply(&mut line).await;
+                        if !matches!(read, Ok(1..)) || replies.send(line).await.is_err() {
+                            // The user is gone or the answer could not be
+                            // delivered; the run will see it on its next read.
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `with_keepalive` for a `ToolClient`: drive `fut` to completion while
 /// sending `Response::KeepAlive` through the client every
 /// [`KEEPALIVE_PERIOD_SECS`]. A failed keepalive send means the client is
