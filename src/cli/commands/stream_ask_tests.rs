@@ -315,6 +315,37 @@ fn result(id: &str, output: &str) -> Response {
     }
 }
 
+/// Put the running call's start `secs` in the past.
+fn started_ago(h: &mut Harness, secs: u64) {
+    let tool = h.running.as_mut().expect("a tool is running");
+    tool.started_at = std::time::Instant::now() - std::time::Duration::from_secs(secs);
+}
+
+/// The spinner row one tick draws, trailing blanks removed.
+fn live_row(r: &mut RatatuiRenderer<ratatui::backend::TestBackend>, h: &mut Harness) -> String {
+    draw_spinner_tick(r, &mut 0, "", &mut h.sb, h.running.as_ref());
+    let live = crate::cli::render_ratatui::test_support::live_rows(r);
+    live.first()
+        .expect("the live region has a spinner row")
+        .trim_end()
+        .to_string()
+}
+
+fn approval_prompt(id: &str, command: &str) -> Response {
+    Response::ApprovalPrompt(ApprovalPromptFrame {
+        id: id.to_string(),
+        gate: "commands".to_string(),
+        tool: "shell".to_string(),
+        title: "run a command".to_string(),
+        where_label: None,
+        lines: vec![command.to_string()],
+        diff: None,
+        floor: false,
+        not_safe: None,
+        session_offer: None,
+    })
+}
+
 /// A `watch_shell` whose subject is a long command, for the live-region test.
 fn watch_shell_started() -> Response {
     started("tc1", "watch_shell", "s3 60s")
@@ -327,7 +358,7 @@ fn a_running_tool_shows_in_the_live_region() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
     h.frame(&mut r, watch_shell_started());
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    started_ago(&mut h, 75);
     draw_spinner_tick(&mut r, &mut 0, "", &mut h.sb, h.running.as_ref());
     let live = live_rows(&r);
     let row = live.iter().find(|row| row.contains("watch_shell"));
@@ -340,7 +371,7 @@ fn a_running_tool_shows_in_the_live_region() {
         .unwrap_or("")
         .trim()
         .to_string();
-    assert_eq!(age, "0s", "the age is shown: {row:?}");
+    assert_eq!(age, "1m", "the age is shown: {row:?}");
     assert!(!row.contains("scrying"), "the verb is replaced: {row:?}");
 
     h.frame(&mut r, finished("tc1", true, 1500));
@@ -597,7 +628,7 @@ fn the_running_line_fits_every_width() {
     for width in [20usize, 40, 80, 200] {
         for tool in [&t, &cjk, &wide] {
             let line = tool.live_line(std::time::Instant::now(), width);
-            let w = crate::cli::render_ratatui::take_width_width(&line);
+            let w = crate::cli::render_ratatui::display_width(&line);
             assert!(w <= width, "width {width}: the line is {w} wide: {line:?}");
             let age = line.rsplit(" · ").next().unwrap_or("");
             assert!(
@@ -609,6 +640,60 @@ fn the_running_line_fits_every_width() {
                 "width {width}: the line ends with the age: {line:?}"
             );
         }
+    }
+}
+
+/// The clock is the tool's, not the user's: the prompt's arrival leaves it
+/// alone, and the answer restarts it.
+#[test]
+fn the_clock_restarts_when_the_user_answers() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc1", "shell", "make install"));
+    started_ago(&mut h, 60);
+    h.frame(&mut r, approval_prompt("tc1", "make install"));
+    let row = live_row(&mut r, &mut h);
+    assert!(row.ends_with(" · 1m"), "the prompt is no answer: {row:?}");
+
+    prompt_answered(&mut h.running, std::time::Instant::now());
+    let row = live_row(&mut r, &mut h);
+    assert!(row.ends_with(" · 0s"), "the answer restarts it: {row:?}");
+}
+
+/// The row as drawn, spinner included: a subject too long for it is cut and
+/// the age stays whole.
+#[test]
+fn the_live_row_keeps_its_age_when_cut() {
+    for subject in ["x".repeat(300), "漢".repeat(150)] {
+        for width in [20u16, 40, 80, 120, 200] {
+            for (secs, age) in [(75, " · 1m"), (12, " · 12s")] {
+                let mut r = renderer(width, 24);
+                let mut h = Harness::new();
+                h.frame(&mut r, started("tc1", "shell", &subject));
+                started_ago(&mut h, secs);
+                let row = live_row(&mut r, &mut h);
+                assert!(row.contains('…'), "width {width}: cut: {row:?}");
+                assert!(row.ends_with(age), "width {width}: ends {age:?}: {row:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_multi_line_command_shows_its_first_line() {
+    let script = "sleep 5\necho hi";
+    for from_approval in [true, false] {
+        let mut r = renderer(80, 24);
+        let mut h = Harness::new();
+        if from_approval {
+            h.frame(&mut r, started("tc1", "shell", "a script"));
+            h.frame(&mut r, approved("tc1", "safe", "matt@pinky:s0", &[script]));
+        } else {
+            h.frame(&mut r, started("tc1", "shell", script));
+        }
+        let row = live_row(&mut r, &mut h);
+        assert!(row.contains("sleep 5 …"), "the first line, marked: {row:?}");
+        assert!(!row.contains("echo hi"), "no later line: {row:?}");
     }
 }
 

@@ -40,7 +40,9 @@ fn draw_spinner_tick<B: ratatui::backend::Backend>(
     let frame = SPINNER[s % SPINNER.len()];
     match running {
         Some(tool) => {
-            let width = renderer.width().saturating_sub(2);
+            // The spinner and a space come first in the row.
+            let prefix = crate::cli::render_ratatui::display_width(frame) + 1;
+            let width = renderer.width().saturating_sub(prefix);
             let _ = renderer.draw_spinner(
                 frame,
                 &tool.live_line(std::time::Instant::now(), width),
@@ -198,6 +200,13 @@ fn commit_running_tool_panel<B: ratatui::backend::Backend>(
     }
 }
 
+/// The user answered the prompt a running call was waiting on.
+fn prompt_answered(running: &mut Option<running_tool::RunningTool>, now: std::time::Instant) {
+    if let Some(tool) = running {
+        tool.restart_clock(now);
+    }
+}
+
 /// What the frame loop does next after one stream frame.
 #[derive(Debug)]
 enum FrameOutcome {
@@ -307,7 +316,6 @@ fn apply_frame<B: ratatui::backend::Backend>(
             {
                 tool.asked = true;
                 tool.where_label = frame.where_label.clone();
-                tool.started_at = std::time::Instant::now();
             }
             FrameOutcome::OpenPrompt(Box::new(msg))
         }
@@ -338,22 +346,9 @@ async fn handle_stream_frame(
 ) -> Result<bool> {
     status.frame(&msg);
     match msg {
-        Response::KeepAlive | Response::ToolFinished { .. } => {
-            if matches!(msg, Response::KeepAlive) {
-                draw_spinner_tick(renderer, spin, typeahead.text(), sb, running.as_ref());
-                return Ok(false);
-            }
-            let outcome = apply_frame(
-                msg,
-                renderer,
-                transcript,
-                sb,
-                md,
-                render_width,
-                response_started,
-                running,
-            );
-            Ok(matches!(outcome, FrameOutcome::EndTurn))
+        Response::KeepAlive => {
+            draw_spinner_tick(renderer, spin, typeahead.text(), sb, running.as_ref());
+            Ok(false)
         }
         _ => {
             let outcome = apply_frame(
@@ -371,6 +366,7 @@ async fn handle_stream_frame(
                 FrameOutcome::EndTurn => Ok(true),
                 FrameOutcome::OpenPrompt(msg) => {
                     handle_tool_or_cred_prompt(*msg, tx, renderer, stdin, sb, status).await?;
+                    prompt_answered(running, std::time::Instant::now());
                     Ok(false)
                 }
             }

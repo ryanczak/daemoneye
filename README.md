@@ -285,7 +285,7 @@ The status bar's grants segment draws the daemon's view of the same state, so yo
 
 **Remote hosts — first connection** — The first connection to a configured `[hosts]` entry is made **before any shell opens there**: if no ControlMaster is running for the host, the daemon runs `ssh -M -N -f` itself and handles what comes back. A password or key-passphrase prompt is asked **in the chat** (never typed into a shell, so a shell's first command can never be eaten by ssh's own prompt); an unknown host key is refused — accept the fingerprint once from your own terminal, and later connections reuse it. Shells opened after that reuse the master for 10 minutes (`ControlPersist=10m`) without asking again. A Ghost Shell never asks: its connections run with `BatchMode=yes`, so a host that wants a credential fails for it at once with a clear error instead of hanging.
 
-**Tool call history** — For silent tools (reads, memory, search, terminal context, etc.) that don't require an approval prompt, DaemonEye renders a compact history line in chat: `▸ tool(args)` when the tool starts, then `⎿ detail · Xs` when it finishes. The spinner shows a live elapsed timer between the two lines so you always know what the AI is doing and how long it has been running.
+**Tool call history** — While a tool runs, the line above the input box names it, what it is acting on and how long it has been running. Each call then leaves one panel in the chat, above its output: what it acted on, and how long it took or why it ran without asking (`auto-approved: safe`, `session`, `config` or `yolo`). A command you approved yourself is not drawn a second time.
 
 ---
 

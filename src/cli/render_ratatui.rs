@@ -571,7 +571,7 @@ pub(crate) fn picker_window(len: usize, selected: usize, height: usize) -> (usiz
     (start, start + height)
 }
 
-pub(crate) fn truncate_with_ellipsis(s: &str, max: usize) -> String {
+fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     if Span::raw(s).width() <= max {
         s.to_string()
     } else if max == 0 {
@@ -600,7 +600,7 @@ pub(crate) fn take_width(s: &str, max: usize) -> String {
 }
 
 /// The display width of `s` in terminal columns.
-pub(crate) fn take_width_width(s: &str) -> usize {
+pub(crate) fn display_width(s: &str) -> usize {
     ratatui::text::Span::raw(s).width()
 }
 

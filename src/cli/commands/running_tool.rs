@@ -48,6 +48,12 @@ impl RunningTool {
         }
     }
 
+    /// The user has answered this call's prompt: the time they took is not
+    /// the tool's, so the clock starts here.
+    pub(super) fn restart_clock(&mut self, now: Instant) {
+        self.started_at = now;
+    }
+
     /// The panel's title: the where-label when there is one, else the tool.
     fn title(&self) -> String {
         self.where_label
@@ -107,31 +113,36 @@ impl RunningTool {
 
     /// The live region's spinner-row text while the call runs:
     /// `<tool> <subject> · <age>`, where the subject is the first approval
-    /// line or the summary. Cut to the row's width with `…`; the age is
-    /// never the part that is cut.
+    /// line or the summary; of a multi-line one, its first line and `…`. Cut
+    /// to `width` with `…`; the age is never the part that is cut.
     pub(super) fn live_line(&self, now: Instant, width: usize) -> String {
-        let subject = self
-            .lines
-            .first()
-            .cloned()
-            .unwrap_or_else(|| self.summary.clone());
-        let age = crate::shell::status::format_age(now.elapsed().as_secs());
+        let subject = first_line(self.lines.first().unwrap_or(&self.summary));
+        let ran = now.saturating_duration_since(self.started_at);
+        let age = crate::shell::status::format_age(ran.as_secs());
         let full = if subject.is_empty() {
             format!("{} · {}", self.tool, age)
         } else {
             format!("{} {} · {}", self.tool, subject, age)
         };
-        let full_width = crate::cli::render_ratatui::take_width_width(&full);
+        let full_width = crate::cli::render_ratatui::display_width(&full);
         if full_width <= width {
             return full;
         }
-        let age_width = crate::cli::render_ratatui::take_width_width(&age);
+        let age_width = crate::cli::render_ratatui::display_width(&age);
         let head_width = width.saturating_sub(age_width + 4).max(1);
         let head = crate::cli::render_ratatui::take_width(
             &format!("{} {}", self.tool, subject),
             head_width,
         );
         format!("{head}… · {age}")
+    }
+}
+
+/// The first line of `text`, marked with `…` when more follow.
+fn first_line(text: &str) -> String {
+    match text.trim().split_once('\n') {
+        Some((first, _)) => format!("{} …", first.trim_end()),
+        None => text.trim().to_string(),
     }
 }
 
@@ -193,6 +204,16 @@ mod tests {
     }
 
     #[test]
+    fn the_live_age_counts_from_the_start() {
+        let t = running();
+        for (secs, want) in [(0, " · 0s"), (12, " · 12s"), (75, " · 1m")] {
+            let now = t.started_at + std::time::Duration::from_secs(secs);
+            let line = t.live_line(now, 80);
+            assert!(line.ends_with(want), "{secs}s after the start: {line}");
+        }
+    }
+
+    #[test]
     fn live_line_uses_the_first_approval_line_as_subject() {
         let mut t = running();
         t.lines = vec!["df -h".to_string()];
@@ -217,7 +238,7 @@ mod tests {
         assert_eq!(age, "0s", "the age survives the cut: {line}");
         assert!(line.contains('…'), "the head is cut: {line}");
         assert!(
-            crate::cli::render_ratatui::take_width_width(&line) <= 40,
+            crate::cli::render_ratatui::display_width(&line) <= 40,
             "the line fits the row: {line}"
         );
     }
