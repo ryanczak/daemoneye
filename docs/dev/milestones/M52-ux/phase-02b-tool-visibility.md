@@ -1,11 +1,25 @@
 # Phase 02b — tool-visibility: the chat shows what is running, and what was approved without asking
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: [bug-02b-1](bugs/bug-02b-1.md), [bug-02b-2](bugs/bug-02b-2.md), [bug-02b-3](bugs/bug-02b-3.md), [bug-02b-4](bugs/bug-02b-4.md), [bug-02b-5](bugs/bug-02b-5.md))
 **Drafted:** 2026-12-20
 **Depends on:** phase 02a
 **Estimated diff:** about +450 / -60 lines, more than half of them tests.
 **Tags:** language=rust, kind=feature, size=m
+
+## Outstanding work (bounce 1, 2026-12-20): do only this
+
+The Statement of work is in the tree at `a76e02d0` and stays. Five bugs are open, and acceptance criteria 5 to 9 fail until they are fixed:
+
+- [bug-02b-1](bugs/bug-02b-1.md) (major): the live line's age is always `0s`, and its test was changed to expect that.
+- [bug-02b-2](bugs/bug-02b-2.md) (major): the clock restarts when the approval prompt arrives, not when the user answers.
+- [bug-02b-3](bugs/bug-02b-3.md) (major): a cut live line loses its elapsed time.
+- [bug-02b-4](bugs/bug-02b-4.md) (minor): a multi-line command runs its lines together in the live row.
+- [bug-02b-5](bugs/bug-02b-5.md) (nit): `handle_stream_frame` has a second arm that repeats the first.
+
+Closed file list: `src/cli/commands/running_tool.rs`, `src/cli/commands/stream_ask.rs`, `src/cli/commands/stream_ask_tests.rs`, and this doc's Update Log. **Make the first edit by turn 10:** the four new tests, which must fail before the fix. The edit order further down is for the first round.
+
+The architect may take this fix over instead of dispatching it again.
 
 ## Goal
 
@@ -69,6 +83,9 @@ Replace `pending_tool: Option<(String, Vec<String>)>` with `running: Option<Runn
 3. The live line is cut at the end, age included → `the_running_line_fits_every_width` fails.
 4. `ToolFinished` ignores the id → `a_finish_for_another_call_leaves_the_running_tool` fails.
 5. The panel's `auto-approved` label is dropped → `an_auto_approved_command_shows_above_its_output` fails.
+6. (Bounce 1) The live line's age is `now.elapsed()`, as at `a76e02d0` → `the_live_age_counts_from_the_start` fails.
+7. (Bounce 1) The clock restarts in `apply_frame`'s `ApprovalPrompt` arm and not after the answer, as at `a76e02d0` → `the_clock_restarts_when_the_user_answers` fails.
+8. (Bounce 1) `draw_spinner_tick` gives the live line the row's width less 2, as at `a76e02d0` → `the_live_row_keeps_its_age_when_cut` fails.
 
 **Do not report a mutation as failing unless the kept, named test is what failed. Paste a failure only from a run you made at that step.**
 
@@ -76,15 +93,20 @@ Replace `pending_tool: Option<(String, Vec<String>)>` with `running: Option<Runn
 
 1. **Break down** — write your task list into the Update Log, following the edit order.
 2. **Implement** — the seven parts of the Statement of work and the eight named tests.
-3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the five mutation checks.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the five mutation checks (bounce 1: only checks 6, 7 and 8).
 4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry, with each mutation's failed test name and its `test result:` line.
 
-## Acceptance criteria (1–3 fail today; run each from `bash -c '…'`, once)
+## Acceptance criteria (5–9 fail today; run each from `bash -c '…'`, once)
 
 1. `for t in a_running_tool_shows_in_the_live_region an_auto_approved_command_shows_above_its_output a_prompted_call_is_not_drawn_twice a_quiet_tool_gets_one_panel_with_its_time a_credential_prompt_shows_the_command_first an_interrupt_shows_the_running_tool the_running_line_fits_every_width a_finish_for_another_call_leaves_the_running_tool; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
 2. `grep -rn 'pending_tool' src/cli` prints nothing.
 3. `grep -c 'ToolApproved' src/cli/commands/stream_ask.rs` prints at least `1`.
 4. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+5. (bugs 1 to 4) `for t in the_live_age_counts_from_the_start the_clock_restarts_when_the_user_answers the_live_row_keeps_its_age_when_cut a_multi_line_command_shows_its_first_line; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing. Today it prints all four names.
+6. ([bug-02b-1](bugs/bug-02b-1.md)) `grep -n 'now\.elapsed()' src/cli/commands/running_tool.rs` prints nothing. Today it prints line 118.
+7. ([bug-02b-1](bugs/bug-02b-1.md)) `grep -c 'thread::sleep' src/cli/commands/stream_ask_tests.rs` prints `0`. Today it prints `1`.
+8. (bugs 1 to 3) Mutation checks 6, 7 and 8 each make their named test FAIL. Paste each failed test name and its `test result:` line from that run. Today the three tests do not exist.
+9. ([bug-02b-5](bugs/bug-02b-5.md)) `grep -c 'KeepAlive | Response::ToolFinished' src/cli/commands/stream_ask.rs` prints `0`. Today it prints `1`.
 
 The reviewer runs the real chat in a throwaway HOME: a `safe` command, a granted one, an approved one, `read_file`, a long `watch_shell`, and an interrupt during a tool.
 
@@ -314,3 +336,42 @@ kill: (-463440): No such process
 **Commit:** a76e02d0cd1036b91ba1d121f39c7fa401e1d7bb
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-20 (bounced)
+
+- **Gates, re-run independently:** `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` exit 0, with no warnings. 4841 lib tests pass, 0 failed, 10 ignored, and all 16 `test result:` lines are `ok`.
+- **Criteria 1–4 re-run:** 1 and 2 print nothing, 3 prints `1`, 4 prints `0`.
+- **Mutations 1–5:** read in the session log (turns 208 to 212). Each run filtered to its named test, which failed, and each file was restored. The pasted output for 2 to 5 lacks the test's name.
+- **Live check:** a debug build of this tree, a throwaway HOME, a private tmux server 120 columns wide, GLM-5.3-Flash. It covers 02a's frames too. These rows are cut at the right:
+
+```
+╭─ matt@pinky:new ───────────────        a read-only command, not asked
+  df -h /
+╰──────────────── auto-approved: safe ─╯
+╭─ output ───────────────────────
+  /dev/nvme0n1p2  915G  181G  688G  21% /
+
+╭─ list_shells ──────────────────        a quiet tool: one panel, with its time
+  ▸ all
+╰───────────────────────────── ✓ 0.0s ─╯
+
+╭─ matt@pinky:s0 ────────────────        an asked command: its approval panel, then only its output
+    run a command
+    sleep 8
+  ✓ approved
+╭─ output ───────────────────────
+  [ran in shell s0]
+
+╭─ matt@pinky:s0 ────────────────        Ctrl-C during an auto-approved sleep 30
+  sleep 30
+╰───────────── auto-approved: session ─╯
+╭─ result ───────────────────────
+  ⊘ interrupted
+
+(*) run_terminal_command sleep 8; echo woke · 0s        WRONG: 0s for all 8 seconds
+```
+
+- **Live check, the rest:** `read_file` and `watch_shell` each got one panel with their time (`✓ 0.0s`, `✓ 10.6s`). The live line named the tool every time, but its age never moved, and a command too long for the row showed no age at all. Not run live: a sudo password prompt, YOLO and a config allow.
+- **`SystemMsg` commits the panel.** Point 4 does not list it. While a tool runs, the daemon sends one on the turn's connection only when the turn is cancelled, and there the panel belongs above the cancel line. No bug filed.
+- **Findings:** [bug-02b-1](bugs/bug-02b-1.md), [bug-02b-2](bugs/bug-02b-2.md) and [bug-02b-3](bugs/bug-02b-3.md) (major), [bug-02b-4](bugs/bug-02b-4.md) (minor), [bug-02b-5](bugs/bug-02b-5.md) (nit). Criteria 5 to 9 and mutations 6 to 8 were added. Criteria 5, 6, 7 and 9 were run on the current tree and fail; 8 waits for the new tests.
+- **Next:** the architect may take this fix over.
