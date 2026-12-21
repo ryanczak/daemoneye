@@ -27,11 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 01 chat-text-order
+**Active phase:** M52 phase 02a tool-frames
+([`phase-02a-tool-frames.md`](milestones/M52-ux/phase-02a-tool-frames.md)),
+todo, drafted 2026-12-20 (02 split into 02a daemon and 02b client).
+Phase 01 chat-text-order
 ([`phase-01-chat-text-order.md`](milestones/M52-ux/phase-01-chat-text-order.md)),
-done 2026-12-20 (approved first try). Phase 02 tool-visibility is next, not
-drafted yet.
-
+done 2026-12-20 (approved first try).
 M51 history: Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
 done 2026-12-19 (architect, directly; `architecture.md` § 1 / § 4 wording PE-approved).
