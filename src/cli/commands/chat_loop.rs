@@ -159,121 +159,152 @@ async fn dispatch_local_or_slash(
     transcript: &mut crate::cli::transcript::Transcript,
     sb: &mut crate::cli::status_bar::StatusModel,
 ) -> QueryDispatch {
-    if query == "/exit" || query == "/quit" || query == "exit" || query == "quit" {
-        return QueryDispatch::Exit;
-    }
-    if query == "/help" || query == "help" || query == "?" || query == "/?" {
-        let _ = renderer.commit(HELP_TEXT);
-        let _ = renderer.commit("\n");
-        return QueryDispatch::Handled;
-    }
-    if let Some(host) = shell_command(query) {
-        handle_shell_open_slash(host, stdin, sigwinch, renderer).await;
-        return QueryDispatch::Handled;
-    }
-    if super::slash::sandbox::sandbox_command(query).is_some() {
-        super::slash::sandbox::handle_sandbox_slash(
-            query,
-            slash::SlashCtx {
+    use crate::slash_commands::Command;
+    // The table decides. A bare-word alias (`help`, `?`, `exit`, `quit`) is
+    // the command only when it is the whole line, which the lookup already
+    // enforces; a lookup miss is refused as an unknown command when it is
+    // command-shaped, and goes to the model otherwise.
+    let Some((row, rest)) = crate::slash_commands::lookup(query) else {
+        if query.starts_with('/') {
+            let first = query.split_whitespace().next().unwrap_or("");
+            if slash::is_command_shaped(first) {
+                let _ = renderer.commit(&format!("  ✗ unknown command: {first} (try /help)\n"));
+                return QueryDispatch::Handled;
+            }
+        }
+        return QueryDispatch::SendToModel;
+    };
+    match row.id {
+        Command::Exit => QueryDispatch::Exit,
+        Command::Clear => {
+            *session_id = uuid::Uuid::new_v4().to_string();
+            reset_for_new_session(sb, transcript, session_id);
+            QueryDispatch::ResetSession
+        }
+        Command::Shell => {
+            handle_shell_open_slash(
+                if rest.is_empty() { None } else { Some(rest) },
+                stdin,
+                sigwinch,
                 renderer,
-                session_id,
-                model,
-                context_window,
-                current_prompt,
-                transcript,
-                sb,
-            },
-            stdin,
-            sigwinch,
-        )
-        .await;
-        return QueryDispatch::Handled;
-    }
-    if let Some(id) = attach_target(query) {
-        match id {
-            Some(id) => {
-                if let Err(e) = crate::cli::attach::run_attach(stdin, sigwinch, renderer, id).await
-                {
-                    let _ = renderer.commit(&format!("  ✗ attach {id}: {e}\n"));
+            )
+            .await;
+            QueryDispatch::Handled
+        }
+        Command::Sandbox => {
+            super::slash::sandbox::handle_sandbox_slash(
+                query,
+                slash::SlashCtx {
+                    renderer,
+                    session_id,
+                    model,
+                    context_window,
+                    current_prompt,
+                    transcript,
+                    sb,
+                },
+                stdin,
+                sigwinch,
+            )
+            .await;
+            QueryDispatch::Handled
+        }
+        Command::Attach => {
+            match if rest.is_empty() { None } else { Some(rest) } {
+                Some(id) => {
+                    if let Err(e) =
+                        crate::cli::attach::run_attach(stdin, sigwinch, renderer, id).await
+                    {
+                        let _ = renderer.commit(&format!("  ✗ attach {id}: {e}\n"));
+                    }
+                }
+                None => {
+                    if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
+                        let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
+                    }
                 }
             }
-            None => {
-                if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
-                    let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
+            QueryDispatch::Handled
+        }
+        Command::Agents => {
+            if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
+                let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
+            }
+            QueryDispatch::Handled
+        }
+        Command::Log => {
+            match if rest.is_empty() { None } else { Some(rest) } {
+                Some(id) => {
+                    if let Err(e) =
+                        crate::cli::tail::run_log_viewer(stdin, sigwinch, renderer, id).await
+                    {
+                        let _ = renderer.commit(&format!("  ✗ log {id}: {e}\n"));
+                    }
+                }
+                None => {
+                    let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
+                }
+            }
+            QueryDispatch::Handled
+        }
+        Command::Tail => {
+            match if rest.is_empty() { None } else { Some(rest) } {
+                Some(id) => {
+                    if let Err(e) =
+                        crate::cli::tail::run_tail_viewer(stdin, sigwinch, renderer, id).await
+                    {
+                        let _ = renderer.commit(&format!("  ✗ tail {id}: {e}\n"));
+                    }
+                }
+                None => {
+                    let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
+                }
+            }
+            QueryDispatch::Handled
+        }
+        Command::Skill => {
+            if let Some(dispatch) = skill_dispatch(query) {
+                return dispatch;
+            }
+            QueryDispatch::SendToModel
+        }
+        Command::Help => {
+            let width = crate::cli::render::terminal_width();
+            let _ = renderer.commit_styled(&crate::cli::commands::help::help_lines(width));
+            let _ = renderer.commit("\n");
+            QueryDispatch::Handled
+        }
+        // The daemon round-trips and the client-side renders: the rest of the
+        // line is theirs, but a command with no arguments that got some shows
+        // its usage and does nothing.
+        _other => {
+            if crate::slash_commands::refuses_args(row, rest) {
+                let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
+                return QueryDispatch::Handled;
+            }
+            let outcome = slash::handle_slash(
+                slash::SlashCtx {
+                    renderer,
+                    session_id,
+                    model,
+                    context_window,
+                    current_prompt,
+                    transcript,
+                    sb,
+                },
+                query,
+            )
+            .await;
+            match outcome {
+                slash::SlashOutcome::Handled => QueryDispatch::Handled,
+                slash::SlashOutcome::NotACommand => {
+                    let _ = renderer
+                        .commit(&format!("  ✗ unknown command: {} (try /help)\n", row.name));
+                    QueryDispatch::Handled
                 }
             }
         }
-        return QueryDispatch::Handled;
     }
-    if let Some(id) = log_command(query) {
-        match id {
-            Some(id) => {
-                if let Err(e) =
-                    crate::cli::tail::run_log_viewer(stdin, sigwinch, renderer, id).await
-                {
-                    let _ = renderer.commit(&format!("  ✗ log {id}: {e}\n"));
-                }
-            }
-            None => {
-                let _ = renderer.commit("  usage: /log <log id>  (see /logs)\n");
-            }
-        }
-        return QueryDispatch::Handled;
-    }
-    if query == "/tail"
-        || query == "/watch"
-        || query.starts_with("/tail ")
-        || query.starts_with("/watch ")
-    {
-        match query.split_whitespace().nth(1) {
-            Some(id) => {
-                if let Err(e) =
-                    crate::cli::tail::run_tail_viewer(stdin, sigwinch, renderer, id).await
-                {
-                    let _ = renderer.commit(&format!("  ✗ tail {id}: {e}\n"));
-                }
-            }
-            None => {
-                let _ = renderer.commit("  usage: /tail <shell id>  (see /shells)\n");
-            }
-        }
-        return QueryDispatch::Handled;
-    }
-    if query == "/clear" || query == "/new" {
-        *session_id = uuid::Uuid::new_v4().to_string();
-        reset_for_new_session(sb, transcript, session_id);
-        return QueryDispatch::ResetSession;
-    }
-
-    if let Some(dispatch) = skill_dispatch(query) {
-        return dispatch;
-    }
-    if query.starts_with('/') {
-        let outcome = slash::handle_slash(
-            slash::SlashCtx {
-                renderer,
-                session_id,
-                model,
-                context_window,
-                current_prompt,
-                transcript,
-                sb,
-            },
-            query,
-        )
-        .await;
-        match outcome {
-            slash::SlashOutcome::Handled => return QueryDispatch::Handled,
-            slash::SlashOutcome::NotACommand => {
-                let first = query.split_whitespace().next().unwrap_or("");
-                if slash::is_command_shaped(first) {
-                    let _ = renderer.commit(&format!("  ✗ unknown command: {first} (try /help)\n"));
-                    return QueryDispatch::Handled;
-                }
-            }
-        }
-    }
-    QueryDispatch::SendToModel
 }
 
 fn init_chat_status_model(
@@ -347,7 +378,6 @@ async fn run_greeting_turn(
     }
     settle_typeahead(&typeahead, queued_message, input_state);
 }
-
 fn echo_user_turn(
     query: &str,
     user_host: &str,

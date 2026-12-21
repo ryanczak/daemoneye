@@ -7,6 +7,7 @@ mod chat;
 mod chat_presence;
 mod config_cmd;
 mod costs;
+pub(crate) mod help;
 mod interrupt;
 pub(crate) mod ipc_client;
 mod lifecycle;
