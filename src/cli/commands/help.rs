@@ -287,6 +287,14 @@ mod tests {
     }
 
     #[test]
+    fn end_to_end_render_for_the_update_log() {
+        for line in help_lines(80) {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            println!("{text}");
+        }
+    }
+
+    #[test]
     fn help_for_one_command() {
         for token in ["shells", "/shells"] {
             let lines = command_help_lines(token).expect("shells resolves");
