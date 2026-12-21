@@ -1,7 +1,7 @@
 # Phase 02b — tool-visibility: the chat shows what is running, and what was approved without asking
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-20
 **Depends on:** phase 02a
 **Estimated diff:** about +450 / -60 lines, more than half of them tests.
@@ -176,3 +176,141 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered ou
 **DoD gates:** `cargo fmt --all -- --check` clean; `cargo build` clean (0
 warnings); `cargo clippy --all-targets --all-features -- -D warnings` clean;
 `cargo test` 5019 passed / 0 failed.
+
+### Update — 2026-12-21 07:02 (complete, server-authored)
+
+**Summary:** Phase 02b (tool-visibility) is implemented and committed (`a76e02d0`); the phase doc and milestone README are left at `in-progress` with a started entry, per the executor contract — no `(complete)` entry written.
+
+What I built:
+- `src/cli/commands/running_tool.rs` (new, 137 production lines): `RunningTool` holds the call's id, tool, summary, approval facts (`source`/`where_label`/`lines`), asked-flag, clock and drawn-flag. Pure `title`/`body`/`label`/`live_line` logic, plus `commit_panel` (commits once via `commit_panel_labeled`, pushes a `Block::ToolPanel` to the transcript, never for an asked call) — 10 unit tests co-located.
+- `apply_frame` drives it: `ToolStarted` opens the tool; `ToolApproved` stores the approval facts; `ApprovalPrompt` marks asked and restarts the clock; `ToolResult`/`CredentialPrompt`/`Ok`/`Error`/`SystemMsg`/early exits commit the panel first; `ToolFinished` with a matching id commits with the runtime label and clears, a mismatched id commits nothing and leaves the tool running, and no running tool keeps the bare `result` panel. `pending_tool` is fully gone.
+- `draw_spinner_tick` shows `<tool> <subject> · <age>` from both ticks and `KeepAlive` (0 dots, width-cut with `…`, age never cut) using `format_age`; `take_width`/`truncate_with_ellipsis` are now `pub(crate)` and a `live_rows` test helper was added to `test_support`.
+- All 8 named tests exist in `stream_ask_tests.rs`; the harness uses `RunningTool`.
+
+**Deviations / notes for review:**
+- I added `take_width_width` (a one-line display-width helper in `render_ratatui.rs`) rather than making `Span::raw(s).width()` calls in the caller — smallest change consistent with Fact 6's "make one of them `pub(crate)` rather than writing a third"; `truncate_with_ellipsis` and `take_width` are both `pub(crate)` now.
+- The interrupt/cred-prompt early-exit path goes through one shared `commit_running_tool_panel` function that the tests also call, per Fact 1.
+- A `ToolFinished` for a *different* id while another tool runs draws nothing (the spec's "keeps today's bare `result` panel" applies only when no tool is running — Fact 5's older-daemon case).
+- No hygiene allowlist line was needed (`stream_ask.rs` is 560 production lines; `ask_with_session_ratatui` 131; longest fn 25).
+
+**End-to-end verification:** all four acceptance criteria pass (test-name grep silent; `grep pending_tool src/cli` empty; `grep -c ToolApproved` = 1; preservation grep = 0, full suite 5019 passed / 0 failed). All five mutation checks run once each — each made exactly the named test FAIL (`test result: FAILED. 0 passed; 1 failed`), files restored and `cmp`-confirmed identical afterwards. `cargo fmt --all -- --check`, `cargo build` (0 warnings), `clippy -D warnings`, and `cargo test` (5019/0) all clean. Evidence pasted into the phase doc's end-to-end Update Log entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.19s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.45s
+
+
+TEST
+_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (462762): No such process
+kill: (-463440): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-02b-tool-visibility.md` — +76 -1
+- `src/cli/commands/running_tool.rs` — +224 -0
+- `src/cli/commands/stream_ask.rs` — +118 -48
+- `src/cli/commands/stream_ask_tests.rs` — +355 -4
+- `src/cli/render_ratatui.rs` — +26 -5
+
+**Commit:** a76e02d0cd1036b91ba1d121f39c7fa401e1d7bb
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
