@@ -1252,6 +1252,63 @@ mod streaming {
     use super::scripted::{await_input_with, markers_for_sent_command, nonce_of};
     use super::*;
     use crate::shell::client::client_read::OutputCutter;
+
+    /// `the_reader_publishes_the_output_so_far` (M52 03a): over a socket pair,
+    /// the `watch` receiver sees the command's first line before the command
+    /// ends — the read loop publishes the tail as chunks arrive, not only at
+    /// the end.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_reader_publishes_the_output_so_far() {
+        let (host, tx) = spawn_stream().await;
+        let path = host.path.clone();
+        let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
+        let client = tokio::spawn(async move {
+            run_command_with_prompts_and_live(
+                &path,
+                "echo publish",
+                "bash",
+                Duration::from_secs(30),
+                |_: &str| std::future::ready(PromptReply::Wait),
+                Some(&live_tx),
+            )
+            .await
+        });
+        let sent = await_input_with(|| host.backend.writes()).await;
+        let (begin, end) = markers_for_sent_command(&sent);
+        let publisher = tokio::spawn(async move {
+            let _ = tx.send(begin);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = tx.send(b"first line\r\n".to_vec());
+            // Wait until the receiver has seen the first line, then end the
+            // command: the observation must be possible before the end.
+            for _ in 0..500 {
+                let window = live_rx.borrow().clone();
+                if String::from_utf8_lossy(&window).contains("first line") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let window = live_rx.borrow().clone();
+            let seen = String::from_utf8_lossy(&window);
+            assert!(
+                seen.contains("first line"),
+                "the receiver saw the first line before the command ended: {seen:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = tx.send(end);
+        });
+        let outcome = client
+            .await
+            .expect("the client task joins")
+            .expect("the command completes");
+        publisher.await.expect("the publisher task joins");
+        assert_eq!(outcome.exit_code, 0, "the scripted exit code is real");
+        let text = String::from_utf8_lossy(&outcome.output);
+        assert!(
+            text.contains("first line"),
+            "the final outcome still carries the full output: {text:?}"
+        );
+    }
     use crate::shell::host::{ShellBackend, bind, serve};
     use std::sync::Mutex;
 

@@ -771,6 +771,63 @@ mod approved_path_tests {
             .collect()
     }
 
+    /// `a_foreground_command_shows_its_output_as_it_runs` (M52 03a): a real
+    /// bash runs `echo one; sleep 2; echo two`; a `ToolOutput` frame holding
+    /// `one` arrives before the `ToolResult`, and the result carries both
+    /// lines exactly as a run without the tail would.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_foreground_command_shows_its_output_as_it_runs() {
+        let (_home, _dir) = crate::test_home();
+        let sid = "sess-03a-live";
+        let id = crate::shell::spawn_for(
+            crate::shell::registry(),
+            Owner::Chat(sid.to_string()),
+            5,
+            false,
+            |id| Box::pin(spawn_in_process_host(id)),
+        )
+        .await
+        .expect("the session's shell opens");
+        let reply = approval_reply("fg-83");
+        let frames = drive(
+            sid,
+            &foreground_call("echo one; sleep 2; echo two", None, 20),
+            &reply,
+        )
+        .await;
+        let result_pos = frames
+            .iter()
+            .position(|f| matches!(f, Response::ToolResult { .. }))
+            .expect("the command produces a result");
+        let live: Vec<&Vec<String>> = frames[..result_pos]
+            .iter()
+            .filter_map(|f| match f {
+                Response::ToolOutput { lines, .. } => Some(lines),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            live.iter()
+                .any(|lines| lines.iter().any(|l| l.contains("one"))),
+            "a ToolOutput holding `one` went out before the ToolResult: {frames:?}"
+        );
+        assert!(
+            !live
+                .iter()
+                .any(|lines| lines.iter().any(|l| l.contains("two"))),
+            "`two` is printed only after the sleep, so no early tail names it: {live:?}"
+        );
+        let out = tool_result(&frames);
+        assert!(
+            out.contains("one") && out.contains("two"),
+            "the result is the same as without the tail: {out}"
+        );
+        assert!(
+            out.contains(&format!("[ran in shell {}]", id.as_str())),
+            "the result names the shell it ran in: {out}"
+        );
+    }
+
     fn foreground_call(cmd: &str, host: Option<&str>, timeout_secs: u64) -> PendingCall {
         PendingCall {
             id: "fg-83".to_string(),

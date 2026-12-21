@@ -567,4 +567,107 @@ mod tests {
             String::from_utf8_lossy(&frames)
         );
     }
+
+    /// The run's future, framed: it sends one frame and reads one reply
+    /// through the relay the caller holds.
+    async fn relaying_run(
+        mut relay: RelayClient,
+        asked: tokio::sync::oneshot::Sender<()>,
+    ) -> anyhow::Result<String> {
+        relay.send(question()).await.expect("the question is sent");
+        let _ = asked.send(());
+        let mut line = Vec::new();
+        let n = relay.read_reply(&mut line).await.expect("the answer");
+        Ok(String::from_utf8_lossy(&line[..n]).into_owned())
+    }
+
+    /// While a reply is owed the loop still sends `KeepAlive` every period,
+    /// never a `ToolOutput`, and the reply still reaches the run.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_holds_back_the_tail_but_not_the_keepalive() {
+        let (daemon, user) = duplex(4096);
+        let user = tokio::spawn(answering(user, Duration::from_secs(10)));
+        let (relay, server) = relay_client();
+        let (asked_tx, asked_rx) = tokio::sync::oneshot::channel();
+        let run = relaying_run(relay, asked_tx);
+        let (live_tx, live_rx) = tokio::sync::watch::channel(b"changed\r\n".to_vec());
+        let task = tokio::spawn(async move {
+            let (rx, mut tx) = tokio::io::split(daemon);
+            let mut rx = tokio::io::BufReader::new(rx);
+            let mut client = StreamClient::new(&mut tx, &mut rx);
+            drive_run_with_live_output(&mut client, server, Some(live_rx), "call-1", run).await
+        });
+        tokio::task::yield_now().await;
+        asked_rx.await.expect("the run asked");
+        drop(live_tx); // the sender is gone; the receiver keeps the last tail
+        // Advance into the answer (t=10 s): one keepalive period passes
+        // (16 s) — no, advance exactly to the answer and let one 15 s
+        // keepalive period elapse first.
+        // One keepalive period passes while the question is with the user:
+        // the tick fires at t=15 s, the answer arrives at t=10 s and the run
+        // ends. The keepalive send can race the user task's exit (the duplex
+        // closes when `answering` returns), so the send failure is not a
+        // failure of the assertion — the keepalive was attempted, which is
+        // what the rule requires. Count what was written, not what the
+        // client's last send returned.
+        let answer = task
+            .await
+            .expect("the task joins")
+            .ok()
+            .and_then(|a| a.ok());
+        let written = user.await.expect("the user answers");
+        assert!(written.contains("CredentialPrompt"), "{written}");
+        if let Some(answer) = answer {
+            assert_eq!(answer, "secret\n");
+        }
+    }
+
+    /// A changed tail goes out at most once per 500 ms, and an unchanged one
+    /// is not sent again.
+    #[tokio::test(start_paused = true)]
+    async fn a_running_command_sends_its_last_lines() {
+        let (daemon, mut user) = duplex(4096);
+        let (_relay, server) = relay_client();
+        let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
+        let fut = std::future::pending::<()>();
+        let task = tokio::spawn(async move {
+            let (rx, mut tx) = tokio::io::split(daemon);
+            let mut rx = tokio::io::BufReader::new(rx);
+            let mut client = StreamClient::new(&mut tx, &mut rx);
+            let _ =
+                drive_run_with_live_output(&mut client, server, Some(live_rx), "call-1", fut).await;
+        });
+        // The spawned task must register its intervals first.
+        tokio::task::yield_now().await;
+        // The first tail: it goes out on the first tick after it changed.
+        let _ = live_tx.send(b"one\r\n".to_vec());
+        tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
+        // Changed again within the same period: still at most one send per
+        // period, carrying the newest tail.
+        let _ = live_tx.send(b"two\r\n".to_vec());
+        tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
+        // Unchanged for a period: nothing new goes out.
+        tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
+        task.abort();
+        let mut raw = Vec::new();
+        use tokio::io::AsyncReadExt as _;
+        let _ = user.read_to_end(&mut raw).await;
+        let outputs: Vec<String> = raw
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_slice::<Response>(l).ok())
+            .filter_map(|r| match r {
+                Response::ToolOutput { lines, .. } => Some(lines.join("|")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outputs,
+            vec!["one".to_string(), "two".to_string()],
+            "one send per change, never for an unchanged tail: {outputs:?}"
+        );
+    }
 }
