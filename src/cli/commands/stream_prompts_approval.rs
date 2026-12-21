@@ -105,6 +105,19 @@ pub(super) fn approval_answer(
     }
 }
 
+/// The outcome sentence a session approval commits. The daemon's whole-gate
+/// offer is already the phrase `this session`; appending the usual
+/// `this session` tail would say it twice, so for that offer the tail is
+/// the sentence. A scope offer keeps it: `<gate> approved for <scope> this
+/// session`.
+fn approved_session_sentence(gate: &str, offer: &str) -> String {
+    if offer == "this session" {
+        format!("  ✓ approved — {gate} approved for this session\n")
+    } else {
+        format!("  ✓ approved — {gate} approved for {offer} this session\n")
+    }
+}
+
 /// The panel flow: commit the body, read one answer, commit the outcome
 /// line, return the answer. Holds no session state — the daemon keeps the
 /// grants, so this never auto-approves.
@@ -159,10 +172,7 @@ pub(super) async fn prompt_approval_ratatui(
         }
         Some(text) => match approval_answer(Some(text), frame) {
             crate::ipc::ApprovalAnswer::Session => {
-                let _ = renderer.commit(&format!(
-                    "  ✓ approved — {} approved for {} this session\n",
-                    frame.gate, session_label
-                ));
+                let _ = renderer.commit(&approved_session_sentence(&frame.gate, session_label));
             }
             crate::ipc::ApprovalAnswer::Once => {
                 let _ = renderer.commit("  ✓ approved\n");
@@ -319,6 +329,20 @@ mod tests {
                 "typed text redirects"
             );
         }
+    }
+
+    #[test]
+    fn a_session_approval_says_this_session_once() {
+        // The whole-gate offer is already the phrase, so the sentence says
+        // it once; a scope offer keeps the usual tail.
+        assert_eq!(
+            approved_session_sentence("file_edits", "this session"),
+            "  ✓ approved — file_edits approved for this session\n"
+        );
+        assert_eq!(
+            approved_session_sentence("file_edits", "file_edits"),
+            "  ✓ approved — file_edits approved for file_edits this session\n"
+        );
     }
 
     #[test]

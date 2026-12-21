@@ -1,7 +1,7 @@
 # Phase 03b: live-output-client
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03a (done)
 **Estimated diff:** ~250 lines with tests
 **Tags:** language=rust, kind=feature, size=s
@@ -105,3 +105,14 @@ The reviewer runs a real chat in a throwaway HOME: a long plain command, a progr
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-21 08:28
+
+**Started.** Task breakdown (edit order):
+
+1. Leftover 3b: `approval_sentence` pure function in `stream_prompts_approval.rs` + `a_session_approval_says_this_session_once` (both offers).
+2. Leftover 3a + step 1: `ToolApproved`-style lines capture on `ApprovalPrompt` in `apply_frame`; spinner row shows `"command"` quoted, cut at 40; `an_approved_command_is_shown_as_typed`.
+3. Step 1: `RunningTool` gains a live-lines field; `apply_frame` stores `ToolOutput` lines for the running call (ignored otherwise), `ToolResult` empties them.
+4. Step 2: drawing — shared method beside `draw_spinner` in `render_ratatui_draw.rs`, used by `draw_spinner_tick`; `render_spinner_region` swaps box for last four lines when nothing typed ahead; tab expansion to next multiple of 8, gray, two-space indent, `truncate_with_ellipsis`.
+5. Tests in `stream_ask_tests.rs` + `test_support` helper (last six rows of viewport) in `render_ratatui.rs`.
+6. Mutation checks 1–3, DoD commands, end-to-end evidence entry.
