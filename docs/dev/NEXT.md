@@ -29,7 +29,8 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M52 phase 01 chat-text-order
 ([`phase-01-chat-text-order.md`](milestones/M52-ux/phase-01-chat-text-order.md)),
-todo, drafted 2026-12-20, ready to dispatch.
+done 2026-12-20 (approved first try). Phase 02 tool-visibility is next, not
+drafted yet.
 
 M51 history: Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),

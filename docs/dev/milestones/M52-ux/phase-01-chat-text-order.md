@@ -1,7 +1,7 @@
 # Phase 01 — chat-text-order: the agent's text is on screen before the tool call it introduces
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-20
 **Depends on:** none
 **Estimated diff:** about +300 lines, more than half of them tests.
@@ -306,3 +306,14 @@ kill: (-118280): No such process
 **Commit:** 9ee67dd9981773aa3b4aab2af00915d09cfe5446
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-20
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (180 turns)
+- **Gates (independent re-run):** fmt, build (0 warnings), clippy and the full suite pass (4820 lib tests, 0 failed).
+- **Live check:** the same scripted model ran against the installed 2.23.0 and this build, in a throwaway HOME. 2.23.0 showed the bug in every case: "Let me check the disk.The disk is fine." below the command's output, no text above the approval panel, and the interrupted turn's text lost. This build shows the text above the output, the `read_file` panel, the approval panel and `⊘ interrupted`, and keeps the two texts on separate lines after a tool that sends no frame. The timeout, connection-error and re-issue paths were read in the diff, not driven live.
+- **Scope deviations:** a failed terminal write in `Token` and `flush_held_text` now prints to stderr instead of being ignored; `KeepAlive`'s spinner stays in `handle_stream_frame`; one extra test. All accepted.
+- **Nits (not filed):** `held_code_keeps_its_block_open` carries an unused-looking `code_rows` filter, and `text_line_tests.rs` sets a `scripts` approval its `read_file` call does not need.
+- **Calibration:** none
