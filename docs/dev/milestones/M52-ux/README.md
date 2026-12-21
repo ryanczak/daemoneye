@@ -110,7 +110,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | #  | Phase | Status |
 |----|-------|--------|
 | 01 | chat-text-order ([phase-01-chat-text-order.md](phase-01-chat-text-order.md)): flush held text before any frame that draws, and between model calls | done |
-| 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | in-progress |
+| 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | review      |
 | 02b | tool-visibility: the client draws them — the running tool in the live region, its panel before its output | todo |
 | 03a | live-output-daemon: a throttled, masked tail frame while a foreground command runs, local and remote | todo |
 | 03b | live-output-client: the tail drawn under the running tool, replaced by the final result | todo |

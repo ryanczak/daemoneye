@@ -1,7 +1,7 @@
 # Phase 02a — tool-frames: the daemon announces every tool call, and says how it was approved
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-20
 **Depends on:** phase 01
 **Estimated diff:** about +350 / -200 lines, more than half of them tests.
@@ -214,3 +214,143 @@ DoD commands: `cargo fmt --all -- --check` passes; `cargo build` clean (no
 warnings); `cargo clippy --all-targets --all-features -- -D warnings`
 passes; full `cargo test` green (4824 lib + all integration suites, 0
 failed, `test result: ok.` everywhere).
+
+### Update — 2026-12-21 05:33 (complete, server-authored)
+
+**Summary:** Phase 02a (tool-frames) is implemented and committed (`75dee075`, working tree clean). `execute_tool_call` now brackets every call that reaches the route with `ToolStarted`/`ToolFinished`; `PendingCall::should_emit_tool_feedback` and its tests are deleted. The new `Response::ToolApproved { id, source, where_label, lines }` frame (with `#[serde(default)]` on the last two, no protocol bump) is sent by `run_gate` after the audit event whenever it returns `Approved` without asking, and never when a person was asked; a failed send logs at debug and the call still runs. Summaries gained arms for background commands, `edit_file`, the script/runbook/kit writers and readers/deleters, `schedule_command` and `recall_context` — never carrying file content or memory values.
+
+All seven named tests exist and pass, all four acceptance criteria verified end-to-end from `bash -c` runs (criterion 2 greps clean, criterion 3 counts 2, criterion 4 shows 0 non-`ok.` lines), and all four mutation checks failed exactly the kept, named test before the file was restored (confirmed with `cmp`). DoD gates pass: `fmt --check`, `build` (zero warnings), `clippy -D warnings`, full `cargo test` green (4824 lib tests + all suites).
+
+**Notes for review**
+
+- Two adaptations beyond the phase doc's literal text: (1) Fact 2 named only the `dispatch_tests.rs`/`integration.rs` assertions, but the function also had two tests inside `src/ai/types/pending.rs` itself — deleted along with the function, since the full run would have gone red there regardless; (2) the summary test needed its own copy of `minimal_args` (private to `dispatch_tests.rs`, which sits at its hygiene cap — the test went into a new `dispatch_summary_tests.rs` per Fact 7's escape hatch) and skips `run_terminal_command`, whose parse path is `AiEvent::ToolCall` handled by the chat loop, not `dispatch_tool_event`; the foreground summary remains pinned by `pending.rs`'s existing test. No allowlist lines were added.
+- The YOLO case in `an_allow_names_its_source_to_the_client` runs on a fresh `SessionStore` — `decide()` gives a session grant precedence over YOLO, so reusing the session from the grant sub-case would have returned `Session`, not `Yolo`.
+- Test-fallout fixes were confined to the per-file frame-parsing helpers (`dispatch_config_tests.rs`, `dispatch_foreground.rs`, `artifact_gate_tests.rs`), dropping the three tool-frame kinds there while keeping every assertion as it was.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.90s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (334475): No such process
+kill: (-335174): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-02a-tool-frames.md` — +131 -1
+- `src/ai/tools/dispatch.rs` — +4 -0
+- `src/ai/tools/dispatch_summary_tests.rs` — +130 -0
+- `src/ai/tools/dispatch_tests.rs` — +0 -1
+- `src/ai/types/pending.rs` — +0 -221
+- `src/ai/types/pending_summary.rs` — +91 -2
+- `src/daemon/approval/ask.rs` — +16 -0
+- `src/daemon/approval/ask_tests.rs` — +174 -15
+- `src/daemon/executor/dispatch_config_tests.rs` — +15 -1
+- `src/daemon/executor/dispatch_foreground.rs` — +8 -0
+- `src/daemon/executor/knowledge/artifact_gate_tests.rs` — +14 -1
+- `src/daemon/executor/mod.rs` — +282 -25
+- `src/ipc.rs` — +48 -0
+- `src/ipc_types.rs` — +1 -0
+- `tests/integration.rs` — +0 -4
+
+**Commit:** 75dee0758e209b917d3268291a7b85bd839d4f38
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
