@@ -400,10 +400,7 @@ fn echo_body(query: &str) -> Vec<String> {
 /// or with a keyword like `help` or `clear` *does* reach the model and is
 /// echoed.
 fn should_echo(query: &str) -> bool {
-    !matches!(
-        query,
-        "/exit" | "/quit" | "exit" | "quit" | "/help" | "help" | "?" | "/?" | "/clear" | "/new"
-    )
+    crate::slash_commands::echoes(query)
 }
 
 /// Bottom-border context label for the user-echo panel.

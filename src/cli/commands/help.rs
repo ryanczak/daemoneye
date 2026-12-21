@@ -156,14 +156,9 @@ pub fn command_help_lines(token: &str) -> Option<Vec<Line<'static>>> {
     Some(lines)
 }
 
-/// The note line `/help <unknown>` prints.
-pub fn unknown_command_note(token: &str) -> String {
-    format!("✗ no command: {token} (try /help)")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{command_help_lines, help_lines, unknown_command_note};
+    use super::{command_help_lines, help_lines};
     use crate::slash_commands::{Group, TABLE};
 
     fn plain(line: &ratatui::text::Line<'_>) -> String {
@@ -323,9 +318,5 @@ mod tests {
             "every form is shown: {text:?}"
         );
         assert!(command_help_lines("nope").is_none());
-        assert_eq!(
-            unknown_command_note("/foo"),
-            "✗ no command: /foo (try /help)"
-        );
     }
 }
