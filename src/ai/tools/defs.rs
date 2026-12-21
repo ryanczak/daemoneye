@@ -79,7 +79,8 @@ pub static TOOLS: &[ToolDef] = &[
              long-running commands you want to keep going while you do something else. \
              Follow up with watch_shell to wait for a specific line of output or read_shell \
              to read what it has recorded so far. The command keeps running in that shell \
-             after this call returns. For file edits prefer edit_file; for file reads \
+             after this call returns. A sudo command must come first in it: the user is \
+             asked for the password only right after the start. For file edits prefer edit_file; for file reads \
              prefer read_file.",
         params: &[
             ParamDef {

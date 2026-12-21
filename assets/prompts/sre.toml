@@ -93,8 +93,11 @@ Non-obvious annotations that require a behavioural response:
   command may still be running.
 - Follow the run with `watch_shell` (block until a line appears or the command \
   exits) or `read_shell` (read what it has recorded so far).
-- Runs on the daemon host even if the user is SSH'd elsewhere. Supports sudo \
-  (chat prompt).
+- Runs on the daemon host even if the user is SSH'd elsewhere.
+- Supports sudo, with one limit: the user is asked for the password only right \
+  after the start. Put sudo first in the command (`sudo apt upgrade -y`, not \
+  `make && sudo make install`); one that needs its password later is stopped \
+  there, and its completion message says so.
 
 **`interactive=true`** — launch, do not wait:
 - For a program that does not exit: a TUI such as `vim`, `top` or `claude`, \

@@ -7,6 +7,8 @@ use crate::daemon::utils::{KEEPALIVE_PERIOD_SECS, send_response_split};
 use crate::ipc::{MAX_IPC_MESSAGE_BYTES, Response, read_bounded_line};
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncWrite};
+use tokio::sync::mpsc;
+use zeroize::Zeroizing;
 
 /// One end of the client connection the executor talks prompts and feedback
 /// over.
@@ -66,6 +68,96 @@ impl ToolClient for NoClient {
 
     async fn read_reply(&mut self, _line: &mut Vec<u8>) -> std::io::Result<usize> {
         Ok(0)
+    }
+}
+
+/// What a [`RelayClient`] passes to its [`RelayServer`].
+enum Relayed {
+    Frame(Box<Response>),
+    /// The next line from the user is wanted.
+    ReplyWanted,
+}
+
+/// The client of a task that outlives its tool call: it owns no part of the
+/// connection, and what it sends and reads goes through the [`RelayServer`]
+/// the tool call holds. Once that is gone, so is the user.
+pub struct RelayClient {
+    to_user: mpsc::Sender<Relayed>,
+    replies: mpsc::Receiver<Zeroizing<Vec<u8>>>,
+}
+
+/// The tool call's end of a relay.
+pub struct RelayServer {
+    from_task: mpsc::Receiver<Relayed>,
+    replies: mpsc::Sender<Zeroizing<Vec<u8>>>,
+}
+
+/// The two ends of a relay.
+pub fn relay_client() -> (RelayClient, RelayServer) {
+    let (to_user, from_task) = mpsc::channel(4);
+    let (reply_tx, reply_rx) = mpsc::channel(1);
+    (
+        RelayClient {
+            to_user,
+            replies: reply_rx,
+        },
+        RelayServer {
+            from_task,
+            replies: reply_tx,
+        },
+    )
+}
+
+impl ToolClient for RelayClient {
+    async fn send(&mut self, response: Response) -> anyhow::Result<()> {
+        self.to_user
+            .send(Relayed::Frame(Box::new(response)))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "the command was already running in the background. Put the sudo \
+                     command first, or run it with wait: true"
+                )
+            })
+    }
+
+    async fn read_reply(&mut self, line: &mut Vec<u8>) -> std::io::Result<usize> {
+        if self.to_user.send(Relayed::ReplyWanted).await.is_err() {
+            return Ok(0);
+        }
+        let Some(reply) = self.replies.recv().await else {
+            return Ok(0);
+        };
+        line.extend_from_slice(&reply);
+        Ok(reply.len())
+    }
+}
+
+impl RelayServer {
+    /// Pass the task's frames to `client` and the user's lines back, until the
+    /// task has asked for nothing for `quiet`, or has ended. A question that is
+    /// with the user is waited for as long as the task itself waits.
+    pub async fn serve<C: ToolClient>(mut self, client: &mut C, quiet: Duration) {
+        while let Ok(Some(relayed)) = tokio::time::timeout(quiet, self.from_task.recv()).await {
+            match relayed {
+                Relayed::Frame(frame) => {
+                    if client.send(*frame).await.is_err() {
+                        return;
+                    }
+                }
+                Relayed::ReplyWanted => {
+                    let mut line = Zeroizing::new(Vec::new());
+                    let read = tokio::select! {
+                        read = client.read_reply(&mut line) => read,
+                        // The task gave up on the answer.
+                        _ = self.from_task.recv() => return,
+                    };
+                    if !matches!(read, Ok(1..)) || self.replies.send(line).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -151,6 +243,96 @@ mod tests {
             .expect("read_reply reads one bounded line");
         assert_eq!(n, frame.len(), "Cursor without trailing newline");
         assert_eq!(line, frame);
+    }
+
+    fn question() -> Response {
+        Response::CredentialPrompt {
+            id: "q".to_string(),
+            prompt: "password".to_string(),
+        }
+    }
+
+    /// A user who answers `secret` after `delay`.
+    async fn answering(mut user: tokio::io::DuplexStream, delay: Duration) -> String {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let (rx, mut tx) = tokio::io::split(&mut user);
+        let mut asked = String::new();
+        tokio::io::BufReader::new(rx)
+            .read_line(&mut asked)
+            .await
+            .expect("the question arrives");
+        tokio::time::sleep(delay).await;
+        tx.write_all(b"secret\n").await.expect("the answer is sent");
+        asked
+    }
+
+    /// Ask one question through a relay whose user answers after `delay`, and
+    /// return what was read and how long `serve` ran.
+    async fn ask_through_a_relay(delay: Duration) -> (Vec<u8>, String, Duration) {
+        let (daemon, user) = duplex(4096);
+        let user = tokio::spawn(answering(user, delay));
+        let (mut relay, server) = relay_client();
+        let task = tokio::spawn(async move {
+            relay.send(question()).await.expect("the question is sent");
+            let mut line = Vec::new();
+            relay.read_reply(&mut line).await.expect("the answer");
+            (line, relay)
+        });
+        let (rx, mut tx) = tokio::io::split(daemon);
+        let mut rx = tokio::io::BufReader::new(rx);
+        let mut client = StreamClient::new(&mut tx, &mut rx);
+        let began = tokio::time::Instant::now();
+        server.serve(&mut client, Duration::from_secs(3)).await;
+        let served = began.elapsed();
+        let (line, _relay) = task.await.expect("the task ends");
+        (line, user.await.expect("the user"), served)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_carries_a_question_and_its_answer() {
+        let (line, asked, served) = ask_through_a_relay(Duration::ZERO).await;
+        assert!(asked.contains("CredentialPrompt"), "{asked}");
+        assert_eq!(line, b"secret\n");
+        assert_eq!(served.as_secs(), 3, "it ends after the quiet time");
+    }
+
+    /// The quiet time does not run while the question is with the user.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_waits_for_an_owed_reply() {
+        let (line, _, served) = ask_through_a_relay(Duration::from_secs(60)).await;
+        assert_eq!(line, b"secret\n");
+        assert_eq!(served.as_secs(), 63);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_relay_reads_eof() {
+        let (mut relay, server) = relay_client();
+        drop(server);
+        let refused = relay.send(question()).await.expect_err("nobody listens");
+        assert!(refused.to_string().contains("wait: true"), "{refused}");
+        let mut line = Vec::new();
+        assert_eq!(relay.read_reply(&mut line).await.expect("EOF"), 0);
+        assert!(line.is_empty());
+    }
+
+    /// A user who never answers does not hold the tool call once the task has
+    /// stopped waiting.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_ends_when_the_task_gives_up_on_the_answer() {
+        let (daemon, _user) = duplex(4096);
+        let (mut relay, server) = relay_client();
+        tokio::spawn(async move {
+            relay.send(question()).await.expect("the question is sent");
+            let mut line = Vec::new();
+            let wait = Duration::from_secs(120);
+            let _ = tokio::time::timeout(wait, relay.read_reply(&mut line)).await;
+        });
+        let (rx, mut tx) = tokio::io::split(daemon);
+        let mut rx = tokio::io::BufReader::new(rx);
+        let mut client = StreamClient::new(&mut tx, &mut rx);
+        let began = tokio::time::Instant::now();
+        server.serve(&mut client, Duration::from_secs(3)).await;
+        assert_eq!(began.elapsed().as_secs(), 120);
     }
 
     fn count_keepalives(data: &[u8]) -> usize {

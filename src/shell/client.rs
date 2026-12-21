@@ -553,10 +553,6 @@ pub struct CommandHandle {
     /// socket closes. A dropped receiver simply discards the outcome; the
     /// reader task ends at its own deadline either way.
     pub outcome: tokio::sync::oneshot::Receiver<anyhow::Result<CommandOutcome>>,
-    /// The nonce this command's end marker carries — diagnostic only. The
-    /// reader task holds its own clone, since `read_to_marker` needs the live
-    /// `Nonce` to strip markers with.
-    pub nonce: Nonce,
 }
 
 /// Start `cmd` in the shell at `sock` and return **as soon as it is running**.
@@ -582,13 +578,12 @@ pub async fn spawn_command(
     let task_sock = sock.to_path_buf();
     let task_cmd = cmd.to_string();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let task_nonce = nonce.clone();
     tokio::spawn(async move {
         let mut reader = reader;
         let mut never_wait = |_: &str| async { PromptReply::Wait };
         let result = read_to_marker(
             &mut reader,
-            &task_nonce,
+            &nonce,
             &task_sock,
             &task_cmd,
             timeout,
@@ -603,7 +598,7 @@ pub async fn spawn_command(
         drop(writer);
         let _ = tx.send(result);
     });
-    Ok(CommandHandle { outcome: rx, nonce })
+    Ok(CommandHandle { outcome: rx })
 }
 
 #[cfg(test)]

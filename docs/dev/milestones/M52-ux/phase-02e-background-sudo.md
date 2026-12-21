@@ -1,7 +1,7 @@
 # Phase 02e: background-sudo
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** review
 **Depends on:** phase-02d (done)
 **Estimated diff:** ~250 lines with tests
 **Tags:** language=rust, kind=bugfix, size=s
@@ -87,3 +87,28 @@ The reviewer drives a real chat in a throwaway HOME: a background sudo that asks
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Escalation — 2026-12-21 (hard_fail, session takeover)
+
+The executor stopped at 100 read-only turns (`NoProgressStall`) with no edit. The architect took the phase over.
+
+### Update — 2026-12-21 (Claude, direct)
+
+**Built as designed**, with these differences:
+
+- `RelayServer::serve` also ends when the task stops waiting for an answer, so a user who never answers does not hold the tool call. Extra test: `a_relay_ends_when_the_task_gives_up_on_the_answer`.
+- `start_approved` starts the completion watcher before it reports a failed `ToolResult` send. The call now waits longer, so a client can be gone by then, and the shell and its outcome would have been lost.
+- `CommandHandle.nonce` is gone; nothing read it.
+- Password bytes in the relay are `Zeroizing`.
+
+**Mutations**, each run once, restored and `cmp`-confirmed, each `FAILED. 0 passed; 1 failed`:
+
+1. `serve` stops waiting for an owed reply: `a_relay_waits_for_an_owed_reply ... FAILED`
+2. nobody serves the relay: `a_background_sudo_asks_for_its_password ... FAILED`
+3. `PromptGivenUp` as any error: `a_late_background_sudo_is_stopped_and_says_so ... FAILED`
+
+**Gates:** all four exit 0; lib `4885 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
+
+**Live chat** (throwaway HOME, a stand-in `sudo`): `sudo id -u && sleep 3 && echo early-done` with `wait: false` asked for the password at once, returned after the answer, and its completion came with exit code 0. `sleep 6; sudo echo late-done` stopped at the prompt; the model reported that and offered `wait: true`.
+
+**Known limit:** the output that came before a late prompt is not kept, as in the foreground when a prompt is given up. The message says that this part of the command has run.

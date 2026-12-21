@@ -123,7 +123,11 @@ where
             .and_then(std::convert::identity);
         r
     } else {
-        bg_shell::start_background(shells, owner.clone(), cmd, max_per_owner).await
+        let prompts = shell_exec::SudoPromptArgs {
+            id: id.to_string(),
+            client: &mut *client,
+        };
+        bg_shell::start_background(shells, owner.clone(), cmd, max_per_owner, prompts).await
     };
     match started {
         Ok((start, handle)) => {
@@ -139,12 +143,14 @@ where
                 start.shell_id.as_str(),
                 start.run_id
             );
-            client
+            // A client that is gone does not stop the command, so the watcher
+            // below must start before this error returns.
+            let sent = client
                 .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: text.clone(),
                 })
-                .await?;
+                .await;
             crate::daemon::utils::log_shell_command(
                 session_id,
                 start.shell_id.as_str(),
@@ -197,6 +203,7 @@ where
                     },
                 ));
             }
+            sent?;
             Ok(ToolCallOutcome::Result(text))
         }
         Err(e) => {

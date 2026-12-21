@@ -259,8 +259,8 @@ pub(super) struct SudoPromptArgs<'p, C>
 where
     C: super::client::ToolClient + 'p,
 {
-    id: String,
-    client: &'p mut C,
+    pub(super) id: String,
+    pub(super) client: &'p mut C,
 }
 
 /// What `shell?` on `run_terminal_command` resolves to, before the registry
@@ -787,7 +787,9 @@ impl std::error::Error for RefusedBeforeWrite {}
 mod auth;
 // The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
 use auth::*;
-pub(super) use auth::{credential_round_trip, ensure_connected, index_command_output};
+pub(super) use auth::{
+    credential_round_trip, ensure_connected, index_command_output, spawn_sudo_command,
+};
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.
 use super::USER_PROMPT_TIMEOUT;
 

@@ -434,6 +434,37 @@ where
     Ok(outcome)
 }
 
+/// Start `cmd` in a local shell like `crate::shell::spawn_command`, with the
+/// password path of [`run_sudo_command`]: a prompt goes to whoever serves
+/// `relay`, and once nobody does, the command is stopped at it.
+pub(in crate::daemon::executor) fn spawn_sudo_command(
+    socket: &Path,
+    cmd: &str,
+    shell_name: &str,
+    timeout: Duration,
+    prompt_id: String,
+    mut relay: super::super::client::RelayClient,
+) -> crate::shell::CommandHandle {
+    let (tx, outcome) = tokio::sync::oneshot::channel();
+    let (socket, cmd, shell_name) = (
+        socket.to_path_buf(),
+        cmd.to_string(),
+        shell_name.to_string(),
+    );
+    tokio::spawn(async move {
+        let prompts = SudoPromptArgs {
+            id: prompt_id,
+            client: &mut relay,
+        };
+        let local = crate::host::HostId::Local;
+        let host = local.as_str();
+        let result =
+            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, true).await;
+        let _ = tx.send(result);
+    });
+    crate::shell::CommandHandle { outcome }
+}
+
 /// Record one completed command in the shell's `.meta.json` index, so
 /// `read_shell` / `find_in_shells` return what the user would have seen.
 /// Everything here is best-effort: the index is derived data, exactly like the
