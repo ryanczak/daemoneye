@@ -1,13 +1,13 @@
 # Phase 02a — tool-frames: the daemon announces every tool call, and says how it was approved
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: [bug-02a-1](bugs/bug-02a-1.md), [bug-02a-2](bugs/bug-02a-2.md))
+**Status:** done
 **Drafted:** 2026-12-20
 **Depends on:** phase 01
 **Estimated diff:** about +350 / -200 lines, more than half of them tests.
 **Tags:** language=rust, kind=feature, size=m
 
-## Outstanding work (bounce 1, 2026-12-20): do only this
+## Bounce 1 (2026-12-20, fixed by architect takeover)
 
 The four parts of the Statement of work are in the tree at `75dee075` and stay. Two bugs are open, and acceptance criteria 5 to 8 fail until they are fixed:
 
@@ -378,3 +378,25 @@ kill: (-335174): No such process
 - **Masking:** `ToolApproved` carries the same `where_label` and `lines` as `ApprovalPrompt` would for that call, so it shows the client nothing new. No summary this phase adds carries file content or a memory's value.
 - **Error paths:** an error out of the route skips `ToolFinished` and ends the turn as "client gone", as before this phase. All but one come from a closed client. The exception is `list_agents`, when the agents directory cannot be read; it predates the phase and is not filed here.
 - **Findings:** [bug-02a-1](bugs/bug-02a-1.md) (major) and [bug-02a-2](bugs/bug-02a-2.md) (minor). Criteria 5 to 8 and mutations 5 and 6 were added. Criteria 5 to 7 were checked on the current tree and fail. Mutation 6 was run in an exported copy, and its test passed.
+
+### Update — 2026-12-20 21:45 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** two one-function fixes and three test edits on a green, clean tree, the bounce shape this executor has stalled on repeatedly.
+
+### Update — 2026-12-20 21:52 (architect takeover, complete)
+
+- **bug-02a-1:** `named_target` names `path` for every operation, and `path to dest_path` for a copy only. `recall_summary` treats an empty query as absent and names an open start (`turns 5 on`), an open end (`turns up to 7`) and a range. Both new tests failed before the fix and pass after it.
+- **bug-02a-2:** `an_allow_names_its_source_to_the_client` checks all four sources through one helper: one frame in the whole list, with the id, source, where-label and lines. `the_restart_route_carries_the_turns_human` asserts that the `frames` helper returns nothing.
+- **Mutation 5:** `a_file_edit_summary_names_the_file_it_acts_on ... FAILED`, `test result: FAILED. 0 passed; 1 failed`. **Mutation 6:** `an_allow_names_its_source_to_the_client ... FAILED`, `test result: FAILED. 0 passed; 1 failed`. Both files restored and confirmed with `cmp`.
+- **Gates, run separately:** fmt, build, clippy and test exit 0. `test result: ok. 4826 passed; 0 failed; 10 ignored` for the lib, and every other suite is `ok`.
+- **Criteria 5 to 7:** nothing; `2` (counted in the full run's log); `0`.
+- `CLAUDE.md` no longer names the deleted function.
+
+### Review verdict — 2026-12-20
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-02a-1, bug-02a-2)
+- **Executor:** GLM-5.3-Flash for the phase; Claude (direct) for the bounce
+- **Scope deviations:** none
+- **Calibration:** a "has a summary" test over minimal arguments cannot catch a wrong subject. A spec that asks for a subject should name the optional arguments that must not change it.

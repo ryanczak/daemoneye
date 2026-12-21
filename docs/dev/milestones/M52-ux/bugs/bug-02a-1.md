@@ -1,7 +1,7 @@
 # Bug 1 on phase-02a: the edit_file and recall_context summaries name the wrong subject, or none
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong

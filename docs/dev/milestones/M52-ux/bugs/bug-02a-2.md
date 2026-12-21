@@ -1,7 +1,7 @@
 # Bug 2 on phase-02a: one named test checks less than its spec, and one existing assertion was loosened
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong
