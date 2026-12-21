@@ -148,6 +148,41 @@ async fn handle_shell_open_slash(
     }
 }
 
+/// Attach to the shell id typed after `/attach`, or open the picker when
+/// none was.
+async fn attach_something(
+    rest: &str,
+    stdin: &AsyncStdin,
+    sigwinch: &mut tokio::signal::unix::Signal,
+    renderer: &mut RatatuiRendererStdout,
+    sb: &mut crate::cli::status_bar::StatusModel,
+) {
+    if rest.is_empty() {
+        run_agents_line(stdin, sigwinch, renderer, sb).await;
+        return;
+    }
+    if let Err(e) = crate::cli::attach::run_attach(stdin, sigwinch, renderer, rest).await {
+        let _ = renderer.commit(&format!("  ✗ attach {rest}: {e}\n"));
+    }
+}
+
+/// `/agents`: the shell picker.
+async fn run_agents_line(
+    stdin: &AsyncStdin,
+    sigwinch: &mut tokio::signal::unix::Signal,
+    renderer: &mut RatatuiRendererStdout,
+    sb: &mut crate::cli::status_bar::StatusModel,
+) {
+    if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
+        let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
+    }
+}
+
+/// Commit one command's usage line from the table.
+fn commit_usage(renderer: &mut RatatuiRendererStdout, row: &'static crate::slash_commands::Row) {
+    let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_local_or_slash(
     query: &str,
@@ -212,26 +247,11 @@ async fn dispatch_local_or_slash(
             QueryDispatch::Handled
         }
         Command::Attach => {
-            match if rest.is_empty() { None } else { Some(rest) } {
-                Some(id) => {
-                    if let Err(e) =
-                        crate::cli::attach::run_attach(stdin, sigwinch, renderer, id).await
-                    {
-                        let _ = renderer.commit(&format!("  ✗ attach {id}: {e}\n"));
-                    }
-                }
-                None => {
-                    if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
-                        let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
-                    }
-                }
-            }
+            attach_something(rest, stdin, sigwinch, renderer, sb).await;
             QueryDispatch::Handled
         }
         Command::Agents => {
-            if let Err(e) = super::agents::run_agents(stdin, sigwinch, renderer, sb).await {
-                let _ = renderer.commit(&format!("  ✗ agents: {e}\n"));
-            }
+            run_agents_line(stdin, sigwinch, renderer, sb).await;
             QueryDispatch::Handled
         }
         Command::Log => {
@@ -243,9 +263,7 @@ async fn dispatch_local_or_slash(
                         let _ = renderer.commit(&format!("  ✗ log {id}: {e}\n"));
                     }
                 }
-                None => {
-                    let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
-                }
+                None => commit_usage(renderer, row),
             }
             QueryDispatch::Handled
         }
@@ -258,9 +276,7 @@ async fn dispatch_local_or_slash(
                         let _ = renderer.commit(&format!("  ✗ tail {id}: {e}\n"));
                     }
                 }
-                None => {
-                    let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
-                }
+                None => commit_usage(renderer, row),
             }
             QueryDispatch::Handled
         }
@@ -281,7 +297,7 @@ async fn dispatch_local_or_slash(
         // its usage and does nothing.
         _other => {
             if crate::slash_commands::refuses_args(row, rest) {
-                let _ = renderer.commit(&format!("  {}\n", crate::slash_commands::usage(row)));
+                commit_usage(renderer, row);
                 return QueryDispatch::Handled;
             }
             let outcome = slash::handle_slash(
