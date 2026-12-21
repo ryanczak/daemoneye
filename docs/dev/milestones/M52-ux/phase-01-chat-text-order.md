@@ -1,7 +1,7 @@
 # Phase 01 — chat-text-order: the agent's text is on screen before the tool call it introduces
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-20
 **Depends on:** none
 **Estimated diff:** about +300 lines, more than half of them tests.
@@ -169,3 +169,140 @@ test result: FAILED. 0 passed; 1 failed
 Command gates: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
 `cargo clippy --all-targets --all-features -- -D warnings` passes; `cargo test`
 passes (4820 + 0 failed).
+
+### Update — 2026-12-21 03:31 (complete, server-authored)
+
+**Summary:** Phase 01 (chat-text-order) is implemented and committed as `9ee67dd9`; the phase doc's status remains `in-progress` with the started and end-to-end-verification Update Log entries in place, ready for the server's completion tail.
+
+- **Client:** `handle_stream_frame` now delegates to a generic `apply_frame<B: Backend>` (returns `FrameOutcome::Continue/EndTurn/OpenPrompt(Box<Response>)`; the caller opens prompts via the unchanged `handle_tool_or_cred_prompt`), and a new `flush_held_text` commits `md.flush_to_lines` output before `Ok`, `Error`, `SystemMsg`, `ToolStarted`, `ToolFinished`, `ToolResult`, `ApprovalPrompt`, `CredentialPrompt`, and before the `⊘ interrupted` panel, `StreamOutcome::Error`, and `StreamOutcome::Deadline` — never for `KeepAlive`/`Token`/`SessionInfo`/`UsageUpdate`. `draw_spinner_tick` and `handle_tool_feedback_frame` were made generic per Fact 2.
+- **Daemon:** `end_text_line` in `conversation_helpers.rs` sends one `Token("\n")` when the response is non-empty and doesn't end a line; called in `handle_chat_done_event` before the tool batch (failure logged at debug) and in `run_conversation_loop` before a channel-closed re-issue. History and session log keep the model's own text.
+- **Tests:** two `#[cfg(test)] pub(crate)` helpers in `render_ratatui.rs` (`test_support::renderer`/`committed_rows`); six client tests in new `stream_ask_tests.rs` and two daemon tests in new `text_line_tests.rs` (budget_tests pattern, real `handle_chat_done_event` with a `Vec<u8>` client). All five mutation checks performed with the named kept test failing each time; full gates pass (`fmt`, `build` zero warnings, `clippy -D warnings`, `cargo test` 4820 passed / 0 failed, all 5 acceptance criteria quoted in the Update Log).
+
+**Notes for review**
+
+- Adaptation: `FrameOutcome::OpenPrompt` carries a `Box<Response>` (clippy large-variant-diff fix) and `apply_frame` carries `#[allow(clippy::too_many_arguments)]` to match the existing style on `handle_stream_frame`; the prompt frame is returned with its id unchanged, as specified.
+- `ToolStarted` commits no row itself (parked in `pending_tool` per phase 02), so its ordering assertion lives in `ok_and_tool_started_draw_nothing_but_the_text_shows` rather than the "draws" test — matching the spec's "for those check only that the text is there."
+- While fixing a broken `cargo test` run I found `alert_panel` in `render_ratatui.rs` had been left mid-edit from an earlier failed patch (colors dropped, two layout tests failing); I restored its original styled body — that restoration is included in the commit.
+- File sizes stay under the Fact 6 caps (largest: `conversation_helpers.rs` 738 incl. tests); no hygiene allowlist line needed. The one code path with no unit test — the `run_conversation_loop` re-issue call — is held by acceptance criterion 3.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.90s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.34s
+
+
+TEST
+ropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.89s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (117607): No such process
+kill: (-118280): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-01-chat-text-order.md` — +66 -1
+- `src/cli/commands/stream_ask.rs` — +117 -38
+- `src/cli/commands/stream_ask_tests.rs` — +283 -0
+- `src/cli/render_ratatui.rs` — +49 -0
+- `src/daemon/stream/conversation.rs` — +1 -0
+- `src/daemon/stream/conversation_helpers.rs` — +24 -0
+- `src/daemon/stream/text_line_tests.rs` — +152 -0
+
+**Commit:** 9ee67dd9981773aa3b4aab2af00915d09cfe5446
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
