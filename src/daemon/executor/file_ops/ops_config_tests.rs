@@ -12,8 +12,7 @@ use std::os::unix::fs::PermissionsExt as _;
 /// A fake privilege tool the shell defines before the edit runs: it
 /// prompts with `$SUDO_PROMPT`, accepts only `pw-xyz`, and then runs its
 /// arguments. Spelled `f=su; f+=do; eval …` so the defining command does
-/// not itself name the privilege tool and is not routed through the
-/// prompt path — the same trick `shell_exec.rs`'s `PROMPTING` uses.
+/// not itself name the privilege tool, as `shell_exec.rs`'s `PROMPTING`.
 const FAKE_ROOT: &str = r#"f=su; f+=do; eval "$f() { [ \"\$1\" = -n ] && return 1; local pw=; read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; [ \"\$pw\" = pw-xyz ] || return 1; \"\$@\"; }""#;
 
 /// Seed `FAKE_ROOT` into the shell the edit will reuse, so the spawned
@@ -154,6 +153,60 @@ async fn a_root_edit_on_a_host_answers_the_password_prompt() {
         1,
         "exactly one credential round trip fired: {got:?}"
     );
+    close_tool_shells().await;
+}
+
+/// A sudo edit may run in the session's own shell. One that fails there must
+/// say why, and leave that shell as it was: open, with its own parameters,
+/// even with `set -e` on.
+#[tokio::test]
+async fn a_failed_root_edit_leaves_the_shell_as_it_was() {
+    let (_home, dir) = remote_write_test_home();
+    let probe = dir.path().join("probe-errexit.txt");
+    std::fs::write(&probe, "a\nb\n").unwrap();
+    seed_fake_root("web01").await;
+    let web = || crate::host::HostId::Named("web01".to_string());
+    let in_the_shell = async |cmd: &str| {
+        run_in_host_shell(
+            crate::shell::registry(),
+            Owner::Chat(owner_key()),
+            web(),
+            cmd,
+            REMOTE_WRITE_TIMEOUT_SECS,
+            Box::new(|_id| Box::pin(async { anyhow::bail!("a new shell was opened") })),
+        )
+        .await
+    };
+    in_the_shell("set -- one two; set -e")
+        .await
+        .expect("the options are set");
+    let (mut tx, mut rx, _prompts) = approve_and_answer_channel(Some("pw-xyz")).await.unwrap();
+    let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
+        RunEditArgs {
+            id: "t52-1",
+            path: probe.to_str().unwrap(),
+            old_string: "not in the file",
+            new_string: "new-line",
+            host: &web(),
+            sudo: true,
+        },
+        Some("sess-52"),
+        &crate::daemon::session::SessionStore::default(),
+        true,
+        &mut StreamClient::new(&mut tx, &mut rx),
+        Box::new(|_id| Box::pin(async { Ok(()) })),
+    )
+    .await
+    .expect("the edit resolves");
+    let ToolCallOutcome::Result(s) = outcome else {
+        panic!("expected a Result outcome")
+    };
+    assert!(s.contains("old_string not found"), "the real reason: {s}");
+    let after = in_the_shell("echo left=$#")
+        .await
+        .expect("the shell is open");
+    assert!(format!("{after:?}").contains("left=2"), "{after:?}");
     close_tool_shells().await;
 }
 
@@ -593,6 +646,18 @@ fn a_root_edit_error_keeps_each_branch_meaning() {
     assert!(
         !exited.contains("may still"),
         "exited does not hedge: {exited}"
+    );
+
+    let busy = anyhow::Error::new(RefusedBeforeWrite::Busy)
+        .context("Error: shell s7 is running vim. Use send_input, or shell: \"new\".");
+    let busy = root_edit_error_text("/etc/x.conf", "pinky", &busy);
+    assert!(
+        busy.contains("busy") && busy.contains("was not changed"),
+        "busy: nothing was written: {busy}"
+    );
+    assert!(
+        !busy.contains("may still") && !busy.contains("send_input") && !busy.contains("s7"),
+        "busy: no advice edit_file cannot follow: {busy}"
     );
 
     let timeout = root_edit_error_text("/etc/x.conf", "pinky", &timeout_error());

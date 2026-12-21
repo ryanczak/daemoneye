@@ -146,3 +146,34 @@ Each run: `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4863 
 **Live** (throwaway HOME, GLM, a fake `sudo` on `PATH` with one ticket per terminal): after `set -x`, `sudo id -u` asked for the password once; `sudo echo second-run` asked for nothing; then, with the ticket removed and sudo giving up after 6 s, a password typed 8 s in was dropped (0 occurrences in the shell's recorded output). All four commands ran in one shell, `s0`.
 
 **Verification deviations:** the live check used a fake `sudo`, never the real one.
+
+### Update — 2026-12-21 (independent review: bounced, fixed by the same takeover)
+
+An independent review of `b4c24aec` found nine things. The gates and criteria passed. Fixed here:
+
+| # | Severity | Finding | Fix | Test |
+|---|---|---|---|---|
+| 1 | major, regression | a second prompt that came while the user typed was swallowed (`sudo a \| sudo b`) | output that arrives during the hold is offered after the answer is typed | `a_second_prompt_is_asked_after_the_first_answer` |
+| 2 | major, regression | a failed sudo edit ended a session shell with `set -e` on, and changed its positional parameters | the edit is one subshell that ends with success | `a_failed_root_edit_leaves_the_shell_as_it_was` |
+| 3 | major, older | after a Ctrl-C from another client no end marker comes, and the password was typed at the prompt | a local shell that is editing a line is asked for no password (`PromptReply::Unwanted`) | `a_password_is_not_typed_after_the_command_was_interrupted` |
+| 4 | minor | a backlog longer than 50 ms outlived the hold | the hold lasts until the output has been quiet for 50 ms, 2 s at most | `a_password_is_dropped_when_the_command_has_ended` (with a backlog) |
+| 5 | minor | the check ran after commands with no sudo in them, and with `sudo_window = 0` | neither now; the check waits 3 s, not 5 s | `a_command_without_sudo_leaves_the_record_alone` |
+| 6 | minor | a dumped environment (`'SUDO_PROMPT': '…'`) was taken for a prompt | any line that names `SUDO_PROMPT` before the sentinel is skipped | `a_traced_sentinel_is_not_a_prompt` |
+| 7 | minor | a cancelled prompt cleared a good record | it leaves the record alone; the pick checks it | — |
+| 8 | minor | a busy shell gave a sudo edit misleading advice | its own wording | `a_root_edit_error_keeps_each_branch_meaning` |
+| 9 | nit | stale comments | corrected | — |
+
+**Left as it is, and why**
+
+- Finding 3 on a remote or sandbox shell: the local terminal always looks like a line editor there, so nothing here can tell. It takes a Ctrl-C from another client while the password panel is up.
+- Two prompts in one chunk are still answered once, as before this phase.
+- `printenv SUDO_PROMPT` in a sudo command still reads as a prompt. The hold drops the answer when that command has ended.
+- "Permission denied" in a sudo command's output cancels the command. It is older, and moves to phase 02d.
+
+**Mutations 7–13** (one per fix above, in the order 1, 4, 3, 2, 5, 8, 6): each failed its named test (`0 passed; 1 failed`), and each file was restored and `cmp`-confirmed.
+
+**Changed tests:** `run_command_with_prompts_answers_a_prompt` and `…_offers_only_output_after_the_last_answer` printed the end marker 50 ms after the prompt, answered or not. They wait for the answer now; no assertion changed.
+
+**Gates:** all four exit 0; lib `4858 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
+
+**Live, run again:** same result as before: one shell, one password, no question for the second sudo, and the late password dropped (0 occurrences).

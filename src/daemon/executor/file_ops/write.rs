@@ -281,14 +281,19 @@ pub(super) fn remote_edit_payload_hex(
 /// newline, inside `$(`, a backtick or `(`, or as the command `xargs` runs —
 /// so the `; sudo "$@"` here is always detected. The interpreter is chosen
 /// with `set --`, then run under the privilege tool once.
+///
+/// All of it is one subshell that ends with success: the shell may be the
+/// session's own, whose positional parameters are not ours to change and
+/// which a failed edit must not end when `set -e` is on. The terminal, and so
+/// sudo's authorization, is the same one.
 pub(super) fn build_remote_sudo_edit_cmd(path: &str, old_string: &str, new_string: &str) -> String {
     let (py_hex, pl_hex) = remote_edit_payload_hex(path, old_string, new_string);
     format!(
-        "if command -v python3 >/dev/null 2>&1; then \
+        "({{ set +ex; }} 2>/dev/null; if command -v python3 >/dev/null 2>&1; then \
             set -- python3 -c \"exec(bytes.fromhex('{py_hex}').decode())\"; \
          else \
             set -- perl -e 'eval(pack(\"H*\",\"{pl_hex}\"))'; \
-         fi; sudo \"$@\" 2>&1; echo '__DE_DONE__'"
+         fi; sudo \"$@\" 2>&1; echo '__DE_DONE__')"
     )
 }
 

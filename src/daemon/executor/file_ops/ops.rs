@@ -1,4 +1,5 @@
 use super::super::ToolCallOutcome;
+use super::super::shell_exec::RefusedBeforeWrite;
 use super::file_gate;
 #[cfg(test)]
 use crate::ipc::Response;
@@ -129,6 +130,20 @@ fn root_edit_error_text(path: &str, host: &str, e: &anyhow::Error) -> String {
             "Error: the sudo edit of {path} on host {host} did not run: {chain}. \
              The shell on host {host} exited before the edit ran, so {path} was \
              not changed; retrying the edit opens a new shell there."
+        )
+    } else if let Some(refused) = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<RefusedBeforeWrite>())
+    {
+        // A busy shell's own text names `send_input` and `shell: "new"`,
+        // which are no use here.
+        let why = match refused {
+            RefusedBeforeWrite::Busy => "the shell it was to use there became busy".to_string(),
+            _ => chain,
+        };
+        format!(
+            "Error: the sudo edit of {path} on host {host} did not run: {why}. \
+             {path} was not changed, so the edit can be retried."
         )
     } else {
         format!(

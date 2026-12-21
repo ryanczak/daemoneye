@@ -150,6 +150,6 @@ where
     );
     match credential_round_trip(id, client, prompt).await {
         PromptReply::Send(bytes) => typed_value(bytes),
-        PromptReply::Wait | PromptReply::GiveUp(_) => None,
+        PromptReply::Wait | PromptReply::Unwanted | PromptReply::GiveUp(_) => None,
     }
 }

@@ -219,7 +219,7 @@ where
                 let _ = child.kill();
                 return Err(reason);
             }
-            PromptReply::Wait => {}
+            PromptReply::Wait | PromptReply::Unwanted => {}
         }
     }
 }
@@ -264,6 +264,20 @@ where
     .await
 }
 
+/// True when the shell itself holds its terminal and is editing a line: it is
+/// back at its prompt, and nothing is left that asked for a password. A
+/// program reading a password, or a `read -s` in the shell, does not match.
+async fn at_line_editor(socket: &Path) -> bool {
+    matches!(
+        crate::shell::status(socket, crate::shell::PROBE_TIMEOUT).await,
+        Ok(crate::shell::ShellResponse::Status {
+            state: crate::shell::ShellState::Idle,
+            raw_mode: Some(true),
+            ..
+        })
+    )
+}
+
 /// Run one sudo command under [`run_command_with_prompts`], classified by
 /// [`classify_prompt`], with the retry/give-up semantics.
 ///
@@ -277,6 +291,9 @@ where
 /// names it, so the model is told *which* host refused. An ssh prompt can
 /// only appear on a named host — the daemon host's shell spawns no ssh — so
 /// a `local` here never reaches the ssh arms' wording.
+///
+/// `local_shell` is true when the shell's own process runs here, not an ssh or
+/// a sandbox client: only then does its terminal say what holds it.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_sudo_command<'p, C>(
     socket: &Path,
@@ -285,6 +302,7 @@ pub(super) async fn run_sudo_command<'p, C>(
     timeout: Duration,
     prompts: SudoPromptArgs<'p, C>,
     host_name: &str,
+    local_shell: bool,
 ) -> anyhow::Result<CommandOutcome>
 where
     C: super::super::client::ToolClient + 'p,
@@ -299,6 +317,7 @@ where
         std::sync::Arc::new(tokio::sync::Mutex::new(client));
     let sentinel = std::sync::Arc::new(sentinel);
     let host_name = host_name.to_string();
+    let socket_path = std::sync::Arc::new(socket.to_path_buf());
     run_command_with_prompts(
         socket,
         &wrapped_cmd,
@@ -311,6 +330,7 @@ where
             let state = std::sync::Arc::clone(&attempts);
             let sentinel = std::sync::Arc::clone(&sentinel);
             let host_name = host_name.clone();
+            let socket_path = std::sync::Arc::clone(&socket_path);
             async move {
                 let attempts_used = {
                     let s = state.lock().unwrap_or_log();
@@ -327,9 +347,16 @@ where
                             )
                             .await
                         };
-                        if matches!(answer, PromptReply::Send(_)) {
-                            state.lock().unwrap_or_log().attempts += 1;
+                        if !matches!(answer, PromptReply::Send(_)) {
+                            return answer;
                         }
+                        // A Ctrl-C from another client ends the command with
+                        // no end marker to say so. The password would then be
+                        // typed at the shell's own prompt.
+                        if local_shell && at_line_editor(&socket_path).await {
+                            return PromptReply::Unwanted;
+                        }
+                        state.lock().unwrap_or_log().attempts += 1;
                         answer
                     }
                     Some(PromptKind::SudoPassword) => PromptReply::GiveUp(format!(

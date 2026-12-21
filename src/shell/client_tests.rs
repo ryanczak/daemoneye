@@ -680,6 +680,17 @@ pub(super) mod scripted {
         panic!("the client never wrote its command to the fake host");
     }
 
+    /// Wait until the host has received `n` inputs: the command, then answers.
+    pub(in crate::shell::client) async fn await_writes(backend: &ScriptedBackend, n: usize) {
+        for _ in 0..500 {
+            if backend.writes().len() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the host never received {n} inputs");
+    }
+
     /// Wait until the client's wrapped command arrives in a backend's
     /// recorded writes, for hosts whose backend is not a `ScriptedHost`'s.
     /// Generic over the recorded-write getter so a stream host with its own
@@ -757,11 +768,12 @@ pub(super) mod scripted {
         });
         let sent = await_input(&host).await;
         let (begin, end) = markers_for_sent_command(&sent);
+        let backend = Arc::clone(&host.backend);
         let publisher = tokio::spawn(async move {
             tx.send(begin).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
             tx.send(b"\r\n[de-sudo-prompt-0] ".to_vec()).unwrap();
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            await_writes(&backend, 2).await;
             tx.send(end).unwrap();
         });
         let outcome = client
@@ -808,11 +820,12 @@ pub(super) mod scripted {
         });
         let sent = await_input(&host).await;
         let (begin, end) = markers_for_sent_command(&sent);
+        let backend = Arc::clone(&host.backend);
         let publisher = tokio::spawn(async move {
             tx.send(begin).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
             tx.send(b"\r\n[de-sudo-prompt-0] ".to_vec()).unwrap();
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            await_writes(&backend, 2).await;
             tx.send(b"\r\nROOT_OK\r\n".to_vec()).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
             tx.send(end).unwrap();

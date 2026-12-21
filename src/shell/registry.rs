@@ -166,10 +166,9 @@ pub struct ShellRecord {
     /// `Status` probe carried, as a bounded live refresh stored them.
     /// Formatting reads only what is stored, never the socket.
     pub last_programs: Vec<crate::shell::program_status::Record>,
-    /// Unix second sudo last completed in this shell — the end marker came
-    /// back and no password prompt was given up, so sudo authenticated
-    /// regardless of the command's own exit code. sudo caches the credential
-    /// per tty, and every PTY shell is its own tty, so this marks the shell
+    /// Unix second sudo last said it was authorized in this shell, asked with
+    /// `sudo -n -v` after a sudo command ended there. sudo caches the
+    /// credential per tty, and every PTY shell is its own tty, so this marks the shell
     /// whose sudo session may still be live (see `[shells] sudo_window`).
     pub sudo_ok_unix: Option<u64>,
 }

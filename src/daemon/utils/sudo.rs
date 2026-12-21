@@ -460,12 +460,13 @@ pub fn classify_prompt(output: &str, sentinel: &str) -> Option<PromptKind> {
 
 /// True when some line holds the sentinel as sudo prints it. A line that
 /// names the variable first is the shell showing the assignment instead:
-/// `set -x` traces it, and `export -p` and `env` list it, all with the
+/// `set -x` traces it, and `env` or a program that dumps its environment
+/// lists it, all with the
 /// sentinel joined however the typed line split it.
 fn sudo_printed(output: &str, sentinel: &str) -> bool {
     output.lines().any(|line| {
         line.find(sentinel)
-            .is_some_and(|at| !line[..at].contains("SUDO_PROMPT="))
+            .is_some_and(|at| !line[..at].contains("SUDO_PROMPT"))
     })
 }
 
@@ -1014,7 +1015,8 @@ mod tests {
     #[test]
     fn a_traced_sentinel_is_not_a_prompt() {
         let listed = "declare -x SUDO_PROMPT=\"[de-sudo-prompt-5]\"\r\n";
-        for output in [TRACED, listed] {
+        let dumped = "{'HOME': '/root', 'SUDO_PROMPT': '[de-sudo-prompt-5]'}\r\n";
+        for output in [TRACED, listed, dumped] {
             assert_eq!(classify_prompt(output, &sudo_sentinel(5)), None, "{output}");
         }
     }

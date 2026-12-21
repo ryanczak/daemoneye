@@ -31,12 +31,15 @@ const PROMPT_ROUND_TIMEOUT: Duration = Duration::from_secs(10);
 /// sizes per chunk.
 const OFFER_WINDOW: usize = 4096;
 
-/// How long an answer the user has given is held while the frames that
-/// arrived as they typed are read. If the command's end marker is among them
-/// nobody is waiting for the answer, and it is dropped instead of being typed
-/// at the shell's own prompt. The frames are already on the socket, so this
-/// only has to be long enough to read them.
+/// How long the shell's output must be quiet before an answer the user has
+/// given is typed. The frames that arrived as they typed are read first: if
+/// the command's end marker is among them nobody is waiting for the answer,
+/// and it is dropped instead of being typed at the shell's own prompt.
 const ANSWER_HOLD: Duration = Duration::from_millis(50);
+
+/// The longest an answer is held when the output never goes quiet: another
+/// job may print for as long as sudo waits.
+const ANSWER_HOLD_CAP: Duration = Duration::from_secs(2);
 
 /// The most output `read_to_marker` accumulates for one command, in bytes.
 /// Past this, bytes from the middle are dropped — the head through the begin
@@ -366,6 +369,9 @@ pub enum PromptReply {
     /// password or passphrase as often as not, so it is zeroized on drop and
     /// its `Debug` never prints the bytes.
     Send(zeroize::Zeroizing<Vec<u8>>),
+    /// Nobody is waiting for an answer any more: type nothing, do not offer
+    /// this output again, and keep reading.
+    Unwanted,
     /// Stop: this prompt cannot be answered. The command is abandoned. The
     /// string is the reason, surfaced in the returned error.
     GiveUp(String),
@@ -378,6 +384,7 @@ impl std::fmt::Debug for PromptReply {
             PromptReply::Send(bytes) => {
                 write!(f, "Send({} bytes redacted)", bytes.len())
             }
+            PromptReply::Unwanted => f.write_str("Unwanted"),
             PromptReply::GiveUp(reason) => f.debug_tuple("GiveUp").field(reason).finish(),
         }
     }
@@ -446,6 +453,8 @@ pub async fn run_command(
 ///   write half is load-bearing: dropping it half-shuts the stream and the
 ///   host tears the connection down before the end marker arrives). Reading
 ///   then continues for this command's end marker.
+/// - [`PromptReply::Unwanted`] — write nothing and keep reading; the output so
+///   far is not offered again.
 /// - [`PromptReply::GiveUp(reason)`] — cancel the prompt with the single byte
 ///   `0x03` (Ctrl-C, an input byte, not a signal frame): a real sudo treats
 ///   an empty newline as a wrong password and re-prompts, eating the next
@@ -456,9 +465,10 @@ pub async fn run_command(
 ///   [`PromptGivenUp`]. The command's end marker is **not** awaited: on
 ///   sudo-rs it never comes after a cancel.
 ///
-/// A give-up is acted on as it is returned; an answer is held for
-/// [`ANSWER_HOLD`] first, so it is dropped when the command ended while the
-/// user was typing. `on_chunk` is free to answer a later chunk differently —
+/// A give-up is acted on as it is returned. An answer is held until the output
+/// has been quiet for [`ANSWER_HOLD`], so it is dropped when the command ended
+/// while the user was typing; output that arrived meanwhile is offered once
+/// the answer is typed, because it may hold another program's prompt. `on_chunk` is free to answer a later chunk differently —
 /// there is no internal dedup — so a caller that must answer a given prompt
 /// only once tracks that itself (Task 4 does, by root the answer in the
 /// sentinel and a fresh sentinel per command).

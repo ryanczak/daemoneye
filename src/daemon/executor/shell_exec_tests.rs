@@ -29,8 +29,7 @@ const COLS: u16 = 80;
 /// A fake program that prompts like real sudo: it re-prompts on an empty
 /// answer and prints the answered length. A `-n` check is refused at once, as
 /// real sudo does without a cached credential. Spelled `f=su; f+=do; eval …`
-/// so the defining command does not itself name the privilege tool and is
-/// not routed through the prompt path.
+/// so the defining command does not itself name the privilege tool.
 const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { [ \"\$1\" = -n ] && return 1; local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
 /// A fake program that never prompts.
 const SILENT: &str = r#"f=su; f+=do; eval "$f() { echo NOPROMPT; }""#;
@@ -1726,6 +1725,78 @@ async fn the_sudo_check_does_not_end_a_shell_with_errexit() {
     .await
     .expect("the shell still runs a command");
     assert!(result.text.contains("STILL_HERE"), "{}", result.text);
+}
+
+/// Someone else presses Ctrl-C in the shell while the password panel is up.
+/// The command ends with no marker to say so, and the password that comes
+/// after it is not typed at the shell's prompt.
+#[tokio::test]
+async fn a_password_is_not_typed_after_the_command_was_interrupted() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-interrupted".into());
+    let (id, _, _) = record_after(&reg, &owner, PROMPTING, "echo seeded").await;
+    let (daemon_side, mut user) = tokio::io::duplex(64 * 1024);
+    let (daemon_rx, mut daemon_tx) = tokio::io::split(daemon_side);
+    let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+    let socket = crate::shell::socket_path(id.as_str());
+    let interrupt = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut asked = [0u8; 1];
+        user.read_exact(&mut asked).await.expect("the prompt frame");
+        crate::shell::send_input(&socket, &[0x03], Duration::from_secs(2))
+            .await
+            .expect("Ctrl-C reaches the shell");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut line = serde_json::to_string(&Request::CredentialResponse {
+            id: "p".to_string(),
+            credential: CREDENTIAL.to_string().into(),
+        })
+        .expect("CredentialResponse serialises");
+        line.push('\n');
+        user.write_all(line.as_bytes()).await.expect("the answer");
+        user
+    });
+    let _ = run_in_shell_with_prompts(
+        &reg,
+        owner,
+        "sudo whoami",
+        5,
+        Some(id.as_str()),
+        Some(2),
+        "p",
+        &mut crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx),
+        crate::host::HostId::Local,
+        |_: ShellId| async move { Ok(()) },
+    )
+    .await;
+    let _user = interrupt.await.expect("the user's side ran");
+    let screen = crate::shell::screen(
+        &crate::shell::socket_path(id.as_str()),
+        false,
+        0,
+        Duration::from_secs(2),
+    )
+    .await
+    .expect("the shell's screen");
+    // Not the screen itself: a failure must not print the answer.
+    assert!(
+        !format!("{screen:?}").contains(CREDENTIAL),
+        "the password reached the shell"
+    );
+}
+
+/// Only a command that names sudo is followed by the check. The prompt path
+/// also takes commands it cannot read, and those say nothing about sudo.
+#[tokio::test]
+async fn a_command_without_sudo_leaves_the_record_alone() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-unread".into());
+    let cmd = "c=echo; $c hi";
+    assert!(command_has_sudo(cmd), "the prompt path takes it: {cmd}");
+    let (_, _, record) = record_after(&reg, &owner, SILENT, cmd).await;
+    assert_eq!(record, Some(1));
 }
 
 /// A run that never names the privilege tool takes the plain path, which

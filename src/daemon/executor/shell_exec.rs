@@ -536,13 +536,14 @@ where
         let result = launch_interactive(reg, &id, &socket, cmd).await?;
         return Ok((id, result));
     }
-    let (started_unix, record_host, marker) = with_shells(reg, |store| {
+    let (started_unix, record_host, local_shell, marker) = with_shells(reg, |store| {
         store
             .get(id.as_str())
             .map(|record| {
                 (
                     record.started_unix,
                     record.host.clone(),
+                    record.host == crate::host::HostId::Local && record.sandbox.is_none(),
                     crate::shell::shell_marker_name(record),
                 )
             })
@@ -550,6 +551,7 @@ where
                 (
                     0,
                     crate::host::HostId::Local,
+                    true,
                     marker_shell_name(&crate::host::HostId::Local),
                 )
             })
@@ -581,22 +583,26 @@ where
         applied_timeout,
         prompts,
         record_host.as_str(),
+        local_shell,
     )
     .await;
     match outcome {
         Ok(outcome) => {
             let finished = finish_run(reg, cmd, &id, &outcome, before).await;
             // After the indexing, which reads this command's bytes out of the
-            // recording: the check adds its own.
-            crate::shell::refresh_sudo_ok(reg, &id).await;
+            // recording: the check adds its own. The routing here fails
+            // closed, so a command that never names sudo can arrive too; it
+            // authorized nothing.
+            if cmd.contains("sudo") && !crate::config::current().shells.sudo_window.get().is_zero()
+            {
+                crate::shell::refresh_sudo_ok(reg, &id).await;
+            }
             finished
         }
         Err(e) => {
             // The give-up reason must reach the AI: surface it through the same
             // structured error the command's own timeout takes.
             let ctx = if e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>()) {
-                // sudo asked and got no good answer: nothing is authorized.
-                crate::shell::clear_sudo_ok(reg, &id);
                 format!("the password prompt in shell {} was cancelled", id.as_str())
             } else if e.chain().any(|c| c.is::<crate::shell::ShellExited>()) {
                 format!("shell {} exited before the command finished", id.as_str())

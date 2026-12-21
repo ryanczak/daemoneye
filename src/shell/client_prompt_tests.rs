@@ -1,7 +1,9 @@
 //! When the read loop asks for a password and when it types the answer: only
 //! for a prompt sudo printed, and only while the command is still running.
 
-use super::tests::scripted::{ScriptedHost, await_input, markers_for_sent_command, spawn_scripted};
+use super::tests::scripted::{
+    ScriptedHost, await_input, await_writes, markers_for_sent_command, spawn_scripted,
+};
 use super::*;
 use crate::daemon::utils::classify_prompt;
 use crate::shell::PromptKind;
@@ -14,17 +16,6 @@ const ANSWER: &[u8] = b"let-me-through\n";
 /// The executor's own question: is sudo asking for a password here?
 fn asking(output: &str) -> bool {
     classify_prompt(output, SENTINEL) == Some(PromptKind::SudoPassword)
-}
-
-/// Wait until the host has received `n` inputs.
-async fn await_writes(host: &ScriptedHost, n: usize) {
-    for _ in 0..500 {
-        if host.backend.writes().len() >= n {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the host never received {n} inputs");
 }
 
 /// The sentinel as bash traces it slides out of the offered window while the
@@ -62,14 +53,17 @@ async fn a_long_traced_command_never_becomes_a_prompt() {
     assert_eq!(asked.load(Ordering::SeqCst), 0, "no question is asked");
 }
 
+/// A running command, and the user: each `go` answers one prompt.
+struct Client {
+    task: tokio::task::JoinHandle<anyhow::Result<CommandOutcome>>,
+    go: Arc<tokio::sync::Notify>,
+}
+
 /// Run a command whose prompt is answered only after `while_asking` arrived.
 async fn answer_after(
     host: &ScriptedHost,
     while_asking: impl FnOnce(Vec<u8>) -> Option<Vec<u8>>,
-) -> (
-    tokio::task::JoinHandle<anyhow::Result<CommandOutcome>>,
-    Vec<u8>,
-) {
+) -> (Client, Vec<u8>) {
     let (tx, path) = (host.backend.tx.clone(), host.path.clone());
     let (ask_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let go = Arc::new(tokio::sync::Notify::new());
@@ -99,24 +93,34 @@ async fn answer_after(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     go.notify_one();
-    (client, end)
+    (Client { task: client, go }, end)
 }
 
 /// The command ended while the user was typing: the outcome comes back and
 /// the password is never typed at the shell's own prompt.
 #[tokio::test]
 async fn a_password_is_dropped_when_the_command_has_ended() {
-    let host = spawn_scripted().await;
-    let (client, _) = answer_after(&host, Some).await;
-    let outcome = client.await.unwrap().expect("the outcome is returned");
-    assert_eq!(outcome.exit_code, 0);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    // The count, never the bytes: a failure must not print the answer.
-    assert_eq!(
-        host.backend.writes().len(),
-        1,
-        "nothing follows the command itself"
-    );
+    // Alone, and behind output that takes longer to read than one hold.
+    for backlog in [0, 24 * 16 * 1024] {
+        let host = spawn_scripted().await;
+        let tx = host.backend.tx.clone();
+        let (client, _) = answer_after(&host, move |end| {
+            for _ in 0..backlog / (16 * 1024) {
+                tx.send(vec![b'x'; 16 * 1024]).unwrap();
+            }
+            Some(end)
+        })
+        .await;
+        let outcome = client.task.await.unwrap().expect("the outcome is returned");
+        assert_eq!(outcome.exit_code, 0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The count, never the bytes: a failure must not print the answer.
+        assert_eq!(
+            host.backend.writes().len(),
+            1,
+            "nothing follows the command itself (backlog {backlog})"
+        );
+    }
 }
 
 #[tokio::test]
@@ -125,12 +129,27 @@ async fn a_password_is_sent_when_sudo_is_still_waiting() {
     for noise in [None, Some(b"a background job\r\n".to_vec())] {
         let host = spawn_scripted().await;
         let (client, end) = answer_after(&host, |_| noise).await;
-        await_writes(&host, 2).await;
+        await_writes(&host.backend, 2).await;
         host.backend.tx.send(end).unwrap();
-        let outcome = client.await.unwrap().expect("the command completes");
+        let outcome = client.task.await.unwrap().expect("the command completes");
         assert_eq!(outcome.exit_code, 0);
         let writes = host.backend.writes();
         assert_eq!(writes.len(), 2, "the command, then one answer");
         assert!(writes[1] == ANSWER, "the answer arrives byte-exact");
     }
+}
+
+/// `sudo a | sudo b`: the second program's prompt arrives while the user is
+/// still typing the first answer. It is asked too, not lost.
+#[tokio::test]
+async fn a_second_prompt_is_asked_after_the_first_answer() {
+    let host = spawn_scripted().await;
+    let second = format!("{SENTINEL} ").into_bytes();
+    let (client, end) = answer_after(&host, |_| Some(second)).await;
+    await_writes(&host.backend, 2).await;
+    client.go.notify_one();
+    await_writes(&host.backend, 3).await;
+    host.backend.tx.send(end).unwrap();
+    let outcome = client.task.await.unwrap().expect("the command completes");
+    assert_eq!(outcome.exit_code, 0);
 }

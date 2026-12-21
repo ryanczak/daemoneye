@@ -590,7 +590,7 @@ where
 ///
 /// A record near or past the window's end is a guess — sudo's own timeout
 /// may differ from the configured window — so such a candidate is checked
-/// with a non-interactive `sudo -n true` before it is trusted (M48 07d):
+/// with a non-interactive `sudo -n -v` before it is trusted (M48 07d):
 /// the production [`sudo_ok_probe`]. A passing probe renews the record;
 /// any other answer clears it and the walk moves on. A record double the
 /// window old is dropped without a probe.
@@ -618,9 +618,8 @@ pub async fn live_sudo_shell_for_owner(
     .await
 }
 
-/// Record that sudo last completed in `id`'s shell at `unix` — the end marker
-/// came back with no password prompt given up, so sudo authenticated. A
-/// no-op when the id is not in the registry.
+/// Record that sudo was authorized in `id`'s shell at `unix`, by sudo's own
+/// answer. A no-op when the id is not in the registry.
 pub fn set_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: u64) {
     store_sudo_ok(reg, id, Some(unix));
 }
@@ -681,8 +680,9 @@ async fn sudo_ok_probe(reg: &ShellRegistry, id: &ShellId) -> bool {
 /// How long the sudo check waits. Shorter than a command
 /// timeout: the probe runs while a chat turn waits before the approval
 /// prompt, and a non-interactive sudo answers at once when it will answer
-/// at all.
-const SUDO_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// at all. The same check runs after every sudo command, so a sudo that hangs
+/// on it costs the user this much each time.
+const SUDO_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The window fraction that counts as "at the edge": inside this distance
 /// from the window's end (or past it, up to double the window) the record
