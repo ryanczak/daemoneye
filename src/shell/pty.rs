@@ -89,7 +89,7 @@ pub fn wrap_command(cmd: &str, nonce: &Nonce, shell_name: &str) -> String {
     if exit_var(shell_name) == "$?" {
         format!(
             "printf '\\x1fDE_''BEG {}\\x1f\\n'; {{ {}\n}}; {{ DE_rc=$?; set +eux; \
-             [ -z \"$BASH_VERSION$ZSH_VERSION\" ] || set +o pipefail; }} 2>/dev/null; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' $DE_rc\n",
+             [ -z \"$BASH_VERSION$ZSH_VERSION\" ] || set +o pipefail; }} 2>/dev/null; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' \"$DE_rc\"\n",
             nonce.as_str(),
             cmd,
             nonce.as_str()
@@ -1130,10 +1130,10 @@ mod tests {
     fn wrap_command_uses_status_for_fish_and_question_for_others() {
         assert!(wrap_command(":", &nonce("a"), "fish").ends_with("$status\n"));
         assert!(wrap_command(":", &nonce("a"), "/usr/bin/fish").ends_with("$status\n"));
-        assert!(wrap_command(":", &nonce("a"), "bash").ends_with("$DE_rc\n"));
-        assert!(wrap_command(":", &nonce("a"), "zsh").ends_with("$DE_rc\n"));
-        assert!(wrap_command(":", &nonce("a"), "/bin/bash").ends_with("$DE_rc\n"));
-        assert!(wrap_command(":", &nonce("a"), "sh").ends_with("$DE_rc\n"));
+        assert!(wrap_command(":", &nonce("a"), "bash").ends_with("\"$DE_rc\"\n"));
+        assert!(wrap_command(":", &nonce("a"), "zsh").ends_with("\"$DE_rc\"\n"));
+        assert!(wrap_command(":", &nonce("a"), "/bin/bash").ends_with("\"$DE_rc\"\n"));
+        assert!(wrap_command(":", &nonce("a"), "sh").ends_with("\"$DE_rc\"\n"));
     }
 
     #[test]
@@ -1145,7 +1145,7 @@ mod tests {
             "a bash command's last line must be followed by `}}; {{ DE_rc…`: {bash:?}"
         );
         assert!(
-            bash.ends_with("$DE_rc\n"),
+            bash.ends_with("\"$DE_rc\"\n"),
             "bash's marker prints the saved status: {bash:?}"
         );
         let fish = wrap_command("echo hi", &nonce("abc"), "fish");
@@ -1568,6 +1568,14 @@ mod tests {
                 .run(cmd, Duration::from_secs(10))
                 .expect("the pipeline must complete");
             assert_eq!(piped.exit_code, code, "{cmd}");
+        }
+
+        // An `IFS` with a digit in it does not split the exit code.
+        for (cmd, code) in [("IFS=01", 0), ("(exit 10)", 10), ("unset IFS", 0)] {
+            let split = shell
+                .run(cmd, Duration::from_secs(10))
+                .expect("the marker must still be read");
+            assert_eq!(split.exit_code, code, "{cmd}");
         }
 
         // `errexit` off afterwards: a failing command leaves the shell open.

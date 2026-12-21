@@ -1,7 +1,7 @@
 # Phase 02d: shell-reuse
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-02c (done)
 **Estimated diff:** ~450 lines with tests
 **Tags:** language=rust, kind=bugfix, size=m
@@ -194,3 +194,27 @@ The reviewer checked `02a9d760`: all gates and criteria pass, every new test can
 **Gates:** all four exit 0; lib `4878 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
 
 **Live again:** the seven commands in one shell, codes 0, 0, 3, 1, 0, 0, 0, `/tmp` and `[kept]` after the subshells, one password.
+
+### Update — 2026-12-21 (second check: approve; leftovers fixed)
+
+The same reviewer approved `9baa33d8`. Fixed from its new findings:
+
+- **Minor, regression:** `S=sudo; <<< "$S id" bash` and `xargs env <<< "$S id"` were detected before the phase. An expansion in a here-string now fails closed while the program that reads it is not named; `cat <<< "$X"` stays clear.
+- **Nit:** a redirection inside a comment read past the end of its line.
+- **Nit:** a digit in `IFS` split the exit code in the end marker, so the command hung.
+
+**Correction to the entry above:** the comparison there used too few forms. The reviewer's run, with variables and here-strings, also found forms the old detector caught only by misreading something else, such as `$(true) sudo`, `eval sudo`, `sh -c sudo id` and `env {sudo,id}` next to a redirection or a line continuation. Without those, neither version sees them.
+
+**Left:** `${x?}` without a colon and `${x:?}` in a redirection target, an array or arithmetic still wait for the timeout. `${` and `:?` in one word, or a lone `{` argument, can put a harmless command in a subshell; the result says so.
+
+**Mutations 12–13:** reader not considered (`sudo_detect_inside_redirection_targets ... FAILED`), exit code unquoted (`options_do_not_carry_over ... FAILED`); each `FAILED. 0 passed; 1 failed`, restored and `cmp`-confirmed.
+
+**Gates:** all four exit 0; lib `4878 passed; 0 failed; 10 ignored`. These last fixes were not reviewed again.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none by the executor; the takeover bounced once on its own review
+- **Executor:** GLM-5.3-Flash for part 1 and three tests, then Claude (direct)
+- **Scope deviations:** the detector fixes in `command_has_sudo`, and `set -u` and `pipefail`, which the spec had left out
+- **Calibration:** a change to a detector needs a comparison of old and new on random input before the commit, with variables and here-strings among the tokens. The unit tests did not show the regression.

@@ -253,8 +253,15 @@ pub fn command_has_sudo(cmd: &str) -> bool {
 /// Read a redirection whose operator starts at `i`, and its target. Returns
 /// whether the target elevates and the index after it. The target is never a
 /// command word, but `bash <<< "sudo id"` and `cat < "$(sudo id)"` run what
-/// it quotes.
-fn scan_redirection(chars: &[char], mut i: usize, code_operand: bool) -> (bool, usize) {
+/// it quotes. `reader_unknown` is for `<<< "$X" bash`: the program that reads
+/// the here-string is not named yet, so an expansion in it fails closed.
+fn scan_redirection(
+    chars: &[char],
+    mut i: usize,
+    code_operand: bool,
+    reader_unknown: bool,
+) -> (bool, usize) {
+    let here_string = chars[i..].starts_with(&['<', '<', '<']);
     while matches!(chars.get(i), Some('<' | '>' | '&' | '|')) {
         i += 1;
     }
@@ -263,6 +270,7 @@ fn scan_redirection(chars: &[char], mut i: usize, code_operand: bool) -> (bool, 
     }
     let (word, end) = read_shell_word(chars, i);
     let elevates = (code_operand && word.unresolvable)
+        || (here_string && reader_unknown && word.expansion)
         || (!word.quoted.is_empty() && scan_shell_command(&word.quoted, code_operand));
     (elevates, end)
 }
@@ -306,6 +314,8 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
             && (comment
                 || (chars[i] == '#'
                     && (i == 0 || matches!(chars[i - 1], ' ' | '\t' | '\n' | ';'))));
+        let line = chars[i..].iter().take_while(|c| **c != '\n').count();
+        let upto = if comment { i + line } else { chars.len() };
         match chars[i] {
             ';' | '|' | '\n' | '\r' => {
                 at_command = true;
@@ -319,7 +329,12 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
             // (`&>`, `&>>`), which never changes command position.
             '&' => {
                 if chars.get(i + 1) == Some(&'>') {
-                    let (elevates, end) = scan_redirection(&chars, i + 1, code_operand);
+                    let (elevates, end) = scan_redirection(
+                        &chars[..upto],
+                        i + 1,
+                        code_operand,
+                        at_command || wrapper,
+                    );
                     if elevates {
                         return true;
                     }
@@ -336,7 +351,8 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
             // a leading fd digit (`2>`, `1<`) is read as a word and folded
             // in below.
             '<' | '>' => {
-                let (elevates, end) = scan_redirection(&chars, i, code_operand);
+                let (elevates, end) =
+                    scan_redirection(&chars[..upto], i, code_operand, at_command || wrapper);
                 if elevates {
                     return true;
                 }
@@ -362,8 +378,6 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
                 i += 1;
             }
             _ => {
-                let line = chars[i..].iter().take_while(|c| **c != '\n').count();
-                let upto = if comment { i + line } else { chars.len() };
                 let (word, end) = read_shell_word(&chars[..upto], i);
                 i = end;
                 // An fd written straight before a redirection operator
@@ -796,6 +810,10 @@ mod tests {
             "bash <<< \"sudo id\"",
             "sh <<<'sudo id'",
             "bash <<< $CMD",
+            "S=sudo; <<< \"$S id\" bash",
+            "S=sudo; env <<< \"$S id\" bash",
+            "S=sudo; xargs env <<< \"$S id\"",
+            "ls # a -> \\\nsudo id",
             "cat <<< \"$(sudo cat /etc/shadow)\"",
             "cat < \"$(sudo find /x)\"",
             "echo x > \"$(sudo cat /p)\"",
@@ -804,7 +822,9 @@ mod tests {
         ] {
             assert!(command_has_sudo(cmd), "{cmd:?}");
         }
-        assert!(!command_has_sudo("grep x <<< \"a b\""));
+        for cmd in ["grep x <<< \"a b\"", "cat <<< \"$X\""] {
+            assert!(!command_has_sudo(cmd), "{cmd:?}");
+        }
     }
 
     /// A refusal is ssh's own line on a named host. The same words from a
