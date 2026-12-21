@@ -112,3 +112,51 @@ The executor stopped at 100 read-only turns (`NoProgressStall`) with no edit. Th
 **Live chat** (throwaway HOME, a stand-in `sudo`): `sudo id -u && sleep 3 && echo early-done` with `wait: false` asked for the password at once, returned after the answer, and its completion came with exit code 0. `sleep 6; sudo echo late-done` stopped at the prompt; the model reported that and offered `wait: true`.
 
 **Known limit:** the output that came before a late prompt is not kept, as in the foreground when a prompt is given up. The message says that this part of the command has run.
+
+### Update — 2026-12-21 (independent review: bounce; fixed)
+
+The reviewer checked `041a7b2f` with fake sudos. All findings are about the new code unless said otherwise.
+
+- **Major, fixed:** one wrong password ended the command, because PAM waits about two seconds before sudo asks again. The wait after an answer is now 4 s.
+- **Major, fixed:** `PromptGivenUp` does not mean that nothing runs. The original sudo exits on the Ctrl-C and the shell goes on with the line; only sudo-rs ends it. The shell is now closed only when it is back at its prompt. Otherwise it stays open, and the message says that the rest may still be running. The message no longer says "did not go on".
+- **Major, fixed:** the 2 s ran while a new shell still read its startup files. They now run from the command's begin marker, with 30 s for the shell to get there.
+- **Minor, older, fixed:** the output of a timed-out sudo command was neither stripped of prompts nor scrubbed of a typed password.
+- **Minor, regression, fixed:** a background command is now asked about for sudo's own prompt only. Text like `x's password:` no longer stops it, and a fingerprint reader can still be touched.
+- **Minor, fixed:** three behaviours had no test that could fail; two have one now.
+- **Left:** no test covers that the completion watcher starts when the `ToolResult` cannot be sent, because `start_approved` starts a real shell host. A start waits up to 2 s more for any command `command_has_sudo` matches, and 4 s after a password. `su` and `doas` are not asked about, as before.
+
+New tests: `a_relay_waits_longer_for_the_first_frame`, `a_wrong_password_is_asked_for_again`, `a_line_that_goes_on_without_its_sudo_is_not_cut_off`, `a_background_sudo_ignores_text_like_a_prompt`, `a_background_sudo_without_a_password_starts_at_once`, `a_timed_out_background_sudo_shows_no_password`, `a_dead_host_fails_the_start_of_a_background_sudo`.
+
+### Update — 2026-12-21 (end-to-end verification)
+
+**Acceptance criteria:** 1 prints nothing; 2 prints `1`; 3 prints `0`.
+
+**Mutations 4–10**, each run once, restored and `cmp`-confirmed. Each result line reads `test result: FAILED. 0 passed; 1 failed`.
+
+```text
+4  2 s after an answer           a_wrong_password_is_asked_for_again ... FAILED
+5  the begin is not told         a_background_sudo_without_a_password_starts_at_once ... FAILED
+6  300 ms for the first frame    a_background_sudo_asks_for_its_password ... FAILED
+7  every give-up is the end      a_line_that_goes_on_without_its_sudo_is_not_cut_off ... FAILED
+8  every kind of prompt counts   a_background_sudo_ignores_text_like_a_prompt ... FAILED
+9  a relay for every command     a_background_command_without_sudo_starts_as_before ... FAILED
+10 timed-out output left as is   a_timed_out_background_sudo_shows_no_password ... FAILED
+```
+
+**Gates:** all four exit 0.
+
+```text
+test result: ok. 4892 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 207.33s
+```
+
+**Live chat**, throwaway HOME, a stand-in `sudo`, and a `.bashrc` that sleeps 3 s. The two completions as the model got them:
+
+```text
+Background command `sudo id -u && sleep 3 && echo early-done` (run e846bd7e558b4343, shell s0) finished with exit code 0.
+1000
+early-done
+Background command `sleep 6; sudo echo late-done` (run d1ea2ae2ffc34f2a, shell s1) got no password at a prompt, so its sudo did not run: credential prompt could not be sent: it was asked for too long after the start. Put the sudo command first, or run it with wait: true.
+The other parts of the command line may have run.
+```
+
+The first asked for its password once, right after the start.

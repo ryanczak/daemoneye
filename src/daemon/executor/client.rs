@@ -115,8 +115,8 @@ impl ToolClient for RelayClient {
             .await
             .map_err(|_| {
                 anyhow::anyhow!(
-                    "the command was already running in the background. Put the sudo \
-                     command first, or run it with wait: true"
+                    "it was asked for too long after the start. Put the sudo command \
+                     first, or run it with wait: true"
                 )
             })
     }
@@ -133,17 +133,31 @@ impl ToolClient for RelayClient {
     }
 }
 
+/// How long [`RelayServer::serve`] waits for the task to ask something.
+#[derive(Clone, Copy)]
+pub struct AskWindows {
+    /// Before the task's first frame.
+    pub first: Duration,
+    /// After a frame.
+    pub next: Duration,
+    /// After the user's answer went back.
+    pub answered: Duration,
+}
+
 impl RelayServer {
     /// Pass the task's frames to `client` and the user's lines back, until the
-    /// task has asked for nothing for `quiet`, or has ended. A question that is
-    /// with the user is waited for as long as the task itself waits.
-    pub async fn serve<C: ToolClient>(mut self, client: &mut C, quiet: Duration) {
+    /// task has asked for nothing for as long as `windows` say, or has ended. A
+    /// question that is with the user is waited for as long as the task itself
+    /// waits.
+    pub async fn serve<C: ToolClient>(mut self, client: &mut C, windows: AskWindows) {
+        let mut quiet = windows.first;
         while let Ok(Some(relayed)) = tokio::time::timeout(quiet, self.from_task.recv()).await {
             match relayed {
                 Relayed::Frame(frame) => {
                     if client.send(*frame).await.is_err() {
                         return;
                     }
+                    quiet = windows.next;
                 }
                 Relayed::ReplyWanted => {
                     let mut line = Zeroizing::new(Vec::new());
@@ -155,6 +169,7 @@ impl RelayServer {
                     if !matches!(read, Ok(1..)) || self.replies.send(line).await.is_err() {
                         return;
                     }
+                    quiet = windows.answered;
                 }
             }
         }
@@ -245,6 +260,12 @@ mod tests {
         assert_eq!(line, frame);
     }
 
+    const WINDOWS: AskWindows = AskWindows {
+        first: Duration::from_secs(9),
+        next: Duration::from_secs(3),
+        answered: Duration::from_secs(5),
+    };
+
     fn question() -> Response {
         Response::CredentialPrompt {
             id: "q".to_string(),
@@ -282,7 +303,7 @@ mod tests {
         let mut rx = tokio::io::BufReader::new(rx);
         let mut client = StreamClient::new(&mut tx, &mut rx);
         let began = tokio::time::Instant::now();
-        server.serve(&mut client, Duration::from_secs(3)).await;
+        server.serve(&mut client, WINDOWS).await;
         let served = began.elapsed();
         let (line, _relay) = task.await.expect("the task ends");
         (line, user.await.expect("the user"), served)
@@ -293,7 +314,7 @@ mod tests {
         let (line, asked, served) = ask_through_a_relay(Duration::ZERO).await;
         assert!(asked.contains("CredentialPrompt"), "{asked}");
         assert_eq!(line, b"secret\n");
-        assert_eq!(served.as_secs(), 3, "it ends after the quiet time");
+        assert_eq!(served.as_secs(), 5, "it ends after the quiet time");
     }
 
     /// The quiet time does not run while the question is with the user.
@@ -301,7 +322,26 @@ mod tests {
     async fn a_relay_waits_for_an_owed_reply() {
         let (line, _, served) = ask_through_a_relay(Duration::from_secs(60)).await;
         assert_eq!(line, b"secret\n");
-        assert_eq!(served.as_secs(), 63);
+        assert_eq!(served.as_secs(), 65);
+    }
+
+    /// The first frame may take longer than the ones after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_waits_longer_for_the_first_frame() {
+        for (frames, waits) in [(0, 9), (1, 8 + 3)] {
+            let (mut relay, server) = relay_client();
+            let task = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                for _ in 0..frames {
+                    relay.send(Response::KeepAlive).await.expect("it is served");
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            });
+            let began = tokio::time::Instant::now();
+            server.serve(&mut NoClient, WINDOWS).await;
+            assert_eq!(began.elapsed().as_secs(), waits);
+            task.abort();
+        }
     }
 
     #[tokio::test]
@@ -331,7 +371,7 @@ mod tests {
         let mut rx = tokio::io::BufReader::new(rx);
         let mut client = StreamClient::new(&mut tx, &mut rx);
         let began = tokio::time::Instant::now();
-        server.serve(&mut client, Duration::from_secs(3)).await;
+        server.serve(&mut client, WINDOWS).await;
         assert_eq!(began.elapsed().as_secs(), 120);
     }
 

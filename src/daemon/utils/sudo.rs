@@ -508,7 +508,7 @@ pub fn classify_prompt(output: &str, sentinel: &str) -> Option<PromptKind> {
 /// `set -x` traces it, and `env` or a program that dumps its environment
 /// lists it, all with the
 /// sentinel joined however the typed line split it.
-fn sudo_printed(output: &str, sentinel: &str) -> bool {
+pub fn sudo_printed(output: &str, sentinel: &str) -> bool {
     output.lines().any(|line| {
         line.find(sentinel)
             .is_some_and(|at| !line[..at].contains("SUDO_PROMPT"))

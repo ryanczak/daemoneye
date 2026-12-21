@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::ai::mask_sensitive;
 use crate::daemon::utils::{
     PromptKind, classify_prompt, classify_ssh_prompt, command_has_sudo, in_subshell,
-    is_ssh_login_refused, normalize_output, strip_sudo_prompts, sudo_password_prompt,
+    is_ssh_login_refused, normalize_output, strip_sudo_prompts, sudo_password_prompt, sudo_printed,
     sudo_sentinel, with_pty_prompt_sentinel,
 };
 use crate::host::connect_argv;
@@ -604,7 +604,7 @@ where
         applied_timeout,
         prompts,
         record_host.as_str(),
-        local_shell,
+        SudoShell::of(local_shell),
     )
     .await;
     match outcome {
@@ -788,7 +788,8 @@ mod auth;
 // The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
 use auth::*;
 pub(super) use auth::{
-    credential_round_trip, ensure_connected, index_command_output, spawn_sudo_command,
+    back_at_prompt, credential_round_trip, ensure_connected, index_command_output,
+    spawn_sudo_command,
 };
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.
 use super::USER_PROMPT_TIMEOUT;

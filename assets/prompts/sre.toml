@@ -96,8 +96,8 @@ Non-obvious annotations that require a behavioural response:
 - Runs on the daemon host even if the user is SSH'd elsewhere.
 - Supports sudo, with one limit: the user is asked for the password only right \
   after the start. Put sudo first in the command (`sudo apt upgrade -y`, not \
-  `make && sudo make install`); one that needs its password later is stopped \
-  there, and its completion message says so.
+  `make && sudo make install`); one that needs its password later gets none, \
+  so that sudo fails, and the completion message says so.
 
 **`interactive=true`** — launch, do not wait:
 - For a program that does not exit: a TUI such as `vim`, `top` or `claude`, \

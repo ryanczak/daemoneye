@@ -10,8 +10,13 @@ use crate::util::UnpoisonExt;
 /// their count is what turns the retry wording on and the give-up check on.
 #[derive(Default)]
 struct SudoAttempts {
+    begun: bool,
     answers: Vec<zeroize::Zeroizing<Vec<u8>>>,
 }
+
+/// How the begin marker starts as the shell prints it. The typed line holds it
+/// split in two.
+const BEGUN: &str = "\u{1f}DE_BEG ";
 
 /// Maximum sudo password attempts before aborting (matches sudo's own
 /// default, and the wording `sudo_password_prompt(attempt, MAX)` emits).
@@ -264,11 +269,29 @@ where
     .await
 }
 
+/// Whose shell a sudo command runs in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SudoShell {
+    /// A background command's own shell on the daemon host.
+    Background,
+    /// The session's shell on the daemon host.
+    Local,
+    /// The shell's own process is an ssh or a sandbox client.
+    Remote,
+}
+
+impl SudoShell {
+    /// The session's shell, whose own process is a `local` one or not.
+    pub(super) fn of(local: bool) -> Self {
+        if local { Self::Local } else { Self::Remote }
+    }
+}
+
 /// True when a local shell is back at its prompt: it holds its own terminal,
 /// is editing a line, and has no child left that could have asked for a
 /// password. All three are needed. `x=$(sudo id)` runs sudo in the shell's own
 /// process group, and sudo-rs reads a password in the line editor's mode.
-async fn back_at_prompt(socket: &Path) -> bool {
+pub(in crate::daemon::executor) async fn back_at_prompt(socket: &Path) -> bool {
     match crate::shell::status(socket, crate::shell::PROBE_TIMEOUT).await {
         Ok(crate::shell::ShellResponse::Status {
             state: crate::shell::ShellState::Idle,
@@ -319,8 +342,12 @@ pub(super) fn scrub_answers(output: &mut Vec<u8>, answers: &[zeroize::Zeroizing<
 /// only appear on a named host — the daemon host's shell spawns no ssh — so
 /// a `local` here never reaches the ssh arms' wording.
 ///
-/// `local_shell` is true when the shell's own process runs here, not an ssh or
-/// a sandbox client: only then does its terminal say what holds it.
+/// `shell` says two things. Only a shell whose own process runs here has a
+/// terminal that says what holds it. And a background command, which nobody
+/// watches, is asked about for sudo's own prompt only: a line that merely reads
+/// like ssh's must not stop it, and a fingerprint reader may still be touched.
+/// It also sends one `KeepAlive` when the command begins, so that whoever
+/// serves its prompts knows the shell has read the line.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_sudo_command<'p, C>(
     socket: &Path,
@@ -329,7 +356,7 @@ pub(super) async fn run_sudo_command<'p, C>(
     timeout: Duration,
     prompts: SudoPromptArgs<'p, C>,
     host_name: &str,
-    local_shell: bool,
+    shell: SudoShell,
 ) -> anyhow::Result<CommandOutcome>
 where
     C: super::super::client::ToolClient + 'p,
@@ -347,7 +374,7 @@ where
     let socket_path = std::sync::Arc::new(socket.to_path_buf());
     let sent = std::sync::Arc::clone(&attempts);
     let printed = std::sync::Arc::clone(&sentinel);
-    let mut outcome = run_command_with_prompts(
+    let mut result = run_command_with_prompts(
         socket,
         &wrapped_cmd,
         shell_name,
@@ -365,7 +392,17 @@ where
                     let s = state.lock().unwrap_or_log();
                     s.answers.len()
                 };
-                match classify_prompt(&out, &sentinel) {
+                let prompt = if shell == SudoShell::Background {
+                    if out.contains(BEGUN)
+                        && !std::mem::replace(&mut state.lock().unwrap_or_log().begun, true)
+                    {
+                        let _ = client.lock().await.send(Response::KeepAlive).await;
+                    }
+                    sudo_printed(&out, &sentinel).then_some(PromptKind::SudoPassword)
+                } else {
+                    classify_prompt(&out, &sentinel)
+                };
+                match prompt {
                     Some(PromptKind::SudoPassword) if attempts_used < MAX_SUDO_RETRIES => {
                         let answer = {
                             let mut client_guard = client.lock().await;
@@ -382,7 +419,7 @@ where
                         // A Ctrl-C from another client ends the command with
                         // no end marker to say so. The password would then be
                         // typed at the shell's own prompt.
-                        if local_shell && back_at_prompt(&socket_path).await {
+                        if shell != SudoShell::Remote && back_at_prompt(&socket_path).await {
                             return PromptReply::Unwanted;
                         }
                         state.lock().unwrap_or_log().answers.push(typed.clone());
@@ -428,15 +465,24 @@ where
             }
         },
     )
-    .await?;
-    strip_sudo_prompts(&mut outcome.output, &printed);
-    scrub_answers(&mut outcome.output, &sent.lock().unwrap_or_log().answers);
-    Ok(outcome)
+    .await;
+    // A command that was timed out has printed as much as one that ended.
+    let ran = match &mut result {
+        Ok(outcome) => Some(outcome),
+        Err(e) => e
+            .downcast_mut::<crate::shell::CommandTimedOut>()
+            .and_then(|timed_out| timed_out.interrupted.as_mut()),
+    };
+    if let Some(ran) = ran {
+        strip_sudo_prompts(&mut ran.output, &printed);
+        scrub_answers(&mut ran.output, &sent.lock().unwrap_or_log().answers);
+    }
+    result
 }
 
 /// Start `cmd` in a local shell like `crate::shell::spawn_command`, with the
 /// password path of [`run_sudo_command`]: a prompt goes to whoever serves
-/// `relay`, and once nobody does, the command is stopped at it.
+/// `relay`, and once nobody does, it is cancelled.
 pub(in crate::daemon::executor) fn spawn_sudo_command(
     socket: &Path,
     cmd: &str,
@@ -458,8 +504,9 @@ pub(in crate::daemon::executor) fn spawn_sudo_command(
         };
         let local = crate::host::HostId::Local;
         let host = local.as_str();
+        let shell = SudoShell::Background;
         let result =
-            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, true).await;
+            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, shell).await;
         let _ = tx.send(result);
     });
     crate::shell::CommandHandle { outcome }

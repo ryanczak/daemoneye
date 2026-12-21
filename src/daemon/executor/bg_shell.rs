@@ -12,6 +12,7 @@
 use anyhow::Context;
 use std::time::Duration;
 
+use super::client::AskWindows;
 use super::shell_exec;
 use crate::daemon::run::{
     RunId, RunKind, RunState, TurnLogEvent, TurnLogRecord, append_turn_event,
@@ -50,20 +51,27 @@ struct Asks {
     prompt_id: String,
 }
 
-/// How long the tool call listens for the next password prompt of a
-/// background command. sudo asks at once when it comes first; what comes
-/// later than this has to be stopped, since the call has returned.
-const BACKGROUND_PROMPT_WINDOW: Duration = Duration::from_secs(2);
+/// How long the tool call listens for a password prompt of a background
+/// command. What comes later than this gets no password, since the call has
+/// returned.
+const PROMPT_WINDOWS: AskWindows = AskWindows {
+    // The shell is new: it reads its startup files before the command.
+    first: Duration::from_secs(30),
+    next: Duration::from_secs(2),
+    // PAM waits about two seconds after a wrong password, three at most,
+    // before sudo asks again.
+    answered: Duration::from_secs(4),
+};
 
 /// [`start_dedicated`], and for a command that uses sudo, pass its password
-/// prompts to the user until none came for `window`.
+/// prompts to the user for as long as `windows` say.
 async fn start_background_asking<C, F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     cmd: &str,
     max_per_owner: u32,
     prompts: shell_exec::SudoPromptArgs<'_, C>,
-    window: Duration,
+    windows: AskWindows,
     spawn: F,
 ) -> anyhow::Result<(BackgroundStart, CommandHandle)>
 where
@@ -80,7 +88,7 @@ where
         prompt_id: prompts.id,
     };
     let started = start_dedicated(reg, owner, cmd, max_per_owner, Some(asks), spawn).await?;
-    server.serve(prompts.client, window).await;
+    server.serve(prompts.client, windows).await;
     Ok(started)
 }
 
@@ -359,8 +367,8 @@ pub(super) async fn start_background(
     max_per_owner: u32,
     prompts: shell_exec::SudoPromptArgs<'_, impl super::client::ToolClient>,
 ) -> anyhow::Result<(BackgroundStart, CommandHandle)> {
-    let window = BACKGROUND_PROMPT_WINDOW;
-    start_background_asking(reg, owner, cmd, max_per_owner, prompts, window, |id| {
+    let windows = PROMPT_WINDOWS;
+    start_background_asking(reg, owner, cmd, max_per_owner, prompts, windows, |id| {
         let (rows, cols) = crate::shell::spawn_size();
         crate::shell::spawn_detached_host(id, &[], rows, cols)
     })
@@ -431,20 +439,41 @@ pub(super) fn completion_message(
     format!("{head}\n{body}")
 }
 
-/// The body for a run that ended at a password prompt. It is over, so there is
-/// no "may still be running", but what came before the prompt did run.
+/// The body for a run whose password prompt was cancelled. After that, sudo-rs
+/// ends the whole line, and the original sudo lets the rest of it go on.
 fn prompt_message(
     cmd: &str,
     run_id: &RunId,
     shell_id: &ShellId,
     outcome: &Result<CommandOutcome, String>,
+    at_prompt: bool,
 ) -> String {
     let why = outcome.as_ref().err().map_or("", String::as_str);
+    let rest = if at_prompt {
+        "The other parts of the command line may have run.".to_string()
+    } else {
+        format!(
+            "The rest of the command line may still be running in shell {shell_id}: \
+             read it with read_shell(shell: \"{shell_id}\")."
+        )
+    };
     format!(
-        "Background command `{cmd}` (run {run_id}, shell {shell_id}) stopped at a password \
-         prompt and did not go on: {}.\nWhat came before the prompt has run.",
+        "Background command `{cmd}` (run {run_id}, shell {shell_id}) got no password at a \
+         prompt, so its sudo did not run: {}.\n{rest}",
         why.trim_end_matches('.')
     )
+}
+
+/// Whether the shell of a cancelled prompt comes back to its own prompt soon.
+async fn is_back_at_prompt(shell_id: &ShellId) -> bool {
+    let socket = crate::shell::socket_path(shell_id.as_str());
+    for _ in 0..5 {
+        if shell_exec::back_at_prompt(&socket).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
 }
 
 /// The `Background` notice a finished background run publishes: severity
@@ -517,9 +546,7 @@ pub(super) async fn await_and_notify(
     // it did not finish on its own, so it still reports as a failure.
     let mut known = false;
     let mut interrupted: Option<CommandOutcome> = None;
-    // The daemon cancelled a password prompt nobody answered: the shell is
-    // back at its own prompt and nothing runs on.
-    let mut at_prompt = false;
+    let mut no_password = false;
     let outcome: Result<CommandOutcome, String> = match handle.outcome.await {
         Ok(Ok(inner)) => {
             shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
@@ -537,8 +564,8 @@ pub(super) async fn await_and_notify(
                 Err(text)
             }
             Err(e) => {
-                at_prompt = e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>());
-                known = at_prompt;
+                no_password = e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>());
+                known = no_password && is_back_at_prompt(&shell_id).await;
                 Err(format!("{e:#}"))
             }
         },
@@ -566,7 +593,7 @@ pub(super) async fn await_and_notify(
     // lock is released.
     let body = match &interrupted {
         Some(o) => interrupted_message(&cmd, &run_id, &shell_id, o),
-        None if at_prompt => prompt_message(&cmd, &run_id, &shell_id, &outcome),
+        None if no_password => prompt_message(&cmd, &run_id, &shell_id, &outcome, known),
         None => completion_message(&cmd, &run_id, &shell_id, &outcome),
     };
     bus.publish(background_notice(
@@ -772,6 +799,20 @@ mod tests {
     /// under its prompt and prints the password's length.
     const FAKE_SUDO: &str = r#"f=su; f+=do; eval "$f() { read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; echo GOT_\${#pw}; }""#;
 
+    /// The same, but the first password is wrong, and PAM makes it wait.
+    const RETRYING_SUDO: &str = r#"f=su; f+=do; eval "$f() { read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; sleep 2.5; echo Sorry; read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; echo GOT_\${#pw}; }""#;
+
+    /// The original sudo ends on a Ctrl-C by itself, so the shell goes on with
+    /// the line.
+    const CLASSIC_SUDO: &str = r#"f=su; f+=do; eval "$f() { bash -c 'trap \"exit 1\" INT; read -rs -p \"\$SUDO_PROMPT\" pw; echo GOT'; }""#;
+
+    /// The production waits, short where a test has to sit them out.
+    const SHORT: AskWindows = AskWindows {
+        next: Duration::from_millis(300),
+        answered: Duration::from_millis(300),
+        ..PROMPT_WINDOWS
+    };
+
     /// A user who answers every question with `s3cret`.
     #[derive(Default)]
     struct User {
@@ -802,7 +843,7 @@ mod tests {
         user: &mut User,
         session_id: &str,
         cmd: &str,
-        window: Duration,
+        windows: AskWindows,
     ) -> (BackgroundStart, CommandHandle) {
         let prompts = shell_exec::SudoPromptArgs {
             id: "call-1".to_string(),
@@ -810,88 +851,203 @@ mod tests {
         };
         let owner = Owner::Chat(session_id.to_string());
         let reg = ShellRegistry::default();
-        start_background_asking(&reg, owner, cmd, 5, prompts, window, spawn_in_process_host)
+        start_background_asking(&reg, owner, cmd, 5, prompts, windows, spawn_busy_host)
             .await
             .expect("the command starts")
     }
 
+    /// A host whose shell is busy with its startup files for a second.
+    async fn spawn_busy_host(id: ShellId) -> anyhow::Result<()> {
+        spawn_in_process_host(id.clone()).await?;
+        crate::shell::send_input(
+            &socket_path(id.as_str()),
+            b"sleep 1\n",
+            Duration::from_secs(5),
+        )
+        .await
+    }
+
+    async fn output_of(handle: CommandHandle) -> (String, i32) {
+        let outcome = handle.outcome.await.expect("an outcome").expect("it ran");
+        let output = String::from_utf8_lossy(&outcome.output);
+        (output.trim().to_string(), outcome.exit_code)
+    }
+
+    /// The shell is not ready when the wait begins, as after a slow `.bashrc`.
     #[tokio::test]
     async fn a_background_sudo_asks_for_its_password() {
         let (_home, _dir) = crate::test_home();
         let mut user = User::default();
         let cmd = format!("{FAKE_SUDO}; sudo true");
-        let (start, handle) = start_for(&mut user, "bg-asks", &cmd, Duration::from_secs(2)).await;
-        let outcome = handle
-            .outcome
-            .await
-            .expect("an outcome is delivered")
-            .expect("the command ran");
-        let output = String::from_utf8_lossy(&outcome.output).into_owned();
+        let (start, handle) = start_for(&mut user, "bg-asks", &cmd, SHORT).await;
+        let (output, code) = output_of(handle).await;
         assert_eq!(user.asked.len(), 1, "{:?}", user.asked);
-        assert_eq!(
-            output.trim(),
-            "GOT_6",
-            "the password arrived, and no prompt"
-        );
-        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(output, "GOT_6", "the password arrived, and no prompt");
+        assert_eq!(code, 0);
         close_shell_in_process(start.shell_id).await;
+    }
+
+    /// A sudo that needs no password holds the call for a moment, not for as
+    /// long as it runs.
+    #[tokio::test]
+    async fn a_background_sudo_without_a_password_starts_at_once() {
+        let (_home, _dir) = crate::test_home();
+        let mut user = User::default();
+        let cmd = r#"f=su; f+=do; eval "$f() { \"\$@\"; }"; sudo sleep 4"#;
+        let (start, mut handle) = start_for(&mut user, "bg-free", cmd, SHORT).await;
+        assert!(
+            handle.outcome.try_recv().is_err(),
+            "the start waited for it"
+        );
+        assert_eq!(output_of(handle).await.1, 0);
+        close_shell_in_process(start.shell_id).await;
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_asked_for_again() {
+        let (_home, _dir) = crate::test_home();
+        let mut user = User::default();
+        let cmd = format!("{RETRYING_SUDO}; sudo true");
+        let (start, handle) = start_for(&mut user, "bg-retry", &cmd, PROMPT_WINDOWS).await;
+        let (output, _) = output_of(handle).await;
+        assert_eq!(user.asked.len(), 2, "{:?}", user.asked);
+        assert!(output.ends_with("GOT_6"), "{output}");
+        close_shell_in_process(start.shell_id).await;
+    }
+
+    /// Run `cmd` for a chat until its completion is told. Returns that text and
+    /// whether the shell was closed.
+    async fn told_about(session_id: &str, cmd: &str) -> (String, bool) {
+        let sessions = store_with_entry(session_id);
+        let mut user = User::default();
+        let (start, handle) = start_for(&mut user, session_id, cmd, SHORT).await;
+        let shell_id = start.shell_id.clone();
+        let closed = Arc::new(Mutex::new(false));
+        let close_log = Arc::clone(&closed);
+        await_notify_and_close_when_done(
+            notice_sinks::test_bus(sessions.clone(), Severity::Warning),
+            sessions.clone(),
+            session_id.to_string(),
+            "the command".to_string(),
+            start,
+            handle,
+            move |_| async move { *close_log.lock().expect("close log lock") = true },
+        )
+        .await;
+        close_shell_in_process(shell_id).await;
+        assert!(user.asked.is_empty(), "{:?}", user.asked);
+        let told = with_sessions(&sessions, |store| {
+            let entry = store.get(session_id).expect("the session");
+            let last = entry.history.messages.last().expect("a message");
+            last.content.clone()
+        });
+        let closed = *closed.lock().expect("close log lock");
+        (told, closed)
     }
 
     #[tokio::test]
     async fn a_late_background_sudo_is_stopped_and_says_so() {
         let (_home, _dir) = crate::test_home();
-        let session_id = "bg-late".to_string();
-        let sessions = store_with_entry(&session_id);
-        let mut user = User::default();
-        let cmd = format!("{FAKE_SUDO}; sleep 1; sudo true; echo went-on");
-        let window = Duration::from_millis(200);
-        let (start, handle) = start_for(&mut user, &session_id, &cmd, window).await;
-        let closed = Arc::new(Mutex::new(Vec::new()));
-        let close_log = Arc::clone(&closed);
-        let shell_id = start.shell_id.clone();
-        await_notify_and_close_when_done(
-            notice_sinks::test_bus(sessions.clone(), Severity::Warning),
-            sessions.clone(),
-            session_id.clone(),
-            "sleep 1; sudo true".to_string(),
-            start,
-            handle,
-            move |id: ShellId| async move {
-                close_log
-                    .lock()
-                    .expect("close log lock")
-                    .push(id.to_string());
-            },
-        )
-        .await;
-        assert!(user.asked.is_empty(), "{:?}", user.asked);
-        let told = with_sessions(&sessions, |store| {
-            let entry = store.get(&session_id).expect("the session");
-            let last = entry.history.messages.last().expect("a message");
-            last.content.clone()
-        });
-        assert!(told.contains("stopped at a password prompt"), "{told}");
+        let cmd = format!("{FAKE_SUDO}; sleep 1; sudo true");
+        let (told, closed) = told_about("bg-late", &cmd).await;
+        assert!(told.contains("got no password at a prompt"), "{told}");
         assert!(told.contains("wait: true"), "{told}");
-        assert!(!told.contains("may still be running"), "{told}");
-        assert_eq!(
-            *closed.lock().expect("close log lock"),
-            [shell_id.to_string()]
-        );
-        close_shell_in_process(shell_id).await;
+        assert!(!told.contains("still be running"), "{told}");
+        assert!(closed, "the shell is closed");
+    }
+
+    #[tokio::test]
+    async fn a_line_that_goes_on_without_its_sudo_is_not_cut_off() {
+        let (_home, _dir) = crate::test_home();
+        let cmd = format!("{CLASSIC_SUDO}; sleep 1; sudo true; sleep 20");
+        let (told, closed) = told_about("bg-goes-on", &cmd).await;
+        assert!(told.contains("got no password at a prompt"), "{told}");
+        assert!(told.contains("may still be running"), "{told}");
+        assert!(!closed, "the rest of the line still runs");
+    }
+
+    /// Only sudo's own prompt counts: other text that reads like one neither
+    /// asks nor stops the command.
+    #[tokio::test]
+    async fn a_background_sudo_ignores_text_like_a_prompt() {
+        let (_home, _dir) = crate::test_home();
+        let mut user = User::default();
+        let cmd = r#"f=su; f+=do; eval "$f() { \"\$@\"; }"; sudo echo "matt@db's password: Place your finger on the fingerprint reader"; echo went-on"#;
+        let (start, handle) = start_for(&mut user, "bg-text", cmd, SHORT).await;
+        let (output, _) = output_of(handle).await;
+        assert!(user.asked.is_empty(), "{:?}", user.asked);
+        assert!(output.ends_with("went-on"), "{output}");
+        close_shell_in_process(start.shell_id).await;
     }
 
     #[tokio::test]
     async fn a_background_command_without_sudo_starts_as_before() {
         let (_home, _dir) = crate::test_home();
         let mut user = User::default();
-        let began = std::time::Instant::now();
-        let window = Duration::from_secs(60);
-        let (start, handle) = start_for(&mut user, "bg-plain", "sleep 1; echo DONE", window).await;
-        assert!(began.elapsed() < window, "the window is for sudo only");
-        let outcome = handle.outcome.await.expect("an outcome").expect("it ran");
-        assert_eq!(String::from_utf8_lossy(&outcome.output).trim(), "DONE");
-        assert!(user.asked.is_empty());
+        let (start, mut handle) =
+            start_for(&mut user, "bg-plain", "sleep 1; echo DONE", PROMPT_WINDOWS).await;
+        assert!(
+            handle.outcome.try_recv().is_err(),
+            "the start waited for it"
+        );
+        assert_eq!(output_of(handle).await.0, "DONE");
         close_shell_in_process(start.shell_id).await;
+    }
+
+    /// What a timed-out command printed goes to the model too, so it is cleaned
+    /// like any other output. This one echoes the password.
+    #[tokio::test]
+    async fn a_timed_out_background_sudo_shows_no_password() {
+        let (_home, _dir) = crate::test_home();
+        let id = ShellId::from_index(1);
+        spawn_in_process_host(id.clone()).await.expect("a host");
+        let socket = socket_path(id.as_str());
+        let (relay, server) = super::super::client::relay_client();
+        let cmd = r#"f=su; f+=do; eval "$f() { bash -c 'read -r -p \"\$SUDO_PROMPT\" pw; trap \"exit 7\" INT; echo READY; sleep 30 & wait'; }"; sudo true"#;
+        let limit = Duration::from_secs(3);
+        let handle = shell_exec::spawn_sudo_command(
+            &socket,
+            cmd,
+            "bash",
+            limit,
+            "call-1".to_string(),
+            relay,
+        );
+        server.serve(&mut User::default(), SHORT).await;
+        let failed = handle
+            .outcome
+            .await
+            .expect("an outcome")
+            .expect_err("it is timed out");
+        let timed_out = failed
+            .downcast::<crate::shell::CommandTimedOut>()
+            .expect("a timeout");
+        let ran = timed_out.interrupted.expect("it answered the Ctrl-C");
+        let output = String::from_utf8_lossy(&ran.output);
+        assert!(output.contains("READY"), "{output}");
+        assert!(!output.contains("s3cret"), "{output}");
+        assert!(!output.contains("de-sudo-prompt"), "{output}");
+        close_shell_in_process(id).await;
+    }
+
+    #[tokio::test]
+    async fn a_dead_host_fails_the_start_of_a_background_sudo() {
+        let (_home, _dir) = crate::test_home();
+        let (relay, _server) = super::super::client::relay_client();
+        let asks = Asks {
+            relay,
+            prompt_id: "call-1".to_string(),
+        };
+        let gone = PathBuf::from("/nonexistent/s1.sock");
+        let reg = ShellRegistry::default();
+        let owner = Owner::Chat("bg-dead".to_string());
+        let id = ShellId::from_index(1);
+        let failed = finish_start(&reg, owner, RunId::new(), id, gone, "sudo true", Some(asks));
+        let failed = failed.await.expect_err("nothing serves the socket");
+        assert!(
+            failed.to_string().contains("could not be sent"),
+            "{failed:#}"
+        );
     }
 
     /// A fresh `SessionStore` holding one live entry for `session_id`, built
