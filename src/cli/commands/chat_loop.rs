@@ -518,6 +518,9 @@ async fn handle_input_key(
             state.clear_history_nav();
         }
         Key::Char(c) if c != '\0' => state.current_line_mut().insert(c),
+        Key::Tab => {
+            apply_completion(state, renderer).await;
+        }
         Key::Backspace => state.current_line_mut().backspace(),
         Key::Delete => state.current_line_mut().delete(),
         Key::Left => state.current_line_mut().move_left(),
@@ -569,6 +572,26 @@ async fn handle_input_key(
     }
     redraw_chat(renderer, state, sb);
     None
+}
+
+/// Tab at the prompt: complete the command name or argument the table knows,
+/// or show the candidates on one dim line above the prompt.
+async fn apply_completion(state: &mut InputState, renderer: &mut RatatuiRendererStdout) {
+    let text = state.current_line().as_str();
+    let cursor = state.current_line().cursor_pos();
+    let Some((_, kind)) = crate::cli::completion::position(&text) else {
+        return;
+    };
+    let candidates = crate::cli::completion::candidates(kind).await;
+    match crate::cli::completion::complete(&text, cursor, &candidates) {
+        crate::cli::completion::Answer::Nothing => {}
+        crate::cli::completion::Answer::Replace(new_text) => {
+            state.current_line_mut().replace_with(&new_text);
+        }
+        crate::cli::completion::Answer::List(lines) => {
+            let _ = renderer.commit(&format!("{}\n", lines.join("\n")));
+        }
+    }
 }
 
 /// What the input wait ends with: a line the user typed, or an automatic

@@ -31,6 +31,12 @@ impl InputLine {
         self.cursor += 1;
     }
 
+    /// Replace the whole buffer with `s`, cursor at the end. Completion uses
+    /// it to rewrite the line; history recall rebuilds from a saved string.
+    pub fn replace_with(&mut self, s: &str) {
+        *self = Self::from_str(s);
+    }
+
     /// Insert a newline at the cursor position (does not submit).
     pub fn insert_newline(&mut self) {
         self.buf.insert(self.cursor, '\n');
