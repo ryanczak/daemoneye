@@ -1,0 +1,101 @@
+# Phase 03a: live-output-daemon
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase-02e (done)
+**Estimated diff:** ~350 lines with tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+While a foreground command runs, the daemon sends the chat its last lines, masked, at most twice a second, for local and named hosts, with and without sudo.
+
+## The problem
+
+A foreground command shows nothing until it ends. The daemon reads its output as it comes (`read_to_marker` in `src/shell/client_read.rs`), but only the prompt handler sees it, and `with_keepalive_client` sends nothing but `KeepAlive`. A sudo command does not even get that: the prompt handler holds the client, so a long one can go silent past the client's patience.
+
+## Design
+
+One loop serves every foreground run. The run gets a relay client (`relay_client` in `src/daemon/executor/client.rs`), so the loop always owns the real client. The loop drives the run, passes its frames and the user's replies, sends the live tail, and sends the keepalives.
+
+The read loop leaves the output's tail in a `tokio::sync::watch` channel. A slow chat therefore never slows the command.
+
+## Statement of work
+
+1. **The frame.** `Response::ToolOutput { id, lines }` in `src/ipc.rs`: the last lines of a running command, replacing the ones sent before. `id` is the tool call's. No protocol bump: a new variant is not one. The chat and `ask` ignore it for now (03b draws it); every other `match` on `Response` still compiles.
+2. **The tail.** A new file `src/daemon/executor/live_output.rs` with a pure function from the raw tail to the lines shown: at most 5 lines, each cut to 400 characters. Its rules are under "What the user may see".
+3. **The source.** `read_to_marker` publishes the last 64 KiB of the output after the begin marker to an optional `watch::Sender`. `run_command` and `run_command_with_prompts` get a form that takes it; the callers that have none stay as they are.
+4. **The loop.** In `client.rs`, a function that takes the client, the relay's server end, the tail's receiver, the call id and the run's future. It returns the run's output. A tail goes out at most every 500 ms, only when it differs from the last one sent, and never while a question is with the user. `KeepAlive` goes out every `KEEPALIVE_PERIOD_SECS`, also while a question is open.
+5. **The arms.** `run_approved` and `run_on_named_host` in `dispatch_foreground.rs` use the loop for their sudo and plain runs alike. A ghost's client discards the frames, as today. `interactive: true` runs and the connect step stay as they are.
+
+You have 1200 turns (max_turns). Use them efficiently. **Make your first edit within your first 15 turns:** `live_output.rs` with its pure function and tests, which need nothing else in the repo but `mask_sensitive` and `strip_sudo_prompts`. Edit order: 2, 1, 3, 4, 5. Read a file when its step starts, not before.
+
+## What the user may see
+
+1. **Whole lines only.** A line counts once its `\n` has come. The unfinished last line is left out, because half a secret does not match the mask. The first line of a cut window is left out for the same reason.
+2. A `\r` inside a line starts it again: a progress bar shows its newest state.
+3. Escape sequences and other control characters go; `crate::daemon::utils::normalize_output` and `process::annotate_output` are the places to look first.
+4. sudo's own prompts go. The sentinel has a number per run, `[de-sudo-prompt-N]`, and the tail does not know it: find the number in the text, then use `strip_sudo_prompts`.
+5. `mask_sensitive` runs on the whole window, before the last 5 lines are taken.
+6. A private key block that has begun and not ended shows nothing after its `BEGIN` line: the mask needs the `END` line.
+7. The end marker never shows.
+
+## Facts
+
+1. `run_in_shell_with_prompts` passes its client on only when the command has sudo. With a relay both arms can pass one.
+2. `RelayServer::serve` (used by a background sudo) already has the reply half of the loop. The two may share code, but `serve` stops after a quiet time and this loop does not.
+3. The run may still send a last frame when its future ends; take what is left in the relay before returning.
+4. The read loop runs on a socket pair in `src/shell/client_tests.rs`; an in-process host is `spawn_in_process_host` in `dispatch_foreground.rs`'s tests.
+5. `shell_exec_tests.rs` and `dispatch_tests.rs` are at their limit; put no test there. Production lines, of 800: `client.rs` 204, `dispatch_foreground.rs` 621, `client_read.rs` 508, `shell_exec_auth.rs` 635, `shell_exec.rs` 797. For `shell_exec.rs` an allowlist line is authorized; do not squeeze lines to avoid it.
+6. Tests with a clock: `#[tokio::test(start_paused = true)]`.
+7. The post-write lint hook removes an import only a test uses; put it in the test module.
+8. Never change a test's expectation to make it pass. No test may run the real `sudo`.
+
+**Closed file list:** `src/ipc.rs`, `src/daemon/executor/live_output.rs` (new), `src/daemon/executor/mod.rs` (the module line), `src/daemon/executor/client.rs`, `src/daemon/executor/dispatch_foreground.rs`, `src/daemon/executor/shell_exec.rs`, `src/daemon/executor/shell_exec_auth.rs`, `src/shell/client.rs`, `src/shell/client_read.rs`, `src/shell/client_tests.rs`, `src/shell/mod.rs`, `src/cli/commands/ask.rs`, `src/cli/commands/stream_ask.rs`, `CLAUDE.md` (one row for the new file), `tests/hygiene_allowlist.txt`, this phase doc.
+
+## Tests (names are fixed)
+
+- `a_tail_is_the_last_whole_lines` — rules 1 and 2, the 5 line and 400 character limits.
+- `a_tail_is_masked_before_it_is_cut` — a secret on a shown line is masked; a secret split over the unfinished last line does not show; an open private key block shows nothing of the key.
+- `a_tail_holds_no_prompt_and_no_marker` — rules 3, 4 and 7.
+- `the_reader_publishes_the_output_so_far` — over a socket pair: the receiver sees the first line before the command ends.
+- `a_running_command_sends_its_last_lines` — through the loop with a paused clock: a changed tail goes out once per 500 ms at most, an unchanged one is not sent again.
+- `a_question_holds_back_the_tail_but_not_the_keepalive` — through the loop: while a reply is owed, `KeepAlive` goes out and `ToolOutput` does not; the reply still arrives.
+- `a_foreground_command_shows_its_output_as_it_runs` — a real bash: `echo one; sleep 2; echo two` sends a `ToolOutput` holding `one` before the `ToolResult`, and the result is the same as without it.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore from the copy, and confirm with `cmp`; the named test must FAIL)
+
+1. The unfinished last line is shown → `a_tail_is_masked_before_it_is_cut`.
+2. The mask runs on the 5 lines and not on the window → `a_tail_is_masked_before_it_is_cut`.
+3. The tail is sent while a reply is owed → `a_question_holds_back_the_tail_but_not_the_keepalive`.
+
+**Do not report a mutation as failing unless the named test is what failed. Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the five parts of the Statement of work and the seven named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the three mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry, with each mutation's failed test name and its `test result:` line.
+
+## Acceptance criteria (1 and 2 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in a_tail_is_the_last_whole_lines a_tail_is_masked_before_it_is_cut a_tail_holds_no_prompt_and_no_marker the_reader_publishes_the_output_so_far a_running_command_sends_its_last_lines a_question_holds_back_the_tail_but_not_the_keepalive a_foreground_command_shows_its_output_as_it_runs; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing.
+2. `cargo test --lib a_foreground_command_shows 2>&1 | grep -c 'a_foreground_command_shows_its_output_as_it_runs \.\.\. ok'` prints `1`.
+3. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+The reviewer runs a real chat in a throwaway HOME with a long plain command and a long sudo command.
+
+## Authorizations
+
+- A hygiene allowlist line, only if a file passes its cap, with a reason. One new `Response` variant. No new dependency. No shell-host protocol change.
+
+## Out of scope
+
+- Drawing the lines in the chat (03b).
+- Background commands, `run_sandbox`, `watch_shell` and MCP calls.
+- What the model sees: only the final result, unchanged.
+
+## Update Log
+
+<!-- entries appended below this line -->
