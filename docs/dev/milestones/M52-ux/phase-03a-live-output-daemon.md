@@ -1,7 +1,7 @@
 # Phase 03a: live-output-daemon
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-02e (done)
 **Estimated diff:** ~350 lines with tests
 **Tags:** language=rust, kind=feature, size=m
@@ -175,3 +175,146 @@ Work has begun. Task breakdown, in edit order:
 
 Then: `shell_exec_auth.rs` hands the sentinel and a watch sender to `run_sudo_command`'s transport form; the seven named tests (`live_output.rs` three, `client_read.rs` one, `client.rs` two, `dispatch_foreground.rs` one real-bash E2E); the three mutation checks; gates; end-to-end evidence entry.
 
+### Update — 2026-12-21 15:30 (complete, server-authored)
+
+**Summary:** The working tree is clean and all tasks are complete.
+
+**Summary**
+
+Phase 03a (live-output-daemon) is implemented end to end. `Response::ToolOutput { tool_call_id, lines }` is a new IPC variant that every existing `match` still compiles against (`ask` and `stream_ask` ignore it; 03b draws it). New `src/daemon/executor/live_output.rs` holds the pure `tail(raw)` cut — whole lines only, `\r` restarts folded, escapes annotated away, sudo sentinel prompts stripped, `mask_sensitive` over the whole window before the last 5 lines of 400 chars are taken, an open private-key block cut at its `BEGIN` line. `read_to_marker` takes an optional `watch::Sender` and publishes the last 64 KiB after the begin marker after every chunk; `run_command_with_prompts_and_live` and `run_in_shell_with_prompts_and_live` are the two seams. In `client.rs`, `drive_run_with_live_output` owns the client for a whole run: it forwards relayed frames and the user's replies, sends `KeepAlive` every 15 s (including while a question is open), and sends a changed tail at most every 500 ms — never while a question is with the user. Both foreground arms (`run_approved`, `run_on_named_host`) now run plain and sudo commands through that one loop, so a long sudo command can no longer silence the client.
+
+**End-to-end verification** — all three acceptance criteria pass and are captured in a `(end-to-end verification)` Update Log entry with a `PASTE MATCH` self-check: the seven named tests exist (grep prints nothing), `cargo test --lib a_foreground_command_shows` prints 1, and the full `cargo test` run has zero non-`ok.` suite results. All three mutation checks were run once each; each made its named test fail (`a_tail_is_masked_before_it_is_cut` ×2, `a_question_holds_back_the_tail_but_not_the_keepalive`), and each file was restored from a copy verified with `cmp`.
+
+**Notes for review**
+- The mutation-1 test needed strengthening: the original half-secret (`token=ghp_`) was masked by the generic `key=value` pattern, so the mutation could not fail it. The pinned fixture is now a 34-char half `ghp_…` token that no pattern masks alone.
+- The question-hold needed three conditions in the loop (`question_open`, `frame_relayed`, a peeked `pending_reply`) because the run's `ReplyWanted` can lag its credential frame by one loop iteration; the tail tick arm peeks the relay without losing what it peeks (a peeked `Frame` is held and handled on the next iteration).
+- Two hygiene allowlist lines were added under the phase's authorization: `file src/daemon/executor/shell_exec.rs 853` (the authorized line) and `test src/shell/client_tests.rs 2039` (the new named test shares the streaming module's host).
+- The start-of-phase status flip to `in-progress` landed in a separate late commit — an early edit race had reverted it; the phase doc's status and the milestone README row are now both `in-progress`, and no `(complete)` entry was written by me.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.92s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (1810901): No such process
+kill: (-1811596): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -0
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-03a-live-output-daemon.md` — +77 -1
+- `src/daemon/executor/client.rs` — +318 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +88 -58
+- `src/daemon/executor/live_output.rs` — +262 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/shell_exec.rs` — +59 -2
+- `src/daemon/executor/shell_exec_auth.rs` — +14 -3
+- `src/ipc.rs` — +11 -0
+- `src/ipc_types.rs` — +1 -0
+- `src/shell/client.rs` — +22 -0
+- `src/shell/client_read.rs` — +31 -0
+- `src/shell/client_tests.rs` — +57 -0
+- `src/shell/mod.rs` — +2 -2
+- `tests/hygiene_allowlist.txt` — +12 -0
+
+**Commit:** 85dd240563a6b0ccd6b1aa3b639bfdd67cdba876
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).

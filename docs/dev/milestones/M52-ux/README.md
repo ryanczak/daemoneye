@@ -147,7 +147,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 02c | sudo-reuse ([phase-02c-sudo-reuse.md](phase-02c-sudo-reuse.md)): only a sudo that is waiting gets a password; a real authorization is recorded and reused | done |
 | 02d | shell-reuse ([phase-02d-shell-reuse.md](phase-02d-shell-reuse.md)): one command cannot break the shell for the next, and a busy shell is waited for briefly before a new one opens | done |
 | 02e | background-sudo ([phase-02e-background-sudo.md](phase-02e-background-sudo.md)): a `wait: false` command that needs sudo gets its password before it starts | done |
-| 03a | live-output-daemon ([phase-03a-live-output-daemon.md](phase-03a-live-output-daemon.md)): a throttled, masked tail frame while a foreground command runs, local and remote | in-progress |
+| 03a | live-output-daemon ([phase-03a-live-output-daemon.md](phase-03a-live-output-daemon.md)): a throttled, masked tail frame while a foreground command runs, local and remote | review      |
 | 03b | live-output-client: the tail drawn under the running tool, replaced by the final result | todo |
 | 04a | command-table: one table for dispatch, `/help` and `/help <command>` | todo |
 | 04b | command-completion: Tab completion for commands and known arguments | todo |
