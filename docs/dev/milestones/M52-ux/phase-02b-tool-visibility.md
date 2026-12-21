@@ -1,7 +1,7 @@
 # Phase 02b — tool-visibility: the chat shows what is running, and what was approved without asking
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-20
 **Depends on:** phase 02a
 **Estimated diff:** about +450 / -60 lines, more than half of them tests.
@@ -101,3 +101,78 @@ The reviewer runs the real chat in a throwaway HOME: a `safe` command, a granted
 - `README.md` § "Tool call history", which describes the old line: the architect updates it.
 
 ## Update Log
+
+### Update — 2026-12-20 21:56 (started)
+
+Work on tool-visibility has begun: status flipped to `in-progress`.
+
+**Task breakdown (edit order):**
+1. `src/cli/commands/running_tool.rs` — `RunningTool` struct plus its pure
+   panel and live-line functions, with unit tests.
+2. `stream_ask.rs` — `apply_frame` and `handle_tool_feedback_frame` drive
+   `RunningTool`; `ToolApproved` stored; the panel committed once before the
+   call's output; `ApprovalPrompt` marks the call asked.
+3. `render_ratatui.rs` — make `take_width`/`truncate_with_ellipsis`
+   `pub(crate)`; the spinner row shows the running tool; a test helper for
+   the live region's rows.
+4. The early exits (interrupt / connection-error / deadline) commit the
+   running tool's panel through the same function; the leftover
+   `pending_tool` code after the loop goes through it too.
+5. The eight named tests in `stream_ask_tests.rs`; harness moves to
+   `RunningTool`.
+6. Mutation checks, DoD gates, end-to-end evidence.
+
+### Update — 2026-12-21 05:51 (end-to-end verification)
+
+**Acceptance criteria, each run once from `bash -c`:**
+
+1. The eight named tests all exist:
+```
+$ for t in a_running_tool_shows_in_the_live_region an_auto_approved_command_shows_above_its_output a_prompted_call_is_not_drawn_twice a_quiet_tool_gets_one_panel_with_its_time a_credential_prompt_shows_the_command_first an_interrupt_shows_the_running_tool the_running_line_fits_every_width a_finish_for_another_call_leaves_the_running_tool; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done
+(no output)
+```
+2. `pending_tool` is gone:
+```
+$ grep -rn 'pending_tool' src/cli
+(exit 1, no output)
+```
+3. `ToolApproved` is handled in `stream_ask.rs`:
+```
+$ grep -c 'ToolApproved' src/cli/commands/stream_ask.rs
+1
+```
+4. Preservation: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+   (full suite: 5019 passed, 0 failed).
+
+**Mutation checks (each run once; the named test is what failed; each run
+ended with the file restored from its copy and `cmp` confirmed identical):**
+
+1. `ToolResult` no longer commits the running tool's panel first →
+```
+test cli::commands::stream::ask::stream_ask_tests::an_auto_approved_command_shows_above_its_output ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered out
+```
+2. `ApprovalPrompt` no longer marks the call as asked →
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered out
+```
+   (the failing test: `a_prompted_call_is_not_drawn_twice`)
+3. The live line is cut at the end, age included →
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered out
+```
+   (the failing test: `the_running_line_fits_every_width`)
+4. `ToolFinished` ignores the id →
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered out
+```
+   (the failing test: `a_finish_for_another_call_leaves_the_running_tool`)
+5. The panel's `auto-approved` label is dropped →
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4850 filtered out
+```
+   (the failing test: `an_auto_approved_command_shows_above_its_output`)
+
+**DoD gates:** `cargo fmt --all -- --check` clean; `cargo build` clean (0
+warnings); `cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` 5019 passed / 0 failed.

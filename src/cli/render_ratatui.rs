@@ -571,7 +571,7 @@ pub(crate) fn picker_window(len: usize, selected: usize, height: usize) -> (usiz
     (start, start + height)
 }
 
-fn truncate_with_ellipsis(s: &str, max: usize) -> String {
+pub(crate) fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     if Span::raw(s).width() <= max {
         s.to_string()
     } else if max == 0 {
@@ -585,10 +585,7 @@ fn truncate_with_ellipsis(s: &str, max: usize) -> String {
 /// The longest prefix of `s` whose display width is at most `max` columns. A
 /// grapheme wider than the remaining budget is not split; the prefix ends
 /// before it.
-/// The longest prefix of `s` whose display width is at most `max` columns. A
-/// grapheme wider than the remaining budget is not split; the prefix ends
-/// before it.
-fn take_width(s: &str, max: usize) -> String {
+pub(crate) fn take_width(s: &str, max: usize) -> String {
     let mut kept = String::new();
     let mut used = 0usize;
     for ch in s.chars() {
@@ -600,6 +597,11 @@ fn take_width(s: &str, max: usize) -> String {
         kept.push(ch);
     }
     kept
+}
+
+/// The display width of `s` in terminal columns.
+pub(crate) fn take_width_width(s: &str) -> usize {
+    ratatui::text::Span::raw(s).width()
 }
 
 /// The status bar under the live region: the model's glyph-led line, at
@@ -679,6 +681,25 @@ pub(crate) mod test_support {
                     .map(|s| s.content.to_string())
                     .collect::<String>()
             })
+            .collect()
+    }
+
+    /// The live region's rows in screen order, read from the backend's
+    /// buffer: the spinner row sits just above the input box's top rule,
+    /// so the rows from `corner_row - 1` down are what the live frame drew.
+    pub(crate) fn live_rows(renderer: &RatatuiRenderer<TestBackend>) -> Vec<String> {
+        let buf = renderer.terminal.backend().buffer();
+        let cols = buf.area.width;
+        let is_rule = |y: u16| {
+            (0..cols).all(|x| {
+                let sym = buf[(x, y)].symbol();
+                sym == "─" || sym == "╭" || sym == "╮" || sym == "╰" || sym == "╯"
+            })
+        };
+        let corner = (0..buf.area.height).find(|&y| is_rule(y));
+        let start = corner.map(|c| c.saturating_sub(1)).unwrap_or(0);
+        (start..buf.area.height)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect()
     }
 }

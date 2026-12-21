@@ -26,6 +26,7 @@ fn draw_spinner_tick<B: ratatui::backend::Backend>(
     spin: &mut usize,
     typeahead_text: &str,
     sb: &mut crate::cli::status_bar::StatusModel,
+    running: Option<&running_tool::RunningTool>,
 ) {
     let s = *spin;
     let verb = VERBS[(s / TICKS_PER_VERB) % VERBS.len()];
@@ -36,15 +37,27 @@ fn draw_spinner_tick<B: ratatui::backend::Backend>(
     } else {
         dot_period - pos + 1
     };
-    let _ = renderer.draw_spinner(
-        SPINNER[s % SPINNER.len()],
-        verb,
-        dot_count,
-        typeahead_text,
-        sb,
-    );
+    let frame = SPINNER[s % SPINNER.len()];
+    match running {
+        Some(tool) => {
+            let width = renderer.width().saturating_sub(2);
+            let _ = renderer.draw_spinner(
+                frame,
+                &tool.live_line(std::time::Instant::now(), width),
+                0,
+                typeahead_text,
+                sb,
+            );
+        }
+        None => {
+            let _ = renderer.draw_spinner(frame, verb, dot_count, typeahead_text, sb);
+        }
+    }
     *spin = s.wrapping_add(1);
 }
+
+#[path = "running_tool.rs"]
+mod running_tool;
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_tool_or_cred_prompt(
@@ -91,29 +104,22 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
     msg: Response,
     renderer: &mut RatatuiRenderer<B>,
     transcript: &mut crate::cli::transcript::Transcript,
-    pending_tool: &mut Option<(String, Vec<String>)>,
+    running: &mut Option<running_tool::RunningTool>,
 ) {
     match msg {
-        Response::ToolStarted { tool, summary, .. } => {
-            let body = if !summary.is_empty() {
-                vec![format!("▸ {}", summary)]
-            } else {
-                vec!["▸ running".to_string()]
-            };
-            *pending_tool = Some((tool, body));
+        Response::ToolStarted { id, tool, summary } => {
+            *running = Some(running_tool::RunningTool::new(id, tool, summary));
         }
-        Response::ToolFinished { ok, elapsed_ms, .. } => {
+        Response::ToolFinished {
+            id, ok, elapsed_ms, ..
+        } => {
             let label = tool_runtime_label(ok, elapsed_ms);
-            match pending_tool.take() {
-                Some((title, body)) => {
-                    let _ = renderer.commit_panel_labeled(&title, &body, false, Some(&label));
-                    transcript.push(crate::cli::transcript::Block::ToolPanel {
-                        tool: title,
-                        summary: body.join("\n"),
-                        label: Some(label),
-                    });
+            match running {
+                Some(tool) if tool.id == id => {
+                    tool.commit_panel(renderer, transcript, Some(label));
+                    *running = None;
                 }
-                None => {
+                _ if running.is_none() => {
                     let _ = renderer.commit_panel_labeled(
                         "result",
                         std::slice::from_ref(&label),
@@ -126,12 +132,18 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
                         label: None,
                     });
                 }
+                _ => {}
             }
         }
         Response::ToolResult {
             tool_call_id,
             output,
         } => {
+            if let Some(tool) = running
+                && tool.id == tool_call_id
+            {
+                tool.commit_panel(renderer, transcript, None);
+            }
             let lines: Vec<String> = output.lines().map(|l| l.to_string()).collect();
             let total = lines.len();
             const MAX_LINES: usize = 10;
@@ -173,6 +185,19 @@ fn flush_held_text<B: ratatui::backend::Backend>(
     }
 }
 
+/// Commit a running tool's panel once, after the held text and before
+/// whatever this exit draws. `stream_ask_tests` drives the same function the
+/// interrupt, connection-error and deadline exits use.
+fn commit_running_tool_panel<B: ratatui::backend::Backend>(
+    running: &mut Option<running_tool::RunningTool>,
+    renderer: &mut RatatuiRenderer<B>,
+    transcript: &mut crate::cli::transcript::Transcript,
+) {
+    if let Some(tool) = running {
+        tool.commit_panel(renderer, transcript, None);
+    }
+}
+
 /// What the frame loop does next after one stream frame.
 #[derive(Debug)]
 enum FrameOutcome {
@@ -193,16 +218,18 @@ fn apply_frame<B: ratatui::backend::Backend>(
     md: &mut MarkdownRenderer,
     render_width: usize,
     response_started: &mut bool,
-    pending_tool: &mut Option<(String, Vec<String>)>,
+    running: &mut Option<running_tool::RunningTool>,
 ) -> FrameOutcome {
     match msg {
         Response::KeepAlive => FrameOutcome::Continue,
         Response::Ok => {
             flush_held_text(md, renderer, render_width);
+            commit_running_tool_panel(running, renderer, transcript);
             FrameOutcome::EndTurn
         }
         Response::Error(e) => {
             flush_held_text(md, renderer, render_width);
+            commit_running_tool_panel(running, renderer, transcript);
             let _ = renderer.commit(&format!("\n✗ {}\n", e));
             FrameOutcome::EndTurn
         }
@@ -237,23 +264,57 @@ fn apply_frame<B: ratatui::backend::Backend>(
         Response::SystemMsg(msg) => {
             *response_started = true;
             flush_held_text(md, renderer, render_width);
+            commit_running_tool_panel(running, renderer, transcript);
             let _ = renderer.commit(&format!("\n⚙ {}\n", msg));
             transcript.push(crate::cli::transcript::Block::System { text: msg });
             FrameOutcome::Continue
         }
-        Response::CredentialPrompt { .. } | Response::ApprovalPrompt(_) => {
-            flush_held_text(md, renderer, render_width);
-            FrameOutcome::OpenPrompt(Box::new(msg))
-        }
         Response::ToolStarted { .. } => {
             flush_held_text(md, renderer, render_width);
-            handle_tool_feedback_frame(msg, renderer, transcript, pending_tool);
+            handle_tool_feedback_frame(msg, renderer, transcript, running);
             FrameOutcome::Continue
         }
-        Response::ToolFinished { .. } | Response::ToolResult { .. } => {
+        Response::ToolFinished { .. } => {
             flush_held_text(md, renderer, render_width);
-            handle_tool_feedback_frame(msg, renderer, transcript, pending_tool);
+            handle_tool_feedback_frame(msg, renderer, transcript, running);
             FrameOutcome::Continue
+        }
+        Response::ToolResult { .. } => {
+            flush_held_text(md, renderer, render_width);
+            handle_tool_feedback_frame(msg, renderer, transcript, running);
+            FrameOutcome::Continue
+        }
+        Response::ToolApproved {
+            id,
+            source,
+            where_label,
+            lines,
+        } => {
+            flush_held_text(md, renderer, render_width);
+            if let Some(tool) = running
+                && tool.id == id
+            {
+                tool.approved_by = Some(source);
+                tool.where_label = where_label.or(tool.where_label.take());
+                tool.lines = lines;
+            }
+            FrameOutcome::Continue
+        }
+        Response::ApprovalPrompt(ref frame) => {
+            flush_held_text(md, renderer, render_width);
+            if let Some(tool) = running
+                && tool.id == frame.id
+            {
+                tool.asked = true;
+                tool.where_label = frame.where_label.clone();
+                tool.started_at = std::time::Instant::now();
+            }
+            FrameOutcome::OpenPrompt(Box::new(msg))
+        }
+        Response::CredentialPrompt { .. } => {
+            flush_held_text(md, renderer, render_width);
+            commit_running_tool_panel(running, renderer, transcript);
+            FrameOutcome::OpenPrompt(Box::new(msg))
         }
         _ => FrameOutcome::Continue,
     }
@@ -273,13 +334,26 @@ async fn handle_stream_frame(
     render_width: usize,
     spin: &mut usize,
     response_started: &mut bool,
-    pending_tool: &mut Option<(String, Vec<String>)>,
+    running: &mut Option<running_tool::RunningTool>,
 ) -> Result<bool> {
     status.frame(&msg);
     match msg {
-        Response::KeepAlive => {
-            draw_spinner_tick(renderer, spin, typeahead.text(), sb);
-            Ok(false)
+        Response::KeepAlive | Response::ToolFinished { .. } => {
+            if matches!(msg, Response::KeepAlive) {
+                draw_spinner_tick(renderer, spin, typeahead.text(), sb, running.as_ref());
+                return Ok(false);
+            }
+            let outcome = apply_frame(
+                msg,
+                renderer,
+                transcript,
+                sb,
+                md,
+                render_width,
+                response_started,
+                running,
+            );
+            Ok(matches!(outcome, FrameOutcome::EndTurn))
         }
         _ => {
             let outcome = apply_frame(
@@ -290,7 +364,7 @@ async fn handle_stream_frame(
                 md,
                 render_width,
                 response_started,
-                pending_tool,
+                running,
             );
             match outcome {
                 FrameOutcome::Continue => Ok(false),
@@ -383,7 +457,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
         % VERBS.len();
     let mut spin = verb_offset * TICKS_PER_VERB;
     let mut response_started = false;
-    let mut pending_tool: Option<(String, Vec<String>)> = None;
+    let mut running: Option<running_tool::RunningTool> = None;
     let mut interrupt_state = InterruptState::new();
     let mut md = MarkdownRenderer::new();
     let render_width = chat_width.map(|w| w - 2).unwrap_or(80).max(20);
@@ -412,20 +486,23 @@ pub(in super::super) async fn ask_with_session_ratatui(
                     send_cancel(sid).await;
                 }
                 flush_held_text(&mut md, renderer, render_width);
+                commit_running_tool_panel(&mut running, renderer, transcript);
                 let _ = renderer.commit_panel("result", &["⊘ interrupted".to_string()], true);
                 interrupt_state.reset();
                 break;
             }
             StreamOutcome::Error(e) => {
                 flush_held_text(&mut md, renderer, render_width);
+                commit_running_tool_panel(&mut running, renderer, transcript);
                 return Err(anyhow::anyhow!("Connection error: {}", e));
             }
             StreamOutcome::Deadline => {
                 flush_held_text(&mut md, renderer, render_width);
+                commit_running_tool_panel(&mut running, renderer, transcript);
                 return Err(deadline_error(response_started));
             }
             StreamOutcome::Tick => {
-                draw_spinner_tick(renderer, &mut spin, typeahead.text(), sb);
+                draw_spinner_tick(renderer, &mut spin, typeahead.text(), sb, running.as_ref());
                 continue;
             }
             StreamOutcome::Reanchor => {
@@ -467,7 +544,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
             render_width,
             &mut spin,
             &mut response_started,
-            &mut pending_tool,
+            &mut running,
         )
         .await?
         {
@@ -475,14 +552,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
         }
     }
 
-    if let Some((title, body)) = pending_tool.take() {
-        let _ = renderer.commit_panel(&title, &body, false);
-        transcript.push(crate::cli::transcript::Block::ToolPanel {
-            tool: title,
-            summary: body.join("\n"),
-            label: None,
-        });
-    }
+    commit_running_tool_panel(&mut running, renderer, transcript);
 
     interrupt_state.reset();
     Ok(())

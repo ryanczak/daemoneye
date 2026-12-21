@@ -12,7 +12,7 @@ struct Harness {
     md: MarkdownRenderer,
     sb: crate::cli::status_bar::StatusModel,
     response_started: bool,
-    pending_tool: Option<(String, Vec<String>)>,
+    running: Option<running_tool::RunningTool>,
     transcript: crate::cli::transcript::Transcript,
 }
 
@@ -22,7 +22,7 @@ impl Harness {
             md: MarkdownRenderer::new(),
             sb: crate::cli::status_bar::StatusModel::default(),
             response_started: false,
-            pending_tool: None,
+            running: None,
             transcript: crate::cli::transcript::Transcript::new(),
         }
     }
@@ -36,7 +36,7 @@ impl Harness {
             &mut self.md,
             WIDTH,
             &mut self.response_started,
-            &mut self.pending_tool,
+            &mut self.running,
         );
     }
 
@@ -53,7 +53,7 @@ impl Harness {
             &mut self.md,
             WIDTH,
             &mut self.response_started,
-            &mut self.pending_tool,
+            &mut self.running,
         )
     }
 
@@ -279,5 +279,356 @@ fn the_final_answer_lands_before_a_system_message() {
         text_row_count(&rows, "It is fine."),
         1,
         "committed once: {rows:?}"
+    );
+}
+
+fn started(id: &str, tool: &str, summary: &str) -> Response {
+    Response::ToolStarted {
+        id: id.to_string(),
+        tool: tool.to_string(),
+        summary: summary.to_string(),
+    }
+}
+
+fn approved(id: &str, source: &str, where_label: &str, lines: &[&str]) -> Response {
+    Response::ToolApproved {
+        id: id.to_string(),
+        source: source.to_string(),
+        where_label: Some(where_label.to_string()),
+        lines: lines.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+fn finished(id: &str, ok: bool, elapsed_ms: u64) -> Response {
+    Response::ToolFinished {
+        id: id.to_string(),
+        ok,
+        elapsed_ms,
+        detail: None,
+    }
+}
+
+fn result(id: &str, output: &str) -> Response {
+    Response::ToolResult {
+        tool_call_id: id.to_string(),
+        output: output.to_string(),
+    }
+}
+
+/// A `watch_shell` whose subject is a long command, for the live-region test.
+fn watch_shell_started() -> Response {
+    started("tc1", "watch_shell", "s3 60s")
+}
+
+#[test]
+fn a_running_tool_shows_in_the_live_region() {
+    use crate::cli::render_ratatui::test_support::live_rows;
+
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, watch_shell_started());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    draw_spinner_tick(&mut r, &mut 0, "", &mut h.sb, h.running.as_ref());
+    let live = live_rows(&r);
+    let row = live.iter().find(|row| row.contains("watch_shell"));
+    let row = row.unwrap_or_else(|| panic!("no live row names the tool: {live:?}"));
+    assert!(row.contains("s3 60s"), "the subject is shown: {row:?}");
+    let age = row
+        .trim()
+        .rsplit(" · ")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    assert_eq!(age, "0s", "the age is shown: {row:?}");
+    assert!(!row.contains("scrying"), "the verb is replaced: {row:?}");
+
+    h.frame(&mut r, finished("tc1", true, 1500));
+    draw_spinner_tick(&mut r, &mut 0, "", &mut h.sb, h.running.as_ref());
+    let live = live_rows(&r);
+    assert!(
+        !live.iter().any(|row| row.contains("watch_shell")),
+        "the finished tool leaves the live region: {live:?}"
+    );
+}
+
+#[test]
+fn an_auto_approved_command_shows_above_its_output() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.token(&mut r, "Let me check.");
+    h.frame(&mut r, started("tc1", "shell", "df -h"));
+    h.frame(&mut r, approved("tc1", "safe", "matt@pinky:s0", &["df -h"]));
+    h.frame(&mut r, result("tc1", "Filesystem  Size\n/dev 50G"));
+    h.frame(&mut r, finished("tc1", true, 400));
+    let rows = h.rows(&r);
+    let text_at = text_row_index(&rows, "Let me check.");
+    let host_at = text_row_index(&rows, "matt@pinky:s0");
+    let cmd_at = text_row_index(&rows, "df -h");
+    let auto_at = text_row_index(&rows, "auto-approved: safe");
+    let out_at = text_row_index(&rows, "/dev 50G");
+    assert!(text_at < host_at, "text above the panel: {rows:?}");
+    assert!(host_at < cmd_at, "panel above its output: {rows:?}");
+    assert!(cmd_at < auto_at, "one panel, in order: {rows:?}");
+    assert!(auto_at < out_at, "the panel is above the output: {rows:?}");
+    assert_eq!(text_row_count(&rows, "auto-approved: safe"), 1);
+    let transcript = h.transcript.blocks();
+    let kinds: Vec<&str> = transcript
+        .iter()
+        .map(|b| match b {
+            crate::cli::transcript::Block::Assistant { .. } => "assistant",
+            crate::cli::transcript::Block::ToolPanel { .. } => "panel",
+            crate::cli::transcript::Block::Output { .. } => "output",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["assistant", "panel", "output"],
+        "transcript order: {kinds:?}"
+    );
+}
+
+#[test]
+fn a_prompted_call_is_not_drawn_twice() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc1", "shell", "make install"));
+    h.frame(
+        &mut r,
+        Response::ApprovalPrompt(ApprovalPromptFrame {
+            id: "tc1".to_string(),
+            gate: "commands".to_string(),
+            tool: "shell".to_string(),
+            title: "run a command".to_string(),
+            where_label: None,
+            lines: vec!["make install".to_string()],
+            diff: None,
+            floor: false,
+            not_safe: None,
+            session_offer: None,
+        }),
+    );
+    h.frame(&mut r, result("tc1", "ok"));
+    h.frame(&mut r, finished("tc1", true, 100));
+    let rows = h.rows(&r);
+    assert!(
+        !rows.iter().any(|row| row.contains("▸ make install")),
+        "the prompted call draws no second panel: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.contains("shell")),
+        "no panel names the tool: {rows:?}"
+    );
+
+    // The same without a `ToolResult` commits nothing.
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc2", "shell", "make install"));
+    h.frame(
+        &mut r,
+        Response::ApprovalPrompt(ApprovalPromptFrame {
+            id: "tc2".to_string(),
+            gate: "commands".to_string(),
+            tool: "shell".to_string(),
+            title: "run a command".to_string(),
+            where_label: None,
+            lines: vec!["make install".to_string()],
+            diff: None,
+            floor: false,
+            not_safe: None,
+            session_offer: None,
+        }),
+    );
+    h.frame(&mut r, finished("tc2", true, 100));
+    assert!(
+        h.rows(&r).is_empty(),
+        "an asked call commits nothing: {:?}",
+        h.rows(&r)
+    );
+}
+
+#[test]
+fn a_quiet_tool_gets_one_panel_with_its_time() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc1", "read_file", "path=/etc/hostname"));
+    h.frame(&mut r, finished("tc1", true, 12));
+    let rows = h.rows(&r);
+    assert_eq!(
+        text_row_count(&rows, "/etc/hostname"),
+        1,
+        "one panel: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("✓ 0.0s")),
+        "the time label: {rows:?}"
+    );
+
+    // With a `ToolApproved` of source `config` the label holds both parts.
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc2", "shell", "uptime"));
+    h.frame(&mut r, approved("tc2", "config", "localhost", &["uptime"]));
+    h.frame(&mut r, finished("tc2", true, 30));
+    let rows = h.rows(&r);
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("auto-approved: config · ✓ 0.0s")),
+        "both label parts: {rows:?}"
+    );
+
+    // With `ok: false` it holds the cross.
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc3", "read_file", "path=/nope"));
+    h.frame(&mut r, finished("tc3", false, 5));
+    let rows = h.rows(&r);
+    assert!(
+        rows.iter().any(|row| row.contains("✗ 0.0s")),
+        "the cross on failure: {rows:?}"
+    );
+}
+
+#[test]
+fn a_credential_prompt_shows_the_command_first() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("tc1", "shell", "sudo apt update"));
+    h.frame(
+        &mut r,
+        approved("tc1", "session", "matt@pinky:s0", &["sudo apt update"]),
+    );
+    let outcome = h.frame(
+        &mut r,
+        Response::CredentialPrompt {
+            id: "cp1".to_string(),
+            prompt: "password:".to_string(),
+        },
+    );
+    let rows_after_prompt = h.rows(&r);
+    assert!(
+        rows_after_prompt
+            .iter()
+            .any(|row| row.contains("sudo apt update")),
+        "the panel is committed before the prompt: {rows_after_prompt:?}"
+    );
+    assert!(
+        rows_after_prompt
+            .iter()
+            .any(|row| row.contains("auto-approved: session")),
+        "the label: {rows_after_prompt:?}"
+    );
+    h.frame(&mut r, finished("tc1", true, 200));
+    let rows = h.rows(&r);
+    assert_eq!(
+        text_row_count(&rows, "sudo apt update"),
+        1,
+        "the panel is not drawn again: {rows:?}"
+    );
+    assert!(
+        matches!(outcome, FrameOutcome::OpenPrompt(_)),
+        "the prompt is handed back: {outcome:?}"
+    );
+}
+
+#[test]
+fn an_interrupt_shows_the_running_tool() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.token(&mut r, "Let me check.");
+    h.frame(&mut r, started("tc1", "watch_shell", "s3 60s"));
+    let mut md = MarkdownRenderer::new();
+    flush_held_text(&mut md, &mut r, WIDTH);
+    commit_running_tool_panel(&mut h.running, &mut r, &mut h.transcript);
+    let rows = h.rows(&r);
+    let text_at = text_row_index(&rows, "Let me check.");
+    let tool_at = text_row_index(&rows, "s3 60s");
+    assert!(text_at < tool_at, "the text, then the panel: {rows:?}");
+
+    // With an asked call, only the text.
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.token(&mut r, "Let me check.");
+    h.frame(&mut r, started("tc2", "shell", "make install"));
+    h.frame(
+        &mut r,
+        Response::ApprovalPrompt(ApprovalPromptFrame {
+            id: "tc2".to_string(),
+            gate: "commands".to_string(),
+            tool: "shell".to_string(),
+            title: "run a command".to_string(),
+            where_label: None,
+            lines: vec!["make install".to_string()],
+            diff: None,
+            floor: false,
+            not_safe: None,
+            session_offer: None,
+        }),
+    );
+    let mut md = MarkdownRenderer::new();
+    flush_held_text(&mut md, &mut r, WIDTH);
+    commit_running_tool_panel(&mut h.running, &mut r, &mut h.transcript);
+    let rows = h.rows(&r);
+    assert_eq!(
+        text_row_count(&rows, "make install"),
+        0,
+        "an asked call draws no panel: {rows:?}"
+    );
+}
+
+#[test]
+fn the_running_line_fits_every_width() {
+    let t = running_tool::RunningTool::new(
+        "tc1".to_string(),
+        "shell".to_string(),
+        format!("cmd {}", "x".repeat(300)),
+    );
+    let cjk = running_tool::RunningTool::new(
+        "tc2".to_string(),
+        "shell".to_string(),
+        "漢字漢字漢字漢字漢字".to_string(),
+    );
+    let wide = running_tool::RunningTool::new(
+        "tc3".to_string(),
+        "shell".to_string(),
+        ".cmd ".to_string() + &"漢".repeat(150),
+    );
+    for width in [20usize, 40, 80, 200] {
+        for tool in [&t, &cjk, &wide] {
+            let line = tool.live_line(std::time::Instant::now(), width);
+            let w = crate::cli::render_ratatui::take_width_width(&line);
+            assert!(w <= width, "width {width}: the line is {w} wide: {line:?}");
+            let age = line.rsplit(" · ").next().unwrap_or("");
+            assert!(
+                !age.contains('…'),
+                "width {width}: the age is whole: {line:?}"
+            );
+            assert!(
+                line.ends_with("s") || age.is_empty(),
+                "width {width}: the line ends with the age: {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_finish_for_another_call_leaves_the_running_tool() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.frame(&mut r, started("a", "watch_shell", "s3 60s"));
+    h.frame(&mut r, finished("b", true, 5));
+    assert!(
+        h.rows(&r).is_empty(),
+        "nothing is committed: {:?}",
+        h.rows(&r)
+    );
+    assert!(h.running.is_some(), "the tool is still running");
+    assert_eq!(h.running.as_ref().map(|t| t.id.as_str()), Some("a"));
+    h.frame(&mut r, finished("a", true, 900));
+    let rows = h.rows(&r);
+    assert!(
+        rows.iter().any(|row| row.contains("✓ 0.9s")),
+        "the panel commits on its own finish: {rows:?}"
     );
 }
