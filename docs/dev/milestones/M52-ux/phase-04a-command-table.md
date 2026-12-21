@@ -87,8 +87,8 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 3. `echo_user_turn` is called only for lines that go to the model, so `should_echo` matters for `/skill` and prose alone.
 4. `/skill` is a model turn (`QueryDispatch::SendSkill`), not a local command. Keep that.
 5. Lines of production code, of 800: `chat_loop.rs` 747, `slash.rs` 649, `chat.rs` about 485. A function has at most 150 lines. If a file must pass its cap, add a line with a reason to `tests/hygiene_allowlist.txt`.
-6. These tests in `chat.rs` read `HELP_TEXT` or a parser that goes: `help_text_lists_shells`, `help_text_lists_tail`, `help_text_lists_hosts`, `help_text_lists_logs`, `help_lists_sandbox`, `help_names_attach_scrollback`, `help_text_documents_aliases_and_behaviors`, `attach_target_opens_the_picker_for_agents_and_bare_attach`, `attach_command_matches_attach_only`, `shell_command_matches_shell_and_not_shells`, `log_command_matches_log_and_not_logs`. You may delete or rewrite these; the tests below take their place, with their "is not" cases. Never change the expectation of any other test to make it pass.
-7. `tests/doc_truth.rs` shows how a table in the README is checked against the code. In a README table a `|` inside a cell is written `\|`.
+6. These tests in `chat.rs` read `HELP_TEXT` or a parser that goes: `help_text_lists_shells`, `help_text_lists_tail`, `help_text_lists_hosts`, `help_text_lists_logs`, `help_lists_sandbox`, `help_names_attach_scrollback`, `help_text_documents_aliases_and_behaviors`, `attach_target_opens_the_picker_for_agents_and_bare_attach`, `attach_command_matches_attach_only`, `shell_command_matches_shell_and_not_shells`, `log_command_matches_log_and_not_logs`. `sandbox_command_parses_list_open_and_agent` and `sandbox_command_refuses_extra_words_and_other_commands` in `slash.rs`, and `chat_dispatch_sends_a_skill_turn_as_a_model_turn` in `chat_loop.rs`, call parsers that may change their argument. You may delete or rewrite these; the tests below take their place, with their "is not" cases (`/sandboxes`, `/skillset x`). Never change the expectation of any other test to make it pass.
+7. `readme_documents_every_chat_slash_command` in `tests/doc_truth.rs` reads `HELP_TEXT` and `handle_slash` out of the source text, and breaks when they go. `readme_lists_every_slash_command` replaces it and its helper `chat_slash_commands`; aliases must still be in the README's section. In a README table a `|` inside a cell is written `\|`.
 8. The post-write lint hook removes an import only a test uses; put it in the test module.
 9. Do not touch `assets/prompts/sre.toml`. A later phase writes its command list from this table.
 
@@ -125,7 +125,7 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 
 1. `for t in every_name_and_alias_is_unique a_line_finds_its_command prose_is_not_a_command help_lists_every_command_once help_fits_every_width help_for_one_command a_command_without_arguments_refuses_them only_model_turns_are_echoed readme_lists_every_slash_command; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
 2. `grep -rnE 'HELP_TEXT|LOGS_USAGE|SKILL_USAGE' src` prints nothing.
-3. `grep -nE '"/(help|quit|clear|new|tail|watch|shells|hosts|logs|limits|session|sessions|runs|run|stop)"' src/cli/commands/chat_loop.rs src/cli/commands/slash.rs` prints nothing: no command name is matched outside the table.
+3. `grep -nE 'query == "|starts_with\("/[a-z]|"/[a-z]+" =>' src/cli/commands/chat_loop.rs src/cli/commands/slash.rs` prints nothing: no command name is matched outside the table.
 4. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
 
 The reviewer runs a real chat in a throwaway HOME at 80 and 50 columns: `/help`, `/help approvals`, `/help nope`, `/limits reset`, `/shells`, `help me`.
@@ -133,7 +133,7 @@ The reviewer runs a real chat in a throwaway HOME at 80 and 50 columns: `/help`,
 ## Authorizations
 
 - The new module `src/slash_commands.rs` and its name in the layer table. No new dependency.
-- Deleting or rewriting the tests in Fact 6.
+- Deleting or rewriting the tests in Facts 6 and 7.
 
 ## Out of scope
 
