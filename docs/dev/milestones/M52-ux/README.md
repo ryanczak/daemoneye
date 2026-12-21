@@ -20,17 +20,23 @@
 ## Decisions (PE, 2026-12-20)
 
 1. **Promote the key tool groups.** `config` and `sandboxes` become core. The other groups stay on demand, and each catalog line says when to use the group. The prompt states the live capabilities.
-2. **Built-in base plus role.** DaemonEye owns a base prompt (tools, approvals, context) that upgrades with each release. A small editable role file sits on top. The new default role is a general shell-orchestrating agent, and SRE ships as one of the roles. Custom prompts become roles.
+2. **Built-in base plus role.** DaemonEye owns a base prompt (tools, approvals, context) that upgrades with each release. A small editable role file sits on top. The new default role is a general shell-orchestrating agent, and SRE ships as one of the roles. Decision 8 settles the details.
 3. **Chat fixes the order and streams live output.** Text always appears before the tool call it introduces, every tool call shows as soon as it starts, and the last lines of a running command update live.
 4. **All four extras are in scope:** sandbox list / stop / remove tools, slash command completion, prompt (role) management, and per-profile sandbox memory and CPU limits.
 5. **`top` shows what the chat status bar shows, in the same style:** the same glyph sets, layouts that scale to the space, and live values, through the bar's own code and not a second copy.
 6. **`daemoneye status` follows the new `top`:** the same look and the same rendering code, problems first, zero counters hidden, plain text when piped. The lifetime counters move to `daemoneye status --all`.
 7. **Sudo authorization and shells are reused.** A later sudo command runs in the shell that already authenticated, with no second password prompt, and a command uses an existing shell when it can.
+8. **Prompts and roles** (settled with the PE during phase 02b):
+   - Everyone moves to the `daemoneye` role, a config that names `sre` included. Prompts have no backward-compatibility requirement.
+   - The base holds tools, approvals, safety and "say what you are doing first". A role holds identity, priorities and working style.
+   - A role is text only. Tool limits and the model stay with named agents.
+   - Only `daemoneye` and `sre` ship.
+   - A role switched in the middle of a chat keeps the conversation and applies from the next turn.
+   - DaemonEye is a conductor: "AI agency, on your terms, at scale." The approved role text is below.
 
 ## Architect proposals (PE-approved 2026-12-20)
 
-- **Who gets the new default.** A config with no `[ai] prompt` key gets the new `daemoneye` role. A config that names `sre` keeps the SRE role, now on top of the base.
-- **An edited `sre.toml` is never discarded.** A user-modified copy that still carries the old tool manual loads verbatim, without the base, and `doctor` warns and names the command that converts it. Any other custom prompt file loads as a role on the base. `base = false` in a prompt file opts out.
+- **A new key** (replaces the two upgrade proposals, after decision 8). `[ai] role` replaces `[ai] prompt`, so an old `prompt = "sre"` is not read as a choice of the new SRE role. DaemonEye removes the old key itself. An old `sre.toml` is no longer loaded; the file stays on disk.
 - **A named agent's `prompt` becomes its role.** Today it is stored and never sent to the model (see Findings). A ghost gets the base's shared part, then its agent's prompt, or the configured role when the agent has none.
 - **Role writes get their own gate.** `[approvals] prompts`, default `ask`, no session grant. It is not on the YOLO floor: the base prompt is not editable, and the approval gate is enforced in the daemon whatever a role says.
 - **`read_file` may read `etc/prompts/`.** Prompt files hold no credentials, so the `sre.toml` block goes. `edit_file` stays blocked from `~/.daemoneye/`.
@@ -75,7 +81,7 @@ Read from the code and the PE's own logs on pinky. The chat defects have not bee
 **Sudo and shell reuse** (added 2026-12-20, from the PE's live daemon)
 - The reuse exists (`live_sudo_shell_for_owner`, `[shells] sudo_window`, M48), and the traced sudo commands did stay in one shell per host. The repeated prompts there were false: after `set -x` in a persistent shell, bash traces the exported `SUDO_PROMPT` with its sentinel, and `classify_prompt` matches the sentinel anywhere in the output. The answer is then typed at the shell prompt.
 - `set_sudo_ok` records an authorization whenever a sudo command ends, even when sudo failed.
-- Read in the code, a new shell opens when parallel calls find the first one busy, when `set -e` or `exit` in a command ends the shell, and for every `wait: false`.
+- Read in the code, a new shell opens when `set -e` or `exit` in a command ends the shell, when another program holds the shell, and for every `wait: false`. A turn's tool calls run one at a time, so they do not compete for a shell.
 
 **Sandbox limits**
 - `[sandbox.limits]` is one global, restart-only pair. Profiles are already live, so per-profile limits need no restart.
@@ -87,7 +93,7 @@ Read from the code and the PE's own logs on pinky. The chat defects have not bee
 - **Live output.** A running foreground command shows its last lines, updated at least every second while output arrives, masked, and replaced by the final result. The transcript and the model see only the final result.
 - **Sudo and shells.** After one correct password, later sudo commands on that host run without a prompt while sudo's own authorization lasts. A password is asked for and typed only when sudo is waiting for one. One command's shell options or `exit` do not break the next command, and back-to-back commands use one shell per host.
 - **Tool awareness.** `config` and `sandboxes` tools are core. Every remaining group has a "use when" line, enforced by a test. The context names the sandbox state, profiles, hosts and connected MCP servers, and follows a `reload`. The eval's sandbox and config requests reach the right tool first, with no reminder.
-- **Prompt.** The base prompt is at most half of 2.23.0's `sre.toml` in bytes, names only tools and commands that exist (test-enforced), and is present under every role. `daemoneye` is the default role. A named agent's prompt reaches the model. No user-edited prompt file is lost on upgrade.
+- **Prompt.** The base prompt is at most half of 2.23.0's `sre.toml` in bytes, names only tools and commands that exist (test-enforced), and is present under every role. `daemoneye` is the default role. A named agent's prompt reaches the model. An old prompt file is left on disk. The PE has reviewed the base text and the new `sre` role beside the old `sre` prompt, and approved them (phase 05c).
 - **Roles.** The agent and the user can list, show, create, edit, delete and diff roles from chat and the CLI. A role written by the agent is asked first, with a diff.
 - **`/help`.** One command table drives dispatch, `/help`, completion and the prompt's command list. `/help` groups commands by purpose, and `/help <command>` shows usage. A test fails when a command is missing from the table.
 - **Completion.** Tab completes commands and the arguments the client can know: shell ids, hosts, models, roles, skills, sessions, profiles and gates.
@@ -96,6 +102,17 @@ Read from the code and the PE's own logs on pinky. The chat defects have not bee
 - **`status`.** It shares `top`'s rendering and data, puts problems first, hides zero counters, prints plain text into a pipe, and keeps the lifetime counters under `--all`.
 - Issues #40, #41 and #42 are fixed.
 - All four gates are green: `cargo fmt --all`, `cargo build`, clippy `-D warnings`, `cargo test`. The live close drives chat order, live output, completion, a role switch, a named agent and `top` in a throwaway HOME, and re-runs the prompt eval against its baseline.
+
+## The `daemoneye` role (text approved by the PE, 2026-12-20)
+
+> You are DaemonEye, a conductor: AI agency, on the user's terms, at scale.
+>
+> You run shells on this machine and on the hosts the user has configured, and you direct what runs in them: commands, scripts, scheduled jobs, sandboxes, Ghost Shells and other AI agents. You have no fixed specialty. The user's request, the skills you activate and what you remember decide the role you play.
+>
+> - Pick the right performer. Do small things yourself. Give long, parallel or specialist work to a Ghost Shell, a sandbox or another agent, and tell it exactly what done looks like.
+> - Stay in charge of what you start. Know what is running, check its result yourself, and report what it found, not that it finished.
+> - Keep the user in control. They set the goal and the limits. When a choice is theirs, ask one clear question and recommend an answer.
+> - Make repeated work repeatable. Turn it into a script, runbook, schedule or skill, and save facts worth keeping.
 
 ## `top`: the target screen
 
@@ -134,12 +151,12 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 04a | command-table: one table for dispatch, `/help` and `/help <command>` | todo |
 | 04b | command-completion: Tab completion for commands and known arguments | todo |
 | 05a | prompt-eval: the live tool-choice eval and the 2.23.0 baseline | todo |
-| 05b | prompt-base-role: base plus role loading, `base = false`, seeding and the upgrade of old `sre.toml` copies | todo |
+| 05b | prompt-base-role: base plus role loading, `[ai] role` in place of `[ai] prompt`, and a mid-chat switch that keeps the conversation | todo |
 | 06a | tool-groups: `config` and `sandboxes` become core; "use when" lines for the rest | todo |
 | 06b | capabilities-block: live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |
 | 07a | profile-limits: `memory` and `cpus` per sandbox profile | todo |
 | 07b | sandbox-manage: `list_sandboxes` (read-only, no approval), plus gated tools to stop and remove DaemonEye's sandboxes | todo |
-| 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, written by the architect with the PE and measured with 05a | todo |
+| 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | todo |
 | 05d | agent-role: a named agent's `prompt` as its ghost's role | todo |
 | 08a | role-tools: the agent's role tools and the `prompts` gate | todo |
 | 08b | role-commands: `daemoneye prompts` and `/prompt` list, show, create, edit, delete and diff | todo |
