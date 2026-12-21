@@ -1,0 +1,104 @@
+# Phase 02c — sudo-reuse: ask for a password only when sudo is waiting for one
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Drafted:** 2026-12-20
+**Depends on:** phase 02b (order only)
+**Estimated diff:** about +450 / -50 lines, more than half of them tests.
+**Tags:** language=rust, kind=bugfix, size=m
+
+## Goal
+
+After one correct password, later sudo commands in that shell run without asking, for as long as sudo's own authorization lasts. The user is asked only when sudo is really waiting, and an answer nobody is waiting for is thrown away, never typed.
+
+## The problem (measured on a live 2.23.0 daemon)
+
+DaemonEye sets `SUDO_PROMPT` to a per-command sentinel (`[de-sudo-prompt-5]`) and asks for the password when that text appears in the output. The typed line splits the sentinel with quotes, so its echo never matches. But the agent had run `set -x` in the shell, and the option stays on. Bash then traces the assignment with the quotes joined:
+
+```
++ export 'SUDO_PROMPT=[de-sudo-prompt-5]'
++ SUDO_PROMPT='[de-sudo-prompt-5]'
++ sudo zpool status -x
+```
+
+`classify_prompt` (`src/daemon/utils/sudo.rs`) matches with `contains`. So every sudo command asked for the password, although sudo was authorized and never prompted. By the time the user answered, the command had ended, and the password went to the shell's own prompt, which ran it as a command.
+
+Two more gaps in the reuse that M48 built (`live_sudo_shell_for_owner`, `src/shell/session.rs`):
+- `run_in_shell_core` (`shell_exec.rs`) calls `set_sudo_ok` whenever a sudo command ends, even when sudo refused.
+- A remote sudo edit (`run_remote_edit`, `file_ops/ops.rs`) takes the ordinary reuse rule and ignores the authorized shell.
+
+## Statement of work
+
+1. **A traced sentinel is not a prompt.** `classify_prompt` answers `SudoPassword` only for a sentinel that sudo printed: one on a line that does not have `SUDO_PROMPT=` before it. One real prompt anywhere in the text is enough. The other branches stay as they are.
+2. **A late answer is dropped.** After the user answers a prompt, and before the answer is written, the read loop takes in the frames that arrived meanwhile. If the command's end marker is among them, the command's outcome is returned as usual and the answer is dropped, zeroized, and never written. Otherwise it is sent as today.
+3. **Only a real authorization is recorded.** When a sudo command ends, the shell is asked once with the existing check (`sudo_ok_probe`). If sudo is authorized there, the record is set; if not, it is cleared. The command's result does not depend on the check, and a check that times out only clears the record.
+4. **A sudo edit reuses too.** A remote sudo edit with no shell of its own goes to the authorized shell first, by the same rule as `pick_shell_for_run`, and falls back as today.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+**Make the first edit by turn 10:** the first three tests in `sudo.rs`. Edit order: `classify_prompt` → `client_read.rs` → the record in `shell_exec.rs` and `session.rs` → the sudo edit. Run `cargo build --tests` after each. Start from the files named here. Read others only when you cannot finish without them, and say in the Update Log which and why.
+
+## Facts (checked at drafting)
+
+1. **What real prompts look like.** Classic sudo prints the sentinel alone: `[de-sudo-prompt-5]`. sudo-rs wraps it: `[sudo: [de-sudo-prompt-16]] Password: `. Neither line has `SUDO_PROMPT=`.
+2. **The offer is a window.** `offer_chunk_to_prompt_handler` hands over only the last `OFFER_WINDOW` (4096) bytes since the last answer. When a traced line slides out of it, the window can begin between `SUDO_PROMPT=` and the sentinel, and the trace looks real. A cut first line must not count. Decide where that is handled (the offer or the classifier) and test it.
+3. **The end marker** is searched in `read_to_marker` for each chunk before the offer. The callback can block for minutes while the user types; frames queue on the socket meanwhile. Taking them in must not wait for output that is not coming: sudo, waiting, prints nothing. A short bounded wait (50 ms) is enough.
+4. **The wait for the user is not run time.** The offer adds it to `deadline`. Keep that.
+5. **The check runs a command in the shell.** `sudo_ok_probe` runs `sudo -n true` under the marker protocol. If the user's command left `set -e` on, a failing check would end the shell. Its command must therefore never return a failure to the shell; read the answer another way.
+6. **A pre-existing test pins the record.** Search `shell_exec_tests.rs` and `shell_exec_hosted_tests.rs` for `sudo_ok`. They use a fake sudo on `PATH`; it must also answer `sudo -n true`. Change the fake, not the assertions.
+7. **Fake shells for tests.** `client_tests.rs` has `run_command_with_prompts_answers_a_prompt` and `…_offers_only_output_after_the_last_answer`, which drive the read loop against a scripted host. `session_tests.rs` has the `live_sudo_shell_*` tests. No test may call the real `sudo`.
+8. **A failing named test is information.** Do not change what it expects to make it pass. Fix the code, or say in the Update Log why the expectation was wrong. (In phase 02b a test found a real bug, and its expected value was changed to match the bug.) **Secrets.** Never log or print an answer, in a test failure either. `PromptReply`'s `Debug` already hides it.
+9. **Cap headroom** (800 production lines and 2000 test lines per file, 150 per function). `client_read.rs` 438 lines, `session.rs` 733, `shell_exec.rs` 762, `client_tests.rs` 1969 test lines and `session_tests.rs` 1814. Put new read-loop tests in a new file beside `client_grace_tests.rs`. Over a cap → a `tests/hygiene_allowlist.txt` line with its count and a one-line reason; do not squeeze blank lines or comments.
+10. **Timing and lint.** `cargo build` takes about 40 s and the full suite about 4 minutes; give it a `timeout_secs` of at least 600. The post-write hook deletes imports only tests use, so import those inside the test module.
+
+## Closed file list
+
+`src/daemon/utils/sudo.rs`, `src/shell/client_read.rs`, `src/shell/client.rs` (constants and the test module line), one new test file in `src/shell/`, `src/shell/session.rs` and its tests, `src/daemon/executor/shell_exec.rs` and its test files, `src/daemon/executor/dispatch_foreground.rs` (only to share the pick), `src/daemon/executor/file_ops/ops.rs` and its tests, `tests/hygiene_allowlist.txt` (only per Fact 9), and this phase doc.
+
+## Tests (named; none exists today)
+
+- `a_traced_sentinel_is_not_a_prompt`. The three traced lines above, and `declare -x SUDO_PROMPT="[de-sudo-prompt-5]"`: no prompt.
+- `a_real_prompt_after_a_traced_sentinel_is_a_prompt`. The traced lines, then each real form of Fact 1: `SudoPassword`.
+- `a_long_traced_command_never_becomes_a_prompt`. A traced sentinel followed by more than two windows of output in small chunks, through `run_command_with_prompts` with the real classifier: no question is ever asked.
+- `a_password_is_dropped_when_the_command_has_ended`. The prompt appears, the end marker arrives while the callback waits, then the callback answers: the outcome is returned and the host received no input after the command itself.
+- `a_password_is_sent_when_sudo_is_still_waiting`. The same with no end marker: the host receives the answer once, and the command completes.
+- `a_failed_sudo_leaves_no_record`. A fake sudo that refuses: the command's result is as before, and the shell has no record. A record from before is cleared.
+- `an_authorized_sudo_leaves_a_record`. A fake sudo that accepts: the record is set.
+- `the_sudo_check_does_not_end_a_shell_with_errexit`. A real bash on a PTY with `set -e` on and a fake sudo that refuses: after the check the shell still runs a command.
+- `a_sudo_edit_uses_the_authorized_shell`. Two idle shells on one host, the higher-numbered one authorized: the sudo edit's pick is that one. A plain edit's pick is the lower one.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore from the copy, and confirm with `cmp`; the named, kept test must FAIL)
+
+1. `classify_prompt` goes back to `contains` → `a_traced_sentinel_is_not_a_prompt` fails.
+2. The cut first line counts again → `a_long_traced_command_never_becomes_a_prompt` fails.
+3. The answer is written without taking in the waiting frames → `a_password_is_dropped_when_the_command_has_ended` fails.
+4. The record is set without the check → `a_failed_sudo_leaves_no_record` fails.
+
+**Do not report a mutation as failing unless the kept, named test is what failed. Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the four parts of the Statement of work and the nine named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the four mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry, with each mutation's failed test name and its `test result:` line.
+
+## Acceptance criteria (1 and 2 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in a_traced_sentinel_is_not_a_prompt a_real_prompt_after_a_traced_sentinel_is_a_prompt a_long_traced_command_never_becomes_a_prompt a_password_is_dropped_when_the_command_has_ended a_password_is_sent_when_sudo_is_still_waiting a_failed_sudo_leaves_no_record an_authorized_sudo_leaves_a_record the_sudo_check_does_not_end_a_shell_with_errexit a_sudo_edit_uses_the_authorized_shell; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
+2. `cargo test --lib a_traced_sentinel 2>&1 | grep -c 'a_traced_sentinel_is_not_a_prompt \.\.\. ok'` prints `1`.
+3. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+The reviewer drives a real chat in a throwaway HOME with a fake `sudo` on `PATH`: `set -x`, then two sudo commands in one shell.
+
+## Authorizations
+
+- The new test file and its module line. A hygiene allowlist line, only per Fact 9. No new dependency. No IPC or shell-host protocol change.
+
+## Out of scope
+
+- Resetting `set -x` or `set -e` between commands, and every other cause of a new shell: phase 02d.
+- A sudo command with `wait: false`, which has nobody to answer its prompt: phase 02d.
+- Old recordings and shell histories.
+
+## Update Log
