@@ -1,7 +1,7 @@
 # Phase 01 — chat-text-order: the agent's text is on screen before the tool call it introduces
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-20
 **Depends on:** none
 **Estimated diff:** about +300 lines, more than half of them tests.
@@ -104,3 +104,68 @@ The three early exits and the re-issue call have no unit test: criteria 2 and 3 
 - README, CLAUDE.md and CHANGELOG: the architect does them at the close.
 
 ## Update Log
+
+### Update — 2026-12-21 02:50 (started)
+
+Work has begun. Task breakdown, in edit order:
+
+1. Daemon: `end_text_line` in `conversation_helpers.rs` + call in `handle_chat_done_event` (before the tool batch) + call in `run_conversation_loop` (conversation.rs, re-issue path).
+2. Daemon tests: `text_line_tests.rs` (child module, `budget_tests.rs` pattern).
+3. Test helpers on `RatatuiRenderer<TestBackend>` in `render_ratatui.rs` (Fact 1).
+4. Client: `flush_held_text` + `apply_frame` in `stream_ask.rs`; `handle_stream_frame` delegates.
+5. Client early exits: `ask_with_session_ratatui` — before `⊘ interrupted`, on `Error`, on `Deadline`.
+6. Client tests: `stream_ask_tests.rs` (new, `#[path]` child module).
+7. Mutation checks ×5, then DoD, then end-to-end evidence entry.
+
+### Update — 2026-12-21 03:35 (end-to-end verification)
+
+Each acceptance criterion run once from `bash -c '…'`:
+
+1. The seven named tests exist (criterion 1):
+```
+$ for t in held_text_lands_before_every_frame_that_draws a_prompt_frame_flushes_then_hands_the_prompt_back a_keep_alive_does_not_split_a_line held_code_keeps_its_block_open the_final_answer_lands_before_a_system_message text_before_a_tool_call_ends_with_a_line_break text_that_ends_its_line_gets_no_second_break; do grep -rqE "fn $t\b" src || echo "missing: $t"; done; echo "exit=$?"
+exit=0
+```
+(no `missing:` lines printed)
+2. `flush_held_text(` call count in `stream_ask.rs` (criterion 2): `9` (≥ 4 — `apply_frame`'s flushes plus the three early exits).
+3. `end_text_line(` in `conversation.rs` (criterion 3): `1`.
+4. `fn apply_frame<` in `stream_ask.rs` (criterion 4): `1`.
+5. Preservation (criterion 5):
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+Full suite: `test result: ok. 4820 passed; 0 failed; 10 ignored`.
+
+Mutation checks — each applied once, the kept, named test run at that step,
+then the file restored from a copy (`cmp`-confirmed):
+
+1. `apply_frame` stops flushing for `ToolFinished` and `ToolStarted` →
+```
+test cli::commands::stream::ask::stream_ask_tests::held_text_lands_before_every_frame_that_draws ... FAILED
+test result: FAILED. 0 passed; 1 failed
+```
+2. `apply_frame` stops flushing for the prompt frames →
+```
+test cli::commands::stream::ask::stream_ask_tests::a_prompt_frame_flushes_then_hands_the_prompt_back ... FAILED
+test result: FAILED. 0 passed; 1 failed
+```
+3. `apply_frame` also flushes for `KeepAlive` →
+```
+test cli::commands::stream::ask::stream_ask_tests::a_keep_alive_does_not_split_a_line ... FAILED
+test result: FAILED. 0 passed; 1 failed
+```
+4. `handle_chat_done_event` calls `end_text_line` after the tool batch →
+```
+test daemon::stream::conversation::helpers::text_line_tests::text_before_a_tool_call_ends_with_a_line_break ... FAILED
+test result: FAILED. 0 passed; 1 failed
+```
+5. `end_text_line` sends the break whatever the text →
+```
+test daemon::stream::conversation::helpers::text_line_tests::text_that_ends_its_line_gets_no_second_break ... FAILED
+test result: FAILED. 0 passed; 1 failed
+```
+
+Command gates: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` passes; `cargo test`
+passes (4820 + 0 failed).

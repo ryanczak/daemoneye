@@ -85,6 +85,7 @@ where
                              {channel_closed_retries}/{MAX_CHANNEL_CLOSED_RETRIES}), \
                              re-issuing the AI call: {cause}"
                         );
+                        end_text_line(tx, &full_response).await?;
                         break;
                     }
                     Err(_timeout) => {

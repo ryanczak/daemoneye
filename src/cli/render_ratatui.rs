@@ -635,6 +635,55 @@ fn alert_panel(title: &str, red: Color, yellow: Color) -> Block<'static> {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    //! Test-only access to `RatatuiRenderer<TestBackend>`: a constructor the
+    //! production paths never call, and the committed rows in screen order.
+    use super::*;
+    use ratatui::backend::TestBackend;
+
+    /// A renderer over an `cols`×`rows` test backend with an inline viewport
+    /// of `VIEWPORT_ROWS` rows, drawing in truecolour.
+    pub(crate) fn renderer(cols: u16, rows: u16) -> RatatuiRenderer<TestBackend> {
+        let terminal = Terminal::with_options(
+            TestBackend::new(cols, rows),
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Inline(VIEWPORT_ROWS),
+            },
+        )
+        .unwrap();
+        RatatuiRenderer {
+            terminal,
+            palette: crate::cli::palette::Palette::for_depth(
+                crate::cli::palette::ColorDepth::Truecolor,
+            ),
+            origin_row: 0,
+            inserted_rows: 0,
+            rows_scrolled: 0,
+            history: std::collections::VecDeque::new(),
+            last_width: 0,
+            last_height: 0,
+            guard: None,
+        }
+    }
+
+    /// The committed rows, oldest first, from the history ring: the order
+    /// `commit`, `commit_styled` and `commit_panel_labeled` record is the
+    /// order on screen.
+    pub(crate) fn committed_rows(renderer: &RatatuiRenderer<TestBackend>) -> Vec<String> {
+        renderer
+            .history
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|s| s.content.to_string())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
 #[path = "render_ratatui_layout_tests.rs"]
 mod layout_tests;
 #[cfg(test)]

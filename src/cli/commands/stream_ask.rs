@@ -3,7 +3,7 @@
 
 use super::prompts_approval::prompt_approval_ratatui;
 use super::*;
-use crate::cli::render_ratatui::RatatuiRendererStdout;
+use crate::cli::render_ratatui::{RatatuiRenderer, RatatuiRendererStdout};
 use tokio::net::unix::OwnedWriteHalf;
 
 const SPINNER: &[&str] = &["(─)", "(○)", "(◎)", "(◉)", "(◎)", "(○)"];
@@ -21,8 +21,8 @@ const VERBS: &[&str] = &[
 ];
 const TICKS_PER_VERB: usize = 62;
 
-fn draw_spinner_tick(
-    renderer: &mut RatatuiRendererStdout,
+fn draw_spinner_tick<B: ratatui::backend::Backend>(
+    renderer: &mut RatatuiRenderer<B>,
     spin: &mut usize,
     typeahead_text: &str,
     sb: &mut crate::cli::status_bar::StatusModel,
@@ -87,9 +87,9 @@ async fn handle_tool_or_cred_prompt(
     Ok(())
 }
 
-fn handle_tool_feedback_frame(
+fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
     msg: Response,
-    renderer: &mut RatatuiRendererStdout,
+    renderer: &mut RatatuiRenderer<B>,
     transcript: &mut crate::cli::transcript::Transcript,
     pending_tool: &mut Option<(String, Vec<String>)>,
 ) {
@@ -157,6 +157,108 @@ fn handle_tool_feedback_frame(
     }
 }
 
+/// Commit what the markdown renderer held back, and nothing when it held
+/// nothing. Called before anything draws — a panel, a prompt, the end of the
+/// turn — so the model's text is on screen before the thing it introduces.
+fn flush_held_text<B: ratatui::backend::Backend>(
+    md: &mut MarkdownRenderer,
+    renderer: &mut RatatuiRenderer<B>,
+    width: usize,
+) {
+    let remaining = md.flush_to_lines(width);
+    if !remaining.is_empty()
+        && let Err(e) = renderer.commit_styled(&remaining)
+    {
+        eprintln!("\x1b[31m✗\x1b[0m commit: {}", e);
+    }
+}
+
+/// What the frame loop does next after one stream frame.
+#[derive(Debug)]
+enum FrameOutcome {
+    Continue,
+    EndTurn,
+    OpenPrompt(Box<Response>),
+}
+
+/// Apply one stream frame to the renderer. Pure rendering and state: no
+/// socket, no stdin, no spinner — the caller opens a returned prompt with
+/// `handle_tool_or_cred_prompt` and drives the spinner itself.
+#[allow(clippy::too_many_arguments)]
+fn apply_frame<B: ratatui::backend::Backend>(
+    msg: Response,
+    renderer: &mut RatatuiRenderer<B>,
+    transcript: &mut crate::cli::transcript::Transcript,
+    sb: &mut crate::cli::status_bar::StatusModel,
+    md: &mut MarkdownRenderer,
+    render_width: usize,
+    response_started: &mut bool,
+    pending_tool: &mut Option<(String, Vec<String>)>,
+) -> FrameOutcome {
+    match msg {
+        Response::KeepAlive => FrameOutcome::Continue,
+        Response::Ok => {
+            flush_held_text(md, renderer, render_width);
+            FrameOutcome::EndTurn
+        }
+        Response::Error(e) => {
+            flush_held_text(md, renderer, render_width);
+            let _ = renderer.commit(&format!("\n✗ {}\n", e));
+            FrameOutcome::EndTurn
+        }
+        Response::Token(t) => {
+            *response_started = true;
+            transcript.append_assistant(&t);
+            let lines = md.feed_to_lines(&t, render_width);
+            if !lines.is_empty()
+                && let Err(e) = renderer.commit_styled(&lines)
+            {
+                eprintln!("\x1b[31m✗\x1b[0m commit: {}", e);
+            }
+            FrameOutcome::Continue
+        }
+        Response::SessionInfo {
+            session_cost_usd,
+            has_untracked_cost,
+            ..
+        } => {
+            sb.cost_usd = session_cost_usd;
+            sb.has_untracked = has_untracked_cost;
+            FrameOutcome::Continue
+        }
+        Response::UsageUpdate {
+            prompt_tokens: pt,
+            output_tokens,
+        } => {
+            sb.prompt_tokens = pt;
+            sb.last_output_tokens = output_tokens;
+            FrameOutcome::Continue
+        }
+        Response::SystemMsg(msg) => {
+            *response_started = true;
+            flush_held_text(md, renderer, render_width);
+            let _ = renderer.commit(&format!("\n⚙ {}\n", msg));
+            transcript.push(crate::cli::transcript::Block::System { text: msg });
+            FrameOutcome::Continue
+        }
+        Response::CredentialPrompt { .. } | Response::ApprovalPrompt(_) => {
+            flush_held_text(md, renderer, render_width);
+            FrameOutcome::OpenPrompt(Box::new(msg))
+        }
+        Response::ToolStarted { .. } => {
+            flush_held_text(md, renderer, render_width);
+            handle_tool_feedback_frame(msg, renderer, transcript, pending_tool);
+            FrameOutcome::Continue
+        }
+        Response::ToolFinished { .. } | Response::ToolResult { .. } => {
+            flush_held_text(md, renderer, render_width);
+            handle_tool_feedback_frame(msg, renderer, transcript, pending_tool);
+            FrameOutcome::Continue
+        }
+        _ => FrameOutcome::Continue,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_stream_frame(
     msg: Response,
@@ -179,60 +281,26 @@ async fn handle_stream_frame(
             draw_spinner_tick(renderer, spin, typeahead.text(), sb);
             Ok(false)
         }
-        Response::Ok => {
-            let remaining = md.flush_to_lines(render_width);
-            if !remaining.is_empty() {
-                let _ = renderer.commit_styled(&remaining);
+        _ => {
+            let outcome = apply_frame(
+                msg,
+                renderer,
+                transcript,
+                sb,
+                md,
+                render_width,
+                response_started,
+                pending_tool,
+            );
+            match outcome {
+                FrameOutcome::Continue => Ok(false),
+                FrameOutcome::EndTurn => Ok(true),
+                FrameOutcome::OpenPrompt(msg) => {
+                    handle_tool_or_cred_prompt(*msg, tx, renderer, stdin, sb, status).await?;
+                    Ok(false)
+                }
             }
-            Ok(true)
         }
-        Response::Error(e) => {
-            let _ = renderer.commit(&format!("\n✗ {}\n", e));
-            Ok(true)
-        }
-        Response::Token(t) => {
-            *response_started = true;
-            transcript.append_assistant(&t);
-            let lines = md.feed_to_lines(&t, render_width);
-            if !lines.is_empty() {
-                let _ = renderer.commit_styled(&lines);
-            }
-            Ok(false)
-        }
-        Response::SessionInfo {
-            session_cost_usd,
-            has_untracked_cost,
-            ..
-        } => {
-            sb.cost_usd = session_cost_usd;
-            sb.has_untracked = has_untracked_cost;
-            Ok(false)
-        }
-        Response::UsageUpdate {
-            prompt_tokens: pt,
-            output_tokens,
-        } => {
-            sb.prompt_tokens = pt;
-            sb.last_output_tokens = output_tokens;
-            Ok(false)
-        }
-        Response::SystemMsg(msg) => {
-            *response_started = true;
-            let _ = renderer.commit(&format!("\n⚙ {}\n", msg));
-            transcript.push(crate::cli::transcript::Block::System { text: msg });
-            Ok(false)
-        }
-        Response::CredentialPrompt { .. } | Response::ApprovalPrompt(_) => {
-            handle_tool_or_cred_prompt(msg, tx, renderer, stdin, sb, status).await?;
-            Ok(false)
-        }
-        Response::ToolStarted { .. }
-        | Response::ToolFinished { .. }
-        | Response::ToolResult { .. } => {
-            handle_tool_feedback_frame(msg, renderer, transcript, pending_tool);
-            Ok(false)
-        }
-        _ => Ok(false),
     }
 }
 
@@ -343,12 +411,19 @@ pub(in super::super) async fn ask_with_session_ratatui(
                 if let Some(sid) = session_id {
                     send_cancel(sid).await;
                 }
+                flush_held_text(&mut md, renderer, render_width);
                 let _ = renderer.commit_panel("result", &["⊘ interrupted".to_string()], true);
                 interrupt_state.reset();
                 break;
             }
-            StreamOutcome::Error(e) => return Err(anyhow::anyhow!("Connection error: {}", e)),
-            StreamOutcome::Deadline => return Err(deadline_error(response_started)),
+            StreamOutcome::Error(e) => {
+                flush_held_text(&mut md, renderer, render_width);
+                return Err(anyhow::anyhow!("Connection error: {}", e));
+            }
+            StreamOutcome::Deadline => {
+                flush_held_text(&mut md, renderer, render_width);
+                return Err(deadline_error(response_started));
+            }
             StreamOutcome::Tick => {
                 draw_spinner_tick(renderer, &mut spin, typeahead.text(), sb);
                 continue;
@@ -412,6 +487,10 @@ pub(in super::super) async fn ask_with_session_ratatui(
     interrupt_state.reset();
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "stream_ask_tests.rs"]
+mod stream_ask_tests;
 
 #[cfg(test)]
 mod tests {

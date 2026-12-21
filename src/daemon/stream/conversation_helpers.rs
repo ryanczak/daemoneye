@@ -518,6 +518,10 @@ fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, gh
 #[path = "budget_tests.rs"]
 mod budget_tests;
 
+#[cfg(test)]
+#[path = "text_line_tests.rs"]
+mod text_line_tests;
+
 pub(super) enum ToolBatchControl {
     ContinueNextModelTurn,
     EndTurn(Result<()>),
@@ -647,6 +651,22 @@ where
     ToolBatchControl::ContinueNextModelTurn
 }
 
+/// Close the model's text line on the client before anything that draws
+/// between two model calls. Some tools send the client no frame at all, so
+/// the client cannot know a new model call began and would join the two
+/// calls' text on one held line. The break goes to the client only:
+/// `full_response`, the history and the session log keep the model's own
+/// text.
+pub(super) async fn end_text_line<W: AsyncWrite + Unpin>(
+    tx: &mut W,
+    full_response: &str,
+) -> Result<()> {
+    if !full_response.is_empty() && !full_response.ends_with('\n') {
+        send_response_split(tx, Response::Token("\n".to_string())).await?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_chat_done_event<W, R>(
     ctx: &mut ConversationLoopCtx<'_>,
@@ -709,6 +729,10 @@ where
         tool_results: None,
         turn: Some(ctx.this_turn_count),
     });
+
+    if let Err(e) = end_text_line(tx, full_response).await {
+        log::debug!("could not close the text line for the client: {e}");
+    }
 
     execute_chat_tool_batch(ctx, pending_calls, tx, rx, state, run_log, cancel).await
 }
