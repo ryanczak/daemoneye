@@ -335,7 +335,7 @@ fn approval_prompt(id: &str, command: &str) -> Response {
     Response::ApprovalPrompt(ApprovalPromptFrame {
         id: id.to_string(),
         gate: "commands".to_string(),
-        tool: "shell".to_string(),
+        tool: "run_terminal_command".to_string(),
         title: "run a command".to_string(),
         where_label: None,
         lines: vec![command.to_string()],
@@ -727,13 +727,24 @@ fn tool_output(id: &str, lines: &[&str]) -> Response {
     }
 }
 
-/// The live region's six rows for a tick drawn with `h`'s state.
-fn ticked_region(
+/// The live region after one tick with `typed` typed ahead: the spinner row,
+/// the four rows of the box or the live lines, the status bar.
+fn region_with(
     r: &mut RatatuiRenderer<ratatui::backend::TestBackend>,
     h: &mut Harness,
+    typed: &str,
 ) -> Vec<String> {
-    draw_spinner_tick(r, &mut 0, "", &mut h.sb, h.running.as_ref());
+    draw_spinner_tick(r, &mut 0, typed, &mut h.sb, h.running.as_ref());
     crate::cli::render_ratatui::test_support::viewport_rows(r)
+        .iter()
+        .map(|row| row.trim_end().to_string())
+        .collect()
+}
+
+/// Whether the four rows between the spinner row and the status bar are the
+/// input box.
+fn shows_the_box(region: &[String]) -> bool {
+    region[1].starts_with('╭') && region[4].starts_with('╰')
 }
 
 #[test]
@@ -742,44 +753,18 @@ fn a_running_command_shows_its_last_lines() {
     let mut h = Harness::new();
     h.frame(&mut r, started("tc1", "shell", "cargo test"));
     h.frame(&mut r, tool_output("tc1", &["a", "b", "c", "d", "e"]));
-    let region = ticked_region(&mut r, &mut h);
-    let spinner = &region[0];
+    let region = region_with(&mut r, &mut h, "");
+    assert_eq!(region.len(), 6, "{region:?}");
+    assert!(region[0].contains("cargo test"), "{region:?}");
+    assert_eq!(region[1..5], ["  b", "  c", "  d", "  e"], "{region:?}");
     assert!(
-        spinner.contains("cargo test"),
-        "the spinner row still names the command: {spinner:?}"
-    );
-    let shown: Vec<&str> = region[1..5]
-        .iter()
-        .map(|row| row.trim_end())
-        .filter(|row| !row.trim().is_empty())
-        .map(|row| row.trim())
-        .collect();
-    assert_eq!(
-        shown,
-        vec!["b", "c", "d", "e"],
-        "the four newest lines, in order: {region:?}"
+        region[5].contains("idle"),
+        "the status bar stays: {region:?}"
     );
 
-    // A second `ToolOutput` replaces them.
     h.frame(&mut r, tool_output("tc1", &["x", "y"]));
-    let region = ticked_region(&mut r, &mut h);
-    let shown: Vec<&str> = region[1..5]
-        .iter()
-        .map(|row| row.trim())
-        .filter(|row| !row.is_empty())
-        .collect();
-    assert_eq!(
-        shown,
-        vec!["x", "y"],
-        "the new tail replaces the old: {region:?}"
-    );
-
-    // Two lines: the other rows are blank.
-    let blanks = region[3..5]
-        .iter()
-        .filter(|row| row.trim().is_empty())
-        .count();
-    assert_eq!(blanks, 2, "rows past the tail are blank: {region:?}");
+    let region = region_with(&mut r, &mut h, "");
+    assert_eq!(region[1..5], ["  x", "  y", "", ""], "{region:?}");
 }
 
 #[test]
@@ -787,27 +772,19 @@ fn typing_ahead_brings_the_input_box_back() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
     h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("tc1", &["a", "b", "c", "d", "e"]));
+    h.frame(&mut r, tool_output("tc1", &["one", "two", "three", "four"]));
 
-    let mut sb = std::mem::take(&mut h.sb);
-    draw_spinner_tick(&mut r, &mut 0, "stop", &mut sb, h.running.as_ref());
-    let region = crate::cli::render_ratatui::test_support::viewport_rows(&mut r);
-    assert!(
-        region.iter().any(|row| row.contains("stop")),
-        "the box holds the typed text: {region:?}"
-    );
-    assert!(
-        !region.iter().any(|row| row.trim() == "e"),
-        "no live line while text is typed: {region:?}"
-    );
+    let region = region_with(&mut r, &mut h, "stop");
+    assert!(shows_the_box(&region), "{region:?}");
+    assert_eq!(region[2].trim(), "stop_", "{region:?}");
+    assert_eq!(region[3], "", "no live line in the box: {region:?}");
 
-    draw_spinner_tick(&mut r, &mut 0, "", &mut sb, h.running.as_ref());
-    let region = crate::cli::render_ratatui::test_support::viewport_rows(&mut r);
-    assert!(
-        region[1..5].iter().any(|row| row.contains('e')),
+    let region = region_with(&mut r, &mut h, "");
+    assert_eq!(
+        region[1..5],
+        ["  one", "  two", "  three", "  four"],
         "the lines are back when the text is gone: {region:?}"
     );
-    h.sb = sb;
 }
 
 #[test]
@@ -815,42 +792,20 @@ fn the_result_takes_the_place_of_the_live_lines() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
     h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("tc1", &["test a ... ok"]));
-    h.frame(&mut r, result("tc1", "test a ... ok\n"));
-    // Before the `ToolFinished`: a tick shows the box, not the lines.
-    draw_spinner_tick(&mut r, &mut 0, "", &mut h.sb, h.running.as_ref());
-    let region = crate::cli::render_ratatui::test_support::viewport_rows(&mut r);
-    assert!(
-        region.iter().any(|row| row.contains('─')),
-        "the box is back before the finish: {region:?}"
-    );
-    assert!(
-        !region[1..5].iter().any(|row| row.contains("test a")),
-        "the lines are gone: {region:?}"
-    );
+    h.frame(&mut r, tool_output("tc1", &["halfway there"]));
+    region_with(&mut r, &mut h, "");
+    h.frame(&mut r, result("tc1", "all passed\n"));
+    let region = region_with(&mut r, &mut h, "");
+    assert!(h.running.is_some(), "the call has not finished yet");
+    assert!(shows_the_box(&region), "{region:?}");
 
     h.frame(&mut r, finished("tc1", true, 500));
     let rows = h.rows(&r);
-    assert_eq!(
-        text_row_count(&rows, "test a ... ok"),
-        1,
-        "the output is committed once: {rows:?}"
-    );
-    let transcript = h.transcript.blocks();
-    let committed: Vec<String> = transcript
-        .iter()
-        .flat_map(|b| match b {
-            crate::cli::transcript::Block::Output { full, .. } => {
-                full.lines().map(String::from).collect()
-            }
-            _ => Vec::new(),
-        })
-        .collect();
-    assert_eq!(
-        committed,
-        vec!["test a ... ok"],
-        "only the result's output is in the transcript: {committed:?}"
-    );
+    assert_eq!(text_row_count(&rows, "all passed"), 1, "{rows:?}");
+    assert_eq!(text_row_count(&rows, "halfway there"), 0, "{rows:?}");
+    let blocks = format!("{:?}", h.transcript.blocks());
+    assert!(blocks.contains("all passed"), "{blocks}");
+    assert!(!blocks.contains("halfway there"), "{blocks}");
 }
 
 #[test]
@@ -858,121 +813,103 @@ fn live_lines_of_another_call_are_not_shown() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
     h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("other", &["not mine", "nor this"]));
-    let region = ticked_region(&mut r, &mut h);
-    assert!(
-        !region
-            .iter()
-            .any(|row| row.contains("not mine") || row.contains("nor this")),
-        "another call's lines are not drawn: {region:?}"
-    );
-    assert!(
-        region[1..5].iter().any(|row| row.contains('─')),
-        "the box is drawn instead: {region:?}"
-    );
+    h.frame(&mut r, tool_output("other", &["not mine"]));
+    let region = region_with(&mut r, &mut h, "");
+    assert!(shows_the_box(&region), "{region:?}");
+    assert_eq!(text_row_count(&region, "not mine"), 0, "{region:?}");
 }
 
 #[test]
 fn live_lines_after_an_answered_prompt() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", "make install"));
+    h.frame(&mut r, started("tc1", "run_terminal_command", "make"));
     h.frame(&mut r, approval_prompt("tc1", "make install"));
-    h.frame(&mut r, tool_output("tc1", &["compiling", "linking"]));
     prompt_answered(&mut h.running, std::time::Instant::now());
-    let region = ticked_region(&mut r, &mut h);
-    let shown: Vec<&str> = region[1..5]
-        .iter()
-        .map(|row| row.trim())
-        .filter(|row| !row.is_empty())
-        .collect();
-    assert_eq!(
-        shown,
-        vec!["compiling", "linking"],
-        "the lines show after the answer: {region:?}"
-    );
+    h.frame(&mut r, tool_output("tc1", &["compiling", "linking"]));
+    let region = region_with(&mut r, &mut h, "");
+    assert_eq!(region[1..5], ["  compiling", "  linking", "", ""]);
+
+    h.frame(&mut r, result("tc1", "done\n"));
+    h.frame(&mut r, finished("tc1", true, 500));
     let rows = h.rows(&r);
     assert_eq!(
         text_row_count(&rows, "make install"),
         0,
-        "the command's panel is not committed a second time: {rows:?}"
+        "the prompt was the call's panel: {rows:?}"
     );
 }
 
 #[test]
 fn live_lines_fit_every_width() {
-    let long = format!("{}·END", "x".repeat(200));
-    let cjk = format!("漢{}漢", "y".repeat(100));
-    let tabbed = "col1\tcol2\tend";
-    for width in [20u16, 21, 39, 40, 41, 79, 80, 81, 119, 120] {
-        for line in [&long, &cjk, &tabbed.to_string()] {
-            let mut r = renderer(width, 24);
-            let mut h = Harness::new();
-            h.frame(&mut r, started("tc1", "shell", "w"));
-            h.frame(&mut r, tool_output("tc1", &[line]));
-            draw_spinner_tick(&mut r, &mut 0, "", &mut h.sb, h.running.as_ref());
-            let region = crate::cli::render_ratatui::test_support::viewport_rows(&mut r);
-            for (i, row) in region[1..5].iter().enumerate() {
-                // A wide glyph occupies two buffer cells; the second reads as
-                // a plain cell and inflates a naive string width. Skip the
-                // cell after any wide glyph, as the terminal does.
-                let mut row_width = 0usize;
-                let mut skip = false;
-                for ch in row.trim_end().chars() {
-                    if skip {
-                        skip = false;
-                        continue;
-                    }
-                    let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                    row_width += w;
-                    skip = w > 1;
-                }
-                assert!(
-                    row_width <= width as usize,
-                    "width {width}: row {i} is too wide ({row_width}): {row:?}"
-                );
-                assert!(
-                    !row.contains('\t'),
-                    "width {width}: the tab is spaces: {row:?}"
-                );
-            }
-            let body = region[1..5].join("");
-            if line == tabbed {
-                assert!(
-                    body.contains("col1    "),
-                    "the tab expanded to the next 8-column stop: {body:?}"
-                );
-            }
+    // A cut that comes out too wide loses its `…` at the pane's edge, so the
+    // mark at the end is what shows the fit. The two wide lines put a
+    // double-width character on the cut at every width.
+    let long = [
+        "x".repeat(200),
+        "漢".repeat(100),
+        format!("x{}", "漢".repeat(100)),
+    ];
+    for width in 20u16..=120 {
+        let mut r = renderer(width, 24);
+        let mut h = Harness::new();
+        h.frame(&mut r, started("tc1", "shell", "w"));
+        let mut lines: Vec<&str> = long.iter().map(String::as_str).collect();
+        lines.push("a\tbc\tz");
+        h.frame(&mut r, tool_output("tc1", &lines));
+        let region = region_with(&mut r, &mut h, "");
+        for row in &region[1..4] {
+            assert!(row.starts_with("  "), "{width}: {row:?}");
+            assert!(row.ends_with('…'), "{width}: {row:?}");
         }
+        assert_eq!(region[4], "  a       bc      z", "{width}");
+    }
+}
+
+#[test]
+fn a_very_low_region_keeps_the_input_box() {
+    for height in [3u16, 4] {
+        let mut r = renderer(80, height);
+        let mut h = Harness::new();
+        h.frame(&mut r, started("tc1", "shell", "cargo test"));
+        h.frame(&mut r, tool_output("tc1", &["a line"]));
+        let region = region_with(&mut r, &mut h, "");
+        assert!(region[0].starts_with('╭'), "{height}: {region:?}");
+        assert_eq!(text_row_count(&region, "a line"), 0, "{region:?}");
     }
 }
 
 #[test]
 fn an_approved_command_is_shown_as_typed() {
-    let command = "c".repeat(35);
-    let mut r = renderer(80, 24);
+    let command = format!("cargo test {}", "c".repeat(49));
+    let mut r = renderer(100, 24);
     let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", &command));
+    let summary = format!("\"{}…\"", &command[..40]);
+    h.frame(&mut r, started("tc1", "run_terminal_command", &summary));
     h.frame(&mut r, approval_prompt("tc1", &command));
-    started_ago(&mut h, 5);
     let row = live_row(&mut r, &mut h);
-    assert!(
-        row.contains(&format!("\"{command}\"")),
-        "the 35-character command whole, quoted, under the 40-column cut: {row:?}"
-    );
+    assert!(row.contains(&command), "whole: {row:?}");
+    assert!(!row.contains('"'), "without quotes: {row:?}");
 }
 
 #[test]
-fn a_running_command_shows_a_cut_command_whole_at_40() {
-    let command = "c".repeat(60);
-    let mut t =
-        running_tool::RunningTool::new("tc1".to_string(), "shell".to_string(), command.clone());
-    t.asked = true;
-    t.lines = vec![command];
-    let line = t.live_line(std::time::Instant::now(), 80);
-    assert!(line.contains("…"), "a longer command is cut: {line}");
-    assert!(
-        !line.contains(&"c".repeat(50)),
-        "nothing past the cut: {line}"
-    );
+fn an_approved_edit_still_names_its_file() {
+    for lines in [vec![], vec!["as root via sudo".to_string()]] {
+        let mut r = renderer(80, 24);
+        let mut h = Harness::new();
+        h.frame(&mut r, started("tc1", "edit_file", "docs/prod.md"));
+        h.frame(
+            &mut r,
+            Response::ApprovalPrompt(ApprovalPromptFrame {
+                id: "tc1".to_string(),
+                gate: "file_edits".to_string(),
+                tool: "edit_file".to_string(),
+                title: "edit docs/prod.md".to_string(),
+                lines,
+                ..Default::default()
+            }),
+        );
+        let row = live_row(&mut r, &mut h);
+        assert!(row.contains("edit_file docs/prod.md"), "{row:?}");
+    }
 }

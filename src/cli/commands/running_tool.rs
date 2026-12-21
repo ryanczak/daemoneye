@@ -116,16 +116,11 @@ impl RunningTool {
     }
 
     /// The live region's spinner-row text while the call runs:
-    /// `<tool> <subject> · <age>`, where the subject is the command when the
-    /// user approved it (`approved_command_display`), else the first
-    /// approval line or the summary; of a multi-line one, its first line and
-    /// `…`. Cut to `width` with `…`; the age is never the part that is cut.
+    /// `<tool> <subject> · <age>`, where the subject is the first approval
+    /// line or the summary; of a multi-line one, its first line and `…`. Cut
+    /// to `width` with `…`; the age is never the part that is cut.
     pub(super) fn live_line(&self, now: Instant, width: usize) -> String {
-        let subject = if self.asked {
-            approved_command_display(&self.lines)
-        } else {
-            first_line(self.lines.first().unwrap_or(&self.summary))
-        };
+        let subject = first_line(self.lines.first().unwrap_or(&self.summary));
         let ran = now.saturating_duration_since(self.started_at);
         let age = crate::shell::status::format_age(ran.as_secs());
         let full = if subject.is_empty() {
@@ -145,17 +140,6 @@ impl RunningTool {
         );
         format!("{head}… · {age}")
     }
-}
-
-/// The command text the spinner row shows for an approved call, as typed:
-/// quoted, the way `PendingCall::summary` writes a foreground command's
-/// argument summary, and cut to 40 display columns with `…` when longer. A
-/// multi-line command shows its first line.
-pub(super) fn approved_command_display(lines: &[String]) -> String {
-    let command = lines.first().map(String::as_str).unwrap_or("");
-    let command = first_line(command);
-    let quoted = format!("\"{command}\"");
-    crate::cli::render_ratatui::truncate_with_ellipsis(&quoted, 40)
 }
 
 /// The first line of `text`, marked with `…` when more follow.

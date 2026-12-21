@@ -164,7 +164,7 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
             }
             let _ = renderer.commit_panel("output", &body, true);
             transcript.push(crate::cli::transcript::Block::Output {
-                tool_call_id: tool_call_id.clone(),
+                tool_call_id,
                 full: output,
                 shown,
             });
@@ -332,7 +332,10 @@ fn apply_frame<B: ratatui::backend::Backend>(
             {
                 tool.asked = true;
                 tool.where_label = frame.where_label.clone();
-                if tool.lines.is_empty() {
+                // The spinner row names what runs by the first line. Only a
+                // command's first line is that; an edit's or an MCP call's
+                // is a remark, and its summary says more.
+                if frame.tool == "run_terminal_command" {
                     tool.lines = frame.lines.clone();
                 }
             }

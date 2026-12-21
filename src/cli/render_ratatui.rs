@@ -538,10 +538,10 @@ fn render_spinner_region(
     frame.render_widget(spinner_para, spinner_rect);
 
     // ── Bordered input box holding the kept text, or the running command's
-    // ── last live lines when nothing is typed ahead ────────────
+    // ── last live lines; without a spinner row to name it, the box ──
     let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(body);
     let content_area = chunks[0];
-    if output_lines.is_empty() {
+    if output_lines.is_empty() || spinner_rect.height == 0 {
         let input_para = Paragraph::new(typeahead_text.to_string()).block(input_box_block(palette));
         frame.render_widget(input_para, content_area);
         draw_input_box_corners(frame, content_area, history_border_style(palette));
@@ -566,10 +566,7 @@ fn render_spinner_region(
             .rev()
             .map(|line| {
                 let expanded = crate::cli::viewer::expand_tabs(line);
-                let cut = crate::cli::render::wrap_display(&expanded, width)
-                    .first()
-                    .cloned()
-                    .unwrap_or_default();
+                let cut = truncate_with_ellipsis(&expanded, width);
                 Line::styled(format!("  {cut}"), Style::default().fg(Color::Gray))
             })
             .collect();
@@ -593,15 +590,13 @@ pub(crate) fn picker_window(len: usize, selected: usize, height: usize) -> (usiz
     (start, start + height)
 }
 
-pub(crate) fn truncate_with_ellipsis(s: &str, max: usize) -> String {
+fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     if Span::raw(s).width() <= max {
         s.to_string()
     } else if max == 0 {
         String::new()
     } else {
-        // The ellipsis is one column; when the widest single glyph cannot
-        // share the budget with it, the prefix just ends before it.
-        let kept = take_width(s, max.saturating_sub(1));
+        let kept = take_width(s, max - 1);
         format!("{kept}…")
     }
 }
@@ -727,25 +722,14 @@ pub(crate) mod test_support {
             .collect()
     }
 
-    /// The live region's six rows: the drawn viewport's last six rows. While
-    /// live output lines show, the input box's top rule is not drawn, so
-    /// `live_rows` cannot find the region by it — this is how a test reaches
-    /// the region then.
+    /// The live region's rows, read from the backend's buffer by the
+    /// viewport's place. `live_rows` finds the region by the input box's top
+    /// rule, which is not drawn while live output lines show.
     pub(crate) fn viewport_rows(renderer: &mut RatatuiRenderer<TestBackend>) -> Vec<String> {
-        tail_rows(renderer, 6)
-    }
-
-    /// The live region's last `rows` rows: the viewport's bottom rows, read
-    /// from the backend's buffer. While live output lines show, the input
-    /// box's top rule is not drawn, so `live_rows` cannot find the region —
-    /// this is how a test reaches it then.
-    pub(crate) fn tail_rows(renderer: &mut RatatuiRenderer<TestBackend>, rows: u16) -> Vec<String> {
         let viewport = renderer.terminal.get_frame().area();
-        let end = viewport.y + viewport.height;
-        let start = end.saturating_sub(rows).max(viewport.y);
         let buf = renderer.terminal.backend().buffer();
         let cols = buf.area.width;
-        (start..end)
+        (viewport.y..viewport.y + viewport.height)
             .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect()
     }

@@ -178,11 +178,10 @@ pub fn scroll_to_row(row: usize, scroll: usize, height: usize) -> usize {
 
 #[path = "viewer_layout.rs"]
 mod layout;
-#[cfg(test)]
-use layout::layout_blocks_with;
+pub(crate) use layout::expand_tabs;
 #[cfg(test)]
 use layout::wrap_words;
-pub(crate) use layout::{clamp_scroll, expand_tabs, layout_blocks, row_at};
+pub use layout::{clamp_scroll, layout_blocks, layout_blocks_with, row_at};
 
 /// What the search feature needs at draw time, bundled to keep
 /// `render_transcript`'s parameter count inside clippy's arity limit.

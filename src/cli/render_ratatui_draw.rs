@@ -126,10 +126,8 @@ impl<B: Backend> RatatuiRenderer<B> {
 
     /// Draw the live region with a spinner message in the input box area.
     ///
-    /// The spinner is transient — it lives only in the `draw` frame and
-    /// leaves no residue in scrollback. With `output_lines`, the four rows
-    /// of the input box show the lines' tail instead of the box — only when
-    /// `typeahead_text` is empty; text typed ahead brings the box back.
+    /// The spinner is transient — it lives only in the `draw` frame and leaves
+    /// no residue in scrollback.
     pub fn draw_spinner(
         &mut self,
         spinner_frame: &str,
