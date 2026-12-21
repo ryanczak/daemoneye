@@ -474,7 +474,7 @@ mod tests {
                 Answer::Replace("/watch s1".to_string()),
             ),
         ];
-        for (line, kind, what, candidates, want) in cases {
+        for (line, _kind, what, candidates, want) in cases {
             assert_eq!(at_end(line, &candidates), want, "{what}: {line:?}");
         }
         // A position past the table's kinds completes nothing.
@@ -558,6 +558,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_shell_id_needs_the_daemon() {
+        let (_guard, _home) = crate::test_home();
         let started = std::time::Instant::now();
         let ids = candidates(Complete::ShellId).await;
         assert!(
