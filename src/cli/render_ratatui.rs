@@ -565,7 +565,11 @@ fn render_spinner_region(
             .take(content_area.height as usize)
             .rev()
             .map(|line| {
-                let cut = truncate_with_ellipsis(&crate::cli::viewer::expand_tabs(line), width);
+                let expanded = crate::cli::viewer::expand_tabs(line);
+                let cut = crate::cli::render::wrap_display(&expanded, width)
+                    .first()
+                    .cloned()
+                    .unwrap_or_default();
                 Line::styled(format!("  {cut}"), Style::default().fg(Color::Gray))
             })
             .collect();
@@ -595,7 +599,9 @@ pub(crate) fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     } else if max == 0 {
         String::new()
     } else {
-        let kept = take_width(s, max - 1);
+        // The ellipsis is one column; when the widest single glyph cannot
+        // share the budget with it, the prefix just ends before it.
+        let kept = take_width(s, max.saturating_sub(1));
         format!("{kept}…")
     }
 }
@@ -725,7 +731,7 @@ pub(crate) mod test_support {
     /// live output lines show, the input box's top rule is not drawn, so
     /// `live_rows` cannot find the region by it — this is how a test reaches
     /// the region then.
-    pub(crate) fn viewport_rows(renderer: &RatatuiRenderer<TestBackend>) -> Vec<String> {
+    pub(crate) fn viewport_rows(renderer: &mut RatatuiRenderer<TestBackend>) -> Vec<String> {
         tail_rows(renderer, 6)
     }
 
@@ -733,11 +739,13 @@ pub(crate) mod test_support {
     /// from the backend's buffer. While live output lines show, the input
     /// box's top rule is not drawn, so `live_rows` cannot find the region —
     /// this is how a test reaches it then.
-    pub(crate) fn tail_rows(renderer: &RatatuiRenderer<TestBackend>, rows: u16) -> Vec<String> {
+    pub(crate) fn tail_rows(renderer: &mut RatatuiRenderer<TestBackend>, rows: u16) -> Vec<String> {
+        let viewport = renderer.terminal.get_frame().area();
+        let end = viewport.y + viewport.height;
+        let start = end.saturating_sub(rows).max(viewport.y);
         let buf = renderer.terminal.backend().buffer();
         let cols = buf.area.width;
-        let start = buf.area.height.saturating_sub(rows);
-        (start..buf.area.height)
+        (start..end)
             .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect()
     }

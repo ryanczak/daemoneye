@@ -305,6 +305,10 @@ fn apply_frame<B: ratatui::backend::Backend>(
             handle_tool_feedback_frame(msg, renderer, transcript, running);
             FrameOutcome::Continue
         }
+        Response::ToolOutput { .. } => {
+            handle_tool_feedback_frame(msg, renderer, transcript, running);
+            FrameOutcome::Continue
+        }
         Response::ToolApproved {
             id,
             source,
