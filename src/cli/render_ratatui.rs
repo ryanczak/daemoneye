@@ -721,6 +721,14 @@ pub(crate) mod test_support {
             .collect()
     }
 
+    /// The live region's six rows: the drawn viewport's last six rows. While
+    /// live output lines show, the input box's top rule is not drawn, so
+    /// `live_rows` cannot find the region by it — this is how a test reaches
+    /// the region then.
+    pub(crate) fn viewport_rows(renderer: &RatatuiRenderer<TestBackend>) -> Vec<String> {
+        tail_rows(renderer, 6)
+    }
+
     /// The live region's last `rows` rows: the viewport's bottom rows, read
     /// from the backend's buffer. While live output lines show, the input
     /// box's top rule is not drawn, so `live_rows` cannot find the region —

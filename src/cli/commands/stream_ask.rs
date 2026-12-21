@@ -43,11 +43,12 @@ fn draw_spinner_tick<B: ratatui::backend::Backend>(
             // The spinner and a space come first in the row.
             let prefix = crate::cli::render_ratatui::display_width(frame) + 1;
             let width = renderer.width().saturating_sub(prefix);
-            let _ = renderer.draw_spinner(
+            let _ = renderer.draw_spinner_with_lines(
                 frame,
                 &tool.live_line(std::time::Instant::now(), width),
                 0,
                 typeahead_text,
+                &tool.output_lines,
                 sb,
             );
         }
