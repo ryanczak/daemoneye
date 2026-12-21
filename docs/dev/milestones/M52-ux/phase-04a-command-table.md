@@ -1,7 +1,7 @@
 # Phase 04a: command-table
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~550 lines with tests
 **Tags:** language=rust, kind=refactor, size=m
@@ -234,3 +234,146 @@ wording is pinned by `help_for_one_command`).
 **Gate output tails** (`cargo fmt --all -- --check` clean, `cargo build` zero
 warnings, `cargo clippy --all-targets --all-features -- -D warnings` clean, full
 `cargo test` all-ok — see the server's standard capture block for the tails).
+
+### Update — 2026-12-21 21:15 (complete, server-authored)
+
+**Summary:** Phase 04a (command-table) is implemented. `src/slash_commands.rs` is the new L0 table — one `Row` per command (id, name, aliases, args, group, summary, see, forms) with the `lookup` (bare `help`/`?`/`exit`/`quit` only as the whole line), `resolve`, `usage`, `refuses_args` and `echoes` pure functions; `src/cli/commands/help.rs` renders `/help` (grouped, cyan commands, wrap-to-width, footer notes) and `/help <command>`; `dispatch_local_or_slash` and `handle_slash` match on the row's id with the argument-refusal rule; `HELP_TEXT`, `LOGS_USAGE`, `SKILL_USAGE` and the small parsers are gone; the README/CLAUDE.md/layer tables track it. All four DoD gates pass (`fmt --check`, build zero warnings, clippy `-D warnings`, full `cargo test` — every suite ok, `grep -vc 'ok\.'` = 0), the three mutation checks each failed their named test, and the end-to-end evidence (criteria greps, mutation `test result:` lines, `/help` at 80 columns, `/help approvals`) is in the phase doc's "(end-to-end verification)" entry.
+
+**Notes for review:**
+- `QueryDispatch::Note` changed from `&'static str` to `String` (Fact 1 anticipated this — usage lines are built).
+- The spec's `/help` sketch showed only two rows; I rendered every row from the table with the group headings, which the spec's grouping table implies. Aliases render dim in parentheses after the command cell.
+- `sandbox_command` now resolves through the table and takes the rest of the line; the two old `sandbox_command` tests kept their names but were rewritten to the new signature (authorized by Fact 6).
+- `chat_width` for `/help` is taken from `terminal_width()` at dispatch time (the loop's `chat_width` local is out of scope where the dispatch runs); behaviour is the same at the prompt.
+- I did not touch `assets/prompts/sre.toml` or start phase 04b; status left at `in-progress` per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.60s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.89s
+
+
+TEST
+he_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.94s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (2327064): No such process
+kill: (-2327740): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -0
+- `README.md` — +3 -3
+- `docs/design/m43-module-layering.md` — +1 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-04a-command-table.md` — +91 -1
+- `src/cli/commands/chat.rs` — +2 -227
+- `src/cli/commands/chat_loop.rs` — +153 -105
+- `src/cli/commands/help.rs` — +330 -0
+- `src/cli/commands/mod.rs` — +1 -0
+- `src/cli/commands/slash.rs` — +27 -23
+- `src/cli/commands/slash_sandbox.rs` — +13 -7
+- `src/cli/commands/slash_session.rs` — +16 -11
+- `src/cli/commands/slash_skills.rs` — +2 -4
+- `src/cli/commands/slash_skills_tests.rs` — +5 -6
+- `src/lib.rs` — +1 -0
+- `src/slash_commands.rs` — +613 -0
+- `tests/doc_truth.rs` — +35 -46
+- `tests/layering.rs` — +9 -1
+
+**Commit:** 74a1cd1d34b8662cb8f69311a7195a4ed02718a8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
