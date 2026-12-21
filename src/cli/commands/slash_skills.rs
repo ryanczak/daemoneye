@@ -111,11 +111,9 @@ pub(in crate::cli::commands) fn parse_skill_command(rest: &str) -> Option<(Strin
     Some((name.to_string(), args.to_string()))
 }
 
-/// The usage line `/skill` with no name prints.
-pub(in crate::cli::commands) const SKILL_USAGE: &str = "usage: /skill <name> [args]  (see /skills)";
-
 /// Whether `query` is a `/skill` line: `None` when it is not, `Some(None)`
-/// when no name was typed (print [`SKILL_USAGE`]), otherwise the invocation.
+/// when no name was typed (print the table's `/skill` usage line), otherwise
+/// the invocation.
 pub(in crate::cli::commands) fn skill_line(
     query: &str,
 ) -> Option<Option<crate::ipc::SkillInvocation>> {

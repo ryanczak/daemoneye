@@ -26,7 +26,7 @@ enum QueryDispatch {
     /// bar, typeahead), carrying the invocation the daemon resolves.
     SendSkill(crate::ipc::SkillInvocation),
     /// A line to print with no turn (`/skill` with no name).
-    Note(&'static str),
+    Note(String),
 }
 
 /// The chat loop's decision for a `/skill` line, made before the slash
@@ -34,7 +34,9 @@ enum QueryDispatch {
 fn skill_dispatch(query: &str) -> Option<QueryDispatch> {
     slash::skill_line(query).map(|invocation| match invocation {
         Some(invocation) => QueryDispatch::SendSkill(invocation),
-        None => QueryDispatch::Note(slash::SKILL_USAGE),
+        None => QueryDispatch::Note(crate::slash_commands::usage(crate::slash_commands::row(
+            crate::slash_commands::Command::Skill,
+        ))),
     })
 }
 

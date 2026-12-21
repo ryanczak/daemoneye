@@ -15,7 +15,7 @@ use crate::ipc::{Request, Response};
 #[path = "slash_skills.rs"]
 mod skills_cmd;
 use skills_cmd::cmd_skills;
-pub(super) use skills_cmd::{SKILL_USAGE, skill_line};
+pub(super) use skills_cmd::skill_line;
 
 use super::ipc_client::request_once;
 
@@ -54,26 +54,24 @@ pub(super) fn is_command_shaped(cmd: &str) -> bool {
 /// first token is not one of the recognized commands so the caller can decide
 /// whether to reject it (command-shaped) or send it to the LLM (prose).
 pub(super) async fn handle_slash(ctx: SlashCtx<'_>, query: &str) -> SlashOutcome {
-    let q = query.trim();
-    let (cmd, rest) = match q.split_once(char::is_whitespace) {
-        Some((c, r)) => (c, r.trim()),
-        None => (q, ""),
+    use crate::slash_commands::Command;
+    let Some((row, rest)) = crate::slash_commands::lookup(query) else {
+        return SlashOutcome::NotACommand;
     };
-
-    match cmd {
-        "/refresh" => cmd_refresh(ctx.renderer).await,
-        "/model" | "/models" => cmd_model(ctx, rest).await,
-        "/shells" => cmd_shells(ctx).await,
-        "/hosts" => cmd_hosts(ctx).await,
-        "/logs" => cmd_logs(ctx, rest).await,
-        "/approvals" | "/approval" => cmd_approvals(ctx, rest).await,
-        "/prompt" => cmd_prompt(ctx, rest),
-        "/limits" => cmd_limits(ctx.renderer, ctx.session_id).await,
-        "/session" | "/sessions" => cmd_session(ctx, rest).await,
-        "/runs" => cmd_runs(ctx.renderer),
-        "/run" => cmd_run(ctx.renderer, rest),
-        "/stop" => cmd_stop(ctx.renderer, rest),
-        "/skills" => cmd_skills(ctx.renderer),
+    match row.id {
+        Command::Refresh => cmd_refresh(ctx.renderer).await,
+        Command::Model => cmd_model(ctx, rest).await,
+        Command::Shells => cmd_shells(ctx).await,
+        Command::Hosts => cmd_hosts(ctx).await,
+        Command::Logs => cmd_logs(ctx, rest).await,
+        Command::Approvals => cmd_approvals(ctx, rest).await,
+        Command::Prompt => cmd_prompt(ctx, rest),
+        Command::Limits => cmd_limits(ctx.renderer, ctx.session_id).await,
+        Command::Session => cmd_session(ctx, rest).await,
+        Command::Runs => cmd_runs(ctx.renderer),
+        Command::Run => cmd_run(ctx.renderer, rest),
+        Command::Stop => cmd_stop(ctx.renderer, rest),
+        Command::Skills => cmd_skills(ctx.renderer),
         _ => return SlashOutcome::NotACommand,
     }
     SlashOutcome::Handled
@@ -268,8 +266,6 @@ struct LogsQuery {
     since: Option<u64>,
 }
 
-const LOGS_USAGE: &str = "usage: /logs [host] [--owner chat|ghost|adopted] [--since 2h]";
-
 /// The seconds in a `/logs --since` age: `90s`, `30m`, `2h`, `7d`.
 fn parse_age(s: &str) -> Option<u64> {
     let mult = match s.chars().last()? {
@@ -380,7 +376,15 @@ async fn cmd_logs(ctx: SlashCtx<'_>, rest: &str) {
     let q = match parse_logs_args(rest, now) {
         Ok(q) => q,
         Err(e) => {
-            note(ctx.renderer, &format!("✗ {e}  ({LOGS_USAGE})"));
+            note(
+                ctx.renderer,
+                &format!(
+                    "✗ {e}  ({})",
+                    crate::slash_commands::usage(crate::slash_commands::row(
+                        crate::slash_commands::Command::Logs
+                    ))
+                ),
+            );
             return;
         }
     };

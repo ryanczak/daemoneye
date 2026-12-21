@@ -1,10 +1,11 @@
 //! Tests for the `/skills` render and the `/skill` line split. The render is
 //! pure over a `Scan`, so no terminal and no daemon is involved.
 
-use super::{SKILL_USAGE, parse_skill_command, render_skill_list};
+use super::{parse_skill_command, render_skill_list};
 use crate::config::skills_dir;
 use crate::skills::readout::read_out;
 use crate::skills::store::{Entry, LockStatus, Scan};
+use crate::slash_commands::{self, Command};
 use crate::test_home;
 
 /// A valid entry whose frontmatter mapping is `extra`.
@@ -253,9 +254,7 @@ fn skill_command_splits_the_name_from_the_arguments() {
 
 #[test]
 fn slash_skill_without_a_name_prints_usage() {
-    // The usage line is a constant the handler prints; pin its wording here.
-    assert!(
-        SKILL_USAGE.contains("usage: /skill <name> [args]"),
-        "{SKILL_USAGE}"
-    );
+    // The usage line comes from the command table; pin its wording here.
+    let usage = slash_commands::usage(slash_commands::row(Command::Skill));
+    assert!(usage.contains("usage: /skill <name> [args]"), "{usage}");
 }

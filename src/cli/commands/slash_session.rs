@@ -23,16 +23,11 @@ pub(super) async fn cmd_session(ctx: SlashCtx<'_>, rest: &str) {
     }
 }
 
-/// The `/session` help panel.
+/// The `/session` help panel: what `/help session` shows.
 fn session_help(r: &mut RatatuiRendererStdout) {
-    let body = vec![
-        "/session list".to_string(),
-        "/session save <name> [description] [--force]".to_string(),
-        "/session load <name> [--force]".to_string(),
-        "/session delete <name>".to_string(),
-        "/session rename <old> <new>".to_string(),
-    ];
-    let _ = r.commit_panel("session", &body, false);
+    let lines = crate::cli::commands::help::command_help_lines("session")
+        .expect("/session is in the table");
+    let _ = r.commit_styled(&lines);
 }
 
 /// The `/session list` panel: one row per saved session.
