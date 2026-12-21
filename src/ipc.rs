@@ -389,10 +389,8 @@ pub enum Response {
     /// The last whole lines of a foreground command that is still running
     /// (M52 03a), replacing the ones sent before. `tool_call_id` is the
     /// running tool call's. The lines are already masked, cut and bounded
-    /// (`live_output::tail`); the client draws them under the running tool
-    /// until the `ToolResult` replaces them. A client that predates this
-    /// frame ignores it: an unknown `Response` variant never matched
-    /// anything.
+    /// (`live_output::tail`). The client may ignore them: the `ToolResult`
+    /// that follows carries the whole output.
     ToolOutput {
         tool_call_id: String,
         lines: Vec<String>,

@@ -319,7 +319,10 @@ fn has_child(pid: u32) -> bool {
 /// Take what the user typed back out of the output. Two programs reading
 /// passwords at once (`sudo a | sudo b`) can leave the terminal's echo on for
 /// the second. A very short answer is left alone: it would match anywhere.
-pub(super) fn scrub_answers(output: &mut Vec<u8>, answers: &[zeroize::Zeroizing<Vec<u8>>]) {
+pub(in crate::daemon::executor) fn scrub_answers(
+    output: &mut Vec<u8>,
+    answers: &[zeroize::Zeroizing<Vec<u8>>],
+) {
     for answer in answers {
         let typed = answer.trim_ascii_end();
         if typed.len() < 4 {

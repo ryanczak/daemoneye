@@ -230,7 +230,7 @@ async fn run_terminal_command_refuses_a_shell_whose_host_differs_from_the_named_
     // re-read could contain would be this probe's own — and check the
     // shell's recorded command count instead. The refusal must have left
     // the shell with exactly the one command the precondition ran.
-    let outcome = run_command(
+    let outcome = crate::shell::run_command(
         &socket_path(id.as_str()),
         "echo not-echoed-above",
         "bash",

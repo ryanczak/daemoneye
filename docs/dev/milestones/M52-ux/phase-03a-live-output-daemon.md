@@ -1,7 +1,7 @@
 # Phase 03a: live-output-daemon
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress
 **Depends on:** phase-02e (done)
 **Estimated diff:** ~350 lines with tests
 **Tags:** language=rust, kind=feature, size=m
@@ -22,7 +22,7 @@ The read loop leaves the output's tail in a `tokio::sync::watch` channel. A slow
 
 ## Statement of work
 
-1. **The frame.** `Response::ToolOutput { id, lines }` in `src/ipc.rs`: the last lines of a running command, replacing the ones sent before. `id` is the tool call's. No protocol bump: a new variant is not one. The chat and `ask` ignore it for now (03b draws it); every other `match` on `Response` still compiles.
+1. **The frame.** `Response::ToolOutput { tool_call_id, lines }` in `src/ipc.rs`: the last lines of a running command, replacing the ones sent before. The id is the tool call's, named as in `ToolResult`. No protocol bump: a new variant is not one. The chat and `ask` ignore it for now (03b draws it); every other `match` on `Response` still compiles.
 2. **The tail.** A new file `src/daemon/executor/live_output.rs` with a pure function from the raw tail to the lines shown: at most 5 lines, each cut to 400 characters. Its rules are under "What the user may see".
 3. **The source.** `read_to_marker` publishes the last 64 KiB of the output after the begin marker to an optional `watch::Sender`. `run_command` and `run_command_with_prompts` get a form that takes it; the callers that have none stay as they are.
 4. **The loop.** In `client.rs`, a function that takes the client, the relay's server end, the tail's receiver, the call id and the run's future. It returns the run's output. A tail goes out at most every 500 ms, only when it differs from the last one sent, and never while a question is with the user. `KeepAlive` goes out every `KEEPALIVE_PERIOD_SECS`, also while a question is open.
@@ -32,7 +32,7 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 
 ## What the user may see
 
-1. **Whole lines only.** A line counts once its `\n` has come. The unfinished last line is left out, because half a secret does not match the mask. The first line of a cut window is left out for the same reason.
+1. **Whole lines only.** Text counts once its `\n` or `\r` has come (the `\r` was added at the takeover: most progress bars print no `\n` until they end). The unfinished rest is left out, because half a secret does not match the mask. The first line of a cut window is left out for the same reason.
 2. A `\r` inside a line starts it again: a progress bar shows its newest state.
 3. Escape sequences and other control characters go; `crate::daemon::utils::normalize_output` and `process::annotate_output` are the places to look first.
 4. sudo's own prompts go. The sentinel has a number per run, `[de-sudo-prompt-N]`, and the tail does not know it: find the number in the text, then use `strip_sudo_prompts`.
@@ -318,3 +318,56 @@ kill: (-1811596): No such process
 **Commit:** 85dd240563a6b0ccd6b1aa3b639bfdd67cdba876
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-21 16:10 (bounce and takeover, Claude Code direct)
+
+The review sent the executor's version back with green gates: one blocker, seven majors. None was visible to the seven named tests.
+
+| Fault | Fix |
+|---|---|
+| `.await??` in both arms: a timeout, a refused shell or a cancelled prompt left the call as an error, which ends the whole turn | the run's own error goes to `finish_run` again |
+| no live line after the first password prompt, for the rest of the run | the hold ends with the reply |
+| a prompt that fell on a tick lost its `ReplyWanted` (the run then waited out its 120 s) | no peeking: the relay is read first, in a `biased` select |
+| a reply in two pieces lost the first | the reply's buffer outlives the loop's turns |
+| a user who is gone did not read as EOF | the reply sender is dropped, and nothing more is sent |
+| the echoed command line showed before the begin marker | `OutputCutter::live_window` publishes nothing before it |
+| the first half line of a cut window was kept | `live_window` drops it |
+| any PEM header hid what follows, and an open key above another block showed | only the first unclosed private key header cuts |
+| output lines with `Password:` were dropped, and a stripped prompt ate the next word | the prompts are stripped from the raw bytes, first |
+| a password echoed by a second `sudo` would have shown | the loop takes what the user typed out of the window |
+
+Beside the phase: the masker did not know `-----BEGIN PRIVATE KEY-----` (PKCS#8, what `openssl genpkey` writes) nor PGP's block; it does now (`src/ai/filter.rs`, its own commit).
+
+### Update — 2026-12-21 16:12 (end-to-end verification)
+
+Frames as they came from a real daemon in a throwaway HOME, with the real model and a stand-in `sudo` (seconds since the question):
+
+```
+== progress bar
+  3.44 ToolOutput ['start', 'bar 10%']
+  3.93 ToolOutput ['start', 'bar 20%']
+  5.43 ToolOutput ['start', 'bar 50%']
+== secrets (a script: half a token, a password, a key whose END comes 1.2 s later)
+  6.82 ToolOutput ['ghp_A1b2C3d4A1b2C3d4', '<REDACTED>']
+  7.82 ToolOutput ['ghp_A1b2C3d4A1b2C3d4', '<REDACTED>', '-----BEGIN PRIVATE KEY-----']
+  8.82 ToolOutput ['ghp_A1b2C3d4A1b2C3d4', '<REDACTED>', '<PRIVATE_KEY>', 'after']
+== sudo (the password sent in two pieces, 0.8 s apart)
+  2.35 CredentialPrompt [sudo] password required
+  5.30 ToolOutput ['root 1']
+  8.30 ToolOutput ['root 1', 'root 2', 'root 3', 'root 4']
+  9.25 ToolResult 'root 1\nroot 2\nroot 3\nroot 4\n[ran in shell s0]'
+== limit (timeout_secs 3)
+  1.67 ToolOutput ['begun']
+  5.18 ToolResult 'Error running command in shell s0: the command in shell s0 passed its 3s limit; ...'
+== the user leaves at the prompt; the next command in the same shell
+  2.32 ToolOutput ['free']
+  2.82 ToolResult 'free\n[ran in shell s0]'
+```
+
+(`ghp_` plus 16 characters is no whole token: no mask matches it, in the result either.)
+
+Gates: fmt, build, clippy and test exit 0; lib `4905 passed; 0 failed; 10 ignored`. Criteria 1 to 3: nothing, `1`, `0`.
+
+Thirteen mutations, each run once, each failing its named test: the unfinished line shown; the mask after the cut; no hold; a hold that never ends; a reply buffer per turn; no EOF; no scrub; the run's error leaving the call; any PEM header cutting; the echo shown; a 5 ms period; no last drain; prompts not stripped.
+
+Not tested: a real named host, zsh, fish.

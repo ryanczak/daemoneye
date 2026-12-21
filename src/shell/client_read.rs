@@ -67,11 +67,18 @@ impl OutputCutter {
         }
     }
 
-    /// Where the command's own output starts in the buffer: one past the
-    /// begin marker, or `0` while the marker has not been seen. The live
-    /// tail never publishes the marker, only what the command printed.
-    pub(super) fn head_len(&self) -> usize {
-        self.head_end.unwrap_or(0)
+    /// The end of `buf` that the live tail is cut from: what the command has
+    /// printed, without the echo of the typed line that comes before the begin
+    /// marker. When that is over [`LIVE_WINDOW_BYTES`], the rest of the line
+    /// the cut falls in is left out, because half a secret cannot be masked.
+    fn live_window<'b>(&self, buf: &'b [u8]) -> &'b [u8] {
+        let printed = self.head_end.map_or(&[][..], |begun| &buf[begun..]);
+        if printed.len() <= LIVE_WINDOW_BYTES {
+            return printed;
+        }
+        let window = &printed[printed.len() - LIVE_WINDOW_BYTES..];
+        let line_end = window.iter().position(|b| matches!(b, b'\n' | b'\r'));
+        line_end.map_or(&[], |at| &window[at + 1..])
     }
 
     fn find_head(&mut self, buf: &[u8]) {
@@ -130,9 +137,7 @@ impl OutputCutter {
     }
 }
 
-/// The most bytes of one command's output the live tail is cut from: the
-/// read loop publishes this much of the tail after every chunk, and
-/// `live_output::tail` cuts its window from it.
+/// The most of one command's output that is published while it runs.
 const LIVE_WINDOW_BYTES: usize = 64 * 1024;
 
 /// Handle a timeout slice in [`read_to_marker`]: poll whether the shell has
@@ -354,13 +359,8 @@ where
 /// each chunk comes from `on_chunk`, which sees the accumulated output
 /// lossy-decoded.
 ///
-/// `live` carries the run's output tail out as it arrives, when the caller
-/// wants to show it while the command still runs: after every chunk, the
-/// last [`LIVE_WINDOW_BYTES`] of what this command has printed since its
-/// begin marker are published through it. The command's end marker never
-/// reaches the window's bytes — `parse_outcome` has taken them out of `buf`
-/// before the tail is cut — and the tail is a snapshot, so a slow receiver
-/// never slows the read.
+/// `live` is given [`OutputCutter::live_window`] after every chunk. It is a
+/// snapshot, so a slow receiver never slows the read.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn read_to_marker<W, F, Fut>(
     reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
@@ -487,13 +487,10 @@ where
                     }
                 }
                 if let Some(live) = live {
-                    live.send_modify(|window| {
-                        window.clear();
-                        let tail = buf
-                            .len()
-                            .saturating_sub(LIVE_WINDOW_BYTES)
-                            .max(cutter.head_len());
-                        window.extend_from_slice(&buf[tail..]);
+                    let window = cutter.live_window(&buf);
+                    live.send_modify(|shown| {
+                        shown.clear();
+                        shown.extend_from_slice(window);
                     });
                 }
                 if let Some(held) = &mut held {
@@ -536,4 +533,26 @@ where
     .await
     .map_err(|_| anyhow::anyhow!("timed out writing the prompt answer into the shell"))??;
     Ok(())
+}
+
+#[cfg(test)]
+mod live_window_tests {
+    use super::*;
+
+    #[test]
+    fn a_live_window_starts_after_the_echo_and_at_a_whole_line() {
+        let nonce = Nonce::new();
+        let mut cutter = OutputCutter::new(OUTPUT_CAP, &nonce);
+        let mut buf = Vec::new();
+        cutter.absorb(&mut buf, b"$ printf ...; { echo hi\r\n", &mut 0);
+        assert_eq!(cutter.live_window(&buf), b"", "only the echo so far");
+        cutter.absorb(&mut buf, &begin_marker(&nonce), &mut 0);
+        cutter.absorb(&mut buf, b"\r\nhi\r\n", &mut 0);
+        assert_eq!(cutter.live_window(&buf), b"\r\nhi\r\n");
+        // A line longer than the window, then a whole one.
+        cutter.absorb(&mut buf, &b"S".repeat(2 * LIVE_WINDOW_BYTES), &mut 0);
+        assert_eq!(cutter.live_window(&buf), b"", "no whole line in it");
+        cutter.absorb(&mut buf, b"SSS\r\nlast\r\n", &mut 0);
+        assert_eq!(cutter.live_window(&buf), b"\nlast\r\n");
+    }
 }

@@ -22,7 +22,7 @@ use crate::shell::PromptReply;
 use crate::shell::{
     CommandOutcome, Foreground, MetaIndex, Owner, PROBE_TIMEOUT, ShellId, ShellRegistry,
     await_ready, host_entry_or_bare, marker_shell_name, master_running, meta_path_for, now_unix,
-    probe_foreground, run_command, run_command_with_prompts_and_live, shell_for_owner, socket_path,
+    probe_foreground, run_command_with_prompts_and_live, shell_for_owner, socket_path,
     spawn_for_on_host, which_ssh, with_shells,
 };
 use crate::shell::{CommandRecord, marked_inner_range};
@@ -95,20 +95,16 @@ async fn run_plain(
     before: Option<u64>,
     live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
-    let result = match live {
-        Some(live) => {
-            crate::shell::run_command_with_prompts_and_live(
-                socket,
-                typed,
-                marker,
-                applied_timeout,
-                |_: &str| std::future::ready(crate::shell::PromptReply::Wait),
-                Some(live),
-            )
-            .await
-        }
-        None => run_command(socket, typed, marker, applied_timeout).await,
-    };
+    let never_answer = |_: &str| std::future::ready(PromptReply::Wait);
+    let result = run_command_with_prompts_and_live(
+        socket,
+        typed,
+        marker,
+        applied_timeout,
+        never_answer,
+        live,
+    )
+    .await;
     match result {
         Ok(outcome) => return finish_run(reg, cmd, id, &outcome, before).await,
         Err(e) => {
@@ -845,7 +841,7 @@ mod auth;
 // The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
 use auth::*;
 pub(super) use auth::{
-    back_at_prompt, credential_round_trip, ensure_connected, index_command_output,
+    back_at_prompt, credential_round_trip, ensure_connected, index_command_output, scrub_answers,
     spawn_sudo_command,
 };
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.

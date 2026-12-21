@@ -367,17 +367,15 @@ where
                 )
                 .await
             } else {
-                // One loop serves both arms now (M52 03a): the run's frames
-                // and replies go through the relay the loop serves, and the
-                // loop itself drives the keepalives and the live tail. A
-                // long command — sudo or not — can no longer run silent
-                // past the client's silence budget.
+                // The loop owns the client, so a long command, with sudo or
+                // without, is never silent. The run's own error is `run`'s: it
+                // still becomes a tool result.
                 let (mut relay_client, relay_server) = super::client::relay_client();
                 let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
-                let (shell_id, result) = super::client::drive_run_with_live_output(
+                super::client::drive_run_with_live_output(
                     client,
                     relay_server,
-                    Some(live_rx),
+                    live_rx,
                     id.as_str(),
                     shell_exec::run_in_shell_with_prompts_and_live(
                         shells,
@@ -396,8 +394,7 @@ where
                         },
                     ),
                 )
-                .await??;
-                Ok((shell_id, result))
+                .await?
             };
             finish_run(run, owner, a, shells, client).await?
         }
@@ -490,16 +487,15 @@ where
         )
         .await
     } else {
-        // One loop serves both arms now (M52 03a): the run's frames and
-        // replies go through the relay the loop serves, and the loop itself
-        // drives the keepalives and the live tail. A long command — sudo or
-        // not — can no longer run silent past the client's silence budget.
+        // The loop owns the client, so a long command, with sudo or
+        // without, is never silent. The run's own error is `run`'s: it
+        // still becomes a tool result.
         let (mut relay_client, relay_server) = super::client::relay_client();
         let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
-        let (shell_id, result) = super::client::drive_run_with_live_output(
+        super::client::drive_run_with_live_output(
             client,
             relay_server,
-            Some(live_rx),
+            live_rx,
             id.as_str(),
             shell_exec::run_in_shell_with_prompts_and_live(
                 shells,
@@ -518,8 +514,7 @@ where
                 },
             ),
         )
-        .await??;
-        Ok((shell_id, result))
+        .await?
     };
     finish_run(run, owner, a, shells, client).await
 }
@@ -826,6 +821,27 @@ mod approved_path_tests {
             out.contains(&format!("[ran in shell {}]", id.as_str())),
             "the result names the shell it ran in: {out}"
         );
+    }
+
+    /// A run that fails is a tool result, not an error of the call: that ends
+    /// the whole turn.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_that_passes_its_limit_still_gives_a_result() {
+        let (_home, _dir) = crate::test_home();
+        let sid = "sess-03a-limit";
+        crate::shell::spawn_for(
+            crate::shell::registry(),
+            Owner::Chat(sid.to_string()),
+            5,
+            false,
+            |id| Box::pin(spawn_in_process_host(id)),
+        )
+        .await
+        .expect("the session's shell opens");
+        let call = foreground_call("sleep 20", None, 1);
+        let frames = drive(sid, &call, &approval_reply("fg-83")).await;
+        let out = tool_result(&frames);
+        assert!(out.contains("passed its 1s limit"), "{out}");
     }
 
     fn foreground_call(cmd: &str, host: Option<&str>, timeout_secs: u64) -> PendingCall {
