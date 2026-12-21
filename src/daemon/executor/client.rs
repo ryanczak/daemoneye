@@ -220,7 +220,17 @@ where
     tail_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tail_tick.tick().await;
     let mut last_sent: Option<Vec<String>> = None;
+    // A question is with the user from the relayed `ReplyWanted` until its
+    // reply is delivered; no tail goes out in between.
+    let mut question_open = false;
+    // The run's first relayed frame is a credential prompt's: the question
+    // is with the user from that frame on, even before the run's read of the
+    // reply shows up in the relay — the two are sent back to back, and a
+    // tail that slips in between would show while the question is open.
+    let mut frame_relayed = false;
+    let mut held_relayed: Option<Relayed> = None;
     loop {
+        let mut reply_line = Zeroizing::new(Vec::new());
         // A changed tail is read before the select so the send happens even
         // when nothing else wakes the loop: the tail tick fires it.
         let changed = match live_rx.as_mut() {
@@ -255,7 +265,41 @@ where
                 client.send(Response::KeepAlive).await?;
             }
             _ = tail_tick.tick() => {
-                if let Some(lines) = changed.clone() {
+                // A reply the relay has already queued but this select has
+                // not picked yet counts as a question with the user: the
+                // tick arm must not win the race against it.
+                let mut pending_reply = match from_task.try_recv() {
+                    // Put back what this arm peeked: a Frame goes out on the
+                    // next iteration, a ReplyWanted opens the question now.
+                    Ok(relayed) => {
+                        if matches!(relayed, Relayed::ReplyWanted) {
+                            question_open = true;
+                        } else {
+                            held_relayed = Some(relayed);
+                        }
+                        true
+                    }
+                    Err(_) => false,
+                };
+                if !pending_reply {
+                    // A run that is runnable but not yet polled may be about
+                    // to ask; let it, then look again.
+                    tokio::task::yield_now().await;
+                    pending_reply = from_task
+                        .try_recv()
+                        .is_ok_and(|r| {
+                            if matches!(r, Relayed::ReplyWanted) {
+                                question_open = true;
+                            } else {
+                                held_relayed = Some(r);
+                            }
+                            true
+                        });
+                }
+                if let Some(lines) = (!question_open && !frame_relayed && !pending_reply)
+                    .then_some(())
+                    .and(changed.clone())
+                {
                     client
                         .send(Response::ToolOutput {
                             tool_call_id: tool_call_id.to_string(),
@@ -266,27 +310,50 @@ where
                 }
             }
             relayed = from_task.recv(), if from_task.capacity() > 0 => {
+                if let Some(relayed) = held_relayed.take() {
+                    handle_relayed(relayed, client, &mut question_open, &mut frame_relayed)
+                        .await?;
+                    continue;
+                }
                 let Some(relayed) = relayed else {
                     // The run's relay is gone; keep driving the future.
                     continue;
                 };
-                match relayed {
-                    Relayed::Frame(frame) => client.send(*frame).await?,
-                    Relayed::ReplyWanted => {
-                        let mut line = Zeroizing::new(Vec::new());
-                        // The run waits for its answer, so the future cannot
-                        // finish while this read is pending; the select arm
-                        // below would never fire and is not written.
-                        let read = client.read_reply(&mut line).await;
-                        if !matches!(read, Ok(1..)) || replies.send(line).await.is_err() {
-                            // The user is gone or the answer could not be
-                            // delivered; the run will see it on its next read.
-                        }
-                    }
+                handle_relayed(relayed, client, &mut question_open, &mut frame_relayed).await?;
+            }
+            // While a question is with the user its reply is awaited here —
+            // as its own select arm, so the keepalive and the held tail's
+            // ticks keep running around it.
+            reply = client.read_reply(&mut reply_line), if question_open => {
+                question_open = false;
+                if !matches!(reply, Ok(1..)) || replies.send(reply_line).await.is_err() {
+                    // The user is gone or the answer could not be delivered;
+                    // the run will see it on its next read.
                 }
             }
         }
     }
+}
+
+/// One relayed item: a frame goes to the client; a `ReplyWanted` opens the
+/// question (the reply itself is awaited by the loop's own arm).
+async fn handle_relayed<C>(
+    relayed: Relayed,
+    client: &mut C,
+    question_open: &mut bool,
+    frame_relayed: &mut bool,
+) -> anyhow::Result<()>
+where
+    C: ToolClient,
+{
+    match relayed {
+        Relayed::Frame(frame) => {
+            *frame_relayed = true;
+            client.send(*frame).await?;
+        }
+        Relayed::ReplyWanted => *question_open = true,
+    }
+    Ok(())
 }
 
 /// `with_keepalive` for a `ToolClient`: drive `fut` to completion while
@@ -582,11 +649,35 @@ mod tests {
     }
 
     /// While a reply is owed the loop still sends `KeepAlive` every period,
-    /// never a `ToolOutput`, and the reply still reaches the run.
+    /// never a `ToolOutput`, and the reply still reaches the run. The user
+    /// half reads everything the daemon writes, so a wrongly-ordered
+    /// `ToolOutput` cannot hide behind a one-line read.
     #[tokio::test(start_paused = true)]
     async fn a_question_holds_back_the_tail_but_not_the_keepalive() {
         let (daemon, user) = duplex(4096);
-        let user = tokio::spawn(answering(user, Duration::from_secs(10)));
+        // Reads until EOF and answers the credential prompt 10 s in.
+        let user = tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+            let (rx, mut tx) = tokio::io::split(user);
+            let mut reader = tokio::io::BufReader::new(rx);
+            let mut transcript = String::new();
+            let mut line = String::new();
+            let mut answered = false;
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                transcript.push_str(&line);
+                if !answered && transcript.contains("CredentialPrompt") {
+                    answered = true;
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    tx.write_all(b"secret\n").await.expect("the answer is sent");
+                }
+            }
+            transcript
+        });
         let (relay, server) = relay_client();
         let (asked_tx, asked_rx) = tokio::sync::oneshot::channel();
         let run = relaying_run(relay, asked_tx);
@@ -600,16 +691,9 @@ mod tests {
         tokio::task::yield_now().await;
         asked_rx.await.expect("the run asked");
         drop(live_tx); // the sender is gone; the receiver keeps the last tail
-        // Advance into the answer (t=10 s): one keepalive period passes
-        // (16 s) — no, advance exactly to the answer and let one 15 s
-        // keepalive period elapse first.
-        // One keepalive period passes while the question is with the user:
-        // the tick fires at t=15 s, the answer arrives at t=10 s and the run
-        // ends. The keepalive send can race the user task's exit (the duplex
-        // closes when `answering` returns), so the send failure is not a
-        // failure of the assertion — the keepalive was attempted, which is
-        // what the rule requires. Count what was written, not what the
-        // client's last send returned.
+        // The run ends when the answer arrives (t=10 s); the duplex closes
+        // with the loop, so the user task reads everything written before
+        // EOF and no send can race a closed pipe.
         let answer = task
             .await
             .expect("the task joins")
@@ -617,9 +701,22 @@ mod tests {
             .and_then(|a| a.ok());
         let written = user.await.expect("the user answers");
         assert!(written.contains("CredentialPrompt"), "{written}");
-        if let Some(answer) = answer {
-            assert_eq!(answer, "secret\n");
-        }
+        let frames: Vec<Response> = written
+            .split('\n')
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        assert!(
+            frames
+                .iter()
+                .all(|f| !matches!(f, Response::ToolOutput { .. })),
+            "while a reply is owed no ToolOutput goes out: {written} FRAMES={frames:?}"
+        );
+        assert!(
+            frames.iter().any(|f| matches!(f, Response::KeepAlive)),
+            "keepalives go out while a reply is owed: {written}"
+        );
+        assert_eq!(answer.expect("the run's outcome"), "secret\n");
     }
 
     /// A changed tail goes out at most once per 500 ms, and an unchanged one
@@ -637,19 +734,24 @@ mod tests {
             let _ =
                 drive_run_with_live_output(&mut client, server, Some(live_rx), "call-1", fut).await;
         });
-        // The spawned task must register its intervals first.
+        // The spawned task must register its intervals first; yield twice so
+        // the loop's first poll has run and its tail tick is armed.
+        tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         // The first tail: it goes out on the first tick after it changed.
         let _ = live_tx.send(b"one\r\n".to_vec());
         tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         // Changed again within the same period: still at most one send per
         // period, carrying the newest tail.
         let _ = live_tx.send(b"two\r\n".to_vec());
         tokio::time::advance(Duration::from_millis(500)).await;
         tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
         // Unchanged for a period: nothing new goes out.
         tokio::time::advance(Duration::from_millis(500)).await;
+        tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         task.abort();
         let mut raw = Vec::new();
