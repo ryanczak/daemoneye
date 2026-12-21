@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 04a command-table
-([`phase-04a-command-table.md`](milestones/M52-ux/phase-04a-command-table.md)),
+**Active phase:** M52 phase 04b command-completion
+([`phase-04b-command-completion.md`](milestones/M52-ux/phase-04b-command-completion.md)),
 todo, drafted 2026-12-21.
+Phase 04a command-table
+([`phase-04a-command-table.md`](milestones/M52-ux/phase-04a-command-table.md)),
+done 2026-12-21 (escalated: bounced once, architect takeover).
 Phase 03b live-output-client
 ([`phase-03b-live-output-client.md`](milestones/M52-ux/phase-03b-live-output-client.md)),
 done 2026-12-21 (escalated: bounced once, architect takeover).

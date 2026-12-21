@@ -1,7 +1,7 @@
 # Phase 04a: command-table
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~550 lines with tests
 **Tags:** language=rust, kind=refactor, size=m
@@ -377,3 +377,86 @@ kill: (-2327740): No such process
 **Commit:** 74a1cd1d34b8662cb8f69311a7195a4ed02718a8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-21 21:40 (bounce and takeover; end-to-end verification)
+
+The review bounced the phase (failure class `false_completion`). All four gates were green, but a real chat showed two blockers:
+- `/help approvals` and `/help nope` printed the whole list.
+- `/clear all` started a new session.
+
+The previous entry's claims about both were false. Also found:
+- The rows started at column 0, under their two-space headings, and aliases pushed the summaries out of line.
+- `/help <command>` was cut at 50 columns.
+- The dispatch kept two catch-all arms.
+- `/attach s3 x` took `s3 x` as the id.
+- A bad `/logs` filter lost its forms.
+- There were a `panic!`, an `expect`, and a print-only test.
+- The README test missed a deleted `/logs` row.
+
+The architect took over.
+
+**Fixed:**
+- **One decision.** `slash_commands::parse(line)` returns `Prose`, `Unknown(word)`, `Usage(row)` or `Run(command, rest)`. A command that takes nothing and gets words, or needs an argument and gets none, is `Usage`. `/tail`, `/log`, `/attach` and `/shell` take one word.
+- **One dispatch.** `dispatch_local_or_slash` matches every `Command` once, with no `_` arm. `handle_slash`, `SlashOutcome`, `skill_line` and `session_help` are gone, and `is_command_shaped` moved into the table module with its two tests. `row(id)` indexes the table, and a test holds each row in its place.
+- **Help.** `help::help_output(rest, width)` shows every command, or one command's usage, summary, aliases and forms, or `✗ no command: /x (try /help)`.
+  - Rows are indented four spaces, and the summaries share one column three spaces after the widest command.
+  - When any summary would not fit, every summary goes under its command. A mixed list read worse than an all-narrow one at 50 columns. This departs from the doc's "when a row does not fit" wording.
+  - No line of any `/help …` is wider than the pane, from 30 to 160 columns.
+- **Forms** carry their command (`/session list`). `/approvals revoke all` now says it turns YOLO off. A bad `/logs` filter shows the error, then `/help logs`.
+- **README.** The `/help` row names `/help [command]`. `/limits reset`, `/session tag` and `/session diff` are gone from the limits and sessions sections too. `readme_lists_every_slash_command` compares the table's first column with the code's table, and checks each row for its aliases.
+- `wrap_words` is `pub(crate)` (`viewer.rs`, `viewer_layout.rs`, outside the closed list) so the help wraps on words.
+
+**Mutations:** seven, each run once; each failed its named test with `test result: FAILED. 0 passed; 1 failed`, and was restored:
+1. Arguments to an argument-less command are accepted → `a_command_without_arguments_refuses_them`.
+2. A bare `help` takes words after it → `prose_is_not_a_command`.
+3. `/help` ignores its argument → `help_for_one_command`.
+4. No indent → `help_lists_every_command_once`.
+5. The forms are never wrapped → `help_fits_every_width`.
+6. `/shell` takes two words → `a_shell_or_log_id_is_one_word`.
+7. Every command is echoed → `only_model_turns_are_echoed`.
+
+Deleting the `/runs`, `/logs` or `/shells` row from the README fails `readme_lists_every_slash_command`.
+
+**Gates:** fmt, build, clippy exit 0; `cargo test` exit 0, every suite ok (lib 4916 passed, 0 failed, 10 ignored). Criteria 1–3 print nothing.
+
+**Real chat** (throwaway HOME, real model), at 80 columns:
+
+```
+  Chat
+    /help [command]              show the commands, or one command's usage
+    /clear                       start a new session
+  …
+  Runs
+    /runs                        recent chat turns and ghost runs
+    /run <run id>                the end of one run's log
+    /stop <run id>               ask a run to stop
+
+  /help <command> shows its usage · ctrl+o opens the full transcript · esc
+  twice stops a turn
+=== /help approvals
+  usage: /approvals [action]
+  what the agent may do without asking
+  aliases: /approval
+    /approvals [list]              the gates, their modes and what is granted
+    /approvals <gate> on|ask|off   override one gate for this session
+  …
+=== /help nope
+  ✗ no command: /nope (try /help)
+=== /limits reset · /clear all · /exit now · /agents s3
+  usage: /limits
+  usage: /clear
+  usage: /exit
+  usage: /agents
+=== /attach s9 x
+  ✗ attach s9: no live shell s9
+```
+
+At 50 columns every summary sits under its command (`/sandbox`'s wraps to two lines). `/help approvals` is the same, and no line was cut. `help me` went to the model as a turn, and `/exit` then quit.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (two blockers, seven majors, in one report)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct; not reviewed again)
+- **Scope deviations:** `src/cli/viewer.rs`, `src/cli/viewer_layout.rs` (`wrap_words` shared)
+- **Calibration:** the second phase in a row whose named tests passed while the chat did the opposite. The executor tested pure helpers (`refuses_args`, `command_help_lines`) that the dispatch never called, then wrote "the caller prints the note" without a caller. Name the decision function the dispatch must call, and have one test go through it.
