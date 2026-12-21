@@ -22,13 +22,16 @@ pub(crate) enum SandboxCommand<'a> {
     Usage,
 }
 
-/// Parse `/sandbox [profile] [agent]`. `None` for anything else — `/shells`,
-/// `/sandboxes`, `sandbox dev` included.
+/// Parse the rest of a `/sandbox` line: `` for a bare `/sandbox`, the
+/// profile and optional agent. `None` for a name that is not `/sandbox` —
+/// `/shells`, `/sandboxes` included — which the table's lookup already
+/// refuses; three or more words are the usage line.
 pub(crate) fn sandbox_command(query: &str) -> Option<SandboxCommand<'_>> {
-    let mut words = query.split_whitespace();
-    if words.next() != Some("/sandbox") {
+    let (row, rest) = crate::slash_commands::lookup(query)?;
+    if row.name != "/sandbox" {
         return None;
     }
+    let mut words = rest.split_whitespace();
     match (words.next(), words.next(), words.next()) {
         (None, _, _) => Some(SandboxCommand::List),
         (Some(profile), None, _) => Some(SandboxCommand::Open {
@@ -42,8 +45,6 @@ pub(crate) fn sandbox_command(query: &str) -> Option<SandboxCommand<'_>> {
         (Some(_), Some(_), Some(_)) => Some(SandboxCommand::Usage),
     }
 }
-
-const USAGE: &str = "usage: /sandbox [profile] [agent]";
 
 /// `/sandbox`'s list body: only the sandbox shells, then the configured
 /// profile names. Pure so it can be tested without a daemon.
@@ -145,7 +146,12 @@ pub(crate) async fn handle_sandbox_slash(
             true
         }
         Some(SandboxCommand::Usage) => {
-            note(ctx.renderer, USAGE);
+            note(
+                ctx.renderer,
+                &crate::slash_commands::usage(crate::slash_commands::row(
+                    crate::slash_commands::Command::Sandbox,
+                )),
+            );
             true
         }
         Some(SandboxCommand::Open { profile, agent }) => {

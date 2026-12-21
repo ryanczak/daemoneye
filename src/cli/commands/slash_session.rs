@@ -205,7 +205,12 @@ pub(super) fn cmd_runs(r: &mut RatatuiRendererStdout) {
 pub(super) fn cmd_run(r: &mut RatatuiRendererStdout, rest: &str) {
     let id_text = rest.trim();
     if id_text.is_empty() {
-        note(r, "usage: /run <id>");
+        note(
+            r,
+            &crate::slash_commands::usage(crate::slash_commands::row(
+                crate::slash_commands::Command::Run,
+            )),
+        );
         return;
     }
     let Ok(id) = crate::daemon::run::RunId::parse(id_text) else {
@@ -218,7 +223,12 @@ pub(super) fn cmd_run(r: &mut RatatuiRendererStdout, rest: &str) {
 pub(super) fn cmd_stop(r: &mut RatatuiRendererStdout, rest: &str) {
     let id_text = rest.trim();
     if id_text.is_empty() {
-        note(r, "usage: /stop <id>");
+        note(
+            r,
+            &crate::slash_commands::usage(crate::slash_commands::row(
+                crate::slash_commands::Command::Stop,
+            )),
+        );
         return;
     }
     match crate::daemon::run::request_stop(id_text) {
