@@ -18,6 +18,12 @@ struct SudoAttempts {
 /// split in two.
 const BEGUN: &str = "\u{1f}DE_BEG ";
 
+/// Whether `offered` shows that the command runs. A command that prints a lot
+/// at once pushes the marker out of what is offered, so a lot counts too.
+pub(super) fn has_begun(offered: &str) -> bool {
+    offered.contains(BEGUN) || offered.len() > 2048
+}
+
 /// Maximum sudo password attempts before aborting (matches sudo's own
 /// default, and the wording `sudo_password_prompt(attempt, MAX)` emits).
 const MAX_SUDO_RETRIES: usize = 3;
@@ -393,7 +399,7 @@ where
                     s.answers.len()
                 };
                 let prompt = if shell == SudoShell::Background {
-                    if out.contains(BEGUN)
+                    if has_begun(&out)
                         && !std::mem::replace(&mut state.lock().unwrap_or_log().begun, true)
                     {
                         let _ = client.lock().await.send(Response::KeepAlive).await;

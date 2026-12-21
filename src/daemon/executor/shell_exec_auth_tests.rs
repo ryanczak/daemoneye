@@ -1,4 +1,4 @@
-use super::auth::{credential_round_trip, scrub_answers};
+use super::auth::{credential_round_trip, has_begun, scrub_answers};
 use crate::ipc::Request;
 use crate::shell::PromptReply;
 
@@ -112,4 +112,14 @@ fn an_echoed_answer_is_scrubbed_from_the_output() {
     let mut out = b"1 file".to_vec();
     scrub_answers(&mut out, &answers(b"1\n"));
     assert_eq!(out, b"1 file");
+}
+
+#[test]
+fn a_command_has_begun_at_its_marker_or_after_a_lot_of_output() {
+    let typed = " { printf '\\x1fDE_''BEG 0a1b\\x1f'; sudo true";
+    assert!(!has_begun(typed), "the typed line is not the marker");
+    assert!(has_begun(&format!(
+        "{typed}\r\n\u{1f}DE_BEG 0a1b\u{1f}\r\n"
+    )));
+    assert!(has_begun(&"a line of output\r\n".repeat(200)));
 }

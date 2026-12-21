@@ -1,7 +1,7 @@
 # Phase 02e: background-sudo
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-02d (done)
 **Estimated diff:** ~250 lines with tests
 **Tags:** language=rust, kind=bugfix, size=s
@@ -160,3 +160,23 @@ The other parts of the command line may have run.
 ```
 
 The first asked for its password once, right after the start.
+
+### Update — 2026-12-21 (second check: approve; leftovers fixed)
+
+The same reviewer approved `b5b5a66b`. Fixed from its new findings:
+
+- The "may still be running" message named `read_shell`, which has no index for such a run; it now names `read_shell_screen`.
+- A command that prints a lot at once can push the begin marker out of what the prompt handler sees, and the call then waited 30 s. A lot of output now counts as begun (`has_begun`, with a test).
+- "Got no password" was wrong after three wrong ones; the message says "no valid password".
+
+**Left:** a command line with a syntax error never begins, so its start waits 30 s and the run ends at the one-hour limit; the second half is older.
+
+**Gates:** all four exit 0; lib `4893 passed; 0 failed; 10 ignored`. These last fixes were not reviewed again.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none by the executor; the takeover bounced once on its own review
+- **Executor:** GLM-5.3-Flash made no edit, then Claude (direct)
+- **Scope deviations:** the output of a timed-out sudo command is cleaned for foreground runs too
+- **Calibration:** a design with a fixed wait needs its slow cases named in the spec: a new shell's startup files and PAM's delay after a wrong password. The spec named neither.

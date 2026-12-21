@@ -454,12 +454,12 @@ fn prompt_message(
     } else {
         format!(
             "The rest of the command line may still be running in shell {shell_id}: \
-             read it with read_shell(shell: \"{shell_id}\")."
+             look with read_shell_screen(shell: \"{shell_id}\")."
         )
     };
     format!(
-        "Background command `{cmd}` (run {run_id}, shell {shell_id}) got no password at a \
-         prompt, so its sudo did not run: {}.\n{rest}",
+        "Background command `{cmd}` (run {run_id}, shell {shell_id}) got no valid \
+         password at a prompt, so its sudo did not run: {}.\n{rest}",
         why.trim_end_matches('.')
     )
 }
@@ -950,7 +950,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let cmd = format!("{FAKE_SUDO}; sleep 1; sudo true");
         let (told, closed) = told_about("bg-late", &cmd).await;
-        assert!(told.contains("got no password at a prompt"), "{told}");
+        assert!(told.contains("got no valid password at a prompt"), "{told}");
         assert!(told.contains("wait: true"), "{told}");
         assert!(!told.contains("still be running"), "{told}");
         assert!(closed, "the shell is closed");
@@ -961,7 +961,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let cmd = format!("{CLASSIC_SUDO}; sleep 1; sudo true; sleep 20");
         let (told, closed) = told_about("bg-goes-on", &cmd).await;
-        assert!(told.contains("got no password at a prompt"), "{told}");
+        assert!(told.contains("got no valid password at a prompt"), "{told}");
         assert!(told.contains("may still be running"), "{told}");
         assert!(!closed, "the rest of the line still runs");
     }
