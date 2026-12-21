@@ -1,7 +1,9 @@
-**Active milestone:** none. Next: DaemonEye as an MCP server (not yet scoped).
+**Active milestone:** M52 UX and quality of life
+([`README.md`](milestones/M52-ux/README.md)), scoped 2026-12-20, target
+`2.24.0`. DaemonEye as an MCP server follows it.
 M51 One approval gate
 ([`README.md`](milestones/M51-approvals/README.md)) closed 2026-12-19 as
-`2.23.0`.
+`2.23.0`, pushed.
 M50 Live sandboxes
 ([`README.md`](milestones/M50-live-sandboxes/README.md)) closed 2026-12-17 as
 `2.22.0`.
@@ -25,9 +27,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none — M51 closed 2026-12-19 as `2.23.0` (tagged, not yet
-pushed). The next milestone (DaemonEye as an MCP server) waits on the PE.
-Phase 08b docs
+**Active phase:** none — M52 is scoped and phase 01 (chat-text-order) is not
+drafted yet.
+
+M51 history: Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
 done 2026-12-19 (architect, directly; `architecture.md` § 1 / § 4 wording PE-approved).
 Phase 08a doctor-followups

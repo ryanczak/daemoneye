@@ -927,9 +927,11 @@ retrospective.
 | 2.19.0 | 2026-12-10 | M47 Knowledge: Agent Skills |
 | 2.20.0 | 2026-12-13 | M48 Issue backlog |
 | 2.21.0 | 2026-12-15 | M49 Sandbox fitting |
+| 2.22.0 | 2026-12-17 | M50 Live sandboxes |
+| 2.23.0 | 2026-12-19 | M51 One approval gate |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M50 Live sandboxes** (2.22.0, scoped 2026-12-15): sandbox shells opened from a named profile, optionally running a built-in agent such as `claude` or `codex`, which the agent and the user watch and drive live; `run_sandbox` (#37); broader sbx option coverage; sandbox UI polish.
-- **DaemonEye as an MCP server** follows M50 (M44 decision 2).
+- **M52 UX and quality of life** (2.24.0, scoped 2026-12-20): chat text in order with live command output, tools the agent knows it has, a built-in base prompt with editable roles, a readable `/help` with completion, and a redesigned `top`.
+- **DaemonEye as an MCP server** follows M52.

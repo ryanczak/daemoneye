@@ -1,0 +1,141 @@
+# M52 — UX and quality of life
+
+**Goal:** DaemonEye knows what it can do, says so accurately, and shows its work in order. The agent reaches for its own tools without being told, the default prompt describes an agent that orchestrates shells and takes on any role, and chat, `/help` and `top` are clear to read.
+
+**Status:** planning. Scoped 2026-12-20 against `33233eef` (2.23.0).
+
+**Release:** 2.24.0
+
+**Depends on:** M51 (released as 2.23.0). Builds on the M46 config core, the M47 skills catalog, the M50 sandbox tools and the M51 approval gate.
+
+**Sources:**
+- The PE (2026-12-20), five issues:
+  1. the agent does not always know which tools it has, and often misses the sandbox and config tools until told;
+  2. the default prompt describes a principal SRE, but DaemonEye orchestrates shells (other agentic harnesses included), adapts through skills and can fill any role; prompt configuration management may need work too;
+  3. `daemoneye top` does not show useful information in a compelling way;
+  4. chat `/help` is hard to read and may not list every slash command;
+  5. agent text in chat appears at the end of the turn, often after the output of the command it introduces.
+- DaemonEye as an MCP server moves after M52.
+
+## Decisions (PE, 2026-12-20)
+
+1. **Promote the key tool groups.** `config` and `sandboxes` become core. The other groups stay on demand, and each catalog line says when to use the group. The prompt states the live capabilities.
+2. **Built-in base plus role.** DaemonEye owns a base prompt (tools, approvals, context) that upgrades with each release. A small editable role file sits on top. The new default role is a general shell-orchestrating agent, and SRE ships as one of the roles. Custom prompts become roles.
+3. **Chat fixes the order and streams live output.** Text always appears before the tool call it introduces, every tool call shows as soon as it starts, and the last lines of a running command update live.
+4. **All four extras are in scope:** sandbox list / stop / remove tools, slash command completion, prompt (role) management, and per-profile sandbox memory and CPU limits.
+
+## Architect proposals (PE-approved 2026-12-20)
+
+- **Who gets the new default.** A config with no `[ai] prompt` key gets the new `daemoneye` role. A config that names `sre` keeps the SRE role, now on top of the base.
+- **An edited `sre.toml` is never discarded.** A user-modified copy that still carries the old tool manual loads verbatim, without the base, and `doctor` warns and names the command that converts it. Any other custom prompt file loads as a role on the base. `base = false` in a prompt file opts out.
+- **A named agent's `prompt` becomes its role.** Today it is stored and never sent to the model (see Findings). A ghost gets the base's shared part, then its agent's prompt, or the configured role when the agent has none.
+- **Role writes get their own gate.** `[approvals] prompts`, default `ask`, no session grant. It is not on the YOLO floor: the base prompt is not editable, and the approval gate is enforced in the daemon whatever a role says.
+- **`read_file` may read `etc/prompts/`.** Prompt files hold no credentials, so the `sre.toml` block goes. `edit_file` stays blocked from `~/.daemoneye/`.
+- **Sandbox stop and remove use the `sandbox_changes` gate**, always asked, and act only on sandboxes this daemon created.
+- **A sandbox list tool** (added by the PE with the approval): `list_sandboxes`, read-only, no approval, showing only the sandboxes this daemon created.
+- **Issues #40, #41 and #42 join the milestone.** All three make the shell state that `/shells` and `top` show wrong.
+- **Prompt quality is measured, not judged by eye.** A live, on-demand eval (never in CI) sends a fixed set of requests to the configured model and checks which tool it reaches for first. It runs on the 2.23.0 prompt first, as the baseline.
+
+## Findings at scoping (2026-12-20)
+
+Read from the code and the PE's own logs on pinky. The chat defects have not been reproduced live; phase 01 starts with a failing test.
+
+**Chat rendering (issue 5)**
+- **Partial lines are held to the end of the turn.** `MarkdownRenderer::feed_to_lines` keeps text after the last newline in `line_buf`, and `handle_stream_frame` (`stream_ask.rs`) flushes it only on `Response::Ok`. Tool, approval and system frames commit straight to scrollback, ahead of it. In 17 chat logs, all 2,669 assistant messages that had both text and tool calls ended without a newline, so the last line was held back every time. The next model call's text also joins onto that held line.
+- **An auto-approved command is never shown (M51 regression).** Until 2.22.0 the client drew the command panel before it auto-approved. Now `run_gate` sends no frame on `Allow`, and `should_emit_tool_feedback` is false for terminal commands and the other gated tools. A command approved by `safe`, a grant or YOLO shows only an "output" box.
+- **A running tool is invisible.** `ToolStarted` is parked in `pending_tool` and drawn on `ToolFinished`, so a five-minute `watch_shell` shows only the spinner.
+- **Live output has a source.** The shell client's reader already hands accumulated output to an `on_chunk` callback, but `with_keepalive_client` holds the transport during the run and sends only `KeepAlive`.
+
+**Tool awareness (issue 1)**
+- In three of the 17 sessions the PE had to say "use your sandbox tools". Each time the agent was running `sbx` by hand, and in one it was grepping DaemonEye's source for config keys.
+- `deferred_catalog_text` lists group names and bare tool names, and `load_tools` calls them "rarely-used". Nothing in the prompt says the sandbox is enabled, which profiles exist, or which MCP servers are connected.
+- No tool lists, stops or removes a sandbox, so "clean up the stopped sandboxes" could only be done by hand.
+- Approximate schema sizes: core 8,900 tokens; all deferred groups 6,400; `config` 1,040; `sandboxes` 725. Over the last four days about 98% of input tokens were cache reads. Tools render ahead of the messages, so a mid-session `load_tools` can also cost the cached prefix.
+
+**Prompt (issue 2)**
+- `sre.toml` is 44 KB, and most of it repeats the tool schemas. `load_named_prompt` returns one whole prompt, so `/prompt <name>` drops all tool and approval guidance.
+- It names tools that do not exist (`list_hosts`, `read_host_file`) and a `/limits reset` that `cmd_limits` ignores.
+- **`AgentConfig.prompt` never reaches the model.** `create_agent` stores it and `agent` / `read_agent` print it, but `build_ghost_prompt` uses only `config.ai.prompt`, and `apply_agent_to_ghost_config` does not carry it. Every named agent runs as the SRE.
+
+**`/help` (issue 4)**
+- `HELP_TEXT` lacks `/runs`, `/run` and `/stop`, and its `/approvals` syntax predates M51. The commands are listed by hand in `HELP_TEXT`, `should_echo`, `dispatch_local_or_slash`, `handle_slash` and `sre.toml`.
+
+**`top` (issue 3)**
+- One real frame: 17 of 20 run rows are successful cron runs, one "running" row is a run from 2026-11-08 that never finished, and that day's failed jobs appear nowhere. Schedules, next runs, failures and context use are not shown. Activity prints raw event names, UUIDs and multi-line notice bodies.
+- `list_runs` parses every file in `var/log/runs/` (11,225 on pinky) on each refresh, about half a second.
+
+**Sandbox limits**
+- `[sandbox.limits]` is one global, restart-only pair. Profiles are already live, so per-profile limits need no restart.
+
+## Exit criteria
+
+- **Order.** In chat, all text the model sent before a tool call is on screen before anything that call draws, for every frame kind. Text from two model calls never joins on one line.
+- **Visibility.** Every tool call shows its name and subject when it starts, however it was approved, and an auto-approved one says why (`safe`, session, config or YOLO). A call the user approved in the panel is not drawn twice.
+- **Live output.** A running foreground command shows its last lines, updated at least every second while output arrives, masked, and replaced by the final result. The transcript and the model see only the final result.
+- **Tool awareness.** `config` and `sandboxes` tools are core. Every remaining group has a "use when" line, enforced by a test. The context names the sandbox state, profiles, hosts and connected MCP servers, and follows a `reload`. The eval's sandbox and config requests reach the right tool first, with no reminder.
+- **Prompt.** The base prompt is at most half of 2.23.0's `sre.toml` in bytes, names only tools and commands that exist (test-enforced), and is present under every role. `daemoneye` is the default role. A named agent's prompt reaches the model. No user-edited prompt file is lost on upgrade.
+- **Roles.** The agent and the user can list, show, create, edit, delete and diff roles from chat and the CLI. A role written by the agent is asked first, with a diff.
+- **`/help`.** One command table drives dispatch, `/help`, completion and the prompt's command list. `/help` groups commands by purpose, and `/help <command>` shows usage. A test fails when a command is missing from the table.
+- **Completion.** Tab completes commands and the arguments the client can know: shell ids, hosts, models, roles, skills, sessions, profiles and gates.
+- **Sandboxes.** The agent can list DaemonEye's own sandboxes without an approval (`list_sandboxes`), can stop and remove them with one, and never touches another. A profile can set `memory` and `cpus`, applied to the next sandbox without a restart.
+- **`top`.** The first screen answers: is anything wrong, what is running now, what ran and what runs next, and what it costs. Failures and firing alerts come first. Routine successes fold into per-job history. A run whose process is gone is not shown as running. A refresh does not re-read finished runs.
+- Issues #40, #41 and #42 are fixed.
+- All four gates are green: `cargo fmt --all`, `cargo build`, clippy `-D warnings`, `cargo test`. The live close drives chat order, live output, completion, a role switch, a named agent and `top` in a throwaway HOME, and re-runs the prompt eval against its baseline.
+
+## `top`: the target screen
+
+A sketch to agree on direction, not a pinned rendering:
+
+```
+ daemoneye ● up 5h44m   deepseek-v4.1-flash   $0.77 today   2 chats  0 ghosts
+ NEEDS YOU  ⚠ ScrappyHighMemoryUsage firing 3m     ✗ weather-digest failed 20:00
+ WORKING    s3 chat:3936  cargo test  2m10s        "test result: ok. 214 passed"
+ JOBS       deadman-watchdog ✓✓✓✓✓✓✓✓ next 2m      weather-digest ✓✓✗ next 13:00
+ SPEND      ▁▁▃▇▂▁▁▅ by hour                       chat $0.07   watchdog $0.01
+ RECENT     18:20 alert resolved ScrappyHighMemoryUsage    (routine runs folded)
+```
+
+Enter opens the selected item: a shell attaches, a run or job shows its log, an alert shows its notice. The existing attach view, detail view and filter stay.
+
+## Architecture references
+
+- `docs/architecture.md` § 1.2 (orchestration), § 1.3 (tools and providers), § 2.1 (request flow), § 2.6 (sandboxes), § 2.7 (configuration), § 2.8 (skills), § 4 (non-goals).
+- `docs/design/m46-config.md` — the config core every new key goes through.
+- `docs/design/m43-module-layering.md` — the layer table.
+
+## Phases
+
+The phases are a plan. Each is drafted against the tree its predecessors leave. Chat order comes first because it affects every session. The prompt text (05c) lands after the loader and the tool changes it describes.
+
+| #  | Phase | Status |
+|----|-------|--------|
+| 01 | chat-text-order: flush held text before any frame that draws, and between model calls | todo |
+| 02 | tool-visibility: a start frame for every tool call with how it was approved; the running tool drawn in the live region | todo |
+| 03a | live-output-daemon: a throttled, masked tail frame while a foreground command runs, local and remote | todo |
+| 03b | live-output-client: the tail drawn under the running tool, replaced by the final result | todo |
+| 04a | command-table: one table for dispatch, `/help` and `/help <command>` | todo |
+| 04b | command-completion: Tab completion for commands and known arguments | todo |
+| 05a | prompt-eval: the live tool-choice eval and the 2.23.0 baseline | todo |
+| 05b | prompt-base-role: base plus role loading, `base = false`, seeding and the upgrade of old `sre.toml` copies | todo |
+| 06a | tool-groups: `config` and `sandboxes` become core; "use when" lines for the rest | todo |
+| 06b | capabilities-block: live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |
+| 07a | profile-limits: `memory` and `cpus` per sandbox profile | todo |
+| 07b | sandbox-manage: `list_sandboxes` (read-only, no approval), plus gated tools to stop and remove DaemonEye's sandboxes | todo |
+| 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, written by the architect with the PE and measured with 05a | todo |
+| 05d | agent-role: a named agent's `prompt` as its ghost's role | todo |
+| 08a | role-tools: the agent's role tools and the `prompts` gate | todo |
+| 08b | role-commands: `daemoneye prompts` and `/prompt` list, show, create, edit, delete and diff | todo |
+| 09a | shell-state: issues #40, #41 and #42 | todo |
+| 09b | top-data: jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
+| 09c | top-screen: the new layout, colour and folding, and `--once` | todo |
+| 09d | top-drilldown: selection across sections and the detail views | todo |
+| 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |
+| 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
+
+## Notes
+
+- Out of scope: DaemonEye as an MCP server, a web UI, themes, and retention for `var/log/runs/`. Phase 09b makes `top` cheap without deleting run logs.
+- Issues #28, #31, #38 and #39 stay open. They are not UX.
+- A live tail is masked as a whole block, never chunk by chunk, so a secret split across two reads cannot slip through.
+- Adding a `Response` variant does not bump `PROTOCOL_VERSION`, but every client loop, `ask` included, must ignore an unknown or unwanted tail.
+- `tests/doc_truth.rs` pins the `sre.toml` headings, and `path_audit.rs` reads `SRE_PROMPT_TOML`. Phase 05b moves both to the new files.
