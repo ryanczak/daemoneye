@@ -375,7 +375,7 @@ mod tests {
         let owner = Owner::Ghost("g1".into());
         // The fake, byte-for-byte as `shell_exec.rs` defines it: every `\$`
         // matters, so the typed line carries the classifier's sentinel.
-        const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
+        const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { [ \"\$1\" = -n ] && return 1; local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
         let outcome = run_ghost_remote(
             &reg,
             owner.clone(),

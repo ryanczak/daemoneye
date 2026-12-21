@@ -76,16 +76,8 @@ async fn pick_shell_for_run(
         shell_exec::ShellTarget::Existing(id) => Ok(Some(id)),
         shell_exec::ShellTarget::Reuse => {
             let owner = chat_owner(session_id);
-            let window = crate::config::current().shells.sudo_window.get().as_secs();
-            let picked = if window > 0 && crate::daemon::utils::command_has_sudo(cmd) {
-                crate::shell::live_sudo_shell_for_owner(
-                    shells,
-                    owner.clone(),
-                    host.clone(),
-                    crate::shell::now_unix(),
-                    window,
-                )
-                .await
+            let picked = if crate::daemon::utils::command_has_sudo(cmd) {
+                authorized_shell(shells, &owner, host).await
             } else {
                 None
             };
@@ -99,6 +91,28 @@ async fn pick_shell_for_run(
             }
         }
     }
+}
+
+/// `owner`'s idle shell on `host` where sudo is still authorized, if any:
+/// the first pick for anything that needs sudo there. `[shells] sudo_window`
+/// at 0 turns it off.
+pub(super) async fn authorized_shell(
+    shells: &crate::shell::ShellRegistry,
+    owner: &Owner,
+    host: &crate::host::HostId,
+) -> Option<crate::shell::ShellId> {
+    let window = crate::config::current().shells.sudo_window.get().as_secs();
+    if window == 0 {
+        return None;
+    }
+    crate::shell::live_sudo_shell_for_owner(
+        shells,
+        owner.clone(),
+        host.clone(),
+        crate::shell::now_unix(),
+        window,
+    )
+    .await
 }
 
 /// The `shell` argument the approved run is pinned to: the picked id, or

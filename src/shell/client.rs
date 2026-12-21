@@ -31,6 +31,13 @@ const PROMPT_ROUND_TIMEOUT: Duration = Duration::from_secs(10);
 /// sizes per chunk.
 const OFFER_WINDOW: usize = 4096;
 
+/// How long an answer the user has given is held while the frames that
+/// arrived as they typed are read. If the command's end marker is among them
+/// nobody is waiting for the answer, and it is dropped instead of being typed
+/// at the shell's own prompt. The frames are already on the socket, so this
+/// only has to be long enough to read them.
+const ANSWER_HOLD: Duration = Duration::from_millis(50);
+
 /// The most output `read_to_marker` accumulates for one command, in bytes.
 /// Past this, bytes from the middle are dropped — the head through the begin
 /// marker and the most recent tail are kept, with a one-line note where the
@@ -354,7 +361,8 @@ async fn read_one(
 pub enum PromptReply {
     /// Nothing to answer; keep reading.
     Wait,
-    /// Write these bytes into the shell, then keep reading. The payload is a
+    /// Write these bytes into the shell, unless the command has ended by then,
+    /// and keep reading. The payload is a
     /// password or passphrase as often as not, so it is zeroized on drop and
     /// its `Debug` never prints the bytes.
     Send(zeroize::Zeroizing<Vec<u8>>),
@@ -448,10 +456,12 @@ pub async fn run_command(
 ///   [`PromptGivenUp`]. The command's end marker is **not** awaited: on
 ///   sudo-rs it never comes after a cancel.
 ///
-/// A decision is acted on as it is returned. `on_chunk` is free to answer a
-/// later chunk differently — there is no internal dedup — so a caller that
-/// must answer a given prompt only once tracks that itself (Task 4 does, by
-/// root the answer in the sentinel and a fresh sentinel per command).
+/// A give-up is acted on as it is returned; an answer is held for
+/// [`ANSWER_HOLD`] first, so it is dropped when the command ended while the
+/// user was typing. `on_chunk` is free to answer a later chunk differently —
+/// there is no internal dedup — so a caller that must answer a given prompt
+/// only once tracks that itself (Task 4 does, by root the answer in the
+/// sentinel and a fresh sentinel per command).
 pub async fn run_command_with_prompts<F, Fut>(
     sock: &Path,
     cmd: &str,
@@ -589,6 +599,9 @@ pub async fn spawn_command(
 #[cfg(test)]
 #[path = "client_grace_tests.rs"]
 mod grace_tests;
+#[cfg(test)]
+#[path = "client_prompt_tests.rs"]
+mod prompt_tests;
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;

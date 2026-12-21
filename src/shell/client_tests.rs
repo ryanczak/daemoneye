@@ -608,13 +608,13 @@ pub(super) mod scripted {
     use crate::shell::host::{ShellBackend, bind, serve};
     use std::sync::Mutex;
 
-    struct ScriptedBackend {
+    pub(in crate::shell::client) struct ScriptedBackend {
         /// Every write the client made, byte-exact, in order.
         writes: Mutex<Vec<Vec<u8>>>,
         /// Every signal the client asked the host to raise, in order.
         signals: Mutex<Vec<ShellSignal>>,
         /// The broadcast every connection's subscriber reads from.
-        tx: tokio::sync::broadcast::Sender<Vec<u8>>,
+        pub(in crate::shell::client) tx: tokio::sync::broadcast::Sender<Vec<u8>>,
     }
 
     impl ScriptedBackend {
@@ -628,7 +628,7 @@ pub(super) mod scripted {
             (backend, tx)
         }
 
-        fn writes(&self) -> Vec<Vec<u8>> {
+        pub(in crate::shell::client) fn writes(&self) -> Vec<Vec<u8>> {
             self.writes.lock().unwrap().clone()
         }
 
@@ -658,16 +658,16 @@ pub(super) mod scripted {
         }
     }
 
-    struct ScriptedHost {
-        backend: Arc<ScriptedBackend>,
-        path: PathBuf,
+    pub(in crate::shell::client) struct ScriptedHost {
+        pub(in crate::shell::client) backend: Arc<ScriptedBackend>,
+        pub(in crate::shell::client) path: PathBuf,
         _dir: tempfile::TempDir,
     }
 
     /// Wait until the client's wrapped command arrives in the recorded
     /// writes, so the scripted chunks are published strictly after the
     /// client subscribed to the broadcast.
-    async fn await_input(server: &ScriptedHost) -> Vec<u8> {
+    pub(in crate::shell::client) async fn await_input(server: &ScriptedHost) -> Vec<u8> {
         for _ in 0..500 {
             {
                 let writes = server.backend.writes();
@@ -696,7 +696,7 @@ pub(super) mod scripted {
         panic!("the client never wrote its command to the fake host");
     }
 
-    async fn spawn_scripted() -> ScriptedHost {
+    pub(in crate::shell::client) async fn spawn_scripted() -> ScriptedHost {
         let (backend, _) = ScriptedBackend::new();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("scripted.sock");
@@ -715,7 +715,7 @@ pub(super) mod scripted {
     /// text's `printf`s, so the raw `\x1f`-framed markers reach the
     /// stream. The nonce is recovered from the recorded command text (the
     /// quoted `DE_''BEG` spelling), keeping it test-private.
-    pub(super) fn markers_for_sent_command(wrapped: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    pub(in crate::shell::client) fn markers_for_sent_command(wrapped: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let nonce = nonce_of(wrapped);
         (test_begin_marker(&nonce), test_end_marker(&nonce, 0))
     }

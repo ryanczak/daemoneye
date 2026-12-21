@@ -434,7 +434,7 @@ pub use crate::shell::prompt_kind::PromptKind;
 /// Pure: what `output` is prompting for, given the sentinel this invocation
 /// installed. `None` when it is not a prompt we can answer.
 ///
-/// Matches the **sentinel**, never sudo's own `[sudo] password for …` text:
+/// Matches the **sentinel** where sudo printed it, never sudo's own `[sudo] password for …` text:
 /// that text is locale- and `sudo.conf`-dependent, and stale output from an
 /// earlier command in the same shell must not trigger a prompt. The sentinel
 /// is per-invocation, so it cannot collide across commands.
@@ -452,10 +452,21 @@ pub fn classify_prompt(output: &str, sentinel: &str) -> Option<PromptKind> {
     if is_fingerprint_prompt(output) {
         return Some(PromptKind::Fingerprint);
     }
-    if output.contains(sentinel) {
+    if sudo_printed(output, sentinel) {
         return Some(PromptKind::SudoPassword);
     }
     classify_ssh_prompt(output)
+}
+
+/// True when some line holds the sentinel as sudo prints it. A line that
+/// names the variable first is the shell showing the assignment instead:
+/// `set -x` traces it, and `export -p` and `env` list it, all with the
+/// sentinel joined however the typed line split it.
+fn sudo_printed(output: &str, sentinel: &str) -> bool {
+    output.lines().any(|line| {
+        line.find(sentinel)
+            .is_some_and(|at| !line[..at].contains("SUDO_PROMPT="))
+    })
 }
 
 /// Pure: which ssh prompt `output` is raising, by text. Order with
@@ -992,6 +1003,35 @@ mod tests {
             Some(PromptKind::SudoPassword),
             "the sentinel this invocation installed must match"
         );
+    }
+
+    /// What bash prints for the typed line after `set -x`: the assignment,
+    /// with the split sentinel joined.
+    const TRACED: &str = "+ export 'SUDO_PROMPT=[de-sudo-prompt-5]'\r\n\
+                          + SUDO_PROMPT='[de-sudo-prompt-5]'\r\n\
+                          + sudo zpool status -x\r\n";
+
+    #[test]
+    fn a_traced_sentinel_is_not_a_prompt() {
+        let listed = "declare -x SUDO_PROMPT=\"[de-sudo-prompt-5]\"\r\n";
+        for output in [TRACED, listed] {
+            assert_eq!(classify_prompt(output, &sudo_sentinel(5)), None, "{output}");
+        }
+    }
+
+    #[test]
+    fn a_real_prompt_after_a_traced_sentinel_is_a_prompt() {
+        for prompt in [
+            "[de-sudo-prompt-5]",
+            "[sudo: [de-sudo-prompt-5]] Password: ",
+        ] {
+            let output = format!("{TRACED}{prompt}");
+            assert_eq!(
+                classify_prompt(&output, &sudo_sentinel(5)),
+                Some(PromptKind::SudoPassword),
+                "{output}"
+            );
+        }
     }
 
     #[test]

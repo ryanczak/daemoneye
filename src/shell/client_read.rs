@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use anyhow::Context;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    CommandTimedOut, EXIT_DRAIN_WINDOW, EXIT_POLL_INTERVAL, EXIT_STATUS_TIMEOUT, GIVE_UP_BYTES,
-    GIVE_UP_QUIET_WINDOW, GIVE_UP_SETTLE_CAP, INTERRUPT_GRACE, INTERRUPT_IDLE_DRAIN, OFFER_WINDOW,
-    OUTPUT_CAP, PROMPT_ROUND_TIMEOUT, PromptGivenUp, PromptReply, ShellExited, status,
+    ANSWER_HOLD, CommandTimedOut, EXIT_DRAIN_WINDOW, EXIT_POLL_INTERVAL, EXIT_STATUS_TIMEOUT,
+    GIVE_UP_BYTES, GIVE_UP_QUIET_WINDOW, GIVE_UP_SETTLE_CAP, INTERRUPT_GRACE, INTERRUPT_IDLE_DRAIN,
+    OFFER_WINDOW, OUTPUT_CAP, PROMPT_ROUND_TIMEOUT, PromptGivenUp, PromptReply, ShellExited,
+    status,
 };
 use crate::shell::proto::{ShellRequest, ShellResponse, ShellState, encode};
 use crate::shell::pty::{
@@ -207,31 +208,47 @@ where
     Ok(())
 }
 
+/// The tail of `since` one offer carries: at most [`OFFER_WINDOW`] bytes. When
+/// that cuts a line, the rest of the line is left out too, because half a line
+/// can read as something it is not: `SUDO_PROMPT='[sentinel]'`, as `set -x`
+/// traces it, would become the sentinel alone, which is a prompt. A tail that
+/// is all one line is offered as it is.
+fn offer_window(since: &[u8]) -> &[u8] {
+    let start = since.len().saturating_sub(OFFER_WINDOW);
+    let window = &since[start..];
+    if start == 0 || since[start - 1] == b'\n' {
+        return window;
+    }
+    match window.iter().position(|b| *b == b'\n') {
+        Some(newline) => &window[newline + 1..],
+        None => window,
+    }
+}
+
 /// Offer any newly accumulated output tail in `buf[offered_at..]` to
-/// `on_chunk`, extending `deadline` by the time spent awaiting the callback
-/// and writing the answer or cancelling with Ctrl-C on `GiveUp`.
+/// `on_chunk`, extending `deadline` by the time spent awaiting the callback.
+/// An answer is returned for the read loop to hold, not written here; a
+/// `GiveUp` cancels with Ctrl-C.
 async fn offer_chunk_to_prompt_handler<W, F, Fut>(
     reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
     buf: &[u8],
-    offered_at: &mut usize,
+    offered_at: usize,
     deadline: &mut tokio::time::Instant,
     writer: &mut W,
     on_chunk: &mut F,
-) -> anyhow::Result<()>
+) -> anyhow::Result<Option<Zeroizing<Vec<u8>>>>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
     F: FnMut(&str) -> Fut,
     Fut: std::future::Future<Output = PromptReply>,
 {
-    if buf.len() <= *offered_at {
-        return Ok(());
+    if buf.len() <= offered_at {
+        return Ok(None);
     }
-    let since = &buf[*offered_at..];
     // A prompt sits at the stream's tail, so only the last
     // window is offered: the decoded offer stays bounded no
     // matter how much output arrived since the last answer.
-    let window = since.len().saturating_sub(OFFER_WINDOW);
-    let seen = String::from_utf8_lossy(&since[window..]).into_owned();
+    let seen = String::from_utf8_lossy(offer_window(&buf[offered_at..])).into_owned();
     // The callback blocks while a prompt waits for the user's
     // answer. That wait is not the command's run time, so it is
     // added back to the deadline: a slow typist is not cut off
@@ -240,12 +257,8 @@ where
     let reply = on_chunk(&seen).await;
     *deadline += asked.elapsed();
     match reply {
-        PromptReply::Wait => Ok(()),
-        PromptReply::Send(answer) => {
-            write_answer(writer, &answer).await?;
-            *offered_at = buf.len();
-            Ok(())
-        }
+        PromptReply::Wait => Ok(None),
+        PromptReply::Send(answer) => Ok(Some(answer)),
         PromptReply::GiveUp(reason) => {
             // Cancel the prompt with Ctrl-C — a real sudo
             // treats an empty newline as a wrong password and
@@ -309,10 +322,22 @@ where
     let mut drain_until: Option<tokio::time::Instant> = None;
     let mut interrupted_until: Option<tokio::time::Instant> = None;
     let mut cutter = OutputCutter::new(OUTPUT_CAP, nonce);
+    // An answer not yet typed, and when to type it. Dropped (and zeroized)
+    // with this function when the command ends first.
+    let mut held: Option<(Zeroizing<Vec<u8>>, tokio::time::Instant)> = None;
     loop {
-        let slice_end = match drain_until {
-            Some(end) => end,
-            None => deadline.min(tokio::time::Instant::now() + EXIT_POLL_INTERVAL),
+        if held
+            .as_ref()
+            .is_some_and(|(_, due)| tokio::time::Instant::now() >= *due)
+            && let Some((answer, _)) = held.take()
+        {
+            write_answer(writer, &answer).await?;
+            offered_at = buf.len();
+        }
+        let slice_end = match (&held, drain_until) {
+            (Some((_, due)), _) => *due,
+            (None, Some(end)) => end,
+            (None, None) => deadline.min(tokio::time::Instant::now() + EXIT_POLL_INTERVAL),
         };
         let slice_started = tokio::time::Instant::now();
         let read = tokio::time::timeout_at(slice_end, reader.read_until(b'\n', &mut line)).await;
@@ -321,6 +346,7 @@ where
             Ok(Err(e)) => {
                 return Err(e).with_context(|| format!("reading frame from {}", sock.display()));
             }
+            Err(_) if held.is_some() => continue,
             Err(_) => {
                 handle_read_timeout(
                     sock,
@@ -389,15 +415,18 @@ where
                         return Ok(outcome);
                     }
                 }
-                offer_chunk_to_prompt_handler(
-                    reader,
-                    &buf,
-                    &mut offered_at,
-                    &mut deadline,
-                    writer,
-                    on_chunk,
-                )
-                .await?;
+                if held.is_none() {
+                    held = offer_chunk_to_prompt_handler(
+                        reader,
+                        &buf,
+                        offered_at,
+                        &mut deadline,
+                        writer,
+                        on_chunk,
+                    )
+                    .await?
+                    .map(|answer| (answer, tokio::time::Instant::now() + ANSWER_HOLD));
+                }
             }
             ShellResponse::Lagged { skipped } => {
                 buf.extend_from_slice(

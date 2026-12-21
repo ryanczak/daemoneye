@@ -27,12 +27,16 @@ const ROWS: u16 = 24;
 const COLS: u16 = 80;
 
 /// A fake program that prompts like real sudo: it re-prompts on an empty
-/// answer and prints the answered length. Spelled `f=su; f+=do; eval …`
+/// answer and prints the answered length. A `-n` check is refused at once, as
+/// real sudo does without a cached credential. Spelled `f=su; f+=do; eval …`
 /// so the defining command does not itself name the privilege tool and is
 /// not routed through the prompt path.
-const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
+const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { [ \"\$1\" = -n ] && return 1; local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
 /// A fake program that never prompts.
 const SILENT: &str = r#"f=su; f+=do; eval "$f() { echo NOPROMPT; }""#;
+/// A fake program that refuses everything, the way sudo does when the user
+/// may not run the command.
+const REFUSING: &str = r#"f=su; f+=do; eval "$f() { echo REFUSED; return 1; }""#;
 
 /// The credential the "answered" transport holds, three
 /// `Request::CredentialResponse` lines over a `Cursor`.
@@ -1625,6 +1629,103 @@ async fn a_completed_sudo_run_records_the_shell() {
         at <= now && now - at < 60,
         "the recorded second is this run's, not a stale one: {at} vs now {now}"
     );
+}
+
+/// Define `fake` in a fresh shell, give that shell an authorization record
+/// from before, run `cmd` in it, and return the shell, the run's text and the
+/// record left behind.
+async fn record_after(
+    reg: &ShellRegistry,
+    owner: &Owner,
+    fake: &str,
+    cmd: &str,
+) -> (ShellId, String, Option<u64>) {
+    let run = |cmd: String, shell: Option<String>| {
+        let owner = owner.clone();
+        async move {
+            run_in_shell_with_prompts(
+                reg,
+                owner,
+                &cmd,
+                5,
+                shell.as_deref(),
+                Some(20),
+                "",
+                &mut crate::daemon::executor::client::NoClient,
+                crate::host::HostId::Local,
+                |id: ShellId| async move { spawn_with_cast(id).await.map(|_| ()) },
+            )
+            .await
+            .expect("the command resolves")
+        }
+    };
+    let (id, _) = run(fake.to_string(), None).await;
+    crate::shell::set_sudo_ok(reg, &id, 1);
+    let (_, result) = run(cmd.to_string(), Some(id.to_string())).await;
+    let record = with_shells(reg, |store| {
+        store.get(id.as_str()).and_then(|r| r.sudo_ok_unix)
+    });
+    (id, result.text, record)
+}
+
+/// A sudo that refused authorizes nothing: the shell gets no record, and one
+/// from before is cleared. The command's own result is untouched.
+#[tokio::test]
+async fn a_failed_sudo_leaves_no_record() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-refused".into());
+    let (_, text, record) = record_after(&reg, &owner, REFUSING, "sudo reboot").await;
+    assert!(text.contains("REFUSED"), "the command's output: {text}");
+    assert!(
+        text.contains("status 1"),
+        "the command's own exit code: {text}"
+    );
+    assert_eq!(record, None, "a refused sudo is no authorization");
+}
+
+#[tokio::test]
+async fn an_authorized_sudo_leaves_a_record() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-accepted".into());
+    let (_, text, record) = record_after(&reg, &owner, SILENT, "sudo true").await;
+    assert_eq!(
+        text.matches("NOPROMPT").count(),
+        1,
+        "the check adds nothing to the result: {text}"
+    );
+    let at = record.expect("an accepted sudo is recorded");
+    assert!(
+        now_unix() - at < 60,
+        "with this run's time, not the old one"
+    );
+}
+
+/// `set -e` stays on in a persistent shell. A check that fails there must not
+/// end the shell.
+#[tokio::test]
+async fn the_sudo_check_does_not_end_a_shell_with_errexit() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-errexit".into());
+    let (id, _, record) = record_after(&reg, &owner, REFUSING, "set -e; sudo x || true").await;
+    assert_eq!(record, None, "the check was refused");
+    let (_, result) = run_in_shell_with_prompts(
+        &reg,
+        owner,
+        "echo STILL_HERE",
+        5,
+        Some(id.as_str()),
+        Some(20),
+        "",
+        &mut crate::daemon::executor::client::NoClient,
+        crate::host::HostId::Local,
+        |_: ShellId| async move { Ok(()) },
+    )
+    .await
+    .expect("the shell still runs a command");
+    assert!(result.text.contains("STILL_HERE"), "{}", result.text);
 }
 
 /// A run that never names the privilege tool takes the plain path, which

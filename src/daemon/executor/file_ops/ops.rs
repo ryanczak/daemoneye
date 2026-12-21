@@ -139,6 +139,25 @@ fn root_edit_error_text(path: &str, host: &str, e: &anyhow::Error) -> String {
     }
 }
 
+/// Whose shell a sudo edit runs in, and which: one where sudo is still
+/// authorized on `host`, the session's own first, then the edit tool's. With
+/// neither, the edit tool's reuse rule decides, as for any other edit.
+async fn sudo_edit_shell(
+    shells: &crate::shell::ShellRegistry,
+    session_id: Option<&str>,
+    host: &crate::host::HostId,
+) -> (Owner, Option<crate::shell::ShellId>) {
+    let tool = Owner::Chat(owner_key());
+    for owner in [super::super::chat_owner(session_id), tool.clone()] {
+        let picked =
+            super::super::dispatch_foreground::authorized_shell(shells, &owner, host).await;
+        if picked.is_some() {
+            return (owner, picked);
+        }
+    }
+    (tool, None)
+}
+
 pub(super) async fn run_edit<C>(
     shells: &crate::shell::ShellRegistry,
     args: RunEditArgs<'_>,
@@ -222,12 +241,13 @@ where
             crate::daemon::stats::start_command(&format!("edit_file {}", path), "foreground");
         let cmd = super::write::build_remote_sudo_edit_cmd(path, old_string, new_string);
         let max_per_owner = crate::config::current().shells.max_per_owner;
+        let (owner, shell) = sudo_edit_shell(shells, session_id, host).await;
         let run = super::super::shell_exec::run_in_shell_with_prompts(
             shells,
-            Owner::Chat(owner_key()),
+            owner,
             &cmd,
             max_per_owner,
-            None,
+            shell.as_ref().map(|id| id.as_str()),
             Some(REMOTE_WRITE_TIMEOUT_SECS),
             id,
             client,

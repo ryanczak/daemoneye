@@ -585,16 +585,18 @@ where
     .await;
     match outcome {
         Ok(outcome) => {
-            // The end marker came back with no prompt given up, so sudo
-            // authenticated (the command's own exit code is irrelevant):
-            // this shell's tty now holds sudo's cached credential.
-            crate::shell::set_sudo_ok(reg, &id, now_unix());
-            finish_run(reg, cmd, &id, &outcome, before).await
+            let finished = finish_run(reg, cmd, &id, &outcome, before).await;
+            // After the indexing, which reads this command's bytes out of the
+            // recording: the check adds its own.
+            crate::shell::refresh_sudo_ok(reg, &id).await;
+            finished
         }
         Err(e) => {
             // The give-up reason must reach the AI: surface it through the same
             // structured error the command's own timeout takes.
             let ctx = if e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>()) {
+                // sudo asked and got no good answer: nothing is authorized.
+                crate::shell::clear_sudo_ok(reg, &id);
                 format!("the password prompt in shell {} was cancelled", id.as_str())
             } else if e.chain().any(|c| c.is::<crate::shell::ShellExited>()) {
                 format!("shell {} exited before the command finished", id.as_str())

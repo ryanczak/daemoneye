@@ -1,7 +1,7 @@
 # Phase 02c — sudo-reuse: ask for a password only when sudo is waiting for one
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** review
 **Drafted:** 2026-12-20
 **Depends on:** phase 02b (order only)
 **Estimated diff:** about +450 / -50 lines, more than half of them tests.
@@ -102,3 +102,47 @@ The reviewer drives a real chat in a throwaway HOME with a fake `sudo` on `PATH`
 - Old recordings and shell histories.
 
 ## Update Log
+
+### Update — 2026-12-21 07:30 (started)
+
+Work has begun. Task list, in edit order:
+
+1. `classify_prompt` in `src/daemon/utils/sudo.rs` — a traced sentinel is not a prompt; tests `a_traced_sentinel_is_not_a_prompt`, `a_real_prompt_after_a_traced_sentinel_is_a_prompt`, and the cut-first-line handling with `a_long_traced_command_never_becomes_a_prompt`.
+2. `src/shell/client_read.rs` — take in waiting frames after the answer, before writing it; tests `a_password_is_dropped_when_the_command_has_ended`, `a_password_is_sent_when_sudo_is_still_waiting`.
+3. The record in `src/shell/session.rs` and `src/daemon/executor/shell_exec.rs` — record only a real authorization via `sudo_ok_probe`; tests `a_failed_sudo_leaves_no_record`, `an_authorized_sudo_leaves_a_record`, `the_sudo_check_does_not_end_a_shell_with_errexit`.
+4. The sudo edit in `src/daemon/executor/file_ops/ops.rs` (pick shared via `dispatch_foreground.rs`) — test `a_sudo_edit_uses_the_authorized_shell`.
+5. DoD commands and the four mutation checks; end-to-end evidence entry.
+
+### Update — 2026-12-21 (session takeover: complete, awaiting review)
+
+The executor run `4a0664f7` ended `hard_fail` (100 read-only turns in a row, no source edit). The architect session took the phase over.
+
+**What changed**
+
+1. `classify_prompt` counts the sentinel only on a line that does not name `SUDO_PROMPT=` before it. The read loop's offered window no longer starts inside a line.
+2. An answer is held for 50 ms (`ANSWER_HOLD`) while the loop reads the frames that came in as the user typed. If the end marker is among them, the answer is dropped.
+3. After a sudo command ends, `refresh_sudo_ok` asks sudo itself (`sudo -n -v`, answer read from the output) and sets or clears the record. It runs after the command's output is indexed. A cancelled password prompt clears the record too.
+4. A sudo edit picks a shell where sudo is authorized on that host: the session's own first, then the edit tool's.
+
+The check was `sudo -n true`. It is `sudo -n -v` now, which runs nothing as root and also works for a user who may run only some commands.
+
+**Red first** (the nine tests on the old code): `a_traced_sentinel_is_not_a_prompt`, `a_long_traced_command_never_becomes_a_prompt` (asked 81 times), `a_password_is_dropped_when_the_command_has_ended`, `a_failed_sudo_leaves_no_record` and `the_sudo_check_does_not_end_a_shell_with_errexit` failed. `a_real_prompt_after_a_traced_sentinel_is_a_prompt`, `a_password_is_sent_when_sudo_is_still_waiting` and `an_authorized_sudo_leaves_a_record` passed: they pin what must stay. `a_sudo_edit_uses_the_authorized_shell` was written with the new function, so mutation 6 is its red.
+
+**Mutations** (each: named test FAILED, file restored and `cmp`-confirmed)
+
+| # | Mutation | Failed test |
+|---|---|---|
+| 1 | `classify_prompt` back to `contains` | `a_traced_sentinel_is_not_a_prompt` |
+| 2 | the cut first line counts again | `a_long_traced_command_never_becomes_a_prompt` |
+| 3 | the answer is not held | `a_password_is_dropped_when_the_command_has_ended` |
+| 4 | the record is set without the check | `a_failed_sudo_leaves_no_record` |
+| 5 | the check returns sudo's exit code | `the_sudo_check_does_not_end_a_shell_with_errexit` |
+| 6 | only the edit tool's shells are considered | `a_sudo_edit_uses_the_authorized_shell` |
+
+Each run: `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4863 filtered out`.
+
+**Gates:** fmt, build, clippy and test all exit 0; lib `4854 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
+
+**Live** (throwaway HOME, GLM, a fake `sudo` on `PATH` with one ticket per terminal): after `set -x`, `sudo id -u` asked for the password once; `sudo echo second-run` asked for nothing; then, with the ticket removed and sudo giving up after 6 s, a password typed 8 s in was dropped (0 occurrences in the shell's recorded output). All four commands ran in one shell, `s0`.
+
+**Verification deviations:** the live check used a fake `sudo`, never the real one.

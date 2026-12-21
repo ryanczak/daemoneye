@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt as _;
 /// arguments. Spelled `f=su; f+=do; eval …` so the defining command does
 /// not itself name the privilege tool and is not routed through the
 /// prompt path — the same trick `shell_exec.rs`'s `PROMPTING` uses.
-const FAKE_ROOT: &str = r#"f=su; f+=do; eval "$f() { local pw=; read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; [ \"\$pw\" = pw-xyz ] || return 1; \"\$@\"; }""#;
+const FAKE_ROOT: &str = r#"f=su; f+=do; eval "$f() { [ \"\$1\" = -n ] && return 1; local pw=; read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; [ \"\$pw\" = pw-xyz ] || return 1; \"\$@\"; }""#;
 
 /// Seed `FAKE_ROOT` into the shell the edit will reuse, so the spawned
 /// in-process host's bash already holds the fake and the spawn closure is
@@ -47,6 +47,55 @@ async fn close_tool_shells() {
         )
         .await;
     }
+}
+
+/// A sudo edit goes where sudo is already authorized on that host, the
+/// session's shell included; without one, the tool's own reuse rule decides.
+#[tokio::test]
+async fn a_sudo_edit_uses_the_authorized_shell() {
+    let (_home, _dir) = remote_write_test_home();
+    let reg = crate::shell::ShellRegistry::default();
+    let web = crate::host::HostId::Named("web01".to_string());
+    let session = crate::daemon::executor::chat_owner(Some("sess-1"));
+    let tool = Owner::Chat(owner_key());
+    let open = async |owner: &Owner| {
+        crate::shell::spawn_for_on_host(
+            &reg,
+            owner.clone(),
+            5,
+            web.clone(),
+            false,
+            spawn_in_process_host,
+        )
+        .await
+        .expect("a shell opens")
+    };
+    let lower = open(&session).await;
+    let higher = open(&session).await;
+    let tools = open(&tool).await;
+    assert!(lower.index() < higher.index());
+    let pick = async |session: &str, host: &str| {
+        let host = crate::host::HostId::Named(host.to_string());
+        let (owner, id) = sudo_edit_shell(&reg, Some(session), &host).await;
+        (owner.key(), id.map(|id| id.to_string()))
+    };
+
+    assert_eq!(pick("sess-1", "web01").await, (tool.key(), None));
+
+    let now = crate::shell::now_unix();
+    crate::shell::set_sudo_ok(&reg, &tools, now);
+    let the_tools = (tool.key(), Some(tools.to_string()));
+    assert_eq!(pick("sess-1", "web01").await, the_tools);
+
+    crate::shell::set_sudo_ok(&reg, &higher, now);
+    assert_eq!(
+        pick("sess-1", "web01").await,
+        (session.key(), Some(higher.to_string()))
+    );
+
+    // Another session's authorization, or another host's, is not used.
+    assert_eq!(pick("sess-2", "web01").await, the_tools);
+    assert_eq!(pick("sess-1", "db01").await, (tool.key(), None));
 }
 
 /// The answered path: the password is typed in the chat, the edit runs as

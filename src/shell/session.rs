@@ -638,10 +638,26 @@ fn store_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: Option<u64>) {
     });
 }
 
-/// The production sudo check [`live_sudo_shell_with`] injects:
-/// `sudo -n true` run in the shell's own socket with the shell's marker
-/// protocol. `sudo -n` never prompts. True only on a real exit 0; a
-/// timeout, an error, any other exit — false.
+/// Bring `id`'s sudo record in line with sudo itself, after a sudo command
+/// ended there: set when sudo is authorized on that terminal, cleared when it
+/// is not, or when the check did not answer. That the command ended says
+/// nothing — it also ends when sudo refused it.
+pub async fn refresh_sudo_ok(reg: &ShellRegistry, id: &ShellId) {
+    if sudo_ok_probe(reg, id).await {
+        set_sudo_ok(reg, id, crate::shell::now_unix());
+    } else {
+        clear_sudo_ok(reg, id);
+    }
+}
+
+/// What the check below prints, on a line of its own, when sudo is live.
+const SUDO_LIVE: &str = "de-sudo-live";
+
+/// The production sudo check: `sudo -n -v`, which never prompts and runs
+/// nothing as root, in the shell's own socket with the shell's marker
+/// protocol. The answer is read from the output, never from the exit code:
+/// the line must succeed whatever sudo says, or a shell left with `set -e`
+/// on would end here. A timeout or an error is a no.
 async fn sudo_ok_probe(reg: &ShellRegistry, id: &ShellId) -> bool {
     let marker = with_shells(reg, |store| store.get(id.as_str()).map(shell_marker_name));
     let Some(marker) = marker else {
@@ -650,16 +666,19 @@ async fn sudo_ok_probe(reg: &ShellRegistry, id: &ShellId) -> bool {
     matches!(
         crate::shell::run_command(
             &launch::socket_path(id.as_str()),
-            "sudo -n true",
+            &format!("sudo -n -v 2>/dev/null && echo {SUDO_LIVE} || true"),
             &marker,
             SUDO_PROBE_TIMEOUT,
         )
         .await,
-        Ok(outcome) if outcome.exit_code == 0
+        Ok(outcome)
+            if String::from_utf8_lossy(&outcome.output)
+                .lines()
+                .any(|line| line.trim() == SUDO_LIVE)
     )
 }
 
-/// How long the `sudo -n true` probe waits. Shorter than a command
+/// How long the sudo check waits. Shorter than a command
 /// timeout: the probe runs while a chat turn waits before the approval
 /// prompt, and a non-interactive sudo answers at once when it will answer
 /// at all.
