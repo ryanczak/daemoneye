@@ -12,6 +12,10 @@ mod schedule_tests;
 #[path = "dispatch_fit_tests.rs"]
 mod fit_tests;
 
+#[cfg(test)]
+#[path = "dispatch_summary_tests.rs"]
+mod summary_tests;
+
 // ---------------------------------------------------------------------------
 // Tool event dispatcher (shared by all three provider backends)
 // ---------------------------------------------------------------------------

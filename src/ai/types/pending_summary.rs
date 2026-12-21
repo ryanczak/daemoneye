@@ -12,6 +12,7 @@ impl PendingCall {
         match &self.kind {
             CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => job_id.clone(),
+            CallKind::Schedule(ScheduleCall::ScheduleCommand { name, .. }) => name.clone(),
             CallKind::Schedule(ScheduleCall::UpdateSchedule { job_id, sandbox }) => {
                 format!("{job_id} sandbox={sandbox}")
             }
@@ -48,13 +49,11 @@ impl PendingCall {
                     String::new()
                 }
             }
-            CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. }) => name.clone(),
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => query.clone(),
             CallKind::Config(ConfigCall::ExplainConfigKey { key })
             | CallKind::Config(ConfigCall::UnsetConfig { key })
             | CallKind::Config(ConfigCall::SetConfigSecret { key, .. })
             | CallKind::Config(ConfigCall::SetConfig { key, .. }) => key.clone(),
-            CallKind::Artifact(ArtifactCall::ReadKit { name, .. }) => name.clone(),
             CallKind::Memory(MemoryCall::AddMemory { key, category, .. })
             | CallKind::Memory(MemoryCall::UpdateMemory { key, category, .. })
             | CallKind::Memory(MemoryCall::DeleteMemory { key, category, .. })
@@ -116,6 +115,96 @@ impl PendingCall {
                 let args = arguments.to_string();
                 format!("{name} {}", crate::util::truncate_chars(&args, 120))
             }
+            CallKind::Background { .. } | CallKind::File(FileCall::EditFile { .. }) => {
+                self.named_target()
+            }
+            CallKind::Artifact(
+                ArtifactCall::WriteScript { .. }
+                | ArtifactCall::WriteRunbook { .. }
+                | ArtifactCall::DeleteRunbook { .. }
+                | ArtifactCall::ReadRunbook { .. }
+                | ArtifactCall::WriteKit { .. }
+                | ArtifactCall::DeleteKit { .. }
+                | ArtifactCall::ReadKit { .. },
+            ) => self.artifact_name(),
+            CallKind::Memory(MemoryCall::RecallContext { .. }) => self.recall_summary(),
+            _ => String::new(),
+        }
+    }
+
+    /// A background command names itself like the foreground one, with
+    /// `background`; an edit names its operation and path, and the host
+    /// when named.
+    fn named_target(&self) -> String {
+        match &self.kind {
+            CallKind::Background { cmd, host } => {
+                let q = crate::util::truncate_chars(cmd, 40);
+                match host {
+                    Some(h) => format!("\"{q}\" on {h} background"),
+                    None => format!("\"{q}\" background"),
+                }
+            }
+            CallKind::File(FileCall::EditFile {
+                path,
+                operation,
+                dest_path,
+                host,
+                ..
+            }) => {
+                let target = dest_path.as_deref().unwrap_or(path);
+                match host {
+                    Some(h) => format!("{operation} {target} on {h}"),
+                    None => format!("{operation} {target}"),
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The script, runbook and kit writers and readers name the artifact.
+    fn artifact_name(&self) -> String {
+        match &self.kind {
+            CallKind::Artifact(ArtifactCall::WriteScript { script_name, .. })
+            | CallKind::Artifact(ArtifactCall::WriteRunbook {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::DeleteRunbook {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::ReadRunbook {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::WriteKit {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::DeleteKit {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::ReadKit {
+                name: script_name, ..
+            }) => script_name.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// A recall names its query, or the turn range it spans.
+    fn recall_summary(&self) -> String {
+        let CallKind::Memory(MemoryCall::RecallContext {
+            query,
+            turn_start,
+            turn_end,
+            ..
+        }) = &self.kind
+        else {
+            return String::new();
+        };
+        match (query, turn_start, turn_end) {
+            (Some(q), _, _) => {
+                let q = crate::util::truncate_chars(q, 40);
+                format!("\"{q}\"")
+            }
+            (None, Some(a), Some(b)) => format!("turns {a}-{b}"),
+            (None, Some(a), None) => format!("turn {a}"),
             _ => String::new(),
         }
     }

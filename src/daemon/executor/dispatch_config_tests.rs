@@ -38,6 +38,14 @@ fn frames(out: &[u8]) -> Vec<Response> {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).expect("a Response frame"))
+        .filter(|r| {
+            !matches!(
+                r,
+                Response::ToolStarted { .. }
+                    | Response::ToolFinished { .. }
+                    | Response::ToolApproved { .. }
+            )
+        })
         .collect()
 }
 
@@ -810,7 +818,13 @@ async fn the_restart_route_carries_the_turns_human() {
         "a floor gate's refusal offers no /approvals hint: {text}"
     );
     assert!(
-        writer.is_empty(),
+        String::from_utf8_lossy(&writer)
+            .lines()
+            .filter(|l| serde_json::from_str::<Response>(l)
+                .map(|r| matches!(r, Response::ApprovalPrompt(_)))
+                .unwrap_or(false))
+            .count()
+            == 0,
         "no ApprovalPrompt reaches an unattended turn: {:?}",
         String::from_utf8_lossy(&writer)
     );

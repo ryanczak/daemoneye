@@ -507,6 +507,7 @@ impl Response {
             Response::CredentialPrompt { .. } => "CredentialPrompt",
             Response::ToolResult { .. } => "ToolResult",
             Response::ToolStarted { .. } => "ToolStarted",
+            Response::ToolApproved { .. } => "ToolApproved",
             Response::ToolFinished { .. } => "ToolFinished",
             Response::AlertState { .. } => "AlertState",
             Response::UsageUpdate { .. } => "UsageUpdate",

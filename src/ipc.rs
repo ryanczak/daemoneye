@@ -372,6 +372,20 @@ pub enum Response {
         #[serde(default)]
         detail: Option<String>,
     },
+    /// Emitted when a tool call was approved without anyone being asked —
+    /// by a `safe` classification, a session grant, the config or YOLO.
+    /// `source` names which (`"safe"`, `"session"`, `"config"` or `"yolo"`),
+    /// and `where_label` / `lines` are the gate call's own, the same facts
+    /// the approval panel shows. Not sent when a person was asked: the
+    /// client showed that panel itself.
+    ToolApproved {
+        id: String,
+        source: String,
+        #[serde(default)]
+        where_label: Option<String>,
+        #[serde(default)]
+        lines: Vec<String>,
+    },
     /// The alerts the daemon currently holds as firing, worst first (response
     /// to `Request::AlertList`, M37 phase 01). Also pushed over the presence
     /// connection whenever the active-alert record changes.
@@ -563,5 +577,39 @@ mod counters_wire_tests {
             (2, 1, 3, 0),
             "a frame without sandboxes reads sandboxes: 0"
         );
+    }
+
+    /// `ToolApproved` round-trips with all its fields, and a frame without
+    /// `where_label` and `lines` still decodes.
+    #[test]
+    fn tool_approved_round_trips() {
+        let frame = Response::ToolApproved {
+            id: "t1".to_string(),
+            source: "session".to_string(),
+            where_label: Some("matt@pinky:s0".to_string()),
+            lines: vec!["echo hi".to_string()],
+        };
+        assert_eq!(frame.kind(), "ToolApproved");
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        assert!(wire.contains("\"ToolApproved\""), "the wire name: {wire}");
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        assert_eq!(back, frame);
+
+        let old: Response = serde_json::from_str(r#"{"ToolApproved":{"id":"t1","source":"yolo"}}"#)
+            .expect("a frame without where_label and lines decodes");
+        match old {
+            Response::ToolApproved {
+                id,
+                source,
+                where_label,
+                lines,
+            } => {
+                assert_eq!(id, "t1");
+                assert_eq!(source, "yolo");
+                assert_eq!(where_label, None, "where_label defaults to none");
+                assert!(lines.is_empty(), "lines defaults to empty");
+            }
+            other => panic!("expected ToolApproved, got {other:?}"),
+        }
     }
 }

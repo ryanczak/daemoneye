@@ -678,7 +678,20 @@ async fn the_artifact_route_carries_the_turns_human() {
             panic!("{label}: an unattended call is refused, got {outcome:?}");
         };
         assert!(text.contains("/approvals"), "{label}: {text:?}");
-        assert!(tx.into_inner().is_empty(), "{label}: no frame is sent");
+        let frames: Vec<Response> = String::from_utf8_lossy(&tx.into_inner())
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("a Response frame"))
+            .filter(|r| {
+                !matches!(
+                    r,
+                    Response::ToolStarted { .. }
+                        | Response::ToolFinished { .. }
+                        | Response::ToolApproved { .. }
+                )
+            })
+            .collect();
+        assert!(frames.is_empty(), "{label}: no frame is sent: {frames:?}");
     }
     assert!(!script_path("route-new.sh").exists());
     assert!(!runbook_path("route-new-rb").exists());

@@ -1,0 +1,130 @@
+//! Summary tests for every tool in `TOOLS`. Kept beside `dispatch_tests.rs`
+//! (which sits at its hygiene test-line cap) so the summary coverage lands
+//! here instead of growing that file.
+
+use super::dispatch_tool_event;
+use crate::ai::tools::defs::TOOLS;
+use crate::ai::types::AiEvent;
+use serde_json::json;
+
+/// The one argument set per tool that dispatches — copied from
+/// `dispatch_tests.rs`'s `minimal_args`, which is private to that module.
+fn minimal_args_for(name: &str) -> serde_json::Value {
+    match name {
+        "run_terminal_command" => json!({"command": "echo hi"}),
+        "schedule_command" => json!({"name": "job"}),
+        "cancel_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
+        "delete_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
+        "write_script" => json!({"script_name": "s.sh", "content": "#!/bin/sh"}),
+        "read_script" => json!({"script_name": "s.sh"}),
+        "delete_script" => json!({"script_name": "s.sh"}),
+        "read_file" => json!({"path": "/tmp/f"}),
+        "edit_file" => json!({"path": "/tmp/f"}),
+        "write_runbook" => json!({"name": "rb", "content": "# RB"}),
+        "delete_runbook" => json!({"name": "rb"}),
+        "read_runbook" => json!({"name": "rb"}),
+        "read_kit" => json!({"name": "daemoneye"}),
+        "write_kit" => json!({"name": "mykit", "content": "kind: mixin"}),
+        "delete_kit" => json!({"name": "mykit"}),
+        "run_log_tail" => json!({"run_id": "a1b2c3d4e5f60718", "limit": 5}),
+        "run_log_search" => json!({"run_id": "a1b2c3d4e5f60718", "query": "q"}),
+        "get_turn" => json!({"run_id": "a1b2c3d4e5f60718", "turn": 1}),
+        "add_memory" => json!({"key": "k", "value": "v", "category": "knowledge"}),
+        "update_memory" => json!({"key": "k", "category": "knowledge"}),
+        "delete_memory" => json!({"key": "k", "category": "knowledge"}),
+        "read_memory" => json!({"key": "k", "category": "knowledge"}),
+        "list_memories" => json!({}),
+        "search_repository" => json!({"query": "x", "kind": "all"}),
+        "list_shells" => json!({"scope": "mine"}),
+        "read_shell" => json!({"shell": "s3", "lines": 10, "since_command": 0, "filter": "."}),
+        "read_shell_screen" => {
+            json!({"shell": "s3", "lines": 10, "scrollback": 5, "pattern": ".", "annotated": true})
+        }
+        "find_in_shells" => json!({"pattern": "error", "scope": "all"}),
+        "spawn_ghost_shell" => json!({"runbook": "rb", "message": "investigate"}),
+        "create_agent" => {
+            json!({"name": "analyst", "description": "test", "prompt": "You are a test."})
+        }
+        "read_agent" => json!({"name": "analyst"}),
+        "delete_agent" => json!({"name": "analyst"}),
+        "await_agent_result" => json!({"job_id": "ghost-abc-123", "agent_name": "analyst"}),
+        "inspect_sandbox" => json!({"shell": "s3"}),
+        "publish_port" => json!({"shell": "s3", "spec": "8080"}),
+        "unpublish_port" => json!({"shell": "s3", "spec": "8080"}),
+        "save_template" => json!({"shell": "s3", "tag": "my-env:v1"}),
+        "run_sandbox" => json!({"profile": "default", "command": "echo hi"}),
+        "close_shell" => json!({"shell": "s3"}),
+        "watch_shell" => json!({"shell": "s3", "timeout_secs": 5, "pattern": "x"}),
+        "send_input" => json!({"shell": "s3", "text": "y", "enter": false}),
+        "read_shell_log" => {
+            json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
+        }
+        "load_tools" => json!({"groups": ["agents"]}),
+        "activate_skill" => json!({"name": "probe"}),
+        "install_skill" => json!({"source": "/tmp/skills/probe"}),
+        "update_skill" | "remove_skill" => json!({"name": "probe"}),
+        "write_skill" => json!({"name": "probe", "content": "body"}),
+        "find_config_keys" => json!({"query": "webhook port"}),
+        "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
+        "set_config_secret" => json!({"key": "models.default.api_key"}),
+        "trial_sandbox" => json!({"target": "job:x", "kit_yaml": "k", "profile_toml": "p"}),
+        "apply_sandbox_fit" => json!({"target": "job:x"}),
+        "set_config" => json!({"key": "webhook.port", "value": "9501"}),
+        "recall_context" => json!({"query": "shells", "scope": "chat"}),
+        "update_schedule" => json!({"job_id": "…", "sandbox": "host"}),
+        _ => json!({}),
+    }
+}
+
+/// Tools with nothing to name: their `minimal_args` call summarises to an
+/// empty string.
+const NOTHING_TO_NAME: &[&str] = &[
+    "list_schedules",
+    "list_scripts",
+    "list_runbooks",
+    "list_kits",
+    "list_agents",
+    "list_skills",
+    "get_shell_context",
+    "list_shell_logs",
+    "open_shell",
+    "restart_daemon",
+];
+
+/// Every tool with arguments has a subject: its `minimal_args` call's
+/// summary is not empty. A write_script summary never carries the script's
+/// content.
+#[test]
+fn every_tool_with_arguments_has_a_summary() {
+    let mut checked = 0;
+    for def in TOOLS {
+        if NOTHING_TO_NAME.contains(&def.name) || def.name == "run_terminal_command" {
+            continue;
+        }
+        let args = minimal_args_for(def.name);
+        let Some(AiEvent::Tool(call)) = dispatch_tool_event("tc_s", def.name, &args, None) else {
+            panic!("{}: the minimal arguments must dispatch", def.name);
+        };
+        let summary = call.summary();
+        assert!(
+            !summary.is_empty(),
+            "{}: the minimal call must have a subject",
+            def.name
+        );
+        checked += 1;
+        if def.name == "write_script" {
+            assert!(
+                !summary.contains("#!/bin/sh"),
+                "write_script's summary names the script, not its content: {summary:?}"
+            );
+        }
+    }
+    // `run_terminal_command` is routed by the chat and ghost loops, not
+    // through `dispatch_tool_event`; its summary is pinned by
+    // `pending.rs`'s `summary_foreground_names_the_shell_and_host_it_targets`.
+    assert_eq!(
+        checked,
+        TOOLS.len() - NOTHING_TO_NAME.len() - 1,
+        "every non-empty tool was checked: {checked}"
+    );
+}

@@ -2613,10 +2613,6 @@ fn g5_depth_limit_enforced() {
             _ => panic!("expected Result outcome"),
         }
     }
-    assert!(
-        call.should_emit_tool_feedback(),
-        "SpawnGhost should emit feedback"
-    );
     assert_eq!(call.tool_name(), "spawn_ghost_shell");
 }
 

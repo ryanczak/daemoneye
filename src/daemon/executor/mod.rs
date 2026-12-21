@@ -438,18 +438,15 @@ where
         return Ok(out);
     }
 
-    // Emit ToolStarted for silent tools so the client can show a history entry
-    // and animate an elapsed timer.  Approval-gated and panel tools are excluded
-    // because they have their own richer UI (ApprovalPrompt).
-    let emit_feedback = call.should_emit_tool_feedback();
-    if emit_feedback
-        && let Err(e) = client
-            .send(Response::ToolStarted {
-                id: call.id().to_string(),
-                tool: call.wire_name().to_string(),
-                summary: call.summary(),
-            })
-            .await
+    // Announce every call that reaches the route: the client shows a
+    // history entry and an elapsed timer for gated calls too.
+    if let Err(e) = client
+        .send(Response::ToolStarted {
+            id: call.id().to_string(),
+            tool: call.wire_name().to_string(),
+            summary: call.summary(),
+        })
+        .await
     {
         log::debug!("ToolStarted frame not sent: {e}");
     }
@@ -457,19 +454,17 @@ where
 
     let outcome = route::route(call, client, ctx, schedule_store, snap).await?;
 
-    if emit_feedback {
-        let (ok, detail) = tool_outcome_detail(&outcome);
-        if let Err(e) = client
-            .send(Response::ToolFinished {
-                id: call.id().to_string(),
-                ok,
-                elapsed_ms: tool_start.elapsed().as_millis() as u64,
-                detail,
-            })
-            .await
-        {
-            log::debug!("ToolFinished frame not sent: {e}");
-        }
+    let (ok, detail) = tool_outcome_detail(&outcome);
+    if let Err(e) = client
+        .send(Response::ToolFinished {
+            id: call.id().to_string(),
+            ok,
+            elapsed_ms: tool_start.elapsed().as_millis() as u64,
+            detail,
+        })
+        .await
+    {
+        log::debug!("ToolFinished frame not sent: {e}");
     }
 
     Ok(outcome)
@@ -1134,6 +1129,268 @@ mod tests {
             ],
             "an early exit must still emit ToolFinished after ToolStarted for the \
              call's id; the client saw: {events:?}"
+        );
+    }
+
+    /// A foreground command the config allows reaches the route and is
+    /// bracketed: `ToolStarted`, then `ToolApproved` naming the config, then
+    /// `ToolFinished`, all with the call's id, and the `ToolStarted` summary
+    /// carries the command.
+    #[tokio::test]
+    async fn every_call_is_bracketed_by_started_and_finished() {
+        use tokio::io::AsyncReadExt;
+        let _guard = crate::test_home_guard();
+        let _approvals = crate::daemon::executor::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                commands: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Allow,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+        let reg = crate::shell::registry();
+        let store: SessionStore = SessionStore::new();
+        let sid = "sess-tf-1";
+        let _shell = crate::shell::spawn_for(
+            reg,
+            crate::shell::Owner::Chat(sid.to_string()),
+            5,
+            false,
+            |id| {
+                Box::pin(
+                    crate::daemon::executor::ghost_sandbox::test_support::spawn_in_process_host(id),
+                )
+            },
+        )
+        .await
+        .expect("the session's shell opens");
+        let call = PendingCall {
+            id: "t1".to_string(),
+            thought_signature: None,
+            kind: CallKind::Foreground {
+                cmd: "echo tool-frames-ok".to_string(),
+                shell: None,
+                host: None,
+                timeout_secs: Some(10),
+                interactive: false,
+            },
+        };
+        let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
+        let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
+        let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+        let outcome = execute_tool_call(
+            &call,
+            &mut client,
+            SessionCtx {
+                session_id: Some("sess-tf-1"),
+                sessions: &store,
+                shells: reg,
+                bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
+            },
+            &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("an allowed command must not error");
+        assert!(
+            matches!(outcome, ToolCallOutcome::Result(ref t) if t.contains("tool-frames-ok")),
+            "the command ran: {outcome:?}"
+        );
+        drop(daemon_tx);
+        let mut raw = Vec::new();
+        client_rx
+            .read_to_end(&mut raw)
+            .await
+            .expect("reading the client half of the pipe must not error");
+        let frames: Vec<Response> = String::from_utf8(raw)
+            .expect("the daemon writes UTF-8 frames")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str::<Response>(line)
+                    .expect("every frame the daemon wrote is a Response")
+            })
+            .collect();
+        let kinds: Vec<&str> = frames
+            .iter()
+            .filter_map(|f| match f {
+                Response::ToolStarted { .. } => Some("ToolStarted"),
+                Response::ToolApproved { .. } => Some("ToolApproved"),
+                Response::ToolFinished { .. } => Some("ToolFinished"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["ToolStarted", "ToolApproved", "ToolFinished"],
+            "one bracketed run, in order: {frames:?}"
+        );
+        for frame in &frames {
+            match frame {
+                Response::ToolStarted { id, summary, .. } => {
+                    assert_eq!(id, "t1", "the call's id on every frame");
+                    assert!(
+                        summary.contains("echo tool-frames-ok"),
+                        "the summary names the command: {summary:?}"
+                    );
+                }
+                Response::ToolApproved { id, .. } | Response::ToolFinished { id, .. } => {
+                    assert_eq!(id, "t1", "the call's id on every frame");
+                }
+                _ => {}
+            }
+        }
+        let (id, source, where_label, lines) = match &frames[1] {
+            Response::ToolApproved {
+                id,
+                source,
+                where_label,
+                lines,
+            } => (
+                id.clone(),
+                source.clone(),
+                where_label.clone(),
+                lines.clone(),
+            ),
+            other => panic!("second frame is ToolApproved, got {other:?}"),
+        };
+        assert_eq!(id, "t1");
+        assert_eq!(source, "config");
+        assert_eq!(
+            summary_of_tool_started(&frames[0]),
+            "\"echo tool-frames-ok\"",
+            "the summary quotes the command"
+        );
+        assert!(
+            where_label.is_some(),
+            "the panel's where label: {where_label:?}"
+        );
+        assert!(!lines.is_empty(), "the panel's lines: {lines:?}");
+    }
+
+    fn summary_of_tool_started(frame: &Response) -> String {
+        match frame {
+            Response::ToolStarted { summary, .. } => summary.clone(),
+            other => panic!("expected ToolStarted, got {other:?}"),
+        }
+    }
+
+    /// A gated call starts before it asks: `ToolStarted`, then the
+    /// `ApprovalPrompt`, then a failed `ToolFinished`, and no
+    /// `ToolApproved` — nobody auto-approved anything.
+    #[tokio::test]
+    async fn a_gated_call_starts_before_it_asks() {
+        use tokio::io::AsyncReadExt;
+        let _guard = crate::test_home_guard();
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+        let _approvals = crate::daemon::executor::command_gate::approvals_guard(
+            crate::config::approvals::ApprovalsConfig {
+                commands: crate::config::approvals::GateSetting::new(
+                    crate::config::approvals::ApprovalMode::Ask,
+                ),
+                ..crate::config::approvals::ApprovalsConfig::default()
+            },
+        );
+        let reg = crate::shell::ShellRegistry::default();
+        let store: SessionStore = SessionStore::new();
+        let call = PendingCall {
+            id: "t2".to_string(),
+            thought_signature: None,
+            kind: CallKind::Foreground {
+                cmd: "echo denied-early".to_string(),
+                shell: None,
+                host: None,
+                timeout_secs: Some(10),
+                interactive: false,
+            },
+        };
+        let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
+        let (client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
+        // A client that denies the prompt.
+        let deny = serde_json::to_string(&crate::ipc::Request::ApprovalResponse {
+            id: "t2".to_string(),
+            answer: crate::ipc::ApprovalAnswer::Deny,
+        })
+        .expect("the reply serialises");
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let mut client_tx = client_tx;
+            client_tx
+                .write_all(deny.as_bytes())
+                .await
+                .expect("write the deny");
+            client_tx.write_all(b"\n").await.expect("end the line");
+        });
+        let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+        let outcome = execute_tool_call(
+            &call,
+            &mut client,
+            SessionCtx {
+                session_id: Some("sess-a"),
+                sessions: &store,
+                shells: &reg,
+                bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
+                human: true,
+            },
+            &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("a denied call must not error");
+        assert!(
+            matches!(outcome, ToolCallOutcome::Result(ref t) if t.contains("Error")),
+            "the denial reaches the tool result: {outcome:?}"
+        );
+        drop(daemon_tx);
+        let mut raw = Vec::new();
+        client_rx
+            .read_to_end(&mut raw)
+            .await
+            .expect("reading the client half of the pipe must not error");
+        let frames: Vec<Response> = String::from_utf8(raw)
+            .expect("the daemon writes UTF-8 frames")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str::<Response>(line)
+                    .expect("every frame the daemon wrote is a Response")
+            })
+            .collect();
+        let kinds: Vec<&str> = frames
+            .iter()
+            .filter_map(|f| match f {
+                Response::ToolStarted { .. } => Some("ToolStarted"),
+                Response::ApprovalPrompt(_) => Some("ApprovalPrompt"),
+                Response::ToolFinished { .. } => Some("ToolFinished"),
+                Response::ToolApproved { .. } => Some("ToolApproved"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["ToolStarted", "ApprovalPrompt", "ToolFinished"],
+            "the call starts before it asks: {frames:?}"
+        );
+        assert!(
+            matches!(&frames[2], Response::ToolFinished { ok: false, .. }),
+            "a denial finishes not-ok: {:?}",
+            frames[2]
         );
     }
 

@@ -220,6 +220,7 @@ pub async fn run_gate<C: ToolClient>(
                 "approval",
                 serde_json::Value::Object(audit_fields(call, "allow", allow_source(source))),
             );
+            send_approved(call, source, client).await;
             Ok(GateOutcome::Approved(source.into()))
         }
         Decision::Deny => {
@@ -248,6 +249,21 @@ fn allow_source(source: AllowSource) -> &'static str {
         AllowSource::Session => "session",
         AllowSource::Safe => "safe",
         AllowSource::Yolo => "yolo",
+    }
+}
+
+/// Tell the client who approved the call without anyone being asked. A
+/// failed send is logged at debug and the call still runs: the frame is
+/// display-only.
+async fn send_approved<C: ToolClient>(call: &GateCall, source: AllowSource, client: &mut C) {
+    let frame = Response::ToolApproved {
+        id: call.id.clone(),
+        source: allow_source(source).to_string(),
+        where_label: call.where_label.clone(),
+        lines: call.lines.clone(),
+    };
+    if let Err(e) = client.send(frame).await {
+        log::debug!("ToolApproved frame not sent: {e}");
     }
 }
 

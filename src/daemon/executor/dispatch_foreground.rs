@@ -772,6 +772,14 @@ mod approved_path_tests {
             .lines()
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str::<Response>(line).expect("every frame is a Response"))
+            .filter(|r| {
+                !matches!(
+                    r,
+                    Response::ToolStarted { .. }
+                        | Response::ToolFinished { .. }
+                        | Response::ToolApproved { .. }
+                )
+            })
             .collect()
     }
 

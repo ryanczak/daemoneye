@@ -1992,7 +1992,6 @@ fn an_mcp_call_replays_its_real_name() {
         "mcp__srv__echo",
         "wire name is the real name"
     );
-    assert!(call.should_emit_tool_feedback());
 }
 
 #[test]
