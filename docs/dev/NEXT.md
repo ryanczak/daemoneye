@@ -27,8 +27,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none — M52 is scoped and phase 01 (chat-text-order) is not
-drafted yet.
+**Active phase:** M52 phase 01 chat-text-order
+([`phase-01-chat-text-order.md`](milestones/M52-ux/phase-01-chat-text-order.md)),
+todo, drafted 2026-12-20, ready to dispatch.
 
 M51 history: Phase 08b docs
 ([`phase-08b-docs.md`](milestones/M51-approvals/phase-08b-docs.md)),
