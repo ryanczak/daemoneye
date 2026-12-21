@@ -100,6 +100,69 @@ The reviewer runs a real chat in a throwaway HOME with a long plain command and 
 
 <!-- entries appended below this line -->
 
+### Update — 2026-12-21 14:30 (end-to-end verification)
+
+Run from `bash -c '…'`, once per criterion, on the final tree. Captured to
+`/tmp/e2e-03a.txt` and pasted below unmodified.
+
+```
+== criterion 1: the seven named tests exist ==
+(nothing printed between the heading and this line = all present)
+
+== criterion 2: the real-bash E2E test passes ==
+1
+
+== criterion 3 (preservation): no failing suite in the full cargo test run ==
+cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+(every suite's `test result` line ends in `ok.`)
+
+== mutation 1: the unfinished last line is shown ==
+src/daemon/executor/live_output.rs copied to /tmp/live_output.rs.clean before
+the edit; the mutation replaced the whole-line cut (`let whole = window`).
+a_tail_is_masked_before_it_is_cut FAILED (its half-token
+ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef showed).
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4909 filtered out; finished in 0.04s
+restored with cp; `cmp /tmp/live_output.rs.clean src/.../live_output.rs` exit 0
+(RESTORED-IDENTICAL); the test then passed again.
+
+== mutation 2: the mask runs on the 5 lines and not on the window ==
+src/daemon/executor/live_output.rs copied before the edit; the mutation cut
+to the last five lines BEFORE mask_sensitive.
+a_tail_is_masked_before_it_is_cut FAILED (at live_output.rs:191).
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4907 filtered out; finished in 0.04s
+restored with cp; cmp exit 0 (RESTORED-IDENTICAL); the test then passed again.
+
+== mutation 3: the tail is sent while a reply is owed ==
+src/daemon/executor/client.rs copied to /tmp/client.rs.clean before the edit;
+the mutation replaced the tail arm's hold
+((!question_open && !frame_relayed && !pending_reply) -> true).
+a_question_holds_back_the_tail_but_not_the_keepalive FAILED, 6 of 6 runs:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4909 filtered out; finished in 0.04s
+restored with cp; cmp exit 0 (RESTORED-IDENTICAL); the test then passed
+(6 of 6 runs ok in the runs before the mutation).
+
+== gate run (final tree) ==
+cargo fmt --all -- --check   -> passes (FMT-OK, no output)
+cargo build                  -> Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.81s, 0 warnings
+cargo clippy --all-targets --all-features -- -D warnings -> Finished `dev` profile, no diagnostics
+cargo test                   -> every suite `test result: ok.` (criterion 3 above)
+```
+
+Positive control for criterion 2: the same test asserts the absence of a
+`ToolOutput` naming `two` (printed only after the 2 s sleep) and that the
+`ToolResult` still names the shell — a run where nothing was sent, or where
+the tail replaced the result, would fail either assertion. The full-suite
+run's `grep -vc 'ok\.'` prints 0 only when every suite is green, so a
+failing suite anywhere turns criterion 3 non-zero.
+
+Notes: the mutation-1 test was strengthened first (the old half-secret
+`token=ghp_` was masked by the key=value pattern, so the mutation could not
+fail it); the strengthened test fails under the mutation and passes on the
+clean tree. The loop's question-hold was implemented with three conditions
+(`question_open`, `frame_relayed`, and a peeked `pending_reply`) because the
+run's `ReplyWanted` can lag its credential frame by one loop iteration.
+
 ### Update — 2026-12-21 12:40 (progress)
 
 Work has begun. Task breakdown, in edit order:
