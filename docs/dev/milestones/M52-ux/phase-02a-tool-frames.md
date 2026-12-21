@@ -1,11 +1,20 @@
 # Phase 02a — tool-frames: the daemon announces every tool call, and says how it was approved
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: [bug-02a-1](bugs/bug-02a-1.md), [bug-02a-2](bugs/bug-02a-2.md))
 **Drafted:** 2026-12-20
 **Depends on:** phase 01
 **Estimated diff:** about +350 / -200 lines, more than half of them tests.
 **Tags:** language=rust, kind=feature, size=m
+
+## Outstanding work (bounce 1, 2026-12-20): do only this
+
+The four parts of the Statement of work are in the tree at `75dee075` and stay. Two bugs are open, and acceptance criteria 5 to 8 fail until they are fixed:
+
+- [bug-02a-1](bugs/bug-02a-1.md) (major): the `edit_file` and `recall_context` summaries name the wrong subject, or none.
+- [bug-02a-2](bugs/bug-02a-2.md) (minor): one named test checks less than its spec, and one existing assertion was loosened.
+
+Closed file list: `src/ai/types/pending_summary.rs`, `src/ai/tools/dispatch_summary_tests.rs` (both new tests go here), `src/daemon/approval/ask_tests.rs`, `src/daemon/executor/dispatch_config_tests.rs`, and this doc's Update Log. **Make the first edit by turn 10:** the two new tests, which must fail before the fix. The edit order further down is for the first round.
 
 ## Goal
 
@@ -55,6 +64,8 @@ The daemon tells the chat client about every tool call: when it starts, how it w
 2. `run_gate` sends `ToolApproved` with the source always `config` → `an_allow_names_its_source_to_the_client` fails.
 3. `run_gate` propagates the send error with `?` → `a_lost_approved_frame_does_not_stop_the_call` fails.
 4. The new `edit_file` summary arm returns an empty string → `every_tool_with_arguments_has_a_summary` fails.
+5. (Bounce 1) The `edit_file` summary names `dest_path` instead of `path` whenever `dest_path` is present, as at `75dee075` → `a_file_edit_summary_names_the_file_it_acts_on` fails.
+6. (Bounce 1) `send_approved` sends empty `lines` when the source is `AllowSource::Session` or `AllowSource::Yolo` → `an_allow_names_its_source_to_the_client` fails. Today it passes.
 
 **Do not report a mutation as failing unless the kept, named test is what failed. Paste a failure only from a run you made at that step.**
 
@@ -62,15 +73,19 @@ The daemon tells the chat client about every tool call: when it starts, how it w
 
 1. **Break down** — write your task list into the Update Log, following the edit order.
 2. **Implement** — the four parts of the Statement of work, the seven named tests, and the fallout per Fact 2.
-3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the four mutation checks.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the four mutation checks (bounce 1: only checks 5 and 6).
 4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry, with each mutation's failed test name and its `test result:` line.
 
-## Acceptance criteria (1–3 fail today; run each from `bash -c '…'`, once)
+## Acceptance criteria (5–8 fail today; run each from `bash -c '…'`, once)
 
 1. `for t in every_call_is_bracketed_by_started_and_finished a_gated_call_starts_before_it_asks an_allow_names_its_source_to_the_client an_asked_call_sends_no_approved_frame a_lost_approved_frame_does_not_stop_the_call every_tool_with_arguments_has_a_summary tool_approved_round_trips; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
 2. `grep -rn 'should_emit_tool_feedback' src tests` prints nothing.
 3. `grep -c 'ToolApproved' src/daemon/approval/ask.rs` prints at least `1`.
 4. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+5. ([bug-02a-1](bugs/bug-02a-1.md)) `for t in a_file_edit_summary_names_the_file_it_acts_on a_recall_summary_names_its_turn_range; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing. Today it prints both names.
+6. ([bug-02a-1](bugs/bug-02a-1.md)) `cargo test --lib summary_names_ 2>&1 | grep -E '^test .*(a_file_edit_summary_names_the_file_it_acts_on|a_recall_summary_names_its_turn_range) \.\.\. ok' | wc -l` prints `2`. Today it prints `0`.
+7. ([bug-02a-2](bugs/bug-02a-2.md)) `grep -c 'matches!(r, Response::ApprovalPrompt(_))' src/daemon/executor/dispatch_config_tests.rs` prints `0`. Today it prints `1`.
+8. ([bug-02a-2](bugs/bug-02a-2.md)) Mutation checks 5 and 6 each make their named test FAIL. Paste each failed test name and its `test result:` line from that run. Today mutation 6 leaves its test passing.
 
 ## Authorizations
 
@@ -354,3 +369,12 @@ kill: (-335174): No such process
 **Commit:** 75dee0758e209b917d3268291a7b85bd839d4f38
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-20 (bounced)
+
+- **Gates, re-run independently:** `cargo fmt --all -- --check`, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` exit 0 with no warnings. `cargo test` exits 0: 4824 lib tests pass, 0 failed, and all 16 `test result:` lines are `ok`.
+- **Criteria 1–4 re-run:** 1 and 2 print nothing, 3 prints `2`, 4 prints `0`.
+- **Mutations 1–4:** read in the session log (turns 287 to 301). Each named test failed, and each file was restored. The Update Log's note on mutation 2 is wrong: the mismatch was in the `safe` case (`ask_tests.rs:161`), not the session grant.
+- **Masking:** `ToolApproved` carries the same `where_label` and `lines` as `ApprovalPrompt` would for that call, so it shows the client nothing new. No summary this phase adds carries file content or a memory's value.
+- **Error paths:** an error out of the route skips `ToolFinished` and ends the turn as "client gone", as before this phase. All but one come from a closed client. The exception is `list_agents`, when the agents directory cannot be read; it predates the phase and is not filed here.
+- **Findings:** [bug-02a-1](bugs/bug-02a-1.md) (major) and [bug-02a-2](bugs/bug-02a-2.md) (minor). Criteria 5 to 8 and mutations 5 and 6 were added. Criteria 5 to 7 were checked on the current tree and fail. Mutation 6 was run in an exported copy, and its test passed.
