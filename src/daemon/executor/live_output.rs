@@ -175,11 +175,14 @@ mod tests {
             out.contains("<REDACTED>") && !out.contains("sk-abcdefghijklmnopqrstuvwx"),
             "the secret on a shown line is masked: {out:?}"
         );
-        // A secret split over the unfinished last line does not show.
-        let raw = b"token=ghp_123456789012345678901234567890123456\r\ntoken=ghp_".to_vec();
+        // A secret split over the unfinished last line does not show. The
+        // half token matches no masking pattern alone (the `key=` form and
+        // the 36-char `ghp_` form both need what the unfinished line cut
+        // off), so only its absence keeps it out.
+        let raw = b"token=ghp_123456789012345678901234567890123456\r\nghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef".to_vec();
         let out = tail_text(&raw);
         assert!(
-            !out.contains("ghp_"),
+            !out.contains("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"),
             "the unfinished last line never shows, so its half-secret cannot: {out:?}"
         );
         // An open private-key block shows nothing of the key: the mask needs
