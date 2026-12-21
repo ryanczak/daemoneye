@@ -818,14 +818,8 @@ async fn the_restart_route_carries_the_turns_human() {
         "a floor gate's refusal offers no /approvals hint: {text}"
     );
     assert!(
-        String::from_utf8_lossy(&writer)
-            .lines()
-            .filter(|l| serde_json::from_str::<Response>(l)
-                .map(|r| matches!(r, Response::ApprovalPrompt(_)))
-                .unwrap_or(false))
-            .count()
-            == 0,
-        "no ApprovalPrompt reaches an unattended turn: {:?}",
+        frames(&writer).is_empty(),
+        "nothing but the start and finish frames reaches an unattended turn: {:?}",
         String::from_utf8_lossy(&writer)
     );
     assert_eq!(intent(&sessions), None, "a refusal records no intent");

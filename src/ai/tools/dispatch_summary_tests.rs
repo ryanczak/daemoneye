@@ -128,3 +128,67 @@ fn every_tool_with_arguments_has_a_summary() {
         "every non-empty tool was checked: {checked}"
     );
 }
+
+/// The summary of one tool call built from its wire arguments.
+fn summary_of(tool: &str, args: serde_json::Value) -> String {
+    let Some(AiEvent::Tool(call)) = dispatch_tool_event("tc_s", tool, &args, None) else {
+        panic!("{tool}: the arguments must dispatch: {args}");
+    };
+    call.summary()
+}
+
+/// The daemon reads `dest_path` for a copy only, so no other operation may
+/// be announced with it: the summary names the file the call acts on.
+#[test]
+fn a_file_edit_summary_names_the_file_it_acts_on() {
+    for operation in ["edit", "create", "delete"] {
+        for dest in [None, Some(""), Some("/etc/other")] {
+            let mut args = json!({"path": "/etc/real", "operation": operation});
+            if let Some(dest) = dest {
+                args["dest_path"] = json!(dest);
+            }
+            let summary = summary_of("edit_file", args);
+            assert_eq!(
+                summary,
+                format!("{operation} /etc/real"),
+                "{operation} with dest_path {dest:?}"
+            );
+        }
+    }
+    let copy = summary_of(
+        "edit_file",
+        json!({"path": "/etc/src", "operation": "copy", "dest_path": "/etc/dst"}),
+    );
+    assert!(
+        copy.starts_with("copy ") && copy.contains("/etc/src") && copy.contains("/etc/dst"),
+        "a copy names both files: {copy:?}"
+    );
+    let remote = summary_of(
+        "edit_file",
+        json!({"path": "/etc/real", "operation": "edit", "host": "bender"}),
+    );
+    assert!(
+        remote.contains("/etc/real") && remote.contains("bender"),
+        "a remote edit names the host: {remote:?}"
+    );
+}
+
+#[test]
+fn a_recall_summary_names_its_turn_range() {
+    let recall = |args| summary_of("recall_context", args);
+    let range = recall(json!({"turn_start": 3, "turn_end": 5}));
+    assert!(range.contains('3') && range.contains('5'), "{range:?}");
+    let until = recall(json!({"turn_end": 7}));
+    assert!(until.contains('7'), "an end alone is named: {until:?}");
+    assert_ne!(
+        recall(json!({"turn_start": 5})),
+        recall(json!({"turn_start": 5, "turn_end": 5})),
+        "an open range reads more than one turn"
+    );
+    assert_eq!(
+        recall(json!({"query": "", "turn_start": 3, "turn_end": 5})),
+        range,
+        "an empty query names nothing"
+    );
+    assert!(recall(json!({"query": "shells", "turn_end": 5})).contains("shells"));
+}

@@ -122,6 +122,23 @@ fn approved_frames(frames: &[Response]) -> Vec<(&str, &str, Option<&str>, &Vec<S
         .collect()
 }
 
+/// The client got exactly one frame: the `ToolApproved` naming `source`,
+/// with the id, where-label and lines `call` built.
+fn assert_one_approved(scripted: &Scripted, source: &str) {
+    let frames = scripted.frames();
+    assert_eq!(frames.len(), 1, "{source}: exactly one frame: {frames:?}");
+    assert_eq!(
+        approved_frames(&frames),
+        vec![(
+            "call-1",
+            source,
+            Some("/etc/hosts"),
+            &vec!["edit /etc/hosts".to_string()]
+        )],
+        "{source}"
+    );
+}
+
 #[tokio::test]
 async fn an_allow_names_its_source_to_the_client() {
     let (_home, _dir) = crate::test_home();
@@ -149,18 +166,7 @@ async fn an_allow_names_its_source_to_the_client() {
                 _ => unreachable!(),
             })
         );
-        let frames = scripted.frames();
-        let approved = approved_frames(&frames);
-        assert_eq!(
-            approved.len(),
-            1,
-            "exactly one frame: {:?}",
-            scripted.frames()
-        );
-        assert_eq!(approved[0].0, "call-1");
-        assert_eq!(approved[0].1, want_source);
-        assert_eq!(approved[0].2, Some("/etc/hosts"));
-        assert_eq!(approved[0].3, &vec!["edit /etc/hosts".to_string()]);
+        assert_one_approved(&scripted, want_source);
     }
 
     // A session grant.
@@ -194,10 +200,7 @@ async fn an_allow_names_its_source_to_the_client() {
     .await
     .expect("the granted call returns");
     assert_eq!(out, GateOutcome::Approved(ApprovedBy::Session));
-    let frames = scripted.frames();
-    let approved = approved_frames(&frames);
-    assert_eq!(approved.len(), 1);
-    assert_eq!(approved[0].1, "session");
+    assert_one_approved(&scripted, "session");
 
     // YOLO, on a fresh session so no grant covers the call.
     let yolo_sessions = SessionStore::new();
@@ -215,10 +218,7 @@ async fn an_allow_names_its_source_to_the_client() {
     .await
     .expect("a yolo allow returns");
     assert_eq!(out, GateOutcome::Approved(ApprovedBy::Yolo));
-    let frames = scripted.frames();
-    let approved = approved_frames(&frames);
-    assert_eq!(approved.len(), 1);
-    assert_eq!(approved[0].1, "yolo");
+    assert_one_approved(&scripted, "yolo");
 }
 
 #[tokio::test]

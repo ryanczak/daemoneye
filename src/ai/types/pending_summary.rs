@@ -151,7 +151,12 @@ impl PendingCall {
                 host,
                 ..
             }) => {
-                let target = dest_path.as_deref().unwrap_or(path);
+                // Only a copy reads `dest_path`; naming it on any other
+                // operation would name a file the call never touches.
+                let target = match dest_path.as_deref() {
+                    Some(dest) if operation == "copy" => format!("{path} to {dest}"),
+                    _ => path.clone(),
+                };
                 match host {
                     Some(h) => format!("{operation} {target} on {h}"),
                     None => format!("{operation} {target}"),
@@ -198,14 +203,15 @@ impl PendingCall {
         else {
             return String::new();
         };
-        match (query, turn_start, turn_end) {
-            (Some(q), _, _) => {
-                let q = crate::util::truncate_chars(q, 40);
-                format!("\"{q}\"")
-            }
-            (None, Some(a), Some(b)) => format!("turns {a}-{b}"),
-            (None, Some(a), None) => format!("turn {a}"),
-            _ => String::new(),
+        if let Some(q) = query.as_deref().filter(|q| !q.is_empty()) {
+            let q = crate::util::truncate_chars(q, 40);
+            return format!("\"{q}\"");
+        }
+        match (turn_start, turn_end) {
+            (Some(a), Some(b)) => format!("turns {a}-{b}"),
+            (Some(a), None) => format!("turns {a} on"),
+            (None, Some(b)) => format!("turns up to {b}"),
+            (None, None) => String::new(),
         }
     }
 
