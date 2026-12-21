@@ -88,7 +88,7 @@ never above. Layers are listed bottom up.
 
 | Layer | Modules | Notes |
 |---|---|---|
-| **L0 foundation** | `util`, `header`, `host`, `process`, **new** `paths` (the HOME-derived event paths, D7), `instance` (the `InstanceLock`, out of `daemon`) | No crate imports above L0. `process` takes `ansi` down with it, or `ansi` moves into `util` |
+| **L0 foundation** | `util`, `header`, `host`, `process`, **new** `paths` (the HOME-derived event paths, D7), `instance` (the `InstanceLock`, out of `daemon`), `slash_commands` (the chat's slash-command table, M52 04a) | No crate imports above L0. `process` takes `ansi` down with it, or `ansi` moves into `util` |
 | **L1** | `ai`, **new** `events` (the event log, moved out of `daemon::utils`; D7) | `events` masks through `ai`. The memory index is reached through the sink `main` installs |
 | **L2** | `bus`, `ipc` | `bus` needs `ai::mask_sensitive` (L1). `ipc` carries bus types |
 | **L3** | `config`, **new** `metrics` (the counters, `daemon/stats.rs` moved whole; D8) | It uses `ai`, `bus` and `host` types, so it sits above them |

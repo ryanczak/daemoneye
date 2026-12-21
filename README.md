@@ -684,14 +684,14 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | Command | Description |
 |---|---|
 | `/help` | Show the in-app command list (aliases: `help`, `?`, `/?`) |
-| `/exit` | Quit the chat session (alias: `/quit`) |
+| `/exit` | Quit the chat session (aliases: `/quit`; bare `exit` / `quit` typed alone) |
 | `/clear` | Reset the session (alias: `/new`) |
 | `/refresh` | Resync host context |
 | `/model` | List or switch the active model (alias: `/models`) |
 | `/prompt` | List or switch the system prompt |
 | `/approvals` | List every approval gate with its mode, where the mode came from, and the session's grants, then YOLO; `<gate> on\|ask\|off` overrides one gate for the session, `revoke <gate>` / `revoke all` (also `reset`) forgets grants and overrides, `yolo on\|off` turns YOLO on or off (alias: `/approval`) |
-| `/limits` | Show active limits and live session counters; `/limits reset` |
-| `/session` | `save`/`load`/`list`/`delete`/`rename`/`diff`/`tag` (alias: `/sessions`) |
+| `/limits` | Show active limits and live session counters |
+| `/session` | `save`/`load`/`list`/`delete`/`rename` (alias: `/sessions`) |
 | `/shells` | The PTY shells the daemon runs: id, host, owner (`this session`, `user`, `ghost:…`), live or exited, age and last command |
 | `/hosts` | `local`, then each configured `[hosts.<name>]` with its ssh destination, ControlMaster state (`master:up`/`down`) and live-shell count |
 | `/tail <id>` | A live, read-only view of one shell in the alternate screen, with follow mode, scrollback and search (alias: `/watch`) |
