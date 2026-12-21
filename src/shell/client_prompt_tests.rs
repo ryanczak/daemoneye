@@ -139,6 +139,24 @@ async fn a_password_is_sent_when_sudo_is_still_waiting() {
     }
 }
 
+/// Cutting the middle out of a long output moves what was not offered yet, and
+/// none of it is lost.
+#[test]
+fn a_cut_keeps_the_output_that_was_not_offered_yet() {
+    let nonce = Nonce::new();
+    let mut cutter = client_read::OutputCutter::new(3000, &nonce);
+    let mut buf = Vec::new();
+    let mut offered_at = 0;
+    let mut first = crate::shell::test_begin_marker(&nonce);
+    first.extend(vec![b'x'; 2500]);
+    assert!(cutter.absorb(&mut buf, &first, &mut offered_at).is_none());
+    offered_at = buf.len();
+    let unseen = format!("{SENTINEL} {}", "y".repeat(500));
+    let cut = cutter.absorb(&mut buf, unseen.as_bytes(), &mut offered_at);
+    assert!(cut.is_some(), "the output passed the cap");
+    assert_eq!(&buf[offered_at..], unseen.as_bytes());
+}
+
 /// `sudo a | sudo b`: the second program's prompt arrives while the user is
 /// still typing the first answer. It is asked too, not lost.
 #[tokio::test]

@@ -5,12 +5,12 @@
 use super::*;
 use crate::util::UnpoisonExt;
 
-/// Prompt round-trip bookkeeping for one sudo run: how many credentials have
+/// Prompt round-trip bookkeeping for one sudo run: the credentials that have
 /// been sent. sudo re-prompts with the same sentinel on a wrong password, so
-/// the count is what turns the retry wording on and the give-up check on.
+/// their count is what turns the retry wording on and the give-up check on.
 #[derive(Default)]
 struct SudoAttempts {
-    attempts: usize,
+    answers: Vec<zeroize::Zeroizing<Vec<u8>>>,
 }
 
 /// Maximum sudo password attempts before aborting (matches sudo's own
@@ -264,18 +264,45 @@ where
     .await
 }
 
-/// True when the shell itself holds its terminal and is editing a line: it is
-/// back at its prompt, and nothing is left that asked for a password. A
-/// program reading a password, or a `read -s` in the shell, does not match.
-async fn at_line_editor(socket: &Path) -> bool {
-    matches!(
-        crate::shell::status(socket, crate::shell::PROBE_TIMEOUT).await,
+/// True when a local shell is back at its prompt: it holds its own terminal,
+/// is editing a line, and has no child left that could have asked for a
+/// password. All three are needed. `x=$(sudo id)` runs sudo in the shell's own
+/// process group, and sudo-rs reads a password in the line editor's mode.
+async fn back_at_prompt(socket: &Path) -> bool {
+    match crate::shell::status(socket, crate::shell::PROBE_TIMEOUT).await {
         Ok(crate::shell::ShellResponse::Status {
             state: crate::shell::ShellState::Idle,
             raw_mode: Some(true),
+            pid,
             ..
-        })
-    )
+        }) => !has_child(pid),
+        _ => false,
+    }
+}
+
+/// Whether `pid` has a living child. True when that cannot be read: a
+/// password is then typed, as if the program were still waiting.
+fn has_child(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .map_or(true, |children| !children.trim().is_empty())
+}
+
+/// Take what the user typed back out of the output. Two programs reading
+/// passwords at once (`sudo a | sudo b`) can leave the terminal's echo on for
+/// the second. A very short answer is left alone: it would match anywhere.
+pub(super) fn scrub_answers(output: &mut Vec<u8>, answers: &[zeroize::Zeroizing<Vec<u8>>]) {
+    for answer in answers {
+        let typed = answer.trim_ascii_end();
+        if typed.len() < 4 {
+            continue;
+        }
+        let mut from = 0;
+        while let Some(at) = output[from..].windows(typed.len()).position(|w| w == typed) {
+            let at = from + at;
+            output.splice(at..at + typed.len(), *b"<REDACTED>");
+            from = at + b"<REDACTED>".len();
+        }
+    }
 }
 
 /// Run one sudo command under [`run_command_with_prompts`], classified by
@@ -318,7 +345,8 @@ where
     let sentinel = std::sync::Arc::new(sentinel);
     let host_name = host_name.to_string();
     let socket_path = std::sync::Arc::new(socket.to_path_buf());
-    run_command_with_prompts(
+    let sent = std::sync::Arc::clone(&attempts);
+    let mut outcome = run_command_with_prompts(
         socket,
         &wrapped_cmd,
         shell_name,
@@ -334,7 +362,7 @@ where
             async move {
                 let attempts_used = {
                     let s = state.lock().unwrap_or_log();
-                    s.attempts
+                    s.answers.len()
                 };
                 match classify_prompt(&out, &sentinel) {
                     Some(PromptKind::SudoPassword) if attempts_used < MAX_SUDO_RETRIES => {
@@ -347,16 +375,16 @@ where
                             )
                             .await
                         };
-                        if !matches!(answer, PromptReply::Send(_)) {
+                        let PromptReply::Send(typed) = &answer else {
                             return answer;
-                        }
+                        };
                         // A Ctrl-C from another client ends the command with
                         // no end marker to say so. The password would then be
                         // typed at the shell's own prompt.
-                        if local_shell && at_line_editor(&socket_path).await {
+                        if local_shell && back_at_prompt(&socket_path).await {
                             return PromptReply::Unwanted;
                         }
-                        state.lock().unwrap_or_log().attempts += 1;
+                        state.lock().unwrap_or_log().answers.push(typed.clone());
                         answer
                     }
                     Some(PromptKind::SudoPassword) => PromptReply::GiveUp(format!(
@@ -399,7 +427,9 @@ where
             }
         },
     )
-    .await
+    .await?;
+    scrub_answers(&mut outcome.output, &sent.lock().unwrap_or_log().answers);
+    Ok(outcome)
 }
 
 /// Record one completed command in the shell's `.meta.json` index, so

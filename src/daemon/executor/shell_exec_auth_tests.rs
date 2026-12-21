@@ -1,4 +1,4 @@
-use super::auth::credential_round_trip;
+use super::auth::{credential_round_trip, scrub_answers};
 use crate::ipc::Request;
 use crate::shell::PromptReply;
 
@@ -94,4 +94,22 @@ async fn a_credential_for_another_prompt_is_not_sent() {
         reason.contains("does not match prompt id"),
         "the give-up names the mismatch: {reason}"
     );
+}
+
+/// A typed answer that a program echoed is taken out of the output, every
+/// time it appears, and nothing else is.
+#[test]
+fn an_echoed_answer_is_scrubbed_from_the_output() {
+    let answers = |typed: &[u8]| [zeroize::Zeroizing::new(typed.to_vec())];
+    let mut out = b"a open-sesame\r\nb open-sesame c".to_vec();
+    scrub_answers(&mut out, &answers(b"open-sesame\n"));
+    assert_eq!(out, b"a <REDACTED>\r\nb <REDACTED> c");
+    // An answer inside its own replacement must not loop, and a very short
+    // one would match ordinary output.
+    let mut out = b"REDACTED".to_vec();
+    scrub_answers(&mut out, &answers(b"REDACTED\n"));
+    assert_eq!(out, b"<REDACTED>");
+    let mut out = b"1 file".to_vec();
+    scrub_answers(&mut out, &answers(b"1\n"));
+    assert_eq!(out, b"1 file");
 }

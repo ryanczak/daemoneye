@@ -1,7 +1,7 @@
 # Phase 02c — sudo-reuse: ask for a password only when sudo is waiting for one
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-20
 **Depends on:** phase 02b (order only)
 **Estimated diff:** about +450 / -50 lines, more than half of them tests.
@@ -159,7 +159,7 @@ An independent review of `b4c24aec` found nine things. The gates and criteria pa
 | 4 | minor | a backlog longer than 50 ms outlived the hold | the hold lasts until the output has been quiet for 50 ms, 2 s at most | `a_password_is_dropped_when_the_command_has_ended` (with a backlog) |
 | 5 | minor | the check ran after commands with no sudo in them, and with `sudo_window = 0` | neither now; the check waits 3 s, not 5 s | `a_command_without_sudo_leaves_the_record_alone` |
 | 6 | minor | a dumped environment (`'SUDO_PROMPT': '…'`) was taken for a prompt | any line that names `SUDO_PROMPT` before the sentinel is skipped | `a_traced_sentinel_is_not_a_prompt` |
-| 7 | minor | a cancelled prompt cleared a good record | it leaves the record alone; the pick checks it | — |
+| 7 | minor | a cancelled prompt cleared a good record | it leaves the record alone. At worst the record is stale, and sudo itself then asks | — |
 | 8 | minor | a busy shell gave a sudo edit misleading advice | its own wording | `a_root_edit_error_keeps_each_branch_meaning` |
 | 9 | nit | stale comments | corrected | — |
 
@@ -177,3 +177,32 @@ An independent review of `b4c24aec` found nine things. The gates and criteria pa
 **Gates:** all four exit 0; lib `4858 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
 
 **Live, run again:** same result as before: one shell, one password, no question for the second sudo, and the late password dropped (0 occurrences).
+
+### Update — 2026-12-21 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the executor stalled on reading (100 turns, no edit) in a phase whose edits need the read loop, the prompt callback and the shell record in mind at once. The architect had already traced that code.
+
+### Update — 2026-12-21 (second review: one more regression, fixed)
+
+The same reviewer checked `564abf0e` and confirmed fixes 1 to 8. The new findings:
+
+- **Major, regression, fixed:** in `x=$(sudo id)` sudo runs in the shell's own process group, and sudo-rs reads a password in raw mode, so the shell looked like it was at its prompt and a correct password was dropped. The shell must also have no living child now (`back_at_prompt`). Test: `a_password_reaches_a_sudo_inside_a_command_substitution`, with a `sudo` program that sets the terminal as sudo-rs does.
+- **Major, older, partly fixed:** in `sudo a | sudo b` the first sudo turns the echo back on while the second still reads, and the password shows in the output. Typed answers are scrubbed from the result (`an_echoed_answer_is_scrubbed_from_the_output`). The shell's own recording still holds them.
+- **Minor, fixed:** a cut of the middle of a 16 MB output could lose a prompt that was not offered yet (`a_cut_keeps_the_output_that_was_not_offered_yet`).
+- **Minor, older, left:** in `sudo a; sudo b`, when `a` gives up while the user types, `b` gets that answer and is then asked about again.
+- **Nit, left:** a session shell with `set -E` and an `ERR` trap that exits can still be ended by a failed sudo edit. `trap - ERR` would break `dash`.
+
+**Mutations 14–16** (the child check, the cut, and the line-editor check again): each failed its named test and was restored, `cmp`-confirmed.
+
+**Gates:** all four exit 0; lib `4861 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
+
+**Live, third run:** unchanged: one shell, one password for two sudo commands, the late password dropped.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none by the executor; the takeover was reviewed independently twice and fixed after each review. The fixes after the second review were not reviewed again.
+- **Executor:** Claude (direct), after GLM-5.3-Flash stalled
+- **Scope deviations:** the subshell for the sudo edit, the offset in `OutputCutter` and the scrubbed answer were not in the spec. Each came from a review finding.
+- **Calibration:** a check that asks "is anyone still waiting?" needs a test for each way of waiting. Both regressions came from a rule that was right for the plain case only.

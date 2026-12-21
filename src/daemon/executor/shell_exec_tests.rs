@@ -1786,6 +1786,42 @@ async fn a_password_is_not_typed_after_the_command_was_interrupted() {
     );
 }
 
+/// `x=$(sudo id)` runs sudo in the shell's own process group, and sudo-rs
+/// reads a password in the line editor's terminal mode. The shell then looks
+/// idle, but it is not at its prompt, so the password is still typed.
+#[tokio::test]
+async fn a_password_reaches_a_sudo_inside_a_command_substitution() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_home, dir) = crate::test_home();
+    let program = dir.path().join("sudo");
+    std::fs::write(
+        &program,
+        "#!/bin/bash\n\
+         [ \"$1\" = -n ] && exit 1\n\
+         old=$(stty -g </dev/tty); stty -icanon -echo </dev/tty\n\
+         printf '%s ' \"$SUDO_PROMPT\" >/dev/tty; read -r pw </dev/tty\n\
+         stty \"$old\" </dev/tty; echo \"GOT_${#pw}\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-substitution".into());
+    let (writes, mut reader) = answered_transport();
+    let mut writer = RecordingWriter::new(writes);
+    let (_, result, _) = run_with_transport(
+        &reg,
+        owner,
+        &format!("PATH={}:$PATH", dir.path().display()),
+        "x=$(sudo id); echo \"x is $x\"",
+        &mut writer,
+        &mut reader,
+    )
+    .await
+    .expect("the command completes");
+    let want = format!("x is GOT_{}", CREDENTIAL.len());
+    assert!(result.text.contains(&want), "{}", result.text);
+}
+
 /// Only a command that names sudo is followed by the check. The prompt path
 /// also takes commands it cannot read, and those say nothing about sudo.
 #[tokio::test]

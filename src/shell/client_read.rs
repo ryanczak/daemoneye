@@ -40,7 +40,7 @@ fn cut_target(cap: usize) -> usize {
 /// output. A cut targets [`cut_target`], well below the cap, so the next cut
 /// is far off: cuts amortize over the headroom instead of re-copying the
 /// tail on every chunk. Each [`absorb`](Self::absorb) folds one chunk in;
-/// a cut adjusts `offered_at` so it never points past the buffer.
+/// a cut moves `offered_at` with the output it points at.
 pub(super) struct OutputCutter {
     cap: usize,
     beg: Vec<u8>,
@@ -113,7 +113,12 @@ impl OutputCutter {
         let note_len = note.len();
         buf.splice(head_end..tail_start, note.into_bytes());
         self.note_len = note_len;
-        *offered_at = (*offered_at).min(buf.len());
+        // The same byte as before, or the note when that byte was dropped.
+        if *offered_at >= tail_start {
+            *offered_at = *offered_at - removed + note_len;
+        } else {
+            *offered_at = (*offered_at).min(head_end);
+        }
         Some(())
     }
 }
