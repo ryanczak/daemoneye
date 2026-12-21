@@ -93,9 +93,10 @@ fn builtin_defs() -> &'static [(&'static str, &'static str)] {
     &[
         // AWS access key IDs  (AKIA…)
         (r"AKIA[0-9A-Z]{16}", "<AWS_KEY>"),
-        // PEM private key blocks (RSA, EC, OPENSSH, etc.)
+        // PEM private key blocks (RSA, EC, OPENSSH, PKCS#8's bare
+        // `PRIVATE KEY`, PGP's `PRIVATE KEY BLOCK`)
         (
-            r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----",
+            r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
             "<PRIVATE_KEY>",
         ),
         // GCP service-account JSON: "private_key" field (value is always a PEM key)
@@ -359,6 +360,14 @@ mod tests {
         let text =
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----";
         assert!(mask(text).contains("<PRIVATE_KEY>"));
+        for kind in [
+            "PRIVATE KEY",
+            "ENCRYPTED PRIVATE KEY",
+            "PGP PRIVATE KEY BLOCK",
+        ] {
+            let text = format!("-----BEGIN {kind}-----\nMIIEpAIBAAKC\n-----END {kind}-----");
+            assert_eq!(mask(&text), "<PRIVATE_KEY>", "{kind}");
+        }
     }
 
     #[test]
