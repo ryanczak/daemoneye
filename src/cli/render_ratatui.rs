@@ -571,7 +571,7 @@ pub(crate) fn picker_window(len: usize, selected: usize, height: usize) -> (usiz
     (start, start + height)
 }
 
-fn truncate_with_ellipsis(s: &str, max: usize) -> String {
+pub(crate) fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     if Span::raw(s).width() <= max {
         s.to_string()
     } else if max == 0 {
