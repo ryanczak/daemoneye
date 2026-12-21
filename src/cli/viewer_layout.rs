@@ -165,7 +165,7 @@ pub(super) fn push_wrapped_hard(
 
 /// Expand each tab to the next 8-column stop, counting the display columns
 /// already used on the line.
-fn expand_tabs(line: &str) -> String {
+pub(crate) fn expand_tabs(line: &str) -> String {
     if !line.contains('\t') {
         return line.to_string();
     }

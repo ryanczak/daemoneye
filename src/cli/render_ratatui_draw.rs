@@ -126,14 +126,31 @@ impl<B: Backend> RatatuiRenderer<B> {
 
     /// Draw the live region with a spinner message in the input box area.
     ///
-    /// The spinner is transient — it lives only in the `draw` frame and leaves
-    /// no residue in scrollback.
+    /// The spinner is transient — it lives only in the `draw` frame and
+    /// leaves no residue in scrollback. With `output_lines`, the four rows
+    /// of the input box show the lines' tail instead of the box — only when
+    /// `typeahead_text` is empty; text typed ahead brings the box back.
     pub fn draw_spinner(
         &mut self,
         spinner_frame: &str,
         verb: &str,
         dot_count: usize,
         typeahead_text: &str,
+        status: &StatusModel,
+    ) -> Result<(), B::Error> {
+        self.draw_spinner_with_lines(spinner_frame, verb, dot_count, typeahead_text, &[], status)
+    }
+
+    /// `draw_spinner` with the running command's live output lines. The
+    /// shared body of both: the lines take the input box's rows when there
+    /// is no text typed ahead, and the box is back the moment there is.
+    pub fn draw_spinner_with_lines(
+        &mut self,
+        spinner_frame: &str,
+        verb: &str,
+        dot_count: usize,
+        typeahead_text: &str,
+        output_lines: &[String],
         status: &StatusModel,
     ) -> Result<(), B::Error> {
         let palette = self.palette;
@@ -157,6 +174,12 @@ impl<B: Backend> RatatuiRenderer<B> {
             Span::styled(".".repeat(dot_count), bright_yellow),
         ]);
 
+        let lines: Vec<String> = if typeahead_text.is_empty() {
+            output_lines.to_vec()
+        } else {
+            Vec::new()
+        };
+
         let _completed = self.terminal.draw(|f| {
             let area = f.area();
             render_spinner_region(
@@ -164,6 +187,7 @@ impl<B: Backend> RatatuiRenderer<B> {
                 area,
                 spinner_line.clone(),
                 typeahead_text,
+                &lines,
                 status,
                 &palette,
             );
