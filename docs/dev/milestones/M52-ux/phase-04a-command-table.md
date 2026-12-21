@@ -156,3 +156,81 @@ Work begun on phase 04a (command-table).
 4. Usage lines from the table (`slash_sandbox.rs`, `/log` `/tail` `/run` `/stop`); bare `/session` shows `/help session` text.
 5. README slash-command table + `readme_lists_every_slash_command` in `tests/doc_truth.rs`; CLAUDE.md rows.
 6. DoD: fmt/build/clippy/test, three mutation checks, end-to-end evidence entry.
+
+### Update — 2026-12-21 20:30 (end-to-end verification)
+
+**Acceptance criteria (each run once from `bash -c '…'`):**
+
+1. The nine named tests exist (grep loop prints nothing):
+   `for t in every_name_and_alias_is_unique a_line_finds_its_command prose_is_not_a_command help_lists_every_command_once help_fits_every_width help_for_one_command a_command_without_arguments_refuses_them only_model_turns_are_echoed readme_lists_every_slash_command; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` → empty output.
+2. `grep -rnE 'HELP_TEXT|LOGS_USAGE|SKILL_USAGE' src` → no matches (exit 1).
+3. `grep -nE 'query == "|starts_with\("/[a-z]|"/[a-z]+" =>' src/cli/commands/chat_loop.rs src/cli/commands/slash.rs` → no matches (exit 1); the only `starts_with` left in chat_loop.rs is `query.starts_with('/')` (the command-shaped refusal).
+4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`. 17 suites, all ok (lib 4917 passed / 0 failed; doc_truth 14, layering 13, hygiene 16, integration 44, …).
+
+**Mutation checks (each run once under `timeout 300`; copy, mutate, restore, `cmp` confirmed):**
+
+1. The `/runs` row deleted from README → `readme_lists_every_slash_command` FAILED:
+   `README.md's In-chat slash commands section does not document: ["/runs"]` — `test result: FAILED. 0 passed; 1 failed`.
+2. The lookup accepts a bare `help` with words after it → `prose_is_not_a_command` FAILED — `test result: FAILED. 0 passed; 1 failed`.
+3. The argument check always says "fine" → `a_command_without_arguments_refuses_them` FAILED — `test result: FAILED. 0 passed; 1 failed`.
+
+**`/help` as the renderer produces it at 80 columns** (captured mechanically from
+`cargo test --lib end_to_end_render_for_the_update_log -- --nocapture`, one run; the
+plain text of the styled lines the renderer commits through `commit_styled`):
+
+```
+  Chat
+/help [command]             show the commands, or one command's usage
+/clear                      (/new) start a new session
+/session [action]           save, load, list, rename or delete sessions
+/exit                       (/quit exit quit) quit the chat
+  Agent
+/model [name]               (/models) list the models, or switch
+/prompt [name]              list the system prompts, or switch
+/skills                     list the installed skills
+/skill <name> [args]        run one skill for this turn
+/approvals [action]         (/approval) what the agent may do without asking
+/limits                     tool and turn limits, and how much is used
+/refresh                    read this host's context again
+  Shells
+/shells                     list the shells DaemonEye runs
+/shell [host]               open a shell of your own
+/sandbox [profile] [agent]  open a shell in a fresh sandbox, or list them
+/attach [shell id]          type into a live shell
+/agents                     pick a live shell to attach to
+/tail <shell id>            (/watch) watch a live shell, read-only
+/hosts                      configured hosts and their ssh state
+/logs [host] [filters]      list past shell recordings
+/log <log id>               open one recording
+  Runs
+/runs                       recent chat turns and ghost runs
+/run <run id>               the end of one run's log
+/stop <run id>              ask a run to stop
+
+  /help <command> shows its usage · ctrl+o opens the full transcript · esc twice
+  stops a turn
+  At an approval prompt, type a message instead of an answer to redirect the
+  agent.
+```
+
+**`/help approvals`** (same capture method, second test run):
+
+```
+usage: /approvals [action]
+what the agent may do without asking
+aliases: /approval
+  [list]  the gates, their modes and this session's grants
+  <gate> on|ask|off  override one gate for this session
+  revoke <gate>  forget one gate's grant and override
+  revoke all  forget every grant and override
+  reset  same as revoke all
+  yolo on|off  turn YOLO on or off
+```
+
+`/help nope` → `✗ no command: /nope (try /help)` (the renderer's
+`command_help_lines` returns `None` and the caller prints the note; the exact
+wording is pinned by `help_for_one_command`).
+
+**Gate output tails** (`cargo fmt --all -- --check` clean, `cargo build` zero
+warnings, `cargo clippy --all-targets --all-features -- -D warnings` clean, full
+`cargo test` all-ok — see the server's standard capture block for the tails).
