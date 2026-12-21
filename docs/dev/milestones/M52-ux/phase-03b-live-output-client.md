@@ -116,3 +116,59 @@ The reviewer runs a real chat in a throwaway HOME: a long plain command, a progr
 4. Step 2: drawing — shared method beside `draw_spinner` in `render_ratatui_draw.rs`, used by `draw_spinner_tick`; `render_spinner_region` swaps box for last four lines when nothing typed ahead; tab expansion to next multiple of 8, gray, two-space indent, `truncate_with_ellipsis`.
 5. Tests in `stream_ask_tests.rs` + `test_support` helper (last six rows of viewport) in `render_ratatui.rs`.
 6. Mutation checks 1–3, DoD commands, end-to-end evidence entry.
+
+### Update — 2026-12-21 10:31 (end-to-end verification)
+
+Run from `bash -c '…'`, once per criterion, on the final tree.
+
+**Criterion 1** — all eight named tests exist:
+
+```
+$ bash -c 'for t in a_running_command_shows_its_last_lines typing_ahead_brings_the_input_box_back the_result_takes_the_place_of_the_live_lines live_lines_of_another_call_are_not_shown live_lines_after_an_answered_prompt live_lines_fit_every_width an_approved_command_is_shown_as_typed a_session_approval_says_this_session_once; do grep -rqE "fn $t\b" src || echo "missing: $t"; done'
+(no output; exit 0)
+```
+
+**Criterion 2** — `apply_frame` sees the frame:
+
+```
+$ bash -c "grep -c 'Response::ToolOutput' src/cli/commands/stream_ask.rs"
+2
+```
+
+**Criterion 3** (preservation) — no failing result line anywhere:
+
+```
+$ bash -c "cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'"
+0
+```
+
+Each named test, one at a time (`cargo test --lib <name>`), all `ok`:
+
+```
+a_running_command_shows_its_last_lines: test result: ok. 1 passed; 0 failed; ...
+typing_ahead_brings_the_input_box_back: test result: ok. 1 passed; 0 failed; ...
+the_result_takes_the_place_of_the_live_lines: test result: ok. 1 passed; 0 failed; ...
+live_lines_of_another_call_are_not_shown: test result: ok. 1 passed; 0 failed; ...
+live_lines_after_an_answered_prompt: test result: ok. 1 passed; 0 failed; ...
+live_lines_fit_every_width: test result: ok. 1 passed; 0 failed; ...
+an_approved_command_is_shown_as_typed: test result: ok. 1 passed; 0 failed; ...
+a_session_approval_says_this_session_once: test result: ok. 1 passed; 0 failed; ...
+```
+
+**Mutation checks** (file copied, mutated, test failed, restored, `cmp` identical):
+
+1. The `ToolResult` does not empty the lines (`tool.output_lines.clear()` removed
+   from `stream_ask.rs`) → `the_result_takes_the_place_of_the_live_lines` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ... "the lines are gone: ... '  test a ... ok' still in the live region"`.
+2. The lines are drawn although text is typed (the `typeahead_text.is_empty()`
+   guard dropped in `render_ratatui_draw.rs`) →
+   `typing_ahead_brings_the_input_box_back` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ... "the box holds the typed text" (the live lines were drawn instead)`.
+3. The first four lines are drawn, not the last (the `.rev()` pair dropped in
+   `render_ratatui.rs`) → `a_running_command_shows_its_last_lines` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; ... left: ["a", "b", "c", "d"], right: ["b", "c", "d", "e"]`.
+
+**DoD commands** (final tree): `cargo fmt --all -- --check` clean;
+`cargo build` zero warnings; `cargo clippy --all-targets --all-features -- -D
+warnings` clean; `cargo test` — every `test result:` line `ok.`,
+preservation check 0.
