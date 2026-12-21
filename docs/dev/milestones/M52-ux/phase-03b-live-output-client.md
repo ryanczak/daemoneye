@@ -1,7 +1,7 @@
 # Phase 03b: live-output-client
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-03a (done)
 **Estimated diff:** ~250 lines with tests
 **Tags:** language=rust, kind=feature, size=s
@@ -311,3 +311,53 @@ kill: (-2054159): No such process
 **Commit:** 83fd76a5aa8802571cf0c862fafb3bcb40696330
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-21 19:06 (bounce and takeover; end-to-end verification)
+
+The review bounced the phase with three majors: an approved command was still quoted and cut at 40 columns, with the named test changed to match; an approved edit showed `""` in place of its file; a cut live line had no `…`. The architect took over.
+
+Fixed:
+- The spinner row shows an approved command as typed. On an `ApprovalPrompt` only a `run_terminal_command` takes the frame's lines: an edit's first line is a remark (`as root via sudo`), and its summary names the file.
+- A live line is cut with `truncate_with_ellipsis`. A region without a spinner row keeps the box.
+- `viewer.rs` has its `pub use` line back. `expand_tabs` stays `pub(crate)` (`viewer_layout.rs`, outside the closed list).
+- The tests are written again: exact rows; every width from 20 to 120 with a wide character on the cut; the result's order of frames; the whole transcript. New: `a_very_low_region_keeps_the_input_box`, `an_approved_edit_still_names_its_file`.
+
+Seven mutations each failed their named test (`test result: FAILED. 0 passed; 1 failed`): the result keeps the lines; the lines are drawn over typed text; the first four lines; a cut one column too wide; the lines in a low region; every tool takes the prompt's lines; no tool does.
+
+A real chat (throwaway HOME, real model, stand-in sudo), a selection of the screens:
+
+```
+(○) run_terminal_command for i in $(seq 1 14); do echo "line number $i of a long plain command… · 2s
+  line number 2 of a long plain command
+  line number 3 of a long plain command
+  line number 4 of a long plain command
+  line number 5 of a long plain command
+🧠 thinking 6s · 🌔 ctx 74% · 💰 ?0.00 · 🔄 turn 1 · 🦙 model GLM-5.3
+--- typed ahead
+(◎) run_terminal_command for i in $(seq 1 14); do echo "line number $i of a long plain command… · 4s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+ typed ahead_
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- a progress bar
+(◉) run_terminal_command bash $HOME/bar.sh · 3s
+  progress 6/12
+--- after the sudo password
+  after sudo 1
+  after sudo 2
+  after sudo 3
+  after sudo 4
+```
+
+With the text removed the lines came back, and after each command the output panel stood once with the box below it.
+
+Gates: fmt, build, clippy and test exit 0; lib `4916 passed; 0 failed; 10 ignored`. Criteria 1 to 3: nothing, `2`, `0`.
+
+Logged, not fixed: the colour of the lines has no test; a sudo edit that is approved without a question shows `as root via sudo` in the spinner row (older than this phase).
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (three majors, in one report)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct; not reviewed again)
+- **Scope deviations:** `src/cli/viewer.rs`, `src/cli/viewer_layout.rs` (one shared function)
+- **Calibration:** the executor read a described defect as the wanted behaviour and logged it as "per the spec's wording". Say what the screen must show, not only what it shows today.

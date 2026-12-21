@@ -1,0 +1,146 @@
+# Phase 04a: command-table
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase-03b (done)
+**Estimated diff:** ~550 lines with tests
+**Tags:** language=rust, kind=refactor, size=m
+
+## Goal
+
+One table names every chat slash command. The chat's dispatch, `/help`, `/help <command>` and the usage lines all read it, so a command cannot exist without being in `/help`. `/help` is grouped and easy to read.
+
+## The problem
+
+`HELP_TEXT` in `src/cli/commands/chat.rs` is written by hand. It lacks `/runs`, `/run` and `/stop`, and its `/approvals` line has the syntax of two releases ago. The same names are also written by hand in `should_echo`, `dispatch_local_or_slash` (`chat_loop.rs`), four small parsers, `handle_slash` (`slash.rs`) and the README.
+
+## Design
+
+**The table** is a new module `src/slash_commands.rs`: data and pure functions, no terminal code. The daemon will read it in a later phase, so it sits at the bottom of the layer table: add `slash_commands` to the foundation row of `LAYERS` in `tests/layering.rs` and to the L0 row of `docs/design/m43-module-layering.md`. It is `pub` in `src/lib.rs` because `tests/doc_truth.rs` reads it.
+
+One row holds: an id (an enum, one variant per command), the name, the aliases, the arguments, a group, a one-line summary, an optional "see" command, and optional forms (a form and what it does). A usage function gives `usage: /tail <shell id>  (see /shells)`.
+
+**The lookup** takes a typed line and gives the id and the rest of the line, or nothing:
+- The first word decides, by name or alias. `/shellsx` is not `/shells`.
+- The bare words `help`, `?`, `exit` and `quit` are commands only when they are the whole line. `help me debug this` is prose.
+
+**The dispatch** is one `match` on the id with no `_` arm. A line that is no command goes on as today: a command-shaped word is refused with `unknown command`, everything else goes to the model.
+
+**The commands** (these words are the spec; keep them):
+
+| Group | Command | Aliases | Arguments | Summary | See |
+|---|---|---|---|---|---|
+| Chat | `/help` | `/?` `help` `?` | `[command]` | show the commands, or one command's usage | |
+| Chat | `/clear` | `/new` | | start a new session | |
+| Chat | `/session` | `/sessions` | `[action]` | save, load, list, rename or delete sessions | |
+| Chat | `/exit` | `/quit` `exit` `quit` | | quit the chat | |
+| Agent | `/model` | `/models` | `[name]` | list the models, or switch | |
+| Agent | `/prompt` | | `[name]` | list the system prompts, or switch | |
+| Agent | `/skills` | | | list the installed skills | |
+| Agent | `/skill` | | `<name> [args]` | run one skill for this turn | `/skills` |
+| Agent | `/approvals` | `/approval` | `[action]` | what the agent may do without asking | |
+| Agent | `/limits` | | | tool and turn limits, and how much is used | |
+| Agent | `/refresh` | | | read this host's context again | |
+| Shells | `/shells` | | | list the shells DaemonEye runs | |
+| Shells | `/shell` | | `[host]` | open a shell of your own | `/hosts` |
+| Shells | `/sandbox` | | `[profile] [agent]` | open a shell in a fresh sandbox, or list them | |
+| Shells | `/attach` | | `[shell id]` | type into a live shell | `/shells` |
+| Shells | `/agents` | | | pick a live shell to attach to | |
+| Shells | `/tail` | `/watch` | `<shell id>` | watch a live shell, read-only | `/shells` |
+| Shells | `/hosts` | | | configured hosts and their ssh state | |
+| Shells | `/logs` | | `[host] [filters]` | list past shell recordings | |
+| Shells | `/log` | | `<log id>` | open one recording | `/logs` |
+| Runs | `/runs` | | | recent chat turns and ghost runs | |
+| Runs | `/run` | | `<run id>` | the end of one run's log | `/runs` |
+| Runs | `/stop` | | `<run id>` | ask a run to stop | `/runs` |
+
+Forms: `/session` has the five lines of `session_help`; `/approvals` the forms in `usage` of `src/daemon/approval/command.rs`; `/logs` `[host]`, `--owner chat|ghost|adopted`, `--since 2h`; `/attach` its keys (ctrl-] leaves, set by `[chat] attach_detach_key`; shift-pgup scrolls back); `/log` its keys (n/p step through the commands, space replays).
+
+**`/help`** at 80 columns looks like this (group names bold, commands cyan, the rest plain):
+
+```
+  Chat
+    /help [command]              show the commands, or one command's usage
+    /clear                       start a new session
+  …
+  /help <command> shows its usage · ctrl+o opens the full transcript · esc twice stops a turn
+  At an approval prompt, type a message instead of an answer to redirect the agent.
+```
+
+**`/help <command>`** takes the name with or without the slash, or an alias, and shows the usage line, the summary, the aliases and the forms. An unknown one gives `✗ no command: /foo (try /help)`.
+
+## Statement of work
+
+1. **The table** with its lookup and usage function.
+2. **The help text:** a pure function in a new `src/cli/commands/help.rs` from the table and a width to styled lines, committed with `commit_styled`. The summaries line up. When a row does not fit the width, its summary goes to the next line, indented; no line is wider than the pane. `HELP_TEXT` goes.
+3. **The dispatch.** `dispatch_local_or_slash` and `handle_slash` match on the id. The parsers `log_command`, `attach_command`, `attach_target`, `shell_command` and the name checks in `sandbox_command` and `skill_line` go, or take the rest of the line. `should_echo` asks the table: only a `/skill` line and prose are echoed.
+4. **Usage lines.** `SKILL_USAGE`, `LOGS_USAGE`, `USAGE` in `slash_sandbox.rs` and the literals for `/log`, `/tail`, `/run` and `/stop` come from the table. A bare `/session` shows what `/help session` shows. The messages of the `/session` actions stay.
+5. **A command without arguments that gets some shows its usage and does nothing** (`/clear all`, `/limits reset`). Today some ignore them and others say `unknown command`.
+6. **README** § "In-chat slash commands": remove what does not exist (`/limits reset`, `diff` and `tag` of `/session`), and keep it true with a test.
+
+You have 1200 turns (max_turns). Use them efficiently. **Make your first edit within your first 15 turns**: `src/slash_commands.rs` with the table above. Edit order: 1 with its tests, 2 with its tests, 3 and 5, 4, 6. Read a file when its step starts, not before. Commit after each step that builds.
+
+## Facts
+
+1. `QueryDispatch::Note` holds a `&'static str`; a usage line is built, so it needs a `String`.
+2. `run_chat_ratatui` trims the typed line before the dispatch.
+3. `echo_user_turn` is called only for lines that go to the model, so `should_echo` matters for `/skill` and prose alone.
+4. `/skill` is a model turn (`QueryDispatch::SendSkill`), not a local command. Keep that.
+5. Lines of production code, of 800: `chat_loop.rs` 747, `slash.rs` 649, `chat.rs` about 485. A function has at most 150 lines. If a file must pass its cap, add a line with a reason to `tests/hygiene_allowlist.txt`.
+6. These tests in `chat.rs` read `HELP_TEXT` or a parser that goes: `help_text_lists_shells`, `help_text_lists_tail`, `help_text_lists_hosts`, `help_text_lists_logs`, `help_lists_sandbox`, `help_names_attach_scrollback`, `help_text_documents_aliases_and_behaviors`, `attach_target_opens_the_picker_for_agents_and_bare_attach`, `attach_command_matches_attach_only`, `shell_command_matches_shell_and_not_shells`, `log_command_matches_log_and_not_logs`. You may delete or rewrite these; the tests below take their place, with their "is not" cases. Never change the expectation of any other test to make it pass.
+7. `tests/doc_truth.rs` shows how a table in the README is checked against the code. In a README table a `|` inside a cell is written `\|`.
+8. The post-write lint hook removes an import only a test uses; put it in the test module.
+9. Do not touch `assets/prompts/sre.toml`. A later phase writes its command list from this table.
+
+**Closed file list:** `src/slash_commands.rs` (new), `src/lib.rs`, `src/cli/commands/help.rs` (new), `src/cli/commands/chat.rs`, `src/cli/commands/chat_loop.rs`, `src/cli/commands/slash.rs`, `slash_session.rs`, `slash_sandbox.rs`, `slash_skills.rs` and their tests beside them, the file that declares the `commands` modules, `tests/layering.rs` (one name), `tests/doc_truth.rs`, `tests/hygiene_allowlist.txt` (only by Fact 5), `docs/design/m43-module-layering.md` (one name), `README.md`, `CLAUDE.md` (two rows in the key files table), this phase doc.
+
+## Tests (names are fixed)
+
+- `every_name_and_alias_is_unique` — over the whole table; every name starts with `/`, and every "see" names a command.
+- `a_line_finds_its_command` — every name and every alias, alone and, for a `/` name, with a word after it; the rest of the line comes back trimmed.
+- `prose_is_not_a_command` — `help me debug this`, `exit code 3?`, `/etc/hosts is missing`, `/shellsx`, `/logs-x`, `shell pinky`, the empty line.
+- `help_lists_every_command_once` — each row's name and summary are in the rendered `/help`, under its group, and `/runs`, `/run` and `/stop` are there.
+- `help_fits_every_width` — widths 30 to 160: no line is wider; at 80 and more every command is on one line with its summary.
+- `help_for_one_command` — `shells`, `/shells`, the alias `watch`, `approvals` with its forms, and an unknown name.
+- `a_command_without_arguments_refuses_them` — `/clear all` and `/limits reset` give the usage line; `/clear` does not. Test the decision, which must be a pure function the dispatch uses.
+- `only_model_turns_are_echoed` — every table name but `/skill` is not echoed; `/skill x` and prose are.
+- `readme_lists_every_slash_command` (`tests/doc_truth.rs`) — the README's table and the code's table name the same commands, both ways.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore from the copy, and confirm with `cmp`; the named test must FAIL)
+
+1. The `/runs` row is deleted from the README → `readme_lists_every_slash_command`.
+2. The lookup accepts a bare `help` with more words after it → `prose_is_not_a_command`.
+3. The argument check always says "fine" → `a_command_without_arguments_refuses_them`.
+
+**Do not report a mutation as failing unless the named test is what failed. Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the six parts of the Statement of work and the nine named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the three mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry titled "(end-to-end verification)", with each mutation's failed test name and its `test result:` line, and the text of `/help` as a test renders it at 80 columns.
+
+## Acceptance criteria (1 to 3 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in every_name_and_alias_is_unique a_line_finds_its_command prose_is_not_a_command help_lists_every_command_once help_fits_every_width help_for_one_command a_command_without_arguments_refuses_them only_model_turns_are_echoed readme_lists_every_slash_command; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
+2. `grep -rnE 'HELP_TEXT|LOGS_USAGE|SKILL_USAGE' src` prints nothing.
+3. `grep -nE '"/(help|quit|clear|new|tail|watch|shells|hosts|logs|limits|session|sessions|runs|run|stop)"' src/cli/commands/chat_loop.rs src/cli/commands/slash.rs` prints nothing: no command name is matched outside the table.
+4. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+
+The reviewer runs a real chat in a throwaway HOME at 80 and 50 columns: `/help`, `/help approvals`, `/help nope`, `/limits reset`, `/shells`, `help me`.
+
+## Authorizations
+
+- The new module `src/slash_commands.rs` and its name in the layer table. No new dependency.
+- Deleting or rewriting the tests in Fact 6.
+
+## Out of scope
+
+- Tab completion (04b).
+- The command list in the system prompt (05c).
+- What a command does.
+
+## Update Log
+
+<!-- entries appended below this line -->
