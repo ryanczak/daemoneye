@@ -366,35 +366,20 @@ where
                     },
                 )
                 .await
-            } else if crate::daemon::utils::command_has_sudo(cmd) {
-                // The sudo arm: the credential round trip reads the client,
-                // so the wait cannot also tick keepalives on the same
-                // transport. A long sudo command can still silence the
-                // client (issue #1 leaves this gap).
-                shell_exec::run_in_shell_with_prompts(
-                    shells,
-                    owner.clone(),
-                    cmd,
-                    max_per_owner,
-                    shell.as_deref(),
-                    *timeout_secs,
-                    id.as_str(),
-                    client,
-                    crate::host::HostId::Local,
-                    |id| {
-                        let (rows, cols) = crate::shell::spawn_size();
-                        crate::shell::spawn_detached_host(id, &[], rows, cols)
-                    },
-                )
-                .await
             } else {
-                // Non-sudo: the run never touches the transport (`prompts:
-                // None`), so the wait drives keepalives while the shell work
-                // borrows the client (`NoClient`) — a long command no longer
-                // runs silent past the client's silence budget.
-                crate::daemon::executor::client::with_keepalive_client(
+                // One loop serves both arms now (M52 03a): the run's frames
+                // and replies go through the relay the loop serves, and the
+                // loop itself drives the keepalives and the live tail. A
+                // long command — sudo or not — can no longer run silent
+                // past the client's silence budget.
+                let (mut relay_client, relay_server) = super::client::relay_client();
+                let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
+                let (shell_id, result) = super::client::drive_run_with_live_output(
                     client,
-                    shell_exec::run_in_shell_with_prompts(
+                    relay_server,
+                    Some(live_rx),
+                    id.as_str(),
+                    shell_exec::run_in_shell_with_prompts_and_live(
                         shells,
                         owner.clone(),
                         cmd,
@@ -402,15 +387,17 @@ where
                         shell.as_deref(),
                         *timeout_secs,
                         id.as_str(),
-                        &mut super::client::NoClient,
+                        &mut relay_client,
                         crate::host::HostId::Local,
+                        Some(&live_tx),
                         |id| {
                             let (rows, cols) = crate::shell::spawn_size();
                             crate::shell::spawn_detached_host(id, &[], rows, cols)
                         },
                     ),
                 )
-                .await?
+                .await??;
+                Ok((shell_id, result))
             };
             finish_run(run, owner, a, shells, client).await?
         }
@@ -502,35 +489,19 @@ where
             },
         )
         .await
-    } else if crate::daemon::utils::command_has_sudo(cmd) {
-        // The sudo arm: the credential round trip reads the client, so the
-        // wait cannot also tick keepalives on the same transport. A long
-        // sudo command can still silence the client (issue #1 leaves this
-        // gap).
-        shell_exec::run_in_shell_with_prompts(
-            shells,
-            owner.clone(),
-            cmd,
-            max_per_owner,
-            shell.as_deref(),
-            *timeout_secs,
-            id.as_str(),
-            client,
-            host.clone(),
-            |id| {
-                let (rows, cols) = crate::shell::spawn_size();
-                crate::shell::spawn_ssh_host(id, name, rows, cols)
-            },
-        )
-        .await
     } else {
-        // Non-sudo: the run never touches the transport (`prompts: None`),
-        // so the wait drives keepalives while the shell work borrows the
-        // client (`NoClient`) — a long command no longer runs silent past
-        // the client's silence budget.
-        crate::daemon::executor::client::with_keepalive_client(
+        // One loop serves both arms now (M52 03a): the run's frames and
+        // replies go through the relay the loop serves, and the loop itself
+        // drives the keepalives and the live tail. A long command — sudo or
+        // not — can no longer run silent past the client's silence budget.
+        let (mut relay_client, relay_server) = super::client::relay_client();
+        let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
+        let (shell_id, result) = super::client::drive_run_with_live_output(
             client,
-            shell_exec::run_in_shell_with_prompts(
+            relay_server,
+            Some(live_rx),
+            id.as_str(),
+            shell_exec::run_in_shell_with_prompts_and_live(
                 shells,
                 owner.clone(),
                 cmd,
@@ -538,15 +509,17 @@ where
                 shell.as_deref(),
                 *timeout_secs,
                 id.as_str(),
-                &mut super::client::NoClient,
+                &mut relay_client,
                 host.clone(),
+                Some(&live_tx),
                 |id| {
                     let (rows, cols) = crate::shell::spawn_size();
                     crate::shell::spawn_ssh_host(id, name, rows, cols)
                 },
             ),
         )
-        .await?
+        .await??;
+        Ok((shell_id, result))
     };
     finish_run(run, owner, a, shells, client).await
 }

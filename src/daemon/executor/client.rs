@@ -219,7 +219,7 @@ where
     let mut tail_tick = tokio::time::interval(LIVE_TAIL_PERIOD);
     tail_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tail_tick.tick().await;
-    let last_sent: Option<Vec<String>> = None;
+    let mut last_sent: Option<Vec<String>> = None;
     loop {
         // A changed tail is read before the select so the send happens even
         // when nothing else wakes the loop: the tail tick fires it.
@@ -255,13 +255,14 @@ where
                 client.send(Response::KeepAlive).await?;
             }
             _ = tail_tick.tick() => {
-                if let Some(lines) = changed {
+                if let Some(lines) = changed.clone() {
                     client
                         .send(Response::ToolOutput {
                             tool_call_id: tool_call_id.to_string(),
                             lines,
                         })
                         .await?;
+                    last_sent = changed;
                 }
             }
             relayed = from_task.recv(), if from_task.capacity() > 0 => {
