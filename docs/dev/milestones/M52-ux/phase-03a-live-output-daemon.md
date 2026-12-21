@@ -1,7 +1,7 @@
 # Phase 03a: live-output-daemon
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-02e (done)
 **Estimated diff:** ~350 lines with tests
 **Tags:** language=rust, kind=feature, size=m
