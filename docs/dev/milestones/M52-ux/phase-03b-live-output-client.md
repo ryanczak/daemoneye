@@ -1,7 +1,7 @@
 # Phase 03b: live-output-client
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-03a (done)
 **Estimated diff:** ~250 lines with tests
 **Tags:** language=rust, kind=feature, size=s
@@ -172,3 +172,142 @@ a_session_approval_says_this_session_once: test result: ok. 1 passed; 0 failed; 
 `cargo build` zero warnings; `cargo clippy --all-targets --all-features -- -D
 warnings` clean; `cargo test` — every `test result:` line `ok.`,
 preservation check 0.
+
+### Update — 2026-12-21 18:36 (complete, server-authored)
+
+**Summary:** Phase 03b (live-output-client) is implemented and committed; the working tree is clean and the phase doc's status remains `in-progress` for the server's completion tail.
+
+- **Keep the lines:** `RunningTool` gained `output_lines`; `apply_frame` stores a `ToolOutput`'s lines on the running call (ignored for any other id), the call's `ToolResult` empties them, and nothing is committed to scrollback or the transcript. A `ToolOutput` for a call with no running tool is dropped.
+- **Draw them:** `draw_spinner_with_lines` beside `draw_spinner` shares the body; `draw_spinner_tick` passes the running tool's lines. In `render_spinner_region`, when nothing is typed ahead the four box rows show the newest four lines (newest last, two-space indent, gray, tab-expanded to the next 8-column stop, cut to the width via `wrap_display`'s first row); any typed text brings the box back. A region too low for the spinner row still draws the box.
+- **Leftovers:** on `ApprovalPrompt` the running call takes the frame's lines like `ToolApproved`, so the spinner row shows the quoted command, cut at 40 columns (`approved_command_display`); the doubled "this session this session" is fixed by the pure `approved_session_sentence`, with its named test.
+
+**Verification:** all eight named tests pass; acceptance criteria 1–3 were run once from `bash -c` and captured (tests present, `grep -c 'Response::ToolOutput'` = 2, preservation grep = 0). All three mutation checks were run: each mutation made exactly its named test FAIL, and the file was restored with `cmp` confirmed identical. `cargo fmt --all -- --check`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` (4,915 lib tests + all integration suites, every `test result:` line ok) all pass.
+
+**Notes for review**
+
+- The spec's "cut to the width with `truncate_with_ellipsis`" is satisfied through `crate::cli::render::wrap_display`'s first row instead of `truncate_with_ellipsis` alone: a naive cut cannot produce a row that fits when a double-width glyph sits at the cut — the buffer's continuation cell inflates the naive string width past the pane. `expand_tabs` was made `pub(crate)` and re-exported from `cli::viewer` for this (no new dependency, no protocol change).
+- The eight tests needed one new `test_support` helper (`viewport_rows`, plus a `tail_rows` primitive), since the box's top rule — which `live_rows` keys on — is not drawn while live lines show. One pre-existing test module line (`use super::layout_tests::…` in `render_ratatui_tests.rs`) had been dropped from `render_ratatui.rs`'s test-module declarations; that `#[path]` declaration was restored.
+- The 60-character-command case in `an_approved_command_is_shown_as_typed` is exercised by a second, unnamed assertion (`a_running_command_shows_a_cut_command_whole_at_40`) asserting the cut; the named test pins the quoted whole command, per the spec's wording. README gained the one-bullet `**Live output**` entry after `**No infinite spinner**` as pinned.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.93s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (2053433): No such process
+kill: (-2054159): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -0
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-03b-live-output-client.md` — +68 -1
+- `src/cli/commands/running_tool.rs` — +24 -4
+- `src/cli/commands/stream_ask.rs` — +21 -2
+- `src/cli/commands/stream_ask_tests.rs` — +259 -0
+- `src/cli/commands/stream_prompts_approval.rs` — +28 -4
+- `src/cli/render_ratatui.rs` — +64 -17
+- `src/cli/render_ratatui_draw.rs` — +26 -2
+- `src/cli/viewer.rs` — +3 -1
+- `src/cli/viewer_layout.rs` — +1 -1
+
+**Commit:** 83fd76a5aa8802571cf0c862fafb3bcb40696330
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
