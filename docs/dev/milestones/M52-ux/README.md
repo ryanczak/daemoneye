@@ -23,6 +23,9 @@
 2. **Built-in base plus role.** DaemonEye owns a base prompt (tools, approvals, context) that upgrades with each release. A small editable role file sits on top. The new default role is a general shell-orchestrating agent, and SRE ships as one of the roles. Custom prompts become roles.
 3. **Chat fixes the order and streams live output.** Text always appears before the tool call it introduces, every tool call shows as soon as it starts, and the last lines of a running command update live.
 4. **All four extras are in scope:** sandbox list / stop / remove tools, slash command completion, prompt (role) management, and per-profile sandbox memory and CPU limits.
+5. **`top` shows what the chat status bar shows, in the same style:** the same glyph sets, layouts that scale to the space, and live values, through the bar's own code and not a second copy.
+6. **`daemoneye status` follows the new `top`:** the same look and the same rendering code, problems first, zero counters hidden, plain text when piped. The lifetime counters move to `daemoneye status --all`.
+7. **Sudo authorization and shells are reused.** A later sudo command runs in the shell that already authenticated, with no second password prompt, and a command uses an existing shell when it can.
 
 ## Architect proposals (PE-approved 2026-12-20)
 
@@ -64,6 +67,16 @@ Read from the code and the PE's own logs on pinky. The chat defects have not bee
 - One real frame: 17 of 20 run rows are successful cron runs, one "running" row is a run from 2026-11-08 that never finished, and that day's failed jobs appear nowhere. Schedules, next runs, failures and context use are not shown. Activity prints raw event names, UUIDs and multi-line notice bodies.
 - `list_runs` parses every file in `var/log/runs/` (11,225 on pinky) on each refresh, about half a second.
 
+- The status bar's facts (state, context, cost, turn, model, counters, grants) live in the chat client's `StatusModel`. No `top` file uses the glyph sets or the bar's fitting code, and the daemon reports no per-chat row.
+
+**`status`** (added 2026-12-20)
+- Twelve sections of raw counters, mostly zero. An unavailable sandbox is near the bottom. Colour codes are written into a pipe.
+
+**Sudo and shell reuse** (added 2026-12-20, from the PE's live daemon)
+- The reuse exists (`live_sudo_shell_for_owner`, `[shells] sudo_window`, M48), and the traced sudo commands did stay in one shell per host. The repeated prompts there were false: after `set -x` in a persistent shell, bash traces the exported `SUDO_PROMPT` with its sentinel, and `classify_prompt` matches the sentinel anywhere in the output. The answer is then typed at the shell prompt.
+- `set_sudo_ok` records an authorization whenever a sudo command ends, even when sudo failed.
+- Read in the code, a new shell opens when parallel calls find the first one busy, when `set -e` or `exit` in a command ends the shell, and for every `wait: false`.
+
 **Sandbox limits**
 - `[sandbox.limits]` is one global, restart-only pair. Profiles are already live, so per-profile limits need no restart.
 
@@ -72,13 +85,15 @@ Read from the code and the PE's own logs on pinky. The chat defects have not bee
 - **Order.** In chat, all text the model sent before a tool call is on screen before anything that call draws, for every frame kind. Text from two model calls never joins on one line.
 - **Visibility.** Every tool call shows its name and subject when it starts, however it was approved, and an auto-approved one says why (`safe`, session, config or YOLO). A call the user approved in the panel is not drawn twice.
 - **Live output.** A running foreground command shows its last lines, updated at least every second while output arrives, masked, and replaced by the final result. The transcript and the model see only the final result.
+- **Sudo and shells.** After one correct password, later sudo commands on that host run without a prompt while sudo's own authorization lasts. A password is asked for and typed only when sudo is waiting for one. One command's shell options or `exit` do not break the next command, and back-to-back commands use one shell per host.
 - **Tool awareness.** `config` and `sandboxes` tools are core. Every remaining group has a "use when" line, enforced by a test. The context names the sandbox state, profiles, hosts and connected MCP servers, and follows a `reload`. The eval's sandbox and config requests reach the right tool first, with no reminder.
 - **Prompt.** The base prompt is at most half of 2.23.0's `sre.toml` in bytes, names only tools and commands that exist (test-enforced), and is present under every role. `daemoneye` is the default role. A named agent's prompt reaches the model. No user-edited prompt file is lost on upgrade.
 - **Roles.** The agent and the user can list, show, create, edit, delete and diff roles from chat and the CLI. A role written by the agent is asked first, with a diff.
 - **`/help`.** One command table drives dispatch, `/help`, completion and the prompt's command list. `/help` groups commands by purpose, and `/help <command>` shows usage. A test fails when a command is missing from the table.
 - **Completion.** Tab completes commands and the arguments the client can know: shell ids, hosts, models, roles, skills, sessions, profiles and gates.
 - **Sandboxes.** The agent can list DaemonEye's own sandboxes without an approval (`list_sandboxes`), can stop and remove them with one, and never touches another. A profile can set `memory` and `cpus`, applied to the next sandbox without a restart.
-- **`top`.** The first screen answers: is anything wrong, what is running now, what ran and what runs next, and what it costs. Failures and firing alerts come first. Routine successes fold into per-job history. A run whose process is gone is not shown as running. A refresh does not re-read finished runs.
+- **`top`.** The first screen answers: is anything wrong, what is running now, what ran and what runs next, and what it costs. Failures and firing alerts come first. Routine successes fold into per-job history. A run whose process is gone is not shown as running. A refresh does not re-read finished runs. Each chat has a row with the status bar's facts, in the configured glyph set, that shrinks and drops parts as the bar does.
+- **`status`.** It shares `top`'s rendering and data, puts problems first, hides zero counters, prints plain text into a pipe, and keeps the lifetime counters under `--all`.
 - Issues #40, #41 and #42 are fixed.
 - All four gates are green: `cargo fmt --all`, `cargo build`, clippy `-D warnings`, `cargo test`. The live close drives chat order, live output, completion, a role switch, a named agent and `top` in a throwaway HOME, and re-runs the prompt eval against its baseline.
 
@@ -105,13 +120,15 @@ Enter opens the selected item: a shell attaches, a run or job shows its log, an 
 
 ## Phases
 
-The phases are a plan. Each is drafted against the tree its predecessors leave. Chat order comes first because it affects every session. The prompt text (05c) lands after the loader and the tool changes it describes.
+The phases are a plan. Each is drafted against the tree its predecessors leave. Chat order comes first because it affects every session. The sudo and shell work (02c, 02d), the status bar style for `top` and phase 09e were added by the PE on 2026-12-20, during phase 02a. The prompt text (05c) lands after the loader and the tool changes it describes.
 
 | #  | Phase | Status |
 |----|-------|--------|
 | 01 | chat-text-order ([phase-01-chat-text-order.md](phase-01-chat-text-order.md)): flush held text before any frame that draws, and between model calls | done |
 | 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | review      |
 | 02b | tool-visibility: the client draws them — the running tool in the live region, its panel before its output | todo |
+| 02c | sudo-reuse: only a sudo that is waiting gets a password; a real authorization is recorded and reused | todo |
+| 02d | shell-reuse: one command cannot break the shell for the next, and a busy shell is waited for briefly before a new one opens | todo |
 | 03a | live-output-daemon: a throttled, masked tail frame while a foreground command runs, local and remote | todo |
 | 03b | live-output-client: the tail drawn under the running tool, replaced by the final result | todo |
 | 04a | command-table: one table for dispatch, `/help` and `/help <command>` | todo |
@@ -127,9 +144,10 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 08a | role-tools: the agent's role tools and the `prompts` gate | todo |
 | 08b | role-commands: `daemoneye prompts` and `/prompt` list, show, create, edit, delete and diff | todo |
 | 09a | shell-state: issues #40, #41 and #42 | todo |
-| 09b | top-data: jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
-| 09c | top-screen: the new layout, colour and folding, and `--once` | todo |
+| 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
+| 09c | top-screen: the new layout, colour and folding, and `--once`, on the status bar's glyphs, two-form parts and drop ranks | todo |
 | 09d | top-drilldown: selection across sections and the detail views | todo |
+| 09e | status-refresh: `daemoneye status` on `top`'s data and rendering, and `--all` | todo |
 | 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |
 | 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
 
