@@ -337,6 +337,19 @@ fn with_shell_line(text: &str, shell_id: &str, launched: bool) -> String {
     }
 }
 
+/// Say that the command's own directory and variables did not outlive it:
+/// without this the model would expect its `cd` to hold.
+fn with_subshell_note(text: String, subshell: bool) -> String {
+    if subshell {
+        format!(
+            "{text}\n[this command could end the shell, so it ran in a subshell: its \
+             directory and variables do not carry over]"
+        )
+    } else {
+        text
+    }
+}
+
 /// The chat owner every session-less tool call shares. `daemoneye ask` sends
 /// no session id, so every one-shot ask would otherwise share the empty
 /// string by accident; a named owner keeps them together deliberately. A
@@ -1861,6 +1874,17 @@ mod tests {
             "an ordinary command is not a launch"
         );
         assert!(!is_launch(false, ""), "an empty command is not a launch");
+    }
+
+    #[test]
+    fn a_result_from_a_subshell_says_so() {
+        let text = with_subshell_note("hi".to_string(), true);
+        assert!(
+            text.starts_with("hi\n[") && text.contains("subshell"),
+            "{text}"
+        );
+        assert!(text.contains("do not carry over"), "{text}");
+        assert_eq!(with_subshell_note("hi".to_string(), false), "hi");
     }
 
     #[test]

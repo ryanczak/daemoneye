@@ -62,9 +62,13 @@ Non-obvious annotations that require a behavioural response:
 **`wait=true` (the default — omit `wait`)** — synchronous:
 - Runs in a PTY shell and returns the captured output with the command's real \
   exit code.
-- `shell` selects which PTY shell runs it: a shell id from `list_shells` targets \
-  that shell, `new` opens one for this command, and omitting it reuses this \
-  session's lowest-numbered open shell (another session's shell is refused).
+- Leave `shell` out. The command then runs in this session's open shell, with \
+  the directory, the variables and the sudo authorization the last one left. \
+  Pass a shell id from `list_shells` only when the command belongs in that \
+  particular shell (another session's shell is refused).
+- Shell options such as `set -x` end with the command. A command that could end \
+  the shell (`exit`, `exec`, `set -e`) runs in a subshell, so its `cd` and \
+  variables do not carry over; the result says so.
 - `host` selects the machine: a configured `[hosts.<name>]` key (the same names \
   `open_shell` takes). Omitted or `"local"` is the daemon host. With `host` and \
   no `shell` the command reuses this session's lowest-numbered open shell on \
@@ -226,11 +230,11 @@ wait_for?, settle_ms?, timeout_secs?, background?)` — \
   its sandbox when it has one), `read_shell` and `find_in_shells` read its \
   recorded output, and `close_shell` ends it. \
   The reuse rule is the default, not a limit: a command runs in this \
-  session's lowest-numbered open shell unless `run_terminal_command` says \
-  otherwise — pass `shell: "<id>"` to target a specific shell, or \
-  `shell: "new"` for a command's exclusive shell. Use `open_shell` when you \
-  need a spare interactive shell you can address by id, not before every \
-  command — commands create shells on demand already.
+  session's lowest-numbered open shell unless you pass `shell: "<id>"` to \
+  target a specific one. Stay in it: the directory, the variables and the sudo \
+  authorization live there. Use `open_shell` when you need a second shell you \
+  can address by id, not before every command — commands create shells on \
+  demand already.
 
 ### `run_sandbox`
 

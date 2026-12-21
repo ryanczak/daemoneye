@@ -1,7 +1,7 @@
 # Phase 02d: shell-reuse
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** review
 **Depends on:** phase-02c (done)
 **Estimated diff:** ~450 lines with tests
 **Tags:** language=rust, kind=bugfix, size=m
@@ -98,3 +98,78 @@ The reviewer drives a real chat in a throwaway HOME: `set -x`, `exit 3`, a faili
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-21 09:25 (started)
+
+Work on phase 02d has begun. Task breakdown, in the prescribed edit order:
+
+1. **Part 1 (options end with the command)** — change `wrap_command` in
+   `src/shell/pty.rs` to the measured form
+   `{ <cmd>\n}; { DE_rc=$?; set +eux; } 2>/dev/null; printf '…END … %s…' $DE_rc`
+   for `$?` shells; update the tail pins (Fact 2), add `options_do_not_carry_over`
+   and `directory_and_variables_still_carry_over`.
+2. **Part 2 (subshell for shell-ending commands)** — new pure function in
+   `src/daemon/utils/sudo.rs` (reusing the `scan_shell_command` word pieces),
+   wrapping in `run_in_shell_core` and `bg_shell`'s start before the sudo
+   prefix; result line naming the subshell; tests
+   `a_command_that_can_end_the_shell_is_recognised` (Facts 5 and 6),
+   `exit_reports_its_code_and_keeps_the_shell`, `errexit_still_stops_the_command`.
+3. **Part 3 (sudo's prompt is not output)** — strip the printed prompt before
+   masking in `shell_exec_auth.rs`; test
+   `the_first_line_after_a_sudo_prompt_is_kept`.
+4. **Part 4 (only ssh's own refusal cancels)** — rework `is_ssh_permission_denied`
+   into a host-aware decision; tests
+   `permission_denied_does_not_cancel_a_local_command`,
+   `ssh_refusal_on_a_named_host_still_gives_up`.
+5. **Part 6 (look again before opening a shell)** — `reusable_shell_for_owner`
+   re-probes every 100 ms for up to 1 s when a non-TUI program holds the
+   shell; test `a_shell_that_frees_up_is_reused` (in `session_tests.rs`).
+6. **Part 5 (reuse is what the model is told)** — `src/ai/tools/defs.rs`,
+   `assets/prompts/sre.toml`, `README.md` and `CLAUDE.md` rows; test
+   `the_command_tool_describes_reuse`.
+
+Then: hygiene caps (Fact 7 allowlist lines if needed), the five mutation
+checks, DoD commands, end-to-end evidence entry.
+
+### Update — 2026-12-21 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** `NoProgressStall` at turn 247 (100 read-only turns) with part 1 and three tests written. Parts 2 to 6 span the scanner, the run path, the prompt callback and the registry; this is the reading that stalls this executor. Part 1 was kept as written.
+
+### Update — 2026-12-21 (architect takeover, complete)
+
+- **Part 2:** `src/daemon/utils/shell_ending.rs`: `can_end_shell` and `in_subshell`. It also skips heredoc bodies, comments, arithmetic and what already runs in a subshell, so writing a script that contains `exit` is not wrapped. A fish or csh shell gets no subshell. The note is a field on `ShellRunResult`, added to the text where the shell line is, because the same text carries remote file contents.
+- **Changed from the spec:** a `wait: false` command is wrapped too, without the note, because its shell closes anyway. Test: `bg_reports_the_code_of_a_command_that_exits`.
+- **Part 3:** `strip_sudo_prompts`, also for the `*` feedback sudo-rs prints and rubs out.
+- **Part 4:** `is_ssh_login_refused(output, host)`.
+- **Part 5:** `"new"` was also offered by `open_shell`'s description and a second place in the prompt. Both are gone.
+- **Found on the way, fixed:** `command_has_sudo` missed a sudo after a line continuation (`a && \⏎ sudo b`) and after `> file` with a space. The first then hung without a password prompt; a ghost's policy uses the same function. Test: `sudo_detect_after_continuations_and_spaced_redirections`.
+- **Not covered:** `eval 'exit 1'`, `. script` where the script exits, and a function that exits and is called by a later command still end the shell. `read_shell` reads the recording, where the first word after sudo's prompt is still masked.
+- **Hygiene:** `shell_exec_tests.rs` has 2004 test lines, 4 over the cap; its line is in the allowlist.
+
+**Mutations**, each run once, its named test the only failure (`test result: FAILED. 0 passed; 1 failed`), restored and `cmp`-confirmed:
+
+1. no reset: `options_do_not_carry_over ... FAILED`
+2. `exit` not recognised: `exit_reports_its_code_and_keeps_the_shell ... FAILED`
+3. prompt kept: `the_first_line_after_a_sudo_prompt_is_kept ... FAILED`
+4. host ignored: `permission_denied_does_not_cancel_a_local_command ... FAILED`
+5. no second look: `a_shell_that_frees_up_is_reused ... FAILED`
+6. background command typed as given: `bg_reports_the_code_of_a_command_that_exits ... FAILED`
+7. no continuation arm: `sudo_detect_after_continuations_and_spaced_redirections ... FAILED`
+
+**Gates, run separately:** fmt, build, clippy and test exit 0. `test result: ok. 4876 passed; 0 failed; 10 ignored` for the lib; every other suite is `ok`.
+
+**Live**, throwaway HOME, a fake `sudo`, seven commands typed into one chat:
+
+```
+                                    before (74cab39a..02c)       after
+set -x                              s0, 0                        s0, 0
+cd /tmp && MARK=kept                s0, 0                        s0, 0
+make nothing || exit 3              shell ended, no exit code    s0, 3
+set -e; false; echo no              shell ended, no exit code    s0, 1
+pwd; echo "[$MARK]"                 HOME, []                     /tmp, [kept]
+sudo id -u                          <REDACTED>                   the uid
+sudo cat …; "Permission denied (13)"; sudo echo   cancelled      s0, 0, ran to the end
+```
+
+Before: three shells. After: one shell, one password.

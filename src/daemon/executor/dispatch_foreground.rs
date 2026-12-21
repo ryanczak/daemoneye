@@ -573,7 +573,8 @@ where
     } = a;
     let text = match run {
         Ok((shell_id, result)) => {
-            let text = with_shell_line(&result.text, shell_id.as_str(), *interactive);
+            let text = with_subshell_note(result.text, result.subshell);
+            let text = with_shell_line(&text, shell_id.as_str(), *interactive);
             crate::daemon::stats::finish_command(cmd_id, result.exit_code);
             client
                 .send(Response::ToolResult {

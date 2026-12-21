@@ -105,14 +105,30 @@ pub async fn reusable_shell_for_owner(
     // The first candidate whose live foreground is a prompt — a busy
     // shell is skipped, never removed, so the program holding it is
     // untouched. D4: the decision probes live, never the cached
-    // `last_foreground`.
-    for id in reuse_candidates(reg, owner, host) {
-        if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
-            return Some(id);
+    // `last_foreground`. A shell whose program is about to end is worth a
+    // short wait: a new one has no directory, variables or sudo authorization.
+    // A TUI or a paused job will not end by itself.
+    let give_up = tokio::time::Instant::now() + BUSY_SHELL_WAIT;
+    loop {
+        let mut may_free_up = false;
+        for id in reuse_candidates(reg, owner.clone(), host.clone()) {
+            match probe_foreground(reg, &id, PROBE_TIMEOUT).await {
+                crate::shell::Foreground::Prompt => return Some(id),
+                crate::shell::Foreground::Program { tui: false, .. } => may_free_up = true,
+                _ => {}
+            }
         }
+        if !may_free_up || tokio::time::Instant::now() >= give_up {
+            return None;
+        }
+        tokio::time::sleep(BUSY_SHELL_POLL).await;
     }
-    None
 }
+
+/// How long a busy shell is waited for before another is opened, and how often
+/// it is looked at.
+const BUSY_SHELL_WAIT: Duration = Duration::from_secs(1);
+const BUSY_SHELL_POLL: Duration = Duration::from_millis(100);
 
 /// The reuse rule's candidate set: the owner's non-dedicated, non-sandbox
 /// shells on `host`, lowest index first, dead hosts removed. A dead-host

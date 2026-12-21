@@ -68,6 +68,15 @@ pub fn exit_var(shell_name: &str) -> &'static str {
 /// printf). The closing brace keeps the group in the current shell, so `cd`
 /// and variables persist and `$?` after it is the last command's status.
 ///
+/// After the group, a second brace group saves the command's exit status and
+/// turns off `errexit`, `nounset` and `xtrace` before the END printf runs
+/// (measured on bash and dash): without it, `set -e` in one command kills the
+/// shell on the next failing one, and `set -x` traces the wrapper's own
+/// printf into every later result. `2>/dev/null` hides the cleanup's trace
+/// line, which would otherwise be part of the captured output under `set -x`.
+/// `set +o pipefail` fails in dash, so `pipefail` is left alone. The saved
+/// status, not the cleanup's, is what the marker prints.
+///
 /// A bare newline without the braces would echo `printf '\n\x1fDE_''END …'`
 /// between the command's output and the END marker — the shell reads that
 /// line only after the command has run — and the echo would become part of
@@ -79,11 +88,11 @@ pub fn exit_var(shell_name: &str) -> &'static str {
 pub fn wrap_command(cmd: &str, nonce: &Nonce, shell_name: &str) -> String {
     if exit_var(shell_name) == "$?" {
         format!(
-            "printf '\\x1fDE_''BEG {}\\x1f\\n'; {{ {}\n}}; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' {}\n",
+            "printf '\\x1fDE_''BEG {}\\x1f\\n'; {{ {}\n}}; {{ DE_rc=$?; set +eux; }} \
+             2>/dev/null; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' $DE_rc\n",
             nonce.as_str(),
             cmd,
-            nonce.as_str(),
-            exit_var(shell_name)
+            nonce.as_str()
         )
     } else {
         format!(
@@ -1121,10 +1130,10 @@ mod tests {
     fn wrap_command_uses_status_for_fish_and_question_for_others() {
         assert!(wrap_command(":", &nonce("a"), "fish").ends_with("$status\n"));
         assert!(wrap_command(":", &nonce("a"), "/usr/bin/fish").ends_with("$status\n"));
-        assert!(wrap_command(":", &nonce("a"), "bash").ends_with("$?\n"));
-        assert!(wrap_command(":", &nonce("a"), "zsh").ends_with("$?\n"));
-        assert!(wrap_command(":", &nonce("a"), "/bin/bash").ends_with("$?\n"));
-        assert!(wrap_command(":", &nonce("a"), "sh").ends_with("$?\n"));
+        assert!(wrap_command(":", &nonce("a"), "bash").ends_with("$DE_rc\n"));
+        assert!(wrap_command(":", &nonce("a"), "zsh").ends_with("$DE_rc\n"));
+        assert!(wrap_command(":", &nonce("a"), "/bin/bash").ends_with("$DE_rc\n"));
+        assert!(wrap_command(":", &nonce("a"), "sh").ends_with("$DE_rc\n"));
     }
 
     #[test]
@@ -1132,10 +1141,13 @@ mod tests {
         let heredoc = "cat <<'EOF'\nx\nEOF";
         let bash = wrap_command(heredoc, &nonce("abc"), "bash");
         assert!(
-            bash.contains("\nEOF\n}; printf"),
-            "a bash command's last line must be followed by `}}; printf`: {bash:?}"
+            bash.contains("\nEOF\n}; {"),
+            "a bash command's last line must be followed by `}}; {{ DE_rc…`: {bash:?}"
         );
-        assert!(bash.ends_with("$?\n"), "bash still ends with $?: {bash:?}");
+        assert!(
+            bash.ends_with("$DE_rc\n"),
+            "bash's marker prints the saved status: {bash:?}"
+        );
         let fish = wrap_command("echo hi", &nonce("abc"), "fish");
         assert!(
             !fish.contains("{ "),
@@ -1517,5 +1529,78 @@ mod tests {
             failed.exit_code, 3,
             "the group passes the real status through"
         );
+    }
+
+    #[test]
+    fn options_do_not_carry_over() {
+        let _home = crate::test_home_guard();
+        let mut shell =
+            PtyShell::spawn("bash", &[], (24, 80)).expect("bash available in the test env");
+
+        let set = shell
+            .run("set -eux; echo traced", Duration::from_secs(10))
+            .expect("the command with options on must complete");
+        assert_eq!(set.exit_code, 0, "echo traced exits 0");
+        let set_text = String::from_utf8_lossy(&set.output);
+        assert!(
+            set_text.contains("traced"),
+            "the traced command's own output returns: {set_text:?}"
+        );
+
+        // `nounset` off afterwards: an unset variable prints `[]`, not an error.
+        let unset = shell
+            .run("echo [$DE_NOPE]", Duration::from_secs(10))
+            .expect("the next command must run");
+        assert_eq!(unset.exit_code, 0, "echo of an unset variable exits 0");
+        let unset_text = String::from_utf8_lossy(&unset.output);
+        assert!(
+            unset_text.contains("[]"),
+            "nounset must be off after the command: {unset_text:?}"
+        );
+        assert!(
+            !unset_text.contains("+ "),
+            "xtrace must be off after the command: {unset_text:?}"
+        );
+
+        // `errexit` off afterwards: a failing command leaves the shell open.
+        let failed = shell
+            .run("false", Duration::from_secs(10))
+            .expect("a failing command must not end the shell");
+        assert_eq!(failed.exit_code, 1, "false exits 1");
+        let after = shell
+            .run("printf 'STILL_OPEN %s\\n' OK", Duration::from_secs(10))
+            .expect("the shell must still answer after a failing command");
+        let after_text = String::from_utf8_lossy(&after.output);
+        assert!(
+            after_text.contains("STILL_OPEN"),
+            "the shell survives `false`: {after_text:?}"
+        );
+        assert_eq!(after.exit_code, 0, "the next command's own exit code");
+    }
+
+    #[test]
+    fn directory_and_variables_still_carry_over() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell =
+            PtyShell::spawn("bash", &[], (24, 80)).expect("bash available in the test env");
+
+        let first = shell
+            .run(
+                &format!("cd {}; DE_CARRY=here", dir.path().to_string_lossy()),
+                Duration::from_secs(10),
+            )
+            .expect("the cd and assignment must run");
+        assert_eq!(first.exit_code, 0, "cd and assignment exit 0");
+
+        let second = shell
+            .run("pwd; echo $DE_CARRY", Duration::from_secs(10))
+            .expect("the next command must see the directory and the variable");
+        let text = String::from_utf8_lossy(&second.output);
+        assert!(
+            text.contains(dir.path().to_string_lossy().as_ref()),
+            "the directory carries over: {text:?}"
+        );
+        assert!(text.contains("here"), "the variable carries over: {text:?}");
     }
 }

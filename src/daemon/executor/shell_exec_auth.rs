@@ -346,6 +346,7 @@ where
     let host_name = host_name.to_string();
     let socket_path = std::sync::Arc::new(socket.to_path_buf());
     let sent = std::sync::Arc::clone(&attempts);
+    let printed = std::sync::Arc::clone(&sentinel);
     let mut outcome = run_command_with_prompts(
         socket,
         &wrapped_cmd,
@@ -417,7 +418,7 @@ where
                          which cannot be answered here — accept the fingerprint once from \
                          your own terminal, or wait for the new-host approval flow"
                     )),
-                    _ if is_ssh_permission_denied(&out) => PromptReply::GiveUp(format!(
+                    _ if is_ssh_login_refused(&out, &host_name) => PromptReply::GiveUp(format!(
                         "ssh authentication was refused for host {host_name}: Permission \
                          denied — the credentials given did not authenticate and the \
                          command was not executed"
@@ -428,6 +429,7 @@ where
         },
     )
     .await?;
+    strip_sudo_prompts(&mut outcome.output, &printed);
     scrub_answers(&mut outcome.output, &sent.lock().unwrap_or_log().answers);
     Ok(outcome)
 }

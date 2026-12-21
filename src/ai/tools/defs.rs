@@ -65,9 +65,12 @@ pub static TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "run_terminal_command",
         description: "Execute a bash command in one of two modes:\n\
-             - wait=true (default): runs in a dedicated PTY shell on the daemon host and \
-             waits for the command to finish, returning its captured output, exit status \
-             and shell id. Use for system diagnostics (ls, ps, df, curl, systemctl, etc.) \
+             - wait=true (default): runs in this session's open shell and waits for the \
+             command to finish, returning its captured output, exit status and shell id. \
+             The directory, variables and sudo authorization carry over to the next \
+             command; shell options such as set -x are switched off again. Only a \
+             command that could end the shell (exit, exec, set -e) runs in a subshell \
+             and keeps no cd or variables, and its result says so. Use for system diagnostics (ls, ps, df, curl, systemctl, etc.) \
              and commands that need shell features (pipes, loops, process control). For \
              reading files, prefer read_file instead. Supports sudo: the user will be \
              prompted for their password in the chat interface.\n\
@@ -101,9 +104,11 @@ pub static TOOLS: &[ToolDef] = &[
                 ty: ParamTy::Str,
                 required: false,
                 description: "Optional shell id (\"s3\") from list_shells to run the command \
-                              in (PTY backend only); or \"new\" to open a fresh shell for this \
-                              command. Omitted: the command reuses this session's \
-                              lowest-numbered open shell. A shell owned by another session \
+                              in. Leave it out unless you need one particular shell: the \
+                              command then runs in this session's open shell, with the \
+                              directory, variables and sudo authorization it already has. \
+                              For a separate shell, open one with open_shell and pass its \
+                              id. A shell owned by another session \
                               or a ghost job is refused, and a non-wait run's dedicated \
                               shell is not a target.",
             },
@@ -1205,7 +1210,7 @@ pub static TOOLS: &[ToolDef] = &[
                       **Note:** commands keep running in this session's \
                       lowest-numbered open shell unless you say otherwise — pass \
                       `shell: \"<id>\"` to run_terminal_command to target a specific \
-                      shell, or `shell: \"new\"` to make one command use a fresh shell.",
+                      shell.",
         params: &[
             ParamDef {
                 name: "host",

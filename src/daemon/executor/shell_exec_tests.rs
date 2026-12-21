@@ -1860,3 +1860,145 @@ async fn a_plain_run_records_no_sudo() {
         "a run without sudo must not record a sudo session"
     );
 }
+
+/// A command that can end the shell runs in a subshell, and its exit code is
+/// still reported. `exit 3` must read as status 3 — not as "shell exited" —
+/// and the next command must run in the same shell.
+#[tokio::test]
+async fn exit_reports_its_code_and_keeps_the_shell() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("subshell-exit".into());
+    let (id, exit3) = run_in_shell_for_test(
+        &reg,
+        owner.clone(),
+        "exit 3",
+        5,
+        None,
+        Some(20),
+        |id: ShellId| async move { spawn_with_cast(id).await.map(|_| ()) },
+    )
+    .await
+    .expect("the exit command resolves");
+    assert_eq!(
+        exit3.exit_code, 3,
+        "the exit code is reported: {}",
+        exit3.text
+    );
+    assert!(
+        exit3.subshell,
+        "the result says it ran in a subshell: {}",
+        exit3.text
+    );
+
+    let (_, heredoc_exit4) = run_in_shell_for_test(
+        &reg,
+        owner.clone(),
+        "cat <<'EOF'\nbody\nEOF\nexit 4",
+        5,
+        Some(id.as_str()),
+        Some(20),
+        |_: ShellId| async move { Ok(()) },
+    )
+    .await
+    .expect("the heredoc-and-exit command resolves");
+    assert_eq!(
+        heredoc_exit4.exit_code, 4,
+        "the exit code after a heredoc is reported: {}",
+        heredoc_exit4.text
+    );
+
+    let (next_id, after) = run_in_shell_for_test(
+        &reg,
+        owner,
+        "echo SAME_SHELL",
+        5,
+        None,
+        Some(20),
+        |_: ShellId| async move { Ok(()) },
+    )
+    .await
+    .expect("the next command runs");
+    assert_eq!(
+        next_id.as_str(),
+        id.as_str(),
+        "the shell survived the exits: next command ran in {next_id}, first was {id}"
+    );
+    assert!(
+        after.text.contains("SAME_SHELL") && !after.subshell,
+        "the shell still answers: {}",
+        after.text
+    );
+}
+
+/// `set -e` inside the command must still stop the command itself: a group
+/// turns the options off only *after* the command has run.
+#[tokio::test]
+async fn errexit_still_stops_the_command() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("subshell-errexit".into());
+    let (_, result) = run_in_shell_for_test(
+        &reg,
+        owner,
+        "set -e; false; echo no",
+        5,
+        None,
+        Some(20),
+        |id: ShellId| async move { spawn_with_cast(id).await.map(|_| ()) },
+    )
+    .await
+    .expect("the command resolves");
+    assert_eq!(result.exit_code, 1, "the command stops at `false`");
+    assert!(
+        !result.text.contains("no"),
+        "`echo no` must not run under errexit: {}",
+        result.text
+    );
+}
+
+/// The masker reads `Password:` and hides the next word, which was the first
+/// word of the command's own output. Both forms of the prompt: sudo's, which
+/// is the sentinel alone, and sudo-rs's.
+#[tokio::test]
+async fn the_first_line_after_a_sudo_prompt_is_kept() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    for (n, prompt) in ["$SUDO_PROMPT", "[sudo: $SUDO_PROMPT] Password: "]
+        .into_iter()
+        .enumerate()
+    {
+        let fake = PROMPTING.replace("\\$SUDO_PROMPT", &prompt.replace('$', "\\$"));
+        assert_eq!(fake != PROMPTING, n == 1, "{fake}");
+        let owner = Owner::Chat(format!("sudo-first-line-{n}"));
+        let (writes, mut reader) = answered_transport();
+        let mut writer = RecordingWriter::new(writes);
+        let (_, result, _) =
+            run_with_transport(&reg, owner, &fake, "sudo id -u", &mut writer, &mut reader)
+                .await
+                .expect("the command completes");
+        let want = format!("GOT_{}", CREDENTIAL.len());
+        assert_eq!(result.text.trim(), want, "{prompt}");
+    }
+}
+
+/// "Permission denied" in a command's output is that program's news, not a
+/// refused ssh login: the command runs on and its own exit code comes back.
+#[tokio::test]
+async fn permission_denied_does_not_cancel_a_local_command() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("denied-is-output".into());
+    let (_, text, _) = record_after(
+        &reg,
+        &owner,
+        SILENT,
+        "sudo true; echo 'u@h: Permission denied (publickey).'; sleep 0.5; echo AFTER; (exit 7)",
+    )
+    .await;
+    assert!(text.contains("Permission denied (publickey)"), "{text}");
+    assert!(
+        text.contains("AFTER") && text.contains("status 7"),
+        "{text}"
+    );
+}

@@ -7,6 +7,7 @@ mod log_rotation;
 mod output;
 mod response;
 mod shell;
+mod shell_ending;
 mod sudo;
 mod warnings;
 
@@ -17,6 +18,7 @@ pub use log_rotation::*;
 pub use output::*;
 pub use response::*;
 pub use shell::*;
+pub use shell_ending::*;
 pub use sudo::*;
 pub use warnings::*;
 

@@ -1812,3 +1812,49 @@ async fn live_sudo_shell_clears_an_expired_record_without_probing() {
     );
     assert_eq!(sudo_record(&reg, &id), None, "an expired record is cleared");
 }
+
+/// A shell whose program ends within the second is worth the wait: a new one
+/// has no directory, variables or sudo authorization. One that stays busy is
+/// given up on.
+#[tokio::test]
+async fn a_shell_that_frees_up_is_reused() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("frees-up".into());
+    let (id, socket) = shell_for_owner(
+        &reg,
+        owner.clone(),
+        crate::host::HostId::Local,
+        5,
+        Duration::from_secs(5),
+        spawn_in_process_host,
+    )
+    .await
+    .expect("the shell spawns");
+    let hold = |secs: &'static str| {
+        let (reg, id, socket) = (&reg, &id, &socket);
+        async move {
+            crate::shell::send_input(socket, secs.as_bytes(), Duration::from_secs(2))
+                .await
+                .expect("the program is typed in");
+            for _ in 0..100 {
+                let held = probe_foreground(reg, id, PROBE_TIMEOUT).await;
+                if matches!(held, crate::shell::Foreground::Program { tui: false, .. }) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the program never held the shell");
+        }
+    };
+    let pick = || reusable_shell_for_owner(&reg, owner.clone(), crate::host::HostId::Local);
+
+    hold("sleep 0.5\r").await;
+    let picked = pick().await.map(|id| id.to_string());
+    assert_eq!(picked, Some(id.to_string()), "the shell freed up");
+
+    hold("sleep 8\r").await;
+    let asked = std::time::Instant::now();
+    assert!(pick().await.is_none(), "a busy shell is not handed out");
+    assert!(asked.elapsed() < Duration::from_secs(3));
+}

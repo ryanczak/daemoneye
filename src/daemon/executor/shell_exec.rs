@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use crate::ai::mask_sensitive;
 use crate::daemon::utils::{
-    PromptKind, classify_prompt, classify_ssh_prompt, command_has_sudo, is_ssh_permission_denied,
-    normalize_output, sudo_password_prompt, sudo_sentinel, with_pty_prompt_sentinel,
+    PromptKind, classify_prompt, classify_ssh_prompt, command_has_sudo, in_subshell,
+    is_ssh_login_refused, normalize_output, strip_sudo_prompts, sudo_password_prompt,
+    sudo_sentinel, with_pty_prompt_sentinel,
 };
 use crate::host::connect_argv;
 use crate::ipc::{Request, Response};
@@ -82,16 +83,18 @@ pub(super) fn format_for_model(raw: &str) -> String {
 /// The plain (no-sudo) foreground run: run to completion, index a run the
 /// Ctrl-C interrupt drove to a real outcome, then map the error. Split out of
 /// `run_in_shell_core` whole.
+#[allow(clippy::too_many_arguments)]
 async fn run_plain(
     reg: &ShellRegistry,
     cmd: &str,
+    typed: &str,
     id: &ShellId,
     socket: &std::path::Path,
     marker: &str,
     applied_timeout: Duration,
     before: Option<u64>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
-    let result = run_command(socket, cmd, marker, applied_timeout).await;
+    let result = run_command(socket, typed, marker, applied_timeout).await;
     match result {
         Ok(outcome) => return finish_run(reg, cmd, id, &outcome, before).await,
         Err(e) => {
@@ -148,6 +151,8 @@ pub(crate) struct ShellRunResult {
     /// Annotated, masked, normalized. Ready to send as the tool result.
     pub text: String,
     pub exit_code: i32,
+    /// The command ran in a subshell, so its directory and variables are gone.
+    pub subshell: bool,
 }
 
 /// The hard ceiling on `run_terminal_command`'s `timeout_secs`, the same cap
@@ -194,7 +199,6 @@ where
     let has_sudo = command_has_sudo(cmd);
     let prompts = if has_sudo {
         Some(SudoPromptArgs {
-            wrapped: cmd.to_string(),
             id: prompt_id.to_string(),
             client,
         })
@@ -248,14 +252,13 @@ where
     .await
 }
 
-/// A sudo command's prompt plumbing. `wrapped` is the command **as given**:
-/// the sentinel is derived and inserted once, inside `run_sudo_command`, so
-/// the typed line carries exactly one `SUDO_PROMPT` assignment.
+/// A sudo command's prompt plumbing. The sentinel is derived and inserted
+/// once, inside `run_sudo_command`, so the typed line carries exactly one
+/// `SUDO_PROMPT` assignment.
 pub(super) struct SudoPromptArgs<'p, C>
 where
     C: super::client::ToolClient + 'p,
 {
-    wrapped: String,
     id: String,
     client: &'p mut C,
 }
@@ -570,15 +573,33 @@ where
     // exited, error), so an early `?` cannot leave the mark behind.
     let _in_flight = crate::shell::InFlightGuard::new(reg, id.clone(), cmd, now_unix());
 
-    // A command without sudo takes the plain path.
-    let Some(prompts) = prompts else {
-        return run_plain(reg, cmd, &id, &socket, &marker, applied_timeout, before).await;
+    // What is typed. The index, the logs and `in_flight` keep `cmd` as given.
+    let subshell = in_subshell(cmd, &marker);
+    let typed = subshell.as_deref().unwrap_or(cmd);
+    let marked = |(id, result): (ShellId, ShellRunResult)| {
+        let subshell = subshell.is_some();
+        (id, ShellRunResult { subshell, ..result })
     };
 
-    let wrapped = prompts.wrapped.clone();
+    // A command without sudo takes the plain path.
+    let Some(prompts) = prompts else {
+        return run_plain(
+            reg,
+            cmd,
+            typed,
+            &id,
+            &socket,
+            &marker,
+            applied_timeout,
+            before,
+        )
+        .await
+        .map(marked);
+    };
+
     let outcome = run_sudo_command(
         &socket,
-        &wrapped,
+        typed,
         &marker,
         applied_timeout,
         prompts,
@@ -597,7 +618,7 @@ where
             {
                 crate::shell::refresh_sudo_ok(reg, &id).await;
             }
-            finished
+            finished.map(marked)
         }
         Err(e) => {
             // The give-up reason must reach the AI: surface it through the same
@@ -696,6 +717,7 @@ async fn launch_interactive(
             id.as_str(),
         ),
         exit_code: 0,
+        subshell: false,
     })
 }
 
@@ -730,6 +752,7 @@ async fn finish_run(
         ShellRunResult {
             text,
             exit_code: outcome.exit_code,
+            subshell: false,
         },
     ))
 }

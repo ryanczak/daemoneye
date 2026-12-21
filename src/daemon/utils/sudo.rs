@@ -58,7 +58,7 @@ const WRAPPER_COMMANDS: [&str; 22] = [
 /// Shell keywords that, in command position, keep the *next* word there
 /// too. In argument position they are ordinary words, so `echo then sudo`
 /// does not match.
-const COMMAND_KEYWORDS: [&str; 9] = [
+pub(super) const COMMAND_KEYWORDS: [&str; 9] = [
     "if", "then", "else", "elif", "do", "while", "until", "{", "!",
 ];
 
@@ -110,6 +110,8 @@ pub(crate) fn read_shell_word(chars: &[char], start: usize) -> (ShellWord, usize
     while i < chars.len() {
         match chars[i] {
             c if is_word_delimiter(c) => break,
+            // A line continuation: the shell drops both characters.
+            '\\' if chars.get(i + 1) == Some(&'\n') => i += 2,
             '\\' if i + 1 < chars.len() => {
                 text.push(chars[i + 1]);
                 i += 2;
@@ -276,6 +278,7 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
                 i += 1;
             }
             ' ' | '\t' => i += 1,
+            '\\' if chars.get(i + 1) == Some(&'\n') => i += 2,
             // An unquoted `&` is a separator unless it opens a redirection
             // (`&>`, `&>>`), which never changes command position.
             '&' => {
@@ -304,6 +307,9 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
                     i += 1;
                 }
                 while i < chars.len() && chars[i] == '<' {
+                    i += 1;
+                }
+                while matches!(chars.get(i), Some(' ' | '\t')) {
                     i += 1;
                 }
                 // Skip the target word; it is never a command word.
@@ -495,12 +501,57 @@ pub fn classify_ssh_prompt(output: &str) -> Option<PromptKind> {
     None
 }
 
-/// True when `output` carries ssh's terminal `Permission denied` line — not a
-/// prompt: ssh has already failed and exits 255, so the caller must give up
-/// rather than keep reading. Pure; named so the give-up decision can be
-/// tested without a shell.
-pub fn is_ssh_permission_denied(output: &str) -> bool {
-    output.contains("Permission denied")
+/// True when ssh itself refused the login to `host_name`: its last line lists
+/// the methods it tried, `u@h: Permission denied (publickey,password).` Any
+/// other "Permission denied" is a program's own output. The daemon host's
+/// shell runs no ssh of ours, so nothing there is a refused login.
+pub fn is_ssh_login_refused(output: &str, host_name: &str) -> bool {
+    host_name != crate::host::HostId::Local.as_str() && output.contains("Permission denied (")
+}
+
+/// Take sudo's prompts, and the line break after each, out of a command's
+/// output: they are the daemon's question to the user, and the masker reads
+/// `Password:` and hides the word that follows. sudo prints the sentinel alone,
+/// sudo-rs as `[sudo: <sentinel>] Password: `, with a `*` for each typed
+/// character that it then rubs out. A traced assignment stays, as in
+/// [`classify_prompt`].
+pub fn strip_sudo_prompts(output: &mut Vec<u8>, sentinel: &str) {
+    const BEFORE: &[u8] = b"[sudo: ";
+    const AFTER: &[u8] = b"] Password: ";
+    let sentinel = sentinel.as_bytes();
+    let mut from = 0;
+    while let Some(found) = output[from..]
+        .windows(sentinel.len())
+        .position(|w| w == sentinel)
+    {
+        let (mut start, mut end) = (from + found, from + found + sentinel.len());
+        let line = output[..start]
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |at| at + 1);
+        if String::from_utf8_lossy(&output[line..start]).contains("SUDO_PROMPT") {
+            from = end;
+            continue;
+        }
+        if output[..start].ends_with(BEFORE) && output[end..].starts_with(AFTER) {
+            start -= BEFORE.len();
+            end += AFTER.len();
+        }
+        let feedback = output[end..]
+            .iter()
+            .take_while(|b| matches!(b, b'*' | b' ' | 0x08))
+            .count();
+        let rest = &output[end + feedback..];
+        if rest.starts_with(b"\r\n") {
+            end += feedback + 2;
+        } else if rest.starts_with(b"\n") {
+            end += feedback + 1;
+        } else if output[end..].starts_with(b" ") {
+            end += 1;
+        }
+        output.drain(start..end);
+        from = start;
+    }
 }
 
 /// Per-invocation sudo prompt sentinel. The closing bracket makes the match
@@ -687,6 +738,61 @@ mod tests {
                 "a sudo spelled across quotes or backslashes is the command sudo: {cmd:?}"
             );
         }
+    }
+
+    /// A line continuation and a space before a redirection's target do not
+    /// hide the command word after them.
+    #[test]
+    fn sudo_detect_after_continuations_and_spaced_redirections() {
+        for cmd in [
+            "apt update && \\\n  sudo apt upgrade",
+            "apt update && \\\nsudo apt upgrade",
+            "su\\\ndo id",
+            "> /tmp/out sudo id",
+        ] {
+            assert!(command_has_sudo(cmd), "{cmd:?}");
+        }
+        assert!(!command_has_sudo("ls \\\n  sudo"));
+    }
+
+    /// A refusal is ssh's own line on a named host. The same words from a
+    /// program, or on the daemon host, are output.
+    #[test]
+    fn ssh_refusal_on_a_named_host_still_gives_up() {
+        let refused = "u@h: Permission denied (publickey,password).\r\n";
+        assert!(is_ssh_login_refused(refused, "h"));
+        assert!(!is_ssh_login_refused(refused, "local"));
+        assert!(!is_ssh_login_refused(
+            "cat: /root/x: Permission denied\r\n",
+            "h"
+        ));
+    }
+
+    #[test]
+    fn a_printed_prompt_is_stripped_and_a_traced_one_is_not() {
+        let sentinel = sudo_sentinel(3);
+        for (printed, want) in [
+            (format!("[sudo: {sentinel}] Password: \r\n0\r\n"), "0\r\n"),
+            (format!("{sentinel}\r\n0"), "0"),
+            (format!("{sentinel} \r\n\r\n0"), "\r\n0"),
+            (
+                format!("[sudo: {sentinel}] Password: ***\x08 \x08\x08 \x08\r\n0"),
+                "0",
+            ),
+            (format!("{sentinel} 0"), "0"),
+            (
+                format!("a\r\n{sentinel}\r\nSorry\r\n{sentinel}\r\nb"),
+                "a\r\nSorry\r\nb",
+            ),
+        ] {
+            let mut output = printed.clone().into_bytes();
+            strip_sudo_prompts(&mut output, &sentinel);
+            assert_eq!(String::from_utf8_lossy(&output), want, "{printed:?}");
+        }
+        let traced = format!("+ export SUDO_PROMPT={sentinel}\r\n0");
+        let mut output = traced.clone().into_bytes();
+        strip_sudo_prompts(&mut output, &sentinel);
+        assert_eq!(output, traced.as_bytes());
     }
 
     /// M39 phase-05: a redirection and its target never change command

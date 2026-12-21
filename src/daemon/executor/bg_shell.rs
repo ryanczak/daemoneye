@@ -243,7 +243,11 @@ async fn finish_start(
     let before = std::fs::metadata(crate::shell::resolve_cast(shell_id.as_str(), started_unix))
         .map(|m| m.len())
         .ok();
-    let handle = match spawn_command(&socket, cmd, &marker_name, BACKGROUND_CMD_TIMEOUT).await {
+    // An `exit` in the command would end the shell before the end marker, and
+    // its exit code would be lost.
+    let subshell = crate::daemon::utils::in_subshell(cmd, &marker_name);
+    let typed = subshell.as_deref().unwrap_or(cmd);
+    let handle = match spawn_command(&socket, typed, &marker_name, BACKGROUND_CMD_TIMEOUT).await {
         Ok(handle) => handle,
         Err(e) => {
             // No completion watcher will ever be started for this run, so
@@ -811,6 +815,29 @@ mod tests {
             "a real shell id was allocated: {:?}",
             start.shell_id
         );
+    }
+
+    /// `exit` in the command would close the shell before the end marker.
+    #[tokio::test]
+    async fn bg_reports_the_code_of_a_command_that_exits() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let (_start, handle) = start_background_with(
+            &reg,
+            Owner::Chat("bg-exits".into()),
+            "echo LAST; exit 3",
+            5,
+            spawn_in_process_host,
+        )
+        .await
+        .expect("starting the command succeeds");
+        let outcome = handle
+            .outcome
+            .await
+            .expect("the reader task stays alive to deliver")
+            .expect("the command ends with its marker");
+        assert_eq!(outcome.exit_code, 3);
+        assert!(String::from_utf8_lossy(&outcome.output).contains("LAST"));
     }
 
     /// M37 live check: the status bar's ⏳ reads `dedicated && in_flight`

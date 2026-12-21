@@ -192,3 +192,25 @@ fn a_recall_summary_names_its_turn_range() {
     );
     assert!(recall(json!({"query": "shells", "turn_end": 5})).contains("shells"));
 }
+
+/// The model asked for `shell: "new"` on plain commands because the tool
+/// offered it. It is told what reuse keeps, and where a separate shell comes
+/// from.
+#[test]
+fn the_command_tool_describes_reuse() {
+    let tool = TOOLS
+        .iter()
+        .find(|t| t.name == "run_terminal_command")
+        .expect("the command tool");
+    let shell = tool
+        .params
+        .iter()
+        .find(|p| p.name == "shell")
+        .expect("the shell parameter");
+    for text in [tool.description, shell.description] {
+        assert!(!text.contains("\"new\""), "{text}");
+        assert!(!text.contains("dedicated PTY shell on"), "{text}");
+        assert!(text.contains("sudo authorization"), "{text}");
+    }
+    assert!(shell.description.contains("open_shell"));
+}
