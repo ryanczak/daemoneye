@@ -22,27 +22,13 @@ pub(crate) enum SandboxCommand<'a> {
     Usage,
 }
 
-/// Parse the rest of a `/sandbox` line: `` for a bare `/sandbox`, the
-/// profile and optional agent. `None` for a name that is not `/sandbox` —
-/// `/shells`, `/sandboxes` included — which the table's lookup already
-/// refuses; three or more words are the usage line.
-pub(crate) fn sandbox_command(query: &str) -> Option<SandboxCommand<'_>> {
-    let (row, rest) = crate::slash_commands::lookup(query)?;
-    if row.name != "/sandbox" {
-        return None;
-    }
+/// What the arguments of a `/sandbox` line ask for.
+pub(crate) fn sandbox_command(rest: &str) -> SandboxCommand<'_> {
     let mut words = rest.split_whitespace();
     match (words.next(), words.next(), words.next()) {
-        (None, _, _) => Some(SandboxCommand::List),
-        (Some(profile), None, _) => Some(SandboxCommand::Open {
-            profile,
-            agent: None,
-        }),
-        (Some(profile), Some(agent), None) => Some(SandboxCommand::Open {
-            profile,
-            agent: Some(agent),
-        }),
-        (Some(_), Some(_), Some(_)) => Some(SandboxCommand::Usage),
+        (None, _, _) => SandboxCommand::List,
+        (Some(profile), agent, None) => SandboxCommand::Open { profile, agent },
+        (Some(_), _, Some(_)) => SandboxCommand::Usage,
     }
 }
 
@@ -131,32 +117,21 @@ async fn sandbox_open_and_attach(
     }
 }
 
-/// Handle `/sandbox` from the chat loop's dispatch, next to `/shell`'s
-/// branch. Returns `false` when `query` is not a `/sandbox` line.
-pub(crate) async fn handle_sandbox_slash(
-    query: &str,
+/// `/sandbox [profile] [agent]`.
+pub(crate) async fn cmd_sandbox(
+    rest: &str,
     ctx: SlashCtx<'_>,
     stdin: &AsyncStdin,
     sigwinch: &mut tokio::signal::unix::Signal,
-) -> bool {
-    match sandbox_command(query) {
-        None => false,
-        Some(SandboxCommand::List) => {
-            sandbox_list(ctx).await;
-            true
-        }
-        Some(SandboxCommand::Usage) => {
-            note(
-                ctx.renderer,
-                &crate::slash_commands::usage(crate::slash_commands::row(
-                    crate::slash_commands::Command::Sandbox,
-                )),
-            );
-            true
-        }
-        Some(SandboxCommand::Open { profile, agent }) => {
+) {
+    match sandbox_command(rest) {
+        SandboxCommand::List => sandbox_list(ctx).await,
+        SandboxCommand::Usage => note(
+            ctx.renderer,
+            &crate::slash_commands::usage(row(Command::Sandbox)),
+        ),
+        SandboxCommand::Open { profile, agent } => {
             sandbox_open_and_attach(profile, agent, stdin, sigwinch, ctx.renderer).await;
-            true
         }
     }
 }

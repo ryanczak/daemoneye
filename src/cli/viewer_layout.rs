@@ -209,7 +209,7 @@ fn char_width(ch: char) -> usize {
 /// A hard line that is only whitespace keeps that whitespace as its one row:
 /// `has_content` is set for it up front, because `flush` writes an empty row
 /// for a line with no content, and that would lose the whitespace.
-pub(super) fn wrap_words(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for hard_line in text.split('\n') {
         if hard_line.is_empty() {

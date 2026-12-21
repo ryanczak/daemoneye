@@ -1,8 +1,7 @@
 //! The `/skills` slash command: a pure render over a scan of the skills
 //! directory, plus the parse of a `/skill <name> [args]` line. `/skill` is
-//! a model turn, not a slash command: the chat loop decides it before the
-//! slash dispatcher (`skill_line`), so it runs through the same echo,
-//! status-bar and typeahead path as typed text.
+//! a model turn: the chat loop sends it with this invocation, through the same
+//! echo, status-bar and typeahead path as typed text.
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 
 /// The description width a `/skills` row shows before eliding it.
@@ -111,21 +110,13 @@ pub(in crate::cli::commands) fn parse_skill_command(rest: &str) -> Option<(Strin
     Some((name.to_string(), args.to_string()))
 }
 
-/// Whether `query` is a `/skill` line: `None` when it is not, `Some(None)`
-/// when no name was typed (print the table's `/skill` usage line), otherwise
-/// the invocation.
-pub(in crate::cli::commands) fn skill_line(
-    query: &str,
-) -> Option<Option<crate::ipc::SkillInvocation>> {
-    let rest = match query.split_once(char::is_whitespace) {
-        Some(("/skill", rest)) => rest,
-        None if query == "/skill" => "",
-        _ => return None,
-    };
-    Some(
-        parse_skill_command(rest)
-            .map(|(name, arguments)| crate::ipc::SkillInvocation { name, arguments }),
-    )
+/// The invocation the arguments of a `/skill` line ask for; `None` without a
+/// name.
+pub(in crate::cli::commands) fn skill_invocation(
+    rest: &str,
+) -> Option<crate::ipc::SkillInvocation> {
+    parse_skill_command(rest)
+        .map(|(name, arguments)| crate::ipc::SkillInvocation { name, arguments })
 }
 
 // ── /skills ──────────────────────────────────────────────────────────────────
@@ -133,7 +124,7 @@ pub(in crate::cli::commands) fn skill_line(
 /// `/skills` — list the installed skills. Client-side: the chat client runs
 /// as the daemon's user on the daemon's host, as `/prompt` already assumes
 /// when it reads the prompts directory. No daemon request.
-pub(super) fn cmd_skills(r: &mut RatatuiRendererStdout) {
+pub(in crate::cli::commands) fn cmd_skills(r: &mut RatatuiRendererStdout) {
     let root = crate::config::skills_dir();
     let scan = crate::skills::store::scan(&root);
     let body = render_skill_list(&scan, &root);

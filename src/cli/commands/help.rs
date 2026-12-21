@@ -1,330 +1,262 @@
-//! The `/help` renderer: a pure function from the slash-command table and a
-//! width to styled lines, and the `/help <command>` renderer. Committed with
-//! `commit_styled`, so no line is wider than the pane.
+//! What `/help` shows: pure functions from the slash-command table and a width
+//! to styled lines, for `commit_styled`. No line is wider than the width.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::slash_commands::{self, Group, Row};
+use crate::cli::viewer::wrap_words;
+use crate::slash_commands::{Group, Row, TABLE, resolve, synopsis, usage};
 
-/// The plain-text footer lines under the command list.
-const FOOTER_NOTES: &[&str] = &[
+const FOOTER: [&str; 2] = [
     "/help <command> shows its usage · ctrl+o opens the full transcript · esc twice stops a turn",
     "At an approval prompt, type a message instead of an answer to redirect the agent.",
 ];
 
-fn command_style() -> Style {
-    Style::default().fg(Color::Cyan)
-}
+/// Columns before a command or a form.
+const INDENT: usize = 4;
+/// Columns between the widest command and the summaries.
+const GAP: usize = 3;
 
-fn group_style() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
-}
-
-/// The command column: name plus arguments, padded to one shared width.
-fn command_cell(r: &Row) -> String {
-    let mut cell = r.name.to_string();
-    if !r.args.is_empty() {
-        cell.push(' ');
-        cell.push_str(r.args);
-    }
-    let width = slash_commands::cell_width();
-    let pad = width.saturating_sub(cell.chars().count());
-    cell.push_str(&" ".repeat(2 + pad));
-    cell
-}
-
-/// One command row: the command cell in cyan, the summary in plain text.
-/// When the row does not fit `width`, the summary moves to the next line,
-/// indented; no line is wider than the pane.
-fn command_line(r: &Row, width: usize) -> Vec<Line<'static>> {
-    let cell = command_cell(r);
-    let cell_width = cell.chars().count();
-    let alias_text = if r.aliases.is_empty() {
-        String::new()
-    } else {
-        format!("({}) ", r.aliases.join(" "))
+/// What `/help <rest>` shows: every command, or the one `rest` names.
+pub fn help_output(rest: &str, width: usize) -> Vec<Line<'static>> {
+    let Some(word) = rest.split_whitespace().next() else {
+        return help_lines(width);
     };
-    let alias_width = alias_text.chars().count();
-    if cell_width + alias_width + r.summary.chars().count() <= width {
-        return vec![Line::from(vec![
-            Span::styled(cell, command_style()),
-            Span::styled(alias_text, Style::default().add_modifier(Modifier::DIM)),
-            Span::raw(r.summary.to_string()),
-        ])];
-    }
-    if cell_width + r.summary.chars().count() <= width {
-        return vec![Line::from(vec![
-            Span::styled(cell, command_style()),
-            Span::raw(r.summary.to_string()),
-        ])];
-    }
-    // Wrap the summary onto indented lines of at most `width` columns.
-    let cont_indent = 4;
-    let wrap_width = width.saturating_sub(cont_indent);
-    let mut lines = vec![Line::from(vec![Span::styled(cell, command_style())])];
-    let mut current = String::new();
-    for word in r.summary.split(' ') {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if candidate.chars().count() > wrap_width && !current.is_empty() {
-            lines.push(Line::from(Span::raw(current)));
-            current = word.to_string();
-        } else {
-            current = candidate;
+    match resolve(word) {
+        Some(row) => command_help_lines(row, width),
+        None => {
+            let name = word.trim_start_matches('/');
+            let text = format!("✗ no command: /{name} (try /help)");
+            let mut lines = wrapped(&text, 2, Style::default(), width);
+            lines.push(Line::default());
+            lines
         }
     }
-    if !current.is_empty() {
-        lines.push(Line::from(Span::raw(current)));
+}
+
+/// Every command, by group, then the two notes.
+fn help_lines(width: usize) -> Vec<Line<'static>> {
+    let entry = |r: &Row| (synopsis(r), r.summary);
+    let column = summary_column(TABLE.iter().map(entry), width);
+    let mut lines = Vec::new();
+    for group in Group::ALL {
+        lines.extend(wrapped(group.name(), 2, bold(), width));
+        for r in TABLE.iter().filter(|r| r.group == group) {
+            lines.extend(entry_lines(entry(r), column, width));
+        }
     }
+    lines.push(Line::default());
+    for note in FOOTER {
+        lines.extend(wrapped(note, 2, Style::default(), width));
+    }
+    lines.push(Line::default());
     lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, mut line)| {
-            if i > 0 {
-                line.spans.insert(0, Span::raw(" ".repeat(cont_indent)));
-            }
-            line
+}
+
+/// One command: its usage, its summary, its aliases and its forms.
+pub fn command_help_lines(r: &Row, width: usize) -> Vec<Line<'static>> {
+    let mut lines = wrapped(&usage(r), 2, bold(), width);
+    lines.extend(wrapped(r.summary, 2, Style::default(), width));
+    if !r.aliases.is_empty() {
+        let aliases = format!("aliases: {}", r.aliases.join(" "));
+        lines.extend(wrapped(&aliases, 2, Style::default(), width));
+    }
+    let entry = |f: &(&str, &'static str)| (f.0.to_string(), f.1);
+    let column = summary_column(r.forms.iter().map(entry), width);
+    for form in r.forms {
+        lines.extend(entry_lines(entry(form), column, width));
+    }
+    lines.push(Line::default());
+    lines
+}
+
+/// The column the summaries start at, or `None` when one of them would not fit
+/// beside its command: then every summary goes under its command.
+fn summary_column(
+    entries: impl Iterator<Item = (String, &'static str)>,
+    width: usize,
+) -> Option<usize> {
+    let (left, right) = entries.fold((0, 0), |(left, right), (name, summary)| {
+        (
+            left.max(name.chars().count()),
+            right.max(summary.chars().count()),
+        )
+    });
+    let column = INDENT + left + GAP;
+    (column + right <= width).then_some(column)
+}
+
+fn entry_lines(
+    (name, summary): (String, &'static str),
+    column: Option<usize>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let cyan = Style::default().fg(Color::Cyan);
+    if let Some(column) = column {
+        let cell = column - INDENT;
+        return vec![Line::from(vec![
+            Span::raw(" ".repeat(INDENT)),
+            Span::styled(format!("{name:<cell$}"), cyan),
+            Span::raw(summary),
+        ])];
+    }
+    let mut lines = wrapped(&name, INDENT, cyan, width);
+    lines.extend(wrapped(summary, INDENT + 2, Style::default(), width));
+    lines
+}
+
+/// `text` in rows of at most `width` columns, each after `indent` spaces.
+fn wrapped(text: &str, indent: usize, style: Style, width: usize) -> Vec<Line<'static>> {
+    let width = width.saturating_sub(indent).max(1);
+    let rows = if text.chars().count() <= width {
+        vec![text.to_string()]
+    } else {
+        wrap_words(text, width)
+    };
+    rows.into_iter()
+        .map(|row| {
+            Line::from(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(row, style),
+            ])
         })
         .collect()
 }
-/// `/help` at `width` columns: the groups in order, each command once, then
-/// the footer notes. Group names bold, commands cyan, the rest plain.
-pub fn help_lines(width: usize) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    for group in Group::ALL {
-        lines.push(Line::from(vec![
-            Span::raw("  ".to_string()),
-            Span::styled(group.name().to_string(), group_style()),
-        ]));
-        for r in slash_commands::TABLE.iter().filter(|r| r.group == group) {
-            lines.extend(command_line(r, width));
-        }
-    }
-    lines.push(Line::raw(String::new()));
-    for note in FOOTER_NOTES {
-        lines.extend(wrapped_note(note, width));
-    }
-    lines
-}
 
-/// One footer note, wrapped to `width` with a two-space indent.
-fn wrapped_note(note: &str, width: usize) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in note.split(' ') {
-        let candidate = if current.is_empty() {
-            format!("  {word}")
-        } else {
-            format!("{current} {word}")
-        };
-        if candidate.chars().count() > width && !current.is_empty() {
-            lines.push(Line::from(Span::raw(current)));
-            current = format!("  {word}");
-        } else {
-            current = candidate;
-        }
-    }
-    if !current.is_empty() {
-        lines.push(Line::from(Span::raw(current)));
-    }
-    lines
-}
-
-/// `/help <command>`: the usage line, the summary, the aliases and the forms.
-/// `None` when no command is named — the caller prints `✗ no command: /foo
-/// (try /help)`.
-pub fn command_help_lines(token: &str) -> Option<Vec<Line<'static>>> {
-    let r = slash_commands::resolve(token)?;
-    let mut lines = vec![Line::from(vec![Span::styled(
-        slash_commands::usage(r),
-        Style::default().add_modifier(Modifier::BOLD),
-    )])];
-    lines.push(Line::raw(r.summary.to_string()));
-    if !r.aliases.is_empty() {
-        lines.push(Line::raw(format!("aliases: {}", r.aliases.join(" "))));
-    }
-    for (form, what) in r.forms {
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {form}"), command_style()),
-            Span::raw(format!("  {what}")),
-        ]));
-    }
-    Some(lines)
+fn bold() -> Style {
+    Style::default().add_modifier(Modifier::BOLD)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{command_help_lines, help_lines};
-    use crate::slash_commands::{Group, TABLE};
+    use super::*;
 
-    fn plain(line: &ratatui::text::Line<'_>) -> String {
-        line.spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    /// The rendered `/help` up to the footer notes: the group headings and
-    /// the command rows.
-    fn command_rows(width: usize) -> Vec<String> {
-        let all: Vec<String> = help_lines(width).iter().map(plain).collect();
-        let end = all
+    fn text(rest: &str, width: usize) -> Vec<String> {
+        help_output(rest, width)
             .iter()
-            .position(|l| l.trim().is_empty())
-            .unwrap_or(all.len());
-        all[..end].to_vec()
-    }
-
-    /// Whether `line` names `word` as a whole word: `/skill` in a
-    /// `/skills` row does not count.
-    fn names_word(line: &str, word: &str) -> bool {
-        line.match_indices(word).any(|(i, _)| {
-            line[i + word.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_ascii_alphanumeric())
-        })
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
     }
 
     #[test]
     fn help_lists_every_command_once() {
-        let text = command_rows(80);
-        for r in TABLE {
-            let name = text
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| names_word(l, r.name))
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>();
-            assert_eq!(
-                name.len(),
-                1,
-                "{} must appear exactly once in /help: {name:?}",
-                r.name
-            );
-            let line = &text[name[0]];
-            let has_summary_here = line.contains(r.summary);
-            let has_summary_next = text.get(name[0] + 1).is_some_and(|l| l.contains(r.summary));
-            assert!(
-                has_summary_here || has_summary_next,
-                "{} must show its summary: {} / {}",
-                r.name,
-                line,
-                text.get(name[0] + 1).map(String::as_str).unwrap_or("")
-            );
-            // Under its group: the group heading above it.
-            let group_pos = text
-                .iter()
-                .position(|l| l.trim() == r.group.name())
-                .expect("the group heading is present");
-            assert!(
-                name[0] > group_pos,
-                "{} must be under group {}",
-                r.name,
-                r.group.name()
-            );
-            let next_group = text
-                .iter()
-                .skip(group_pos + 1)
-                .position(|l| Group::ALL.iter().any(|g| l.trim() == g.name()));
-            if let Some(next) = next_group {
-                assert!(
-                    name[0] < group_pos + 1 + next,
-                    "{} must sit inside group {}",
-                    r.name,
-                    r.group.name()
+        let lines = help_output("", 79);
+        let mut rows = lines.iter();
+        for group in Group::ALL {
+            let heading = rows.next().expect("a group heading");
+            assert_eq!(heading.to_string(), format!("  {}", group.name()));
+            assert_eq!(heading.spans[1].style, bold());
+            for r in TABLE.iter().filter(|r| r.group == group) {
+                let row = rows.next().expect("a command row");
+                assert_eq!(
+                    row.to_string(),
+                    format!("    {:<29}{}", synopsis(r), r.summary)
                 );
+                assert_eq!(row.spans[1].style.fg, Some(Color::Cyan));
+                assert_eq!(row.spans[2].style, Style::default());
             }
         }
-        for name in ["/runs", "/run", "/stop"] {
-            assert!(
-                text.iter().any(|l| names_word(l, name)),
-                "/help must list {name}"
-            );
-        }
-        // Footer notes render, wrapping allowed: join the wrapped lines on
-        // whitespace before matching the phrase.
-        let all: Vec<String> = help_lines(80).iter().map(plain).collect();
-        let footer = all[all.iter().position(|l| l.trim().is_empty()).unwrap_or(0)..]
-            .join(" ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            footer.contains("redirect the agent"),
-            "the approval-prompt note renders (wrapping allowed): {footer:?}"
+        assert_eq!(
+            rows.next(),
+            Some(&Line::default()),
+            "nothing else is listed"
         );
+        let shown = text("", 79);
+        assert_eq!(
+            shown[1],
+            "    /help [command]              show the commands, or one command's usage"
+        );
+        for name in ["/runs", "/run <run id>", "/stop <run id>"] {
+            let row = format!("    {name:<29}");
+            assert_eq!(shown.iter().filter(|l| l.starts_with(&row)).count(), 1);
+        }
+        let notes = shown[shown.iter().position(String::is_empty).unwrap_or(0)..].join(" ");
+        let notes: Vec<&str> = notes.split_whitespace().collect();
+        assert_eq!(notes.join(" "), FOOTER.join(" "));
     }
 
     #[test]
     fn help_fits_every_width() {
+        let every: Vec<&str> = std::iter::once("")
+            .chain(TABLE.iter().map(|r| r.name))
+            .chain(["nope"])
+            .collect();
         for width in 30..=160 {
-            let lines = help_lines(width);
-            for line in &lines {
-                let text = plain(line);
-                assert!(
-                    text.chars().count() <= width,
-                    "at width {width}: {text:?} is {} wide",
-                    text.chars().count()
-                );
+            for rest in &every {
+                for line in help_output(rest, width) {
+                    assert!(
+                        line.width() <= width,
+                        "/help {rest} at {width}: {:?}",
+                        line.to_string()
+                    );
+                }
             }
-        }
-        for width in [80, 100, 120, 160] {
-            let text: Vec<String> = help_lines(width).iter().map(plain).collect();
-            for r in TABLE {
-                let line = text
-                    .iter()
-                    .find(|l| names_word(l, r.name))
-                    .expect("every command renders");
-                assert!(
-                    line.contains(r.summary),
-                    "at width {width}, {} shows its summary on one line: {line:?}",
-                    r.name
-                );
+            // The summaries share one column, or each is under its command.
+            let shown = text("", width);
+            for r in &TABLE {
+                let beside = format!("    {:<29}{}", synopsis(r), r.summary);
+                let alone = format!("    {}", synopsis(r));
+                let wanted = if width >= 78 { &beside } else { &alone };
+                assert!(shown.contains(wanted), "at {width}: {wanted:?}: {shown:#?}");
             }
-        }
-    }
-
-    #[test]
-    fn end_to_end_render_for_the_update_log() {
-        for line in help_lines(80) {
-            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            println!("{text}");
+            let all = shown.join(" ");
+            let all: Vec<&str> = all.split_whitespace().collect();
+            for r in &TABLE {
+                assert!(all.join(" ").contains(r.summary), "at {width}: {}", r.name);
+            }
         }
     }
 
     #[test]
     fn help_for_one_command() {
-        for token in ["shells", "/shells"] {
-            let lines = command_help_lines(token).expect("shells resolves");
-            let text: Vec<String> = lines.iter().map(plain).collect();
-            assert_eq!(text[0], "usage: /shells", "{text:?}");
-            assert!(
-                text[1].contains("list the shells"),
-                "the summary follows: {text:?}"
+        for rest in ["shells", "/shells", "shells x"] {
+            assert_eq!(
+                text(rest, 79),
+                ["  usage: /shells", "  list the shells DaemonEye runs", ""]
             );
         }
-        let lines = command_help_lines("watch").expect("the alias resolves");
-        let text: Vec<String> = lines.iter().map(plain).collect();
+        for rest in ["watch", "/watch", "tail"] {
+            assert_eq!(
+                text(rest, 79),
+                [
+                    "  usage: /tail <shell id>  (see /shells)",
+                    "  watch a live shell, read-only",
+                    "  aliases: /watch",
+                    ""
+                ]
+            );
+        }
         assert_eq!(
-            text[0], "usage: /tail <shell id>  (see /shells)",
-            "{text:?}"
+            text("approvals", 79),
+            [
+                "  usage: /approvals [action]",
+                "  what the agent may do without asking",
+                "  aliases: /approval",
+                "    /approvals [list]              the gates, their modes and what is granted",
+                "    /approvals <gate> on|ask|off   override one gate for this session",
+                "    /approvals revoke <gate>       forget one gate's grants and override",
+                "    /approvals revoke all          forget them all, and turn YOLO off",
+                "    /approvals reset               the same as revoke all",
+                "    /approvals yolo on|off         turn YOLO on or off",
+                ""
+            ]
         );
-        assert!(
-            text.iter().any(|l| l.contains("aliases: /watch")),
-            "the aliases are named: {text:?}"
+        for rest in ["nope", "/nope", "nope x"] {
+            assert_eq!(text(rest, 79), ["  ✗ no command: /nope (try /help)", ""]);
+        }
+    }
+
+    #[test]
+    fn a_narrow_help_puts_the_form_above_what_it_does() {
+        assert_eq!(
+            text("session", 40)[3..8],
+            [
+                "  aliases: /sessions",
+                "    /session list",
+                "      the saved sessions",
+                "    /session save <name> [description]",
+                "    [--force]"
+            ]
         );
-        let lines = command_help_lines("approvals").expect("approvals resolves");
-        let text: Vec<String> = lines.iter().map(plain).collect();
-        assert!(
-            text.iter().any(|l| l.contains("yolo on|off")),
-            "the forms are shown: {text:?}"
-        );
-        assert!(
-            text.iter().any(|l| l.contains("<gate> on|ask|off")),
-            "every form is shown: {text:?}"
-        );
-        assert!(command_help_lines("nope").is_none());
     }
 }

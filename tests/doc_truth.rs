@@ -846,56 +846,42 @@ fn e2e_prompt_asset_tool_hygiene() {
     );
 }
 
-/// README.md's "In-chat slash commands" section: every command chat knows is
-/// documented there, backticked (`` `/log` `` or `` `/log <id>` ``), and the
-/// code's table names no command the README misses, the other way round too.
-/// The M23 shell commands sat undocumented until the milestone close — this
-/// keeps the table from falling behind `/help` again.
+/// README.md's "In-chat slash commands" table and the code's table name the
+/// same commands: one row each, whose first cell starts with the command and
+/// whose text names every alias.
 #[test]
 fn readme_lists_every_slash_command() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let readme = std::fs::read_to_string(root.join("README.md")).expect("reading README.md");
-    let start = readme
-        .find("### In-chat slash commands")
+    let (_, section) = readme
+        .split_once("\n### In-chat slash commands\n")
         .expect("README has an In-chat slash commands section");
-    let section = &readme[start..];
-    let section = &section[..section[4..].find("\n### ").map_or(section.len(), |i| i + 4)];
-    let code: std::collections::BTreeSet<String> = daemoneye::slash_commands::TABLE
-        .iter()
-        .flat_map(|r| std::iter::once(r.name).chain(r.aliases.iter().copied()))
-        .map(str::to_string)
-        .collect();
-    assert!(
-        code.len() >= 20,
-        "the table scan found too few commands to be reading the table: {code:?}"
-    );
-    // In a README table a `|` inside a cell is written `\|`, so a backticked
-    // name may end with an escaped pipe.
-    let documented: std::collections::BTreeSet<String> = code
-        .iter()
-        .filter(|c| {
-            section.contains(&format!("`{c}`"))
-                || section.contains(&format!("`{c} "))
-                || section.contains(&format!("`{c}\\|"))
-                || section.contains(&format!("`{c}\\"))
+    let section = section.split("\n### ").next().unwrap_or(section);
+    let rows: Vec<(&str, &str)> = section
+        .lines()
+        .filter_map(|line| {
+            let name = line.strip_prefix("| `")?.split(['`', ' ']).next()?;
+            Some((name, line))
         })
-        .cloned()
         .collect();
-    let missing: Vec<&String> = code.difference(&documented).collect();
-    assert!(
-        missing.is_empty(),
-        "README.md's In-chat slash commands section does not document: {missing:?}"
+
+    let mut documented: Vec<&str> = rows.iter().map(|(name, _)| *name).collect();
+    documented.sort_unstable();
+    let table = &daemoneye::slash_commands::TABLE;
+    let mut commands: Vec<&str> = table.iter().map(|r| r.name).collect();
+    commands.sort_unstable();
+    assert_eq!(
+        documented, commands,
+        "README.md's In-chat slash commands table (left) and the code's (right)"
     );
-    // The other way round: every backticked `/word` in the section is a real
-    // command or alias.
-    let word = regex::Regex::new(r"`(/[a-z]+)").expect("valid regex");
-    let unknown: Vec<String> = word
-        .captures_iter(section)
-        .map(|c| c[1].to_string())
-        .filter(|c| !code.contains(c))
-        .collect();
-    assert!(
-        unknown.is_empty(),
-        "README.md's In-chat slash commands section names commands the code does not have: {unknown:?}"
-    );
+    for r in table {
+        for alias in r.aliases {
+            assert!(
+                rows.iter()
+                    .any(|(name, line)| *name == r.name && line.contains(&format!("`{alias}`"))),
+                "README.md's {} row does not name its alias {alias}",
+                r.name
+            );
+        }
+    }
 }

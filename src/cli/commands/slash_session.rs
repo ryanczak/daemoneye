@@ -4,13 +4,13 @@ use super::*;
 
 // ── /session ─────────────────────────────────────────────────────────────────
 
-pub(super) async fn cmd_session(ctx: SlashCtx<'_>, rest: &str) {
+pub(in crate::cli::commands) async fn cmd_session(ctx: SlashCtx<'_>, rest: &str) {
     let (sub, args) = match rest.split_once(char::is_whitespace) {
         Some((s, a)) => (s, a.trim()),
         None => (rest, ""),
     };
     match sub {
-        "" | "help" => session_help(ctx.renderer),
+        "" | "help" => command_help(ctx.renderer, Command::Session),
         "list" | "ls" => session_list(ctx.renderer).await,
         "save" => session_save(ctx, args).await,
         "load" | "resume" => session_load(ctx, args).await,
@@ -21,13 +21,6 @@ pub(super) async fn cmd_session(ctx: SlashCtx<'_>, rest: &str) {
             &format!("unknown: /session {other} (try list|save|load|delete|rename)"),
         ),
     }
-}
-
-/// The `/session` help panel: what `/help session` shows.
-fn session_help(r: &mut RatatuiRendererStdout) {
-    let lines = crate::cli::commands::help::command_help_lines("session")
-        .expect("/session is in the table");
-    let _ = r.commit_styled(&lines);
 }
 
 /// The `/session list` panel: one row per saved session.
@@ -196,23 +189,13 @@ async fn session_rename(ctx: SlashCtx<'_>, args: &str) {
 
 // ── /runs, /run, /stop ───────────────────────────────────────────────────────
 
-pub(super) fn cmd_runs(r: &mut RatatuiRendererStdout) {
+pub(in crate::cli::commands) fn cmd_runs(r: &mut RatatuiRendererStdout) {
     let _ = r.commit(&crate::daemon::run::render_runs_table(
         &crate::daemon::run::list_runs(),
     ));
 }
 
-pub(super) fn cmd_run(r: &mut RatatuiRendererStdout, rest: &str) {
-    let id_text = rest.trim();
-    if id_text.is_empty() {
-        note(
-            r,
-            &crate::slash_commands::usage(crate::slash_commands::row(
-                crate::slash_commands::Command::Run,
-            )),
-        );
-        return;
-    }
+pub(in crate::cli::commands) fn cmd_run(r: &mut RatatuiRendererStdout, id_text: &str) {
     let Ok(id) = crate::daemon::run::RunId::parse(id_text) else {
         note(r, &format!("not a run id: {id_text}"));
         return;
@@ -220,17 +203,7 @@ pub(super) fn cmd_run(r: &mut RatatuiRendererStdout, rest: &str) {
     let _ = r.commit(&crate::daemon::run::run_log_tail(&id, None));
 }
 
-pub(super) fn cmd_stop(r: &mut RatatuiRendererStdout, rest: &str) {
-    let id_text = rest.trim();
-    if id_text.is_empty() {
-        note(
-            r,
-            &crate::slash_commands::usage(crate::slash_commands::row(
-                crate::slash_commands::Command::Stop,
-            )),
-        );
-        return;
-    }
+pub(in crate::cli::commands) fn cmd_stop(r: &mut RatatuiRendererStdout, id_text: &str) {
     match crate::daemon::run::request_stop(id_text) {
         Ok(_path) => note(r, &format!("stop requested for {id_text}")),
         Err(e) => note(r, &format!("✗ {e}")),

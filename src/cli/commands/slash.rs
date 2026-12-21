@@ -1,31 +1,21 @@
-//! Slash-command handling for the interactive chat loop.
+//! What the chat's slash commands do.
 //!
-//! Each command here maps to a single daemon request/response round-trip (via
-//! [`request_once`]) or to a purely client-side state change, and renders its
-//! result into scrollback through the ratatui renderer. The chat loop redraws
-//! the live region after `handle_slash` returns.
-//!
-//! Commands handled directly in `chat.rs` (and therefore *not* here): `/exit`,
-//! `/quit`, `/help`, `/clear`, `/new` — they only touch chat-loop state.
+//! Each function here is one command: a daemon request (via [`request_once`])
+//! or a client-side change, rendered into scrollback. The chat loop's dispatch
+//! (`chat_loop.rs`) picks the function, by `slash_commands::parse`, and redraws
+//! the live region after it.
 
+use crate::cli::render::terminal_width;
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 use crate::config::{Config, ModelEntry, prompts_dir};
 use crate::ipc::{Request, Response};
+use crate::slash_commands::{Command, row};
 
 #[path = "slash_skills.rs"]
 mod skills_cmd;
-use skills_cmd::cmd_skills;
-pub(super) use skills_cmd::skill_line;
+pub(super) use skills_cmd::{cmd_skills, skill_invocation};
 
 use super::ipc_client::request_once;
-
-/// Outcome of attempting to handle a slash command.
-pub(super) enum SlashOutcome {
-    /// The command was recognized and handled; redraw and continue.
-    Handled,
-    /// The input was not a recognized slash command.
-    NotACommand,
-}
 
 /// Mutable chat-loop state a slash command may read or update.
 pub(super) struct SlashCtx<'a> {
@@ -40,46 +30,15 @@ pub(super) struct SlashCtx<'a> {
     pub(super) sb: &'a mut crate::cli::status_bar::StatusModel,
 }
 
-/// Whether `cmd` looks like a command token (`/word`) rather than a path or
-/// prose fragment that merely starts with a slash (e.g. `/etc/passwd`).
-pub(super) fn is_command_shaped(cmd: &str) -> bool {
-    cmd.len() > 1
-        && cmd.starts_with('/')
-        && cmd[1..]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Dispatch a slash command. Returns [`SlashOutcome::NotACommand`] when the
-/// first token is not one of the recognized commands so the caller can decide
-/// whether to reject it (command-shaped) or send it to the LLM (prose).
-pub(super) async fn handle_slash(ctx: SlashCtx<'_>, query: &str) -> SlashOutcome {
-    use crate::slash_commands::Command;
-    let Some((row, rest)) = crate::slash_commands::lookup(query) else {
-        return SlashOutcome::NotACommand;
-    };
-    match row.id {
-        Command::Refresh => cmd_refresh(ctx.renderer).await,
-        Command::Model => cmd_model(ctx, rest).await,
-        Command::Shells => cmd_shells(ctx).await,
-        Command::Hosts => cmd_hosts(ctx).await,
-        Command::Logs => cmd_logs(ctx, rest).await,
-        Command::Approvals => cmd_approvals(ctx, rest).await,
-        Command::Prompt => cmd_prompt(ctx, rest),
-        Command::Limits => cmd_limits(ctx.renderer, ctx.session_id).await,
-        Command::Session => cmd_session(ctx, rest).await,
-        Command::Runs => cmd_runs(ctx.renderer),
-        Command::Run => cmd_run(ctx.renderer, rest),
-        Command::Stop => cmd_stop(ctx.renderer, rest),
-        Command::Skills => cmd_skills(ctx.renderer),
-        _ => return SlashOutcome::NotACommand,
-    }
-    SlashOutcome::Handled
-}
-
 /// Commit a single dim note line to scrollback.
 pub(super) fn note(r: &mut RatatuiRendererStdout, msg: &str) {
     let _ = r.commit(&format!("  {msg}\n"));
+}
+
+/// Commit what `/help <command>` shows for one command.
+fn command_help(r: &mut RatatuiRendererStdout, command: Command) {
+    let lines = super::help::command_help_lines(row(command), terminal_width());
+    let _ = r.commit_styled(&lines);
 }
 
 /// The scrollback line for a non-success daemon reply. `Error` carries a
@@ -98,7 +57,7 @@ pub(super) fn render_error(r: &mut RatatuiRendererStdout, resp: Response) {
 
 // ── /refresh ─────────────────────────────────────────────────────────────────
 
-async fn cmd_refresh(r: &mut RatatuiRendererStdout) {
+pub(super) async fn cmd_refresh(r: &mut RatatuiRendererStdout) {
     match request_once(Request::Refresh).await {
         Ok(Response::Ok) => note(r, "✓ system context refreshed"),
         Ok(other) => render_error(r, other),
@@ -108,7 +67,7 @@ async fn cmd_refresh(r: &mut RatatuiRendererStdout) {
 
 // ── /model ───────────────────────────────────────────────────────────────────
 
-async fn cmd_model(ctx: SlashCtx<'_>, rest: &str) {
+pub(super) async fn cmd_model(ctx: SlashCtx<'_>, rest: &str) {
     if rest.is_empty() {
         // List configured models, marking the active one.
         match request_once(Request::ListModels {
@@ -241,7 +200,7 @@ fn elide(s: &str, max: usize) -> String {
     format!("{kept}…")
 }
 
-async fn cmd_shells(ctx: SlashCtx<'_>) {
+pub(super) async fn cmd_shells(ctx: SlashCtx<'_>) {
     match request_once(Request::ShellList).await {
         Ok(Response::ShellList { shells }) => {
             let now = std::time::SystemTime::now()
@@ -368,7 +327,7 @@ fn render_log_list(logs: &[crate::ipc::ShellLogInfo], total: usize, now_unix: u6
     body
 }
 
-async fn cmd_logs(ctx: SlashCtx<'_>, rest: &str) {
+pub(super) async fn cmd_logs(ctx: SlashCtx<'_>, rest: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -376,15 +335,8 @@ async fn cmd_logs(ctx: SlashCtx<'_>, rest: &str) {
     let q = match parse_logs_args(rest, now) {
         Ok(q) => q,
         Err(e) => {
-            note(
-                ctx.renderer,
-                &format!(
-                    "✗ {e}  ({})",
-                    crate::slash_commands::usage(crate::slash_commands::row(
-                        crate::slash_commands::Command::Logs
-                    ))
-                ),
-            );
+            note(ctx.renderer, &format!("✗ {e}"));
+            command_help(ctx.renderer, Command::Logs);
             return;
         }
     };
@@ -450,7 +402,7 @@ fn render_host_list(hosts: &[HostView], shells: Option<&[crate::ipc::ShellInfo]>
     body
 }
 
-async fn cmd_hosts(ctx: SlashCtx<'_>) {
+pub(super) async fn cmd_hosts(ctx: SlashCtx<'_>) {
     let cfg = crate::config::Config::load().unwrap_or_default();
     let control = crate::config::ssh_dir();
     let mut names: Vec<&String> = cfg.hosts.keys().collect();
@@ -483,7 +435,7 @@ async fn cmd_hosts(ctx: SlashCtx<'_>) {
 
 // ── /approvals ───────────────────────────────────────────────────────────────
 
-fn cmd_approvals(ctx: SlashCtx<'_>, rest: &str) -> impl Future<Output = ()> {
+pub(super) fn cmd_approvals(ctx: SlashCtx<'_>, rest: &str) -> impl Future<Output = ()> {
     let reply = request_once(Request::Approvals {
         session_id: ctx.session_id.to_string(),
         args: rest.trim().to_string(),
@@ -521,7 +473,7 @@ pub(super) fn show_approvals(r: &mut RatatuiRendererStdout, shown: ApprovalsShow
 
 // ── /prompt ──────────────────────────────────────────────────────────────────
 
-fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
+pub(super) fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
     if rest.is_empty() {
         let mut body = Vec::new();
         let active = ctx.current_prompt.as_deref().unwrap_or("(daemon default)");
@@ -585,7 +537,7 @@ fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
 
 // ── /limits ──────────────────────────────────────────────────────────────────
 
-async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) {
+pub(super) async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) {
     match request_once(Request::QueryLimits {
         session_id: session_id.to_string(),
     })
@@ -645,7 +597,7 @@ async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) {
 
 #[path = "slash_session.rs"]
 mod session;
-use session::{cmd_run, cmd_runs, cmd_session, cmd_stop};
+pub(super) use session::{cmd_run, cmd_runs, cmd_session, cmd_stop};
 
 #[path = "slash_sandbox.rs"]
 pub(crate) mod sandbox;
@@ -932,22 +884,6 @@ mod tests {
     }
 
     #[test]
-    fn command_shaped_accepts_plain_commands() {
-        assert!(is_command_shaped("/pane"));
-        assert!(is_command_shaped("/session"));
-        assert!(is_command_shaped("/model"));
-        assert!(is_command_shaped("/a-b_c"));
-    }
-
-    #[test]
-    fn command_shaped_rejects_paths_and_prose() {
-        assert!(!is_command_shaped("/etc/passwd"));
-        assert!(!is_command_shaped("/"));
-        assert!(!is_command_shaped("/path/to/file"));
-        assert!(!is_command_shaped("not a command"));
-    }
-
-    #[test]
     fn error_line_passes_through_daemon_error() {
         assert_eq!(error_line(&Response::Error("boom".into())), "✗ boom");
     }
@@ -968,45 +904,30 @@ mod tests {
 
     #[test]
     fn sandbox_command_parses_list_open_and_agent() {
+        use sandbox::{SandboxCommand, sandbox_command};
+        assert_eq!(sandbox_command(""), SandboxCommand::List);
         assert_eq!(
-            sandbox::sandbox_command("/sandbox"),
-            Some(sandbox::SandboxCommand::List)
-        );
-        assert_eq!(
-            sandbox::sandbox_command("/sandbox dev"),
-            Some(sandbox::SandboxCommand::Open {
+            sandbox_command("dev"),
+            SandboxCommand::Open {
                 profile: "dev",
                 agent: None
-            })
+            }
         );
         assert_eq!(
-            sandbox::sandbox_command("  /sandbox  dev  claude "),
-            Some(sandbox::SandboxCommand::Open {
+            sandbox_command("dev  claude"),
+            SandboxCommand::Open {
                 profile: "dev",
                 agent: Some("claude")
-            })
+            }
         );
     }
 
     #[test]
-    fn sandbox_command_refuses_extra_words_and_other_commands() {
+    fn sandbox_command_refuses_extra_words() {
         assert_eq!(
-            sandbox::sandbox_command("/sandbox a b c"),
-            Some(sandbox::SandboxCommand::Usage)
+            sandbox::sandbox_command("a b c"),
+            sandbox::SandboxCommand::Usage
         );
-        for other in [
-            "/sandboxes",
-            "/sandboxx",
-            "sandbox dev",
-            "/shells",
-            "/sandbox?",
-        ] {
-            assert_eq!(
-                sandbox::sandbox_command(other),
-                None,
-                "{other:?} is not /sandbox"
-            );
-        }
     }
 
     #[test]

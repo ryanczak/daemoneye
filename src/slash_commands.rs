@@ -1,8 +1,7 @@
-//! The one table of the chat's slash commands. Every command the chat knows
-//! is a row here: the dispatch matches on the row's id, `/help` renders from
-//! the table, and `/help <command>` and the usage lines read a row's fields.
-//! Data and pure functions only — no terminal code — so the daemon can read
-//! the same table.
+//! The one table of the chat's slash commands, and what the chat does with a
+//! typed line: [`parse`] is the decision the dispatch runs, `/help` and the
+//! usage lines read the rows. Data and pure functions only — no terminal code —
+//! so the daemon can read the same table.
 
 /// One chat slash command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,8 +71,8 @@ pub struct Row {
     pub forms: &'static [(&'static str, &'static str)],
 }
 
-/// Every chat slash command, in `/help` order.
-pub const TABLE: &[Row] = &[
+/// Every chat slash command, in `/help` order, which is the order of [`Command`].
+pub static TABLE: [Row; 23] = [
     Row {
         id: Command::Help,
         name: "/help",
@@ -103,11 +102,17 @@ pub const TABLE: &[Row] = &[
         summary: "save, load, list, rename or delete sessions",
         see: None,
         forms: &[
-            ("list", "the saved sessions"),
-            ("save <name> [description] [--force]", "save this session"),
-            ("load <name> [--force]", "switch to a saved session"),
-            ("delete <name>", "forget a saved session"),
-            ("rename <old> <new>", "rename a saved session"),
+            ("/session list", "the saved sessions"),
+            (
+                "/session save <name> [description] [--force]",
+                "save this session",
+            ),
+            (
+                "/session load <name> [--force]",
+                "switch to a saved session",
+            ),
+            ("/session delete <name>", "delete a saved session"),
+            ("/session rename <old> <new>", "rename a saved session"),
         ],
     },
     Row {
@@ -169,12 +174,24 @@ pub const TABLE: &[Row] = &[
         summary: "what the agent may do without asking",
         see: None,
         forms: &[
-            ("[list]", "the gates, their modes and this session's grants"),
-            ("<gate> on|ask|off", "override one gate for this session"),
-            ("revoke <gate>", "forget one gate's grant and override"),
-            ("revoke all", "forget every grant and override"),
-            ("reset", "same as revoke all"),
-            ("yolo on|off", "turn YOLO on or off"),
+            (
+                "/approvals [list]",
+                "the gates, their modes and what is granted",
+            ),
+            (
+                "/approvals <gate> on|ask|off",
+                "override one gate for this session",
+            ),
+            (
+                "/approvals revoke <gate>",
+                "forget one gate's grants and override",
+            ),
+            (
+                "/approvals revoke all",
+                "forget them all, and turn YOLO off",
+            ),
+            ("/approvals reset", "the same as revoke all"),
+            ("/approvals yolo on|off", "turn YOLO on or off"),
         ],
     },
     Row {
@@ -236,8 +253,11 @@ pub const TABLE: &[Row] = &[
         summary: "type into a live shell",
         see: Some("/shells"),
         forms: &[
-            ("ctrl-]", "leaves (set by [chat] attach_detach_key)"),
-            ("shift-pgup", "scrolls back"),
+            (
+                "ctrl-]",
+                "leave the shell ([chat] attach_detach_key sets the key)",
+            ),
+            ("shift-pgup", "scroll back"),
         ],
     },
     Row {
@@ -281,7 +301,7 @@ pub const TABLE: &[Row] = &[
         forms: &[
             ("[host]", "one host's recordings"),
             ("--owner chat|ghost|adopted", "whose shells"),
-            ("--since 2h", "an age window"),
+            ("--since 2h", "not older than this (s, m, h or d)"),
         ],
     },
     Row {
@@ -292,7 +312,10 @@ pub const TABLE: &[Row] = &[
         group: Group::Shells,
         summary: "open one recording",
         see: Some("/logs"),
-        forms: &[("n / p", "step through the commands"), ("space", "replays")],
+        forms: &[
+            ("n / p", "step through the commands"),
+            ("space", "replay the command"),
+        ],
     },
     Row {
         id: Command::Runs,
@@ -328,122 +351,131 @@ pub const TABLE: &[Row] = &[
 
 /// The row for one command id.
 pub fn row(id: Command) -> &'static Row {
-    TABLE
-        .iter()
-        .find(|r| r.id == id)
-        .unwrap_or_else(|| unreachable_row(id))
+    &TABLE[id as usize]
 }
 
-#[cold]
-#[inline(never)]
-fn unreachable_row(id: Command) -> ! {
-    panic!("no table row for {id:?}")
+/// What the chat does with one typed line.
+pub enum Parsed<'a> {
+    /// Text for the model.
+    Prose,
+    /// Shaped like a command, but none: its first word.
+    Unknown(&'a str),
+    /// A command that got arguments it does not take, or none where it needs
+    /// one: show its usage and do nothing.
+    Usage(&'static Row),
+    /// A command and its arguments, trimmed.
+    Run(Command, &'a str),
 }
 
-/// Which command a typed line is, and the rest of the line after the name or
-/// alias, trimmed. `None` when the line is prose.
+/// The chat's decision for a typed line, before anything acts on it.
 ///
-/// The first word decides, by name or alias: `/shellsx` is not `/shells`. The
-/// bare words `help`, `?`, `exit` and `quit` are commands only when they are
-/// the whole line — `help me debug this` is prose.
-pub fn lookup(line: &str) -> Option<(&'static Row, &str)> {
-    let trimmed = line.trim();
-    let (first, rest) = match trimmed.split_once(char::is_whitespace) {
-        Some((f, r)) => (f, r.trim()),
-        None => (trimmed, ""),
+/// `/tail`, `/log`, `/attach` and `/shell` take one word; what follows it is
+/// ignored.
+pub fn parse(line: &str) -> Parsed<'_> {
+    let Some((row, rest)) = lookup(line) else {
+        let first = line.split_whitespace().next().unwrap_or("");
+        return if is_command_shaped(first) {
+            Parsed::Unknown(first)
+        } else {
+            Parsed::Prose
+        };
     };
-    for r in TABLE {
-        if r.name == first {
-            return Some((r, rest));
-        }
-        if r.aliases.contains(&first) {
-            // A bare word is an alias only of the whole line.
-            if !first.starts_with('/') && !rest.is_empty() {
-                continue;
-            }
-            return Some((r, rest));
-        }
+    let takes_none = row.args.is_empty();
+    let needs_one = row.args.starts_with('<');
+    if (takes_none && !rest.is_empty()) || (needs_one && rest.is_empty()) {
+        return Parsed::Usage(row);
     }
-    None
+    let one_word = matches!(
+        row.id,
+        Command::Tail | Command::Log | Command::Attach | Command::Shell
+    );
+    let rest = if one_word {
+        rest.split_whitespace().next().unwrap_or("")
+    } else {
+        rest
+    };
+    Parsed::Run(row.id, rest)
 }
 
-/// The row a `/help <command>` token names: with or without the slash, or an
-/// alias. Only the first word counts.
-pub fn resolve(token: &str) -> Option<&'static Row> {
-    let word = token.split_whitespace().next()?;
-    if word.is_empty() {
-        return None;
-    }
-    let line = if word.starts_with('/') {
-        word.to_string()
-    } else {
-        format!("/{word}")
-    };
-    lookup(&line).map(|(r, _)| r)
+/// Whether `word` looks like a command (`/word`) rather than a path or prose
+/// that merely starts with a slash (`/etc/passwd`).
+fn is_command_shaped(word: &str) -> bool {
+    word.strip_prefix('/').is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+/// Which command a line is, by its first word, and the rest of the line,
+/// trimmed. The bare words `help`, `?`, `exit` and `quit` are commands only
+/// when they are the whole line: `help me debug this` is prose.
+fn lookup(line: &str) -> Option<(&'static Row, &str)> {
+    let line = line.trim();
+    let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let rest = rest.trim();
+    let row = TABLE
+        .iter()
+        .find(|r| r.name == first || r.aliases.contains(&first))?;
+    (first.starts_with('/') || rest.is_empty()).then_some((row, rest))
+}
+
+/// The command `/help <word>` names: by name or alias, with or without the
+/// slash.
+pub fn resolve(word: &str) -> Option<&'static Row> {
+    let name = word.trim_start_matches('/');
+    TABLE.iter().find(|r| {
+        std::iter::once(&r.name)
+            .chain(r.aliases)
+            .any(|n| n.trim_start_matches('/') == name)
+    })
 }
 
 /// The usage line for one command:
 /// `usage: /tail <shell id>  (see /shells)`.
 pub fn usage(r: &Row) -> String {
-    let mut s = format!("usage: {}", r.name);
-    if !r.args.is_empty() {
-        s.push(' ');
-        s.push_str(r.args);
-    }
-    if let Some(see) = r.see {
-        s.push_str(&format!("  (see {see})"));
-    }
-    s
+    let see = r.see.map_or(String::new(), |s| format!("  (see {s})"));
+    format!("usage: {}{see}", synopsis(r))
 }
 
-/// The width of the `/help` command column: the widest name-with-arguments.
-pub fn cell_width() -> usize {
-    TABLE
-        .iter()
-        .map(|r| r.name.chars().count() + args_width(r))
-        .max()
-        .unwrap_or(0)
-}
-
-fn args_width(r: &Row) -> usize {
+/// The name and its arguments: `/tail <shell id>`.
+pub fn synopsis(r: &Row) -> String {
     if r.args.is_empty() {
-        0
+        r.name.to_string()
     } else {
-        r.args.chars().count() + 1
+        format!("{} {}", r.name, r.args)
     }
 }
 
-/// Whether a command that takes no arguments was given some
-/// (`/clear all`, `/limits reset`): the dispatch shows the usage line and
-/// does nothing.
-pub fn refuses_args(r: &Row, rest: &str) -> bool {
-    r.args.is_empty() && !rest.is_empty()
-}
-
-/// Whether the line reaches the model and is therefore echoed: only a
-/// `/skill` line and prose are.
+/// Whether a line is echoed into the chat as the user's turn: only what
+/// reaches the model is, prose and a `/skill` line.
 pub fn echoes(line: &str) -> bool {
-    match lookup(line) {
-        None => true,
-        Some((r, _)) => r.id == Command::Skill,
-    }
+    matches!(parse(line), Parsed::Prose | Parsed::Run(Command::Skill, _))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Command, Group, TABLE, cell_width, echoes, lookup, refuses_args, resolve, row, usage,
-    };
+    use super::*;
+
+    /// What `parse` says, in one comparable word.
+    fn said(line: &str) -> String {
+        match parse(line) {
+            Parsed::Prose => "prose".to_string(),
+            Parsed::Unknown(word) => format!("unknown {word}"),
+            Parsed::Usage(r) => usage(r),
+            Parsed::Run(id, rest) => format!("{id:?}({rest})"),
+        }
+    }
 
     #[test]
     fn every_name_and_alias_is_unique() {
         let mut seen: Vec<&str> = Vec::new();
-        for r in TABLE {
+        for (i, r) in TABLE.iter().enumerate() {
+            assert_eq!(r.id as usize, i, "{} is not in its place", r.name);
             assert!(r.name.starts_with('/'), "{} must start with '/'", r.name);
             seen.push(r.name);
-            for alias in r.aliases {
-                seen.push(alias);
-            }
+            seen.extend(r.aliases);
             if let Some(see) = r.see {
                 assert!(
                     TABLE.iter().any(|t| t.name == see),
@@ -455,59 +487,18 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), len, "names and aliases must be unique");
-        for id in [
-            Command::Help,
-            Command::Clear,
-            Command::Session,
-            Command::Exit,
-            Command::Model,
-            Command::Prompt,
-            Command::Skills,
-            Command::Skill,
-            Command::Approvals,
-            Command::Limits,
-            Command::Refresh,
-            Command::Shells,
-            Command::Shell,
-            Command::Sandbox,
-            Command::Attach,
-            Command::Agents,
-            Command::Tail,
-            Command::Hosts,
-            Command::Logs,
-            Command::Log,
-            Command::Runs,
-            Command::Run,
-            Command::Stop,
-        ] {
-            row(id);
-        }
     }
 
     #[test]
     fn a_line_finds_its_command() {
-        for r in TABLE {
-            let (found, rest) = lookup(r.name).expect("every name looks up");
-            assert_eq!(found.id, r.id);
-            assert_eq!(rest, "", "a bare name has no rest");
-            if r.name.starts_with('/') {
-                let line = format!("{}   word", r.name);
-                let (found, rest) = lookup(&line).expect("name with a word after it");
-                assert_eq!(found.id, r.id);
-                assert_eq!(rest, "word", "the rest comes back trimmed");
-            }
-            for alias in r.aliases {
-                let (found, rest) = lookup(alias).expect("every alias looks up");
-                assert_eq!(found.id, r.id);
-                assert_eq!(rest, "");
-                // A bare-word alias (`help`, `?`, `exit`, `quit`) is a
-                // command only when it is the whole line; a `/` alias takes
-                // words after it.
-                if alias.starts_with('/') {
-                    let line = format!("{alias} tail words");
-                    let (found, rest) = lookup(&line).expect("alias with words after it");
-                    assert_eq!(found.id, r.id);
-                    assert_eq!(rest, "tail words");
+        for r in &TABLE {
+            for name in std::iter::once(&r.name).chain(r.aliases) {
+                let (found, rest) = lookup(name).expect("every name looks up");
+                assert_eq!((found.id, rest), (r.id, ""), "{name}");
+                if name.starts_with('/') {
+                    let line = format!("  {name}   two  words ");
+                    let (found, rest) = lookup(&line).expect("a name with words after it");
+                    assert_eq!((found.id, rest), (r.id, "two  words"), "{line:?}");
                 }
             }
         }
@@ -518,96 +509,103 @@ mod tests {
         for line in [
             "help me debug this",
             "exit code 3?",
+            "? what",
+            "quit now",
             "/etc/hosts is missing",
-            "/shellsx",
-            "/logs-x",
+            "/",
             "shell pinky",
+            "log",
             "",
             "   ",
         ] {
-            assert!(
-                lookup(line).is_none(),
-                "{line:?} must not look up as a command"
-            );
+            assert_eq!(said(line), "prose", "{line:?}");
+        }
+        for word in [
+            "/shellsx",
+            "/logs-x",
+            "/HELP",
+            "/sandboxes",
+            "/skillset",
+            "/a_b",
+        ] {
+            assert_eq!(said(word), format!("unknown {word}"));
+            assert_eq!(said(&format!("{word} x")), format!("unknown {word}"));
         }
     }
 
     #[test]
     fn a_command_without_arguments_refuses_them() {
-        assert!(
-            refuses_args(row(Command::Clear), "all"),
-            "/clear all refused"
-        );
-        assert!(
-            refuses_args(row(Command::Limits), "reset"),
-            "/limits reset refused"
-        );
-        assert!(!refuses_args(row(Command::Clear), ""), "/clear runs");
-        assert!(
-            !refuses_args(row(Command::Model), "deepseek"),
-            "/model takes a name"
-        );
-        let (r, rest) = lookup("/clear all").expect("still the clear command");
-        assert_eq!(r.id, Command::Clear);
-        assert_eq!(rest, "all");
+        for r in TABLE.iter().filter(|r| r.args.is_empty()) {
+            assert_eq!(said(&format!("{} x", r.name)), usage(r));
+            assert_eq!(said(r.name), format!("{:?}()", r.id));
+        }
+        assert_eq!(said("/clear all"), "usage: /clear");
+        assert_eq!(said("/new x"), "usage: /clear");
+        assert_eq!(said("/exit now"), "usage: /exit");
+        assert_eq!(said("/agents s3"), "usage: /agents");
+        assert_eq!(said("/limits reset"), "usage: /limits");
+        assert_eq!(said("/clear"), "Clear()");
+        assert_eq!(said("/model deepseek"), "Model(deepseek)");
+    }
+
+    #[test]
+    fn a_command_that_needs_an_argument_shows_its_usage_without_one() {
+        assert_eq!(said("/tail"), "usage: /tail <shell id>  (see /shells)");
+        assert_eq!(said("/watch  "), "usage: /tail <shell id>  (see /shells)");
+        assert_eq!(said("/log"), "usage: /log <log id>  (see /logs)");
+        assert_eq!(said("/run"), "usage: /run <run id>  (see /runs)");
+        assert_eq!(said("/stop"), "usage: /stop <run id>  (see /runs)");
+        assert_eq!(said("/skill"), "usage: /skill <name> [args]  (see /skills)");
+        assert_eq!(said("/attach"), "Attach()", "a bare /attach is the picker");
+        assert_eq!(said("/sandbox"), "Sandbox()", "a bare /sandbox lists");
+    }
+
+    #[test]
+    fn a_shell_or_log_id_is_one_word() {
+        assert_eq!(said("/tail s3 x"), "Tail(s3)");
+        assert_eq!(said("/log s3-17 x"), "Log(s3-17)");
+        assert_eq!(said("/attach s3 x"), "Attach(s3)");
+        assert_eq!(said("/shell pinky x"), "Shell(pinky)");
+        assert_eq!(said("/skill pdf a b"), "Skill(pdf a b)");
+        assert_eq!(said("/sandbox dev claude x"), "Sandbox(dev claude x)");
     }
 
     #[test]
     fn only_model_turns_are_echoed() {
-        for r in TABLE {
-            if r.id == Command::Skill {
-                continue;
+        for r in TABLE.iter().filter(|r| r.id != Command::Skill) {
+            for name in std::iter::once(&r.name).chain(r.aliases) {
+                assert!(!echoes(name), "{name} is handled in the chat");
             }
-            assert!(
-                !echoes(r.name),
-                "{} is handled locally and must not be echoed",
-                r.name
-            );
         }
-        assert!(
-            echoes("/skill probe hello"),
-            "a /skill line is a model turn"
-        );
-        assert!(echoes("help me debug this"), "prose is echoed");
-        assert!(echoes("/etc/hosts is missing"), "a path is prose");
+        assert!(echoes("/skill probe hello"));
+        assert!(!echoes("/skill"), "a bare /skill shows its usage");
+        assert!(echoes("help me debug this"));
+        assert!(echoes("/etc/hosts is missing"));
     }
 
     #[test]
-    fn resolve_takes_the_slash_or_the_bare_name_or_an_alias() {
-        assert_eq!(resolve("shells").map(|r| r.id), Some(Command::Shells));
-        assert_eq!(resolve("/shells").map(|r| r.id), Some(Command::Shells));
-        assert_eq!(resolve("watch").map(|r| r.id), Some(Command::Tail));
-        assert_eq!(resolve("/watch  ").map(|r| r.id), Some(Command::Tail));
-        assert!(resolve("nope").is_none(), "unknown names do not resolve");
+    fn resolve_takes_a_name_or_an_alias_with_or_without_the_slash() {
+        for word in ["/tail", "tail", "/watch", "watch"] {
+            assert_eq!(resolve(word).map(|r| r.id), Some(Command::Tail), "{word}");
+        }
+        assert_eq!(resolve("?").map(|r| r.id), Some(Command::Help));
+        assert!(resolve("nope").is_none());
         assert!(resolve("").is_none());
     }
 
     #[test]
-    fn usage_names_the_command_its_arguments_and_its_see() {
-        assert_eq!(
-            usage(row(Command::Tail)),
-            "usage: /tail <shell id>  (see /shells)"
-        );
-        assert_eq!(usage(row(Command::Clear)), "usage: /clear");
-        assert_eq!(
-            usage(row(Command::Skill)),
-            "usage: /skill <name> [args]  (see /skills)"
-        );
+    fn command_shaped_accepts_plain_commands() {
+        assert!(is_command_shaped("/pane"));
+        assert!(is_command_shaped("/session"));
+        assert!(is_command_shaped("/model"));
+        assert!(is_command_shaped("/a-b_c"));
     }
 
     #[test]
-    fn the_column_is_as_wide_as_the_wideest_arguments() {
-        assert_eq!(cell_width(), "/sandbox [profile] [agent]".len());
-    }
-
-    #[test]
-    fn every_group_holds_its_commands() {
-        for group in Group::ALL {
-            assert!(
-                TABLE.iter().any(|r| r.group == group),
-                "group {} must not be empty",
-                group.name()
-            );
-        }
+    fn command_shaped_rejects_paths_and_prose() {
+        assert!(!is_command_shaped("/etc/passwd"));
+        assert!(!is_command_shaped("/"));
+        assert!(!is_command_shaped("/path/to/file"));
+        assert!(!is_command_shaped("not a command"));
     }
 }

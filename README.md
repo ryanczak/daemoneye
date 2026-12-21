@@ -683,8 +683,8 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 
 | Command | Description |
 |---|---|
-| `/help` | Show the in-app command list (aliases: `help`, `?`, `/?`) |
-| `/exit` | Quit the chat session (aliases: `/quit`; bare `exit` / `quit` typed alone) |
+| `/help [command]` | Show the in-app command list, or one command's usage and forms (aliases: `help`, `?`, `/?`) |
+| `/exit` | Quit the chat session (aliases: `/quit`, `exit`, `quit`) |
 | `/clear` | Reset the session (alias: `/new`) |
 | `/refresh` | Resync host context |
 | `/model` | List or switch the active model (alias: `/models`) |
@@ -1261,7 +1261,7 @@ Controls how many tool calls the AI can make per turn and per session, and how m
 | `total_tool_calls_per_turn` | integer | `0` | Hard cap on all non-approval tool calls within one turn. `0` = unlimited. |
 | `tool_result_chars` | integer | `16000` | Maximum characters of output fed back to the AI per tool result. Longer results are truncated. `0` = unlimited. |
 | `max_turns` | integer | `0` | Maximum AI turns per interactive chat session. Ghost shells use `ghost.max_ghost_turns` instead. `0` = unlimited. |
-| `max_tool_calls_per_session` | integer | `0` | Cumulative cap on non-approval tool calls across the entire session. `0` = unlimited. Reset with `/limits reset` in chat. |
+| `max_tool_calls_per_session` | integer | `0` | Cumulative cap on non-approval tool calls across the entire session. `0` = unlimited. |
 | `turn_timeout` | duration | `"0s"` | Wall-clock ceiling on a single chat turn, including tool execution. On expiry the turn aborts with a visible error naming the limit. `0s` = no deadline. Ghost shells use their own 300 s per-turn bound instead. |
 
 Per-tool overrides via `[limits.per_tool]` let you raise or lower `per_tool_batch` for specific tools:
@@ -1272,8 +1272,7 @@ read_file         = 200   # allow more read_file calls than the global batch cap
 search_repository = 25    # tighten search calls
 ```
 
-Use `/limits` in the chat to inspect the active values and live session counters. Use `/limits reset` to zero the per-session tool counter without ending the session.
-
+Use `/limits` in the chat to inspect the active values and live session counters.
 There is deliberately **no message-count cap** on session history. History length is governed entirely by token pressure — see `[compaction]` below.
 
 ### `[compaction]` section
@@ -1446,13 +1445,11 @@ Controls named session persistence — saving and resuming conversation history 
 
 | Command | Description |
 |---|---|
-| `/session save [name]` | Save the current conversation under `name` (prompts if omitted) |
-| `/session tag [name]` | Alias for `/session save` |
-| `/session load <name>` | Resume a previously saved session (replaces current history) |
+| `/session save <name> [description] [--force]` | Save the current conversation under `name` |
+| `/session load <name> [--force]` | Resume a previously saved session (replaces current history) |
 | `/session list` | List all saved sessions with turn counts and descriptions |
 | `/session rename <old> <new>` | Rename a saved session |
 | `/session delete <name>` | Delete a saved session |
-| `/session diff [name]` | Show a summary of what changed since the session was last saved |
 
 Artifacts (runbooks, scripts, memories) created during a named session are tagged with `session_origin: "<name>"` in their frontmatter, so you can trace which session produced them. On first save, any artifacts created before the session was named are retroactively tagged.
 
