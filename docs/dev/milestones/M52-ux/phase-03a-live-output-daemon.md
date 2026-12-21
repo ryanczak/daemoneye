@@ -1,7 +1,7 @@
 # Phase 03a: live-output-daemon
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** phase-02e (done)
 **Estimated diff:** ~350 lines with tests
 **Tags:** language=rust, kind=feature, size=m
@@ -340,7 +340,7 @@ Beside the phase: the masker did not know `-----BEGIN PRIVATE KEY-----` (PKCS#8,
 
 ### Update — 2026-12-21 16:12 (end-to-end verification)
 
-Frames as they came from a real daemon in a throwaway HOME, with the real model and a stand-in `sudo` (seconds since the question):
+A selection of the frames from a real daemon in a throwaway HOME, with the real model and a stand-in `sudo` (seconds since the question):
 
 ```
 == progress bar
@@ -371,3 +371,21 @@ Gates: fmt, build, clippy and test exit 0; lib `4905 passed; 0 failed; 10 ignore
 Thirteen mutations, each run once, each failing its named test: the unfinished line shown; the mask after the cut; no hold; a hold that never ends; a reply buffer per turn; no EOF; no scrub; the run's error leaving the call; any PEM header cutting; the echo shown; a 5 ms period; no last drain; prompts not stripped.
 
 Not tested: a real named host, zsh, fish.
+
+### Update — 2026-12-21 16:27 (after the second check)
+
+The reviewer approved `014e4413`. Two of its small findings are fixed since (not re-reviewed): the end of a private key whose `BEGIN` has left the window no longer shows, and a user who leaves just before a prompt reads as EOF, so the prompt is cancelled. Mutations 14 and 15 fail their tests. Gates: exit 0, lib `4906 passed; 0 failed; 10 ignored`.
+
+Logged, not fixed:
+- No test covers the run's error in the named host arm; the local arm's test does not see it.
+- `client.send` has no timeout: a client that stops reading (a frozen terminal) stops the run after 25 to 85 s of live lines. Keepalives alone already did it, after more than an hour.
+- After a hold, two tails can be less than 500 ms apart.
+- A foreground command with a syntax error prints nothing and holds the call until its limit (older than this phase).
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (one blocker, seven majors, in one report)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct)
+- **Scope deviations:** the masker's private key pattern (`src/ai/filter.rs`), `shell_exec_hosted_tests.rs` (one path)
+- **Calibration:** seven named tests covered each part's good path; every fault lay where two parts met (a prompt and a tick, a run and its error). A loop phase should name those meetings as tests.
