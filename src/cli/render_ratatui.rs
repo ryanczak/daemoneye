@@ -702,6 +702,19 @@ pub(crate) mod test_support {
             .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect()
     }
+
+    /// The live region's last `rows` rows: the viewport's bottom rows, read
+    /// from the backend's buffer. While live output lines show, the input
+    /// box's top rule is not drawn, so `live_rows` cannot find the region —
+    /// this is how a test reaches it then.
+    pub(crate) fn tail_rows(renderer: &RatatuiRenderer<TestBackend>, rows: u16) -> Vec<String> {
+        let buf = renderer.terminal.backend().buffer();
+        let cols = buf.area.width;
+        let start = buf.area.height.saturating_sub(rows);
+        (start..buf.area.height)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect()
+    }
 }
 
 #[cfg(test)]
