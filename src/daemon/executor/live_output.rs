@@ -33,9 +33,13 @@ pub(crate) fn tail(raw: &[u8]) -> Vec<String> {
         .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
         .collect();
     let mut text = mask_sensitive(&normalize_output(&plain));
-    if let Some(begun) = open_key(&text) {
-        text.truncate(begun);
+    // A whole key is masked by now, so a header left over has lost its other
+    // end: an `END` to the window's start, a `BEGIN` to what is yet to come.
+    if let Some(ended) = key_headers(&text, "-----END ").last() {
+        text.drain(..ended);
     }
+    let open = key_headers(&text, "-----BEGIN ").next();
+    text.truncate(open.unwrap_or(text.len()));
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(MAX_LINES)..]
         .iter()
@@ -70,12 +74,10 @@ fn last_state_of_each_line(text: &str) -> String {
     lines.join("\n")
 }
 
-/// Where the first private key header ends. A key that has its end is masked
-/// by now, so this one has none.
-fn open_key(text: &str) -> Option<usize> {
-    const BEGIN: &str = "-----BEGIN ";
-    text.match_indices(BEGIN).find_map(|(at, _)| {
-        let kind = at + BEGIN.len();
+/// Where each private key header that starts with `mark` ends.
+fn key_headers<'t>(text: &'t str, mark: &'t str) -> impl Iterator<Item = usize> + 't {
+    text.match_indices(mark).filter_map(move |(at, _)| {
+        let kind = at + mark.len();
         let end = kind + text[kind..].find("-----")?;
         text[kind..end]
             .contains("PRIVATE KEY")
@@ -132,6 +134,8 @@ mod tests {
                 "KEYBODY",
                 "-----BEGIN OPENSSH PRIVATE KEY-----",
             ),
+            // Its header has left the window.
+            (format!("KEYBODY\r\n{closed}next\r\n"), "KEYBODY", "|next"),
             // Another block after the open key.
             (
                 format!("{open}{certificate}"),

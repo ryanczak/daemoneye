@@ -185,8 +185,8 @@ const LIVE_TAIL_PERIOD: Duration = Duration::from_millis(500);
 /// lines go out while a question is with the user.
 ///
 /// A user who is gone when a reply is wanted reads as EOF to the run, which
-/// then cancels its prompt itself. Otherwise a failed send is an error, as in
-/// [`with_keepalive_client`].
+/// then cancels its prompt itself. A keepalive or a tail that cannot be sent is
+/// an error, as in [`with_keepalive_client`].
 pub async fn drive_run_with_live_output<C, F>(
     client: &mut C,
     relay: RelayServer,
@@ -222,8 +222,9 @@ where
             Some(relayed) = from_task.recv() => match relayed {
                 Relayed::Frame(frame) => {
                     asked |= matches!(*frame, Response::CredentialPrompt { .. });
-                    if replies.is_some() {
-                        client.send(*frame).await?;
+                    // Not an error: a run that asked must cancel its prompt.
+                    if replies.is_some() && client.send(*frame).await.is_err() {
+                        replies = None;
                     }
                 }
                 Relayed::ReplyWanted => reply_wanted = replies.is_some(),
@@ -697,6 +698,24 @@ mod tests {
         let out = tokio::time::timeout(Duration::from_secs(60), driven).await;
         assert_eq!(out.expect("it ends").expect("no error"), (0, 0));
         assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    /// The same when the user left before the question was sent.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_nobody_can_get_reads_eof() {
+        let (daemon, user) = duplex(4096);
+        drop(user);
+        let (mut relay, server) = relay_client();
+        let (_live, shown) = watch::channel(Vec::new());
+        let (rx, mut tx) = tokio::io::split(daemon);
+        let mut rx = tokio::io::BufReader::new(rx);
+        let mut client = StreamClient::new(&mut tx, &mut rx);
+        let run = async {
+            relay.send(question()).await.expect("the relay is there");
+            relay.read_reply(&mut Vec::new()).await.expect("EOF")
+        };
+        let out = drive_run_with_live_output(&mut client, server, shown, "call-1", run).await;
+        assert_eq!(out.expect("no error"), 0);
     }
 
     /// `sudo a | sudo b` can leave the terminal's echo on for the second one.
