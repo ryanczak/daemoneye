@@ -1,7 +1,7 @@
 # Bug 1 on phase-02b: the live line's age is always 0s, and its test was changed to expect that
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong

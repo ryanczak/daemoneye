@@ -1,7 +1,7 @@
 # Bug 2 on phase-02b: the clock restarts when the approval prompt arrives, not when the user answers
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong

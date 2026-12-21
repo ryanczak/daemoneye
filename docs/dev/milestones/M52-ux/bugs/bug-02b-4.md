@@ -1,7 +1,7 @@
 # Bug 4 on phase-02b: a multi-line command runs its lines together in the live row
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong

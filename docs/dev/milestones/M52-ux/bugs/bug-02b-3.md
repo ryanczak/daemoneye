@@ -1,7 +1,7 @@
 # Bug 3 on phase-02b: a cut live line loses its elapsed time
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong

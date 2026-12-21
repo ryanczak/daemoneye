@@ -1,13 +1,13 @@
 # Phase 02b — tool-visibility: the chat shows what is running, and what was approved without asking
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: [bug-02b-1](bugs/bug-02b-1.md), [bug-02b-2](bugs/bug-02b-2.md), [bug-02b-3](bugs/bug-02b-3.md), [bug-02b-4](bugs/bug-02b-4.md), [bug-02b-5](bugs/bug-02b-5.md))
+**Status:** done
 **Drafted:** 2026-12-20
 **Depends on:** phase 02a
 **Estimated diff:** about +450 / -60 lines, more than half of them tests.
 **Tags:** language=rust, kind=feature, size=m
 
-## Outstanding work (bounce 1, 2026-12-20): do only this
+## Bounce 1 (2026-12-20, fixed by architect takeover)
 
 The Statement of work is in the tree at `a76e02d0` and stays. Five bugs are open, and acceptance criteria 5 to 9 fail until they are fixed:
 
@@ -375,3 +375,41 @@ kill: (-463440): No such process
 - **`SystemMsg` commits the panel.** Point 4 does not list it. While a tool runs, the daemon sends one on the turn's connection only when the turn is cancelled, and there the panel belongs above the cancel line. No bug filed.
 - **Findings:** [bug-02b-1](bugs/bug-02b-1.md), [bug-02b-2](bugs/bug-02b-2.md) and [bug-02b-3](bugs/bug-02b-3.md) (major), [bug-02b-4](bugs/bug-02b-4.md) (minor), [bug-02b-5](bugs/bug-02b-5.md) (nit). Criteria 5 to 9 and mutations 6 to 8 were added. Criteria 5, 6, 7 and 9 were run on the current tree and fail; 8 waits for the new tests.
 - **Next:** the architect may take this fix over.
+
+### Update — 2026-12-20 23:15 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** five small defects in two files on a green, clean tree, the bounce shape this executor has stalled on repeatedly.
+
+### Update — 2026-12-20 23:26 (architect takeover, complete)
+
+- **bug-02b-1:** the age is measured from `started_at`. The live-region test no longer sleeps.
+- **bug-02b-2:** the `ApprovalPrompt` arm leaves the clock alone. `handle_stream_frame` calls `prompt_answered` after the answer is sent, for a password as well as an approval.
+- **bug-02b-3:** `draw_spinner_tick` subtracts the measured width of the spinner and its space.
+- **bug-02b-4:** the subject is the first line, with `…` when more follow.
+- **bug-02b-5:** the repeated arm is gone.
+- Also: `take_width_width` is now `display_width`, `truncate_with_ellipsis` is private again, and `README.md` describes the new panels.
+- **Red first:** the four new tests and the changed live-region test failed on the old code: `test result: FAILED. 0 passed; 5 failed`. After the fix all 25 tests of the two files pass.
+- **Mutations**, each restored and confirmed with `cmp`:
+  - 6: `the_live_age_counts_from_the_start ... FAILED`, `test result: FAILED. 0 passed; 1 failed`
+  - 7: `the_clock_restarts_when_the_user_answers ... FAILED`, `test result: FAILED. 0 passed; 1 failed`
+  - 8: `the_live_row_keeps_its_age_when_cut ... FAILED`, `test result: FAILED. 0 passed; 1 failed`
+- **Gates, run separately:** fmt, build, clippy and test exit 0. `test result: ok. 4845 passed; 0 failed; 10 ignored` for the lib, and every other suite is `ok`.
+- **Live**, in a throwaway HOME, 120 columns, sampled once a second (rows shortened):
+
+```
+(approved after a 15 s wait)
+run_terminal_command "sleep 8; echo woke" · 0s  … 1s 2s 3s 4s 5s 6s 7s
+run_terminal_command sleep 5; echo aaaa…aaa… · 0s  … 1s 2s 3s 4s
+run_terminal_command sleep 5 … · 0s  … 1s 2s 3s 4s
+```
+
+- **No unit test covers the call to `prompt_answered`** in `handle_stream_frame`, which needs a real terminal and socket. The first live row is its evidence.
+
+### Review verdict — 2026-12-20
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-02b-1 to bug-02b-5)
+- **Executor:** GLM-5.3-Flash for the phase; Claude (direct) for the bounce
+- **Scope deviations:** none
+- **Calibration:** the executor's test for the age failed for the right reason, and it changed the expected value to match the bug. A spec that asks for a computed value should pin one that differs from the zero value.

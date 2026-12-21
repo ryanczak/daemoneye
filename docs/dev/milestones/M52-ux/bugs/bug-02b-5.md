@@ -1,7 +1,7 @@
 # Bug 5 on phase-02b: handle_stream_frame has a second arm that repeats the first
 
 **Severity:** nit
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-20)
 **Filed:** 2026-12-20
 
 ## What's wrong
