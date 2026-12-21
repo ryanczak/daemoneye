@@ -125,8 +125,8 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | #  | Phase | Status |
 |----|-------|--------|
 | 01 | chat-text-order ([phase-01-chat-text-order.md](phase-01-chat-text-order.md)): flush held text before any frame that draws, and between model calls | done |
-| 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | in-progress (bounced: bug-02a-1, bug-02a-2) |
-| 02b | tool-visibility: the client draws them — the running tool in the live region, its panel before its output | todo |
+| 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | done (bounced: bug-02a-1, bug-02a-2) |
+| 02b | tool-visibility ([phase-02b-tool-visibility.md](phase-02b-tool-visibility.md)): the client draws them — the running tool in the live region, its panel before its output | todo |
 | 02c | sudo-reuse: only a sudo that is waiting gets a password; a real authorization is recorded and reused | todo |
 | 02d | shell-reuse: one command cannot break the shell for the next, and a busy shell is waited for briefly before a new one opens | todo |
 | 03a | live-output-daemon: a throttled, masked tail frame while a foreground command runs, local and remote | todo |

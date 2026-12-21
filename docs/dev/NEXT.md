@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 02a tool-frames
+**Active phase:** M52 phase 02b tool-visibility
+([`phase-02b-tool-visibility.md`](milestones/M52-ux/phase-02b-tool-visibility.md)),
+todo, drafted 2026-12-20.
+Phase 02a tool-frames
 ([`phase-02a-tool-frames.md`](milestones/M52-ux/phase-02a-tool-frames.md)),
-todo, drafted 2026-12-20 (02 split into 02a daemon and 02b client).
+done 2026-12-20 (bounced once, fixed by architect takeover).
 Phase 01 chat-text-order
 ([`phase-01-chat-text-order.md`](milestones/M52-ux/phase-01-chat-text-order.md)),
 done 2026-12-20 (approved first try).
