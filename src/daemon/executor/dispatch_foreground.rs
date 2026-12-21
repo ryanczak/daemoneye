@@ -869,6 +869,45 @@ mod approved_path_tests {
         );
     }
 
+    /// A command that could end the shell, or drop its typed line, comes back
+    /// with its exit code and says it ran in a subshell. The last one takes
+    /// the sudo path: that detector fails closed on a command word it cannot
+    /// read.
+    #[tokio::test]
+    async fn a_command_that_could_end_the_shell_says_it_ran_in_a_subshell() {
+        let (_home, _dir) = crate::test_home();
+        let sid = "sess-subshell-note";
+        let id = crate::shell::spawn_for(
+            crate::shell::registry(),
+            Owner::Chat(sid.to_string()),
+            5,
+            false,
+            |id| Box::pin(spawn_in_process_host(id)),
+        )
+        .await
+        .expect("the session's shell opens");
+        let mut reply = serde_json::to_string(&Request::ApprovalResponse {
+            id: "fg-83".to_string(),
+            answer: crate::ipc::ApprovalAnswer::Once,
+        })
+        .expect("ApprovalResponse serialises");
+        reply.push('\n');
+        for (cmd, code) in [
+            ("exit 3", 3),
+            ("set -u; echo $DE_NOPE", 1),
+            ("S=:; $S; exit 4", 4),
+        ] {
+            let frames = drive(sid, &foreground_call(cmd, None, 10), &reply).await;
+            let out = tool_result(&frames);
+            assert!(out.contains(&format!("status {code}")), "{cmd}: {out}");
+            assert!(out.contains("ran in a subshell"), "{cmd}: {out}");
+            assert!(
+                out.ends_with(&format!("[ran in shell {}]", id.as_str())),
+                "{cmd}: {out}"
+            );
+        }
+    }
+
     /// Issue #1 bug 2: a foreground command that runs longer than the
     /// client's 120 s silence budget must not silence the connection — the
     /// wait sends `Response::KeepAlive` frames while the command runs, so the

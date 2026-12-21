@@ -2,7 +2,7 @@
 //! does not: `make || exit 1` typed into a session's shell closes it, and the
 //! directory, the variables and the sudo authorization go with it.
 
-use super::sudo::{COMMAND_KEYWORDS, is_assignment, read_shell_word};
+use super::sudo::{COMMAND_KEYWORDS, is_assignment, is_redirected_fd, read_shell_word};
 
 /// What the words after the current command word mean.
 #[derive(Clone, Copy, PartialEq)]
@@ -26,7 +26,9 @@ pub fn in_subshell(cmd: &str, shell_name: &str) -> Option<String> {
 }
 
 /// True when a command word of `cmd` is `exit` or `logout`, an `exec` of a
-/// program, or a `set` that turns `errexit` on. What already runs in a
+/// program, or a `set` that turns `errexit` or `nounset` on. An unset
+/// variable under `nounset`, or a `${x:?}`, does not end an interactive shell
+/// but drops the rest of the typed line, the end marker with it. What already runs in a
 /// subshell or a substitution does not count, and neither does quoted text, a
 /// comment or a heredoc's body.
 ///
@@ -127,16 +129,17 @@ pub fn can_end_shell(cmd: &str) -> bool {
                 let (word, end) = read_shell_word(&chars, i);
                 i = end;
                 let text = word.text.as_str();
-                let is_fd = matches!(chars.get(i), Some('<' | '>'))
-                    && (text.chars().all(|c| c.is_ascii_digit())
-                        || (text.starts_with('{') && text.ends_with('}')));
+                let is_fd = matches!(chars.get(i), Some('<' | '>')) && is_redirected_fd(text);
                 if is_fd || !open.is_empty() {
                     continue;
+                }
+                if text.contains("${") && text.contains(":?") {
+                    return true;
                 }
                 match args {
                     Args::Exec => return true,
                     Args::SetName(on) => {
-                        if on && text == "errexit" {
+                        if on && matches!(text, "errexit" | "nounset") {
                             return true;
                         }
                         args = Args::Set;
@@ -145,7 +148,7 @@ pub fn can_end_shell(cmd: &str) -> bool {
                         let on = text.starts_with('-');
                         if text == "--" || !(on || text.starts_with('+')) {
                             args = Args::Plain;
-                        } else if on && text.contains('e') {
+                        } else if on && text.contains(['e', 'u']) {
                             return true;
                         } else if text.contains('o') {
                             args = Args::SetName(on);
@@ -158,7 +161,8 @@ pub fn can_end_shell(cmd: &str) -> bool {
                         "builtin" | "command" | "time" => {}
                         _ => at_command = COMMAND_KEYWORDS.contains(&text) || is_assignment(text),
                     },
-                    Args::Plain => {}
+                    // `function die { exit 1; }`
+                    Args::Plain => at_command = text == "{",
                 }
             }
         }
@@ -213,9 +217,13 @@ mod tests {
             "set -euo pipefail\nmake",
             "set -x -e; make",
             "set -o errexit; x",
+            "set -u; echo $NOPE",
+            "set -o nounset; echo $NOPE",
+            "echo \"${NOPE:?missing}\"",
             "if ! x; then exit 2; fi",
             "false || { echo no; exit 1; }",
             "die() { echo no; exit 1; }; die",
+            "function die { exit 1; }; die",
             "case $x in a) exit 1;; esac",
             "exec ls",
             "exec 2>&1 ls",
@@ -236,7 +244,9 @@ mod tests {
             "trap 'rm f' EXIT",
             "set -x",
             "set +e",
-            "set -u",
+            "set +u",
+            "set -o pipefail; a | b",
+            "echo ${X:-?}",
             "set -- -e",
             "exec 3>log",
             "exec > /tmp/log 2>&1",

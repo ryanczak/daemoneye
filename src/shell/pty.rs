@@ -69,12 +69,12 @@ pub fn exit_var(shell_name: &str) -> &'static str {
 /// and variables persist and `$?` after it is the last command's status.
 ///
 /// After the group, a second brace group saves the command's exit status and
-/// turns off `errexit`, `nounset` and `xtrace` before the END printf runs
+/// turns off `errexit`, `nounset`, `xtrace` and `pipefail` before the END printf runs
 /// (measured on bash and dash): without it, `set -e` in one command kills the
 /// shell on the next failing one, and `set -x` traces the wrapper's own
 /// printf into every later result. `2>/dev/null` hides the cleanup's trace
 /// line, which would otherwise be part of the captured output under `set -x`.
-/// `set +o pipefail` fails in dash, so `pipefail` is left alone. The saved
+/// dash refuses `set +o pipefail`, so only bash and zsh get it. The saved
 /// status, not the cleanup's, is what the marker prints.
 ///
 /// A bare newline without the braces would echo `printf '\n\x1fDE_''END …'`
@@ -88,8 +88,8 @@ pub fn exit_var(shell_name: &str) -> &'static str {
 pub fn wrap_command(cmd: &str, nonce: &Nonce, shell_name: &str) -> String {
     if exit_var(shell_name) == "$?" {
         format!(
-            "printf '\\x1fDE_''BEG {}\\x1f\\n'; {{ {}\n}}; {{ DE_rc=$?; set +eux; }} \
-             2>/dev/null; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' $DE_rc\n",
+            "printf '\\x1fDE_''BEG {}\\x1f\\n'; {{ {}\n}}; {{ DE_rc=$?; set +eux; \
+             [ -z \"$BASH_VERSION$ZSH_VERSION\" ] || set +o pipefail; }} 2>/dev/null; printf '\\n\\x1fDE_''END {} %s\\x1f\\n' $DE_rc\n",
             nonce.as_str(),
             cmd,
             nonce.as_str()
@@ -1561,6 +1561,14 @@ mod tests {
             !unset_text.contains("+ "),
             "xtrace must be off after the command: {unset_text:?}"
         );
+
+        // `pipefail` off afterwards: a pipeline has its last command's status.
+        for (cmd, code) in [("set -o pipefail; false | true", 1), ("false | true", 0)] {
+            let piped = shell
+                .run(cmd, Duration::from_secs(10))
+                .expect("the pipeline must complete");
+            assert_eq!(piped.exit_code, code, "{cmd}");
+        }
 
         // `errexit` off afterwards: a failing command leaves the shell open.
         let failed = shell

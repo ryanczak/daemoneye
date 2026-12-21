@@ -250,6 +250,34 @@ pub fn command_has_sudo(cmd: &str) -> bool {
     scan_shell_command(cmd, true)
 }
 
+/// Read a redirection whose operator starts at `i`, and its target. Returns
+/// whether the target elevates and the index after it. The target is never a
+/// command word, but `bash <<< "sudo id"` and `cat < "$(sudo id)"` run what
+/// it quotes.
+fn scan_redirection(chars: &[char], mut i: usize, code_operand: bool) -> (bool, usize) {
+    while matches!(chars.get(i), Some('<' | '>' | '&' | '|')) {
+        i += 1;
+    }
+    while matches!(chars.get(i), Some(' ' | '\t')) {
+        i += 1;
+    }
+    let (word, end) = read_shell_word(chars, i);
+    let elevates = (code_operand && word.unresolvable)
+        || (!word.quoted.is_empty() && scan_shell_command(&word.quoted, code_operand));
+    (elevates, end)
+}
+
+/// Whether a word written straight before `<` or `>` names the descriptor:
+/// `2>`, or `{fd}>`.
+pub(super) fn is_redirected_fd(word: &str) -> bool {
+    let name = word
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .unwrap_or_default();
+    (!word.is_empty() && word.chars().all(|c| c.is_ascii_digit()))
+        || (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
 /// The scanner behind [`command_has_sudo`]. `fail_closed` selects whether a
 /// command-position word the detector cannot resolve counts as elevation.
 /// Quoted regions that are plain arguments — a regex, a format string — are
@@ -268,8 +296,16 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
     // `eval`) is a code operand: fail-closed applies inside its quoted
     // regions and to the word itself.
     let mut code_operand = false;
+    // Inside a comment. Its words are still scanned, because this is not a
+    // parser and `${x:- #}` is no comment; only a line continuation is not one
+    // there, and a quote does not reach past the line.
+    let mut comment = false;
 
     while i < chars.len() {
+        comment = chars[i] != '\n'
+            && (comment
+                || (chars[i] == '#'
+                    && (i == 0 || matches!(chars[i - 1], ' ' | '\t' | '\n' | ';'))));
         match chars[i] {
             ';' | '|' | '\n' | '\r' => {
                 at_command = true;
@@ -278,17 +314,15 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
                 i += 1;
             }
             ' ' | '\t' => i += 1,
-            '\\' if chars.get(i + 1) == Some(&'\n') => i += 2,
+            '\\' if chars.get(i + 1) == Some(&'\n') => i += if comment { 1 } else { 2 },
             // An unquoted `&` is a separator unless it opens a redirection
             // (`&>`, `&>>`), which never changes command position.
             '&' => {
                 if chars.get(i + 1) == Some(&'>') {
-                    i += 2;
-                    if chars.get(i) == Some(&'>') {
-                        i += 1;
+                    let (elevates, end) = scan_redirection(&chars, i + 1, code_operand);
+                    if elevates {
+                        return true;
                     }
-                    // Skip the target word; it is never a command word.
-                    let (_, end) = read_shell_word(&chars, i);
                     i = end;
                 } else {
                     at_command = true;
@@ -302,18 +336,10 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
             // a leading fd digit (`2>`, `1<`) is read as a word and folded
             // in below.
             '<' | '>' => {
-                i += 1;
-                if chars.get(i) == Some(&'>') {
-                    i += 1;
+                let (elevates, end) = scan_redirection(&chars, i, code_operand);
+                if elevates {
+                    return true;
                 }
-                while i < chars.len() && chars[i] == '<' {
-                    i += 1;
-                }
-                while matches!(chars.get(i), Some(' ' | '\t')) {
-                    i += 1;
-                }
-                // Skip the target word; it is never a command word.
-                let (_, end) = read_shell_word(&chars, i);
                 i = end;
             }
             // Command substitution: what follows is a command. A quote
@@ -336,15 +362,14 @@ fn scan_shell_command(cmd: &str, fail_closed: bool) -> bool {
                 i += 1;
             }
             _ => {
-                let (word, end) = read_shell_word(&chars, i);
+                let line = chars[i..].iter().take_while(|c| **c != '\n').count();
+                let upto = if comment { i + line } else { chars.len() };
+                let (word, end) = read_shell_word(&chars[..upto], i);
                 i = end;
-                // An fd number written straight before a redirection
-                // operator (`2>`, `1<`) belongs to the redirection, not
+                // An fd written straight before a redirection operator
+                // (`2>`, `1<`, `{fd}>`) belongs to the redirection, not
                 // the command list; the operator arm consumes both.
-                if i < chars.len()
-                    && matches!(chars[i], '<' | '>')
-                    && !word.text.is_empty()
-                    && word.text.chars().all(|c| c.is_ascii_digit())
+                if i < chars.len() && matches!(chars[i], '<' | '>') && is_redirected_fd(&word.text)
                 {
                     continue;
                 }
@@ -749,10 +774,37 @@ mod tests {
             "apt update && \\\nsudo apt upgrade",
             "su\\\ndo id",
             "> /tmp/out sudo id",
+            "&> /tmp/out sudo id",
+            "2>&1 sudo id",
+            ">| /tmp/out sudo id",
+            "{fd}> /tmp/out sudo id",
+            "ls # note \\\nsudo id",
+            "ls # don't\nsudo id",
         ] {
             assert!(command_has_sudo(cmd), "{cmd:?}");
         }
-        assert!(!command_has_sudo("ls \\\n  sudo"));
+        for cmd in ["ls \\\n  sudo", "ls > sudo", "ls > $LOG", "nohup ls > $LOG"] {
+            assert!(!command_has_sudo(cmd), "{cmd:?}");
+        }
+    }
+
+    /// A redirection's target is no command word, but what it quotes can run:
+    /// by the shell that expands it, or by the shell that reads it.
+    #[test]
+    fn sudo_detect_inside_redirection_targets() {
+        for cmd in [
+            "bash <<< \"sudo id\"",
+            "sh <<<'sudo id'",
+            "bash <<< $CMD",
+            "cat <<< \"$(sudo cat /etc/shadow)\"",
+            "cat < \"$(sudo find /x)\"",
+            "echo x > \"$(sudo cat /p)\"",
+            "echo x &> \"$(sudo cat /p)\"",
+            "cat < <(sudo id)",
+        ] {
+            assert!(command_has_sudo(cmd), "{cmd:?}");
+        }
+        assert!(!command_has_sudo("grep x <<< \"a b\""));
     }
 
     /// A refusal is ssh's own line on a named host. The same words from a

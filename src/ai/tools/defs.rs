@@ -68,8 +68,8 @@ pub static TOOLS: &[ToolDef] = &[
              - wait=true (default): runs in this session's open shell and waits for the \
              command to finish, returning its captured output, exit status and shell id. \
              The directory, variables and sudo authorization carry over to the next \
-             command; shell options such as set -x are switched off again. Only a \
-             command that could end the shell (exit, exec, set -e) runs in a subshell \
+             command; set -e, -u, -x and pipefail are switched off again. Only a \
+             command that could end the shell (exit, exec, set -e, set -u) runs in a subshell \
              and keeps no cd or variables, and its result says so. Use for system diagnostics (ls, ps, df, curl, systemctl, etc.) \
              and commands that need shell features (pipes, loops, process control). For \
              reading files, prefer read_file instead. Supports sudo: the user will be \

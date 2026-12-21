@@ -38,7 +38,7 @@ You have 1200 turns (max_turns). Use them efficiently. Make your first edit with
 3. The marker rules in `wrap_command`'s doc comment still hold: the split `DE_''END` quotes, and the closing brace (now also the parenthesis) on its own line, for heredocs and trailing comments.
 4. `src/daemon/utils/sudo.rs` has a word scanner that knows quotes, separators, keywords, assignments and wrappers (`scan_shell_command`). Reuse its pieces where they fit. This function does **not** fail closed: a word it cannot resolve is not an `exit`.
 5. Must match: `exit`, `exit 3`, `make || exit 1`, `cd /x && ./run; exit $?`, `set -euo pipefail\nmake`, `set -o errexit; x`, `if ! x; then exit 2; fi`, `false || { echo no; exit 1; }`, `exec ls`.
-6. Must not match: `echo exit`, `grep 'set -e' f`, `git log --exit-code`, `bash -c 'exit 3'`, `trap 'rm f' EXIT`, `set -x`, `set +e`, `set -u`, `exec 3>log`, `systemctl status exit.service`.
+6. Must not match: `echo exit`, `grep 'set -e' f`, `git log --exit-code`, `bash -c 'exit 3'`, `trap 'rm f' EXIT`, `set -x`, `set +e`, `exec 3>log`, `systemctl status exit.service`.
 7. Production lines, of 800: `shell_exec.rs` 770, `session.rs` 752, `shell_exec_auth.rs` 543, `sudo.rs` 529, `bg_shell.rs` 580, `pty.rs` 191. Put the new function in `sudo.rs` or a new file beside it, and helpers in `shell_exec_auth.rs`. Test lines, of 2000: `shell_exec_tests.rs` 1862, `session_tests.rs` 1814. If a file still passes its cap, add its line to `tests/hygiene_allowlist.txt` with a reason. Do not shorten code to fit.
 8. `shell_exec_tests.rs` has `record_after` (a fake sudo in a real bash; returns the result text) and `PROMPTING`. Real-bash hosts are `spawn_with_cast` and, in `session_tests.rs`, `spawn_in_process_host`.
 9. Never change a test's expectation to make it pass, except the tail pins in Fact 2. If another test fails, find out why and say so in the Update Log.
@@ -173,3 +173,24 @@ sudo cat …; "Permission denied (13)"; sudo echo   cancelled      s0, 0, ran to
 ```
 
 Before: three shells. After: one shell, one password.
+
+### Update — 2026-12-21 (independent review: bounce; fixed)
+
+The reviewer checked `02a9d760`: all gates and criteria pass, every new test can fail, and one regression.
+
+- **Major, regression, fixed:** `command_has_sudo` lost a sudo inside a spaced redirection target (`bash <<< "sudo id"`, `cat < "$(sudo id)"`), so `GhostPolicy::is_safe` allowed it. `scan_redirection` reads the target, scans what it quotes, and applies the code-operand rule. The unspaced forms, missed before too, are covered. Test: `sudo_detect_inside_redirection_targets`.
+- **Minor, older, fixed:** `&> f sudo`, `2>&1 sudo`, `>| f sudo`, `{fd}> f sudo` and a continuation at the end of a comment.
+- **Minor, spec gap, fixed:** an unset variable under `set -u` (or `${x:?}`) makes an interactive shell drop the typed line, the end marker with it, and the command then waits for its timeout. Such a command now runs in a subshell. **This changes Fact 6:** `set -u` must match.
+- **Minor, fixed:** `pipefail` is reset too, in bash and zsh, and the texts name the four options instead of "shell options".
+- **Minor, fixed:** no test checked that the note reaches the result. `a_command_that_could_end_the_shell_says_it_ran_in_a_subshell` does, on both run paths.
+- **Nit, fixed:** `function die { exit 1; }`.
+- **Left:** `$'it\'s'` quoting, a heredoc inside `"$(…)"`, a `readonly DE_rc`, a command that ends in a backslash (hangs, as before), `$((1/0))` (drops the line, as before), and dash, whose `printf` has no `\x1f`, so the marker protocol never worked there.
+- **Older gaps found, not fixed here:** `command_has_sudo` does not see `eval sudo id` or `$(true) sudo id`.
+
+**Old and new detector compared** on 60 million random command lines: about 640 000 newly detected per 30 million; 18 lost, each a line that follows a comment and an `env` or `eval`, where the old answer came from reading across the line end. Lines with `\⏎$(…)` now read as `$(…)` does.
+
+**Mutations 8–11**, each run once, its named test the only failure, restored and `cmp`-confirmed: target not scanned (`sudo_detect_inside_redirection_targets`); note dropped, and flag dropped on the sudo path (both `a_command_that_could_end_the_shell_says_it_ran_in_a_subshell`); `pipefail` kept (`options_do_not_carry_over`).
+
+**Gates:** all four exit 0; lib `4878 passed; 0 failed; 10 ignored`, every `test result:` line `ok`.
+
+**Live again:** the seven commands in one shell, codes 0, 0, 3, 1, 0, 0, 0, `/tmp` and `[kept]` after the subshells, one password.

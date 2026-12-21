@@ -66,8 +66,8 @@ Non-obvious annotations that require a behavioural response:
   the directory, the variables and the sudo authorization the last one left. \
   Pass a shell id from `list_shells` only when the command belongs in that \
   particular shell (another session's shell is refused).
-- Shell options such as `set -x` end with the command. A command that could end \
-  the shell (`exit`, `exec`, `set -e`) runs in a subshell, so its `cd` and \
+- `set -e`, `-u`, `-x` and `pipefail` end with the command. A command that could \
+  end the shell (`exit`, `exec`, `set -e`, `set -u`) runs in a subshell, so its `cd` and \
   variables do not carry over; the result says so.
 - `host` selects the machine: a configured `[hosts.<name>]` key (the same names \
   `open_shell` takes). Omitted or `"local"` is the daemon host. With `host` and \
