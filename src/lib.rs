@@ -22,6 +22,7 @@ pub mod scripts;
 pub mod session_store;
 pub mod shell;
 pub mod skills;
+pub mod slash_commands;
 pub use daemon::webhook;
 
 pub(crate) mod header;

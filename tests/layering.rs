@@ -25,7 +25,15 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
     (
         "foundation",
         0,
-        &["util", "header", "host", "instance", "process", "paths"],
+        &[
+            "util",
+            "header",
+            "host",
+            "instance",
+            "process",
+            "paths",
+            "slash_commands",
+        ],
     ),
     ("services", 1, &["ai", "events"]),
     ("transport", 2, &["bus", "ipc"]),

@@ -1,7 +1,7 @@
 # Phase 04a: command-table
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~550 lines with tests
 **Tags:** language=rust, kind=refactor, size=m
@@ -144,3 +144,15 @@ The reviewer runs a real chat in a throwaway HOME at 80 and 50 columns: `/help`,
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-21 19:08 (started)
+
+Work begun on phase 04a (command-table).
+
+**Task breakdown (edit order per phase doc):**
+1. Table: `src/slash_commands.rs` — rows, lookup, usage fn, args-allowed fn; tests `every_name_and_alias_is_unique`, `a_line_finds_its_command`, `prose_is_not_a_command`, `a_command_without_arguments_refuses_them`, `only_model_turns_are_echoed`; register in `src/lib.rs`, layer tables.
+2. Help text: `src/cli/commands/help.rs` pure renderer + `commit_styled`; tests `help_lists_every_command_once`, `help_fits_every_width`, `help_for_one_command`; drop `HELP_TEXT`.
+3. Dispatch: `chat_loop.rs` / `slash.rs` match on the id; drop the small parsers; wire argument-refusal (step 5 of SoW).
+4. Usage lines from the table (`slash_sandbox.rs`, `/log` `/tail` `/run` `/stop`); bare `/session` shows `/help session` text.
+5. README slash-command table + `readme_lists_every_slash_command` in `tests/doc_truth.rs`; CLAUDE.md rows.
+6. DoD: fmt/build/clippy/test, three mutation checks, end-to-end evidence entry.
