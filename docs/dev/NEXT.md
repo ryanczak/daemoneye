@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 02c sudo-reuse
+**Active phase:** M52 phase 02d shell-reuse
+([`phase-02d-shell-reuse.md`](milestones/M52-ux/phase-02d-shell-reuse.md)),
+todo, drafted 2026-12-21.
+Phase 02c sudo-reuse
 ([`phase-02c-sudo-reuse.md`](milestones/M52-ux/phase-02c-sudo-reuse.md)),
-todo, drafted 2026-12-20.
+done 2026-12-21 (escalated: the executor stalled, architect takeover).
 Phase 02b tool-visibility
 ([`phase-02b-tool-visibility.md`](milestones/M52-ux/phase-02b-tool-visibility.md)),
 done 2026-12-20 (bounced once, fixed by architect takeover).

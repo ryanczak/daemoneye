@@ -137,7 +137,7 @@ Enter opens the selected item: a shell attaches, a run or job shows its log, an 
 
 ## Phases
 
-The phases are a plan. Each is drafted against the tree its predecessors leave. Chat order comes first because it affects every session. The sudo and shell work (02c, 02d), the status bar style for `top` and phase 09e were added by the PE on 2026-12-20, during phase 02a. The prompt text (05c) lands after the loader and the tool changes it describes.
+The phases are a plan. Each is drafted against the tree its predecessors leave. Chat order comes first because it affects every session. The sudo and shell work (02c, 02d, 02e), the status bar style for `top` and phase 09e were added by the PE on 2026-12-20, during phase 02a. The prompt text (05c) lands after the loader and the tool changes it describes.
 
 | #  | Phase | Status |
 |----|-------|--------|
@@ -145,7 +145,8 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 02a | tool-frames ([phase-02a-tool-frames.md](phase-02a-tool-frames.md)): a start and end frame for every tool call, and how an unasked one was approved | done (bounced: bug-02a-1, bug-02a-2) |
 | 02b | tool-visibility ([phase-02b-tool-visibility.md](phase-02b-tool-visibility.md)): the client draws them — the running tool in the live region, its panel before its output | done (bounced: bug-02b-1 to bug-02b-5) |
 | 02c | sudo-reuse ([phase-02c-sudo-reuse.md](phase-02c-sudo-reuse.md)): only a sudo that is waiting gets a password; a real authorization is recorded and reused | done |
-| 02d | shell-reuse: one command cannot break the shell for the next, and a busy shell is waited for briefly before a new one opens | todo |
+| 02d | shell-reuse ([phase-02d-shell-reuse.md](phase-02d-shell-reuse.md)): one command cannot break the shell for the next, and a busy shell is waited for briefly before a new one opens | todo |
+| 02e | background-sudo: a `wait: false` command that needs sudo gets its password before it starts | todo |
 | 03a | live-output-daemon: a throttled, masked tail frame while a foreground command runs, local and remote | todo |
 | 03b | live-output-client: the tail drawn under the running tool, replaced by the final result | todo |
 | 04a | command-table: one table for dispatch, `/help` and `/help <command>` | todo |
