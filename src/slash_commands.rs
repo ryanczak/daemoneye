@@ -69,7 +69,47 @@ pub struct Row {
     pub see: Option<&'static str>,
     /// Known forms or keys: the form and what it does.
     pub forms: &'static [(&'static str, &'static str)],
+    /// What Tab completes at each argument position: position 0 is the first
+    /// argument, and so on. Empty when nothing completes.
+    pub completions: &'static [Complete],
 }
+
+/// Which set of candidates one argument position completes. The matching and
+/// the sources live in `cli::completion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Complete {
+    /// No candidates at this position.
+    Nothing,
+    /// The command names of the table (not the aliases).
+    Command,
+    /// The configured model names.
+    Model,
+    /// The prompt file stems, plus `default`.
+    Prompt,
+    /// The installed skill names.
+    Skill,
+    /// The `/session` actions: `list save load delete rename`.
+    SessionAction,
+    /// The saved session names (after `load`, `delete`, `rename`).
+    SessionName,
+    /// The `/approvals` actions: `list revoke reset yolo`, and the gate names.
+    ApprovalsAction,
+    /// `on ask off` (a gate's mode).
+    ApprovalsGateMode,
+    /// The gate names and `all` (after `revoke`).
+    ApprovalsRevoke,
+    /// `on off` (after `yolo`).
+    ApprovalsYolo,
+    /// The configured host names.
+    Host,
+    /// The configured sandbox profile names.
+    Profile,
+    /// The live shell ids the daemon reports.
+    ShellId,
+}
+
+/// No argument completes anything.
+pub const NONE_COMPLETIONS: &[Complete] = &[];
 
 /// Every chat slash command, in `/help` order, which is the order of [`Command`].
 pub static TABLE: [Row; 23] = [
@@ -82,6 +122,7 @@ pub static TABLE: [Row; 23] = [
         summary: "show the commands, or one command's usage",
         see: None,
         forms: &[],
+        completions: &[Complete::Command],
     },
     Row {
         id: Command::Clear,
@@ -92,6 +133,7 @@ pub static TABLE: [Row; 23] = [
         summary: "start a new session",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Session,
@@ -114,6 +156,7 @@ pub static TABLE: [Row; 23] = [
             ("/session delete <name>", "delete a saved session"),
             ("/session rename <old> <new>", "rename a saved session"),
         ],
+        completions: &[Complete::SessionAction, Complete::SessionName],
     },
     Row {
         id: Command::Exit,
@@ -124,6 +167,7 @@ pub static TABLE: [Row; 23] = [
         summary: "quit the chat",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Model,
@@ -134,6 +178,7 @@ pub static TABLE: [Row; 23] = [
         summary: "list the models, or switch",
         see: None,
         forms: &[],
+        completions: &[Complete::Model],
     },
     Row {
         id: Command::Prompt,
@@ -144,6 +189,7 @@ pub static TABLE: [Row; 23] = [
         summary: "list the system prompts, or switch",
         see: None,
         forms: &[],
+        completions: &[Complete::Prompt],
     },
     Row {
         id: Command::Skills,
@@ -154,6 +200,7 @@ pub static TABLE: [Row; 23] = [
         summary: "list the installed skills",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Skill,
@@ -164,6 +211,7 @@ pub static TABLE: [Row; 23] = [
         summary: "run one skill for this turn",
         see: Some("/skills"),
         forms: &[],
+        completions: &[Complete::Skill],
     },
     Row {
         id: Command::Approvals,
@@ -193,6 +241,7 @@ pub static TABLE: [Row; 23] = [
             ("/approvals reset", "the same as revoke all"),
             ("/approvals yolo on|off", "turn YOLO on or off"),
         ],
+        completions: &[Complete::ApprovalsAction, Complete::ApprovalsRevoke],
     },
     Row {
         id: Command::Limits,
@@ -203,6 +252,7 @@ pub static TABLE: [Row; 23] = [
         summary: "tool and turn limits, and how much is used",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Refresh,
@@ -213,6 +263,7 @@ pub static TABLE: [Row; 23] = [
         summary: "read this host's context again",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Shells,
@@ -223,6 +274,7 @@ pub static TABLE: [Row; 23] = [
         summary: "list the shells DaemonEye runs",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Shell,
@@ -233,6 +285,7 @@ pub static TABLE: [Row; 23] = [
         summary: "open a shell of your own",
         see: Some("/hosts"),
         forms: &[],
+        completions: &[Complete::Host],
     },
     Row {
         id: Command::Sandbox,
@@ -243,6 +296,7 @@ pub static TABLE: [Row; 23] = [
         summary: "open a shell in a fresh sandbox, or list them",
         see: None,
         forms: &[],
+        completions: &[Complete::Profile],
     },
     Row {
         id: Command::Attach,
@@ -259,6 +313,7 @@ pub static TABLE: [Row; 23] = [
             ),
             ("shift-pgup", "scroll back"),
         ],
+        completions: &[Complete::ShellId],
     },
     Row {
         id: Command::Agents,
@@ -269,6 +324,7 @@ pub static TABLE: [Row; 23] = [
         summary: "pick a live shell to attach to",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Tail,
@@ -279,6 +335,7 @@ pub static TABLE: [Row; 23] = [
         summary: "watch a live shell, read-only",
         see: Some("/shells"),
         forms: &[],
+        completions: &[Complete::ShellId],
     },
     Row {
         id: Command::Hosts,
@@ -289,6 +346,7 @@ pub static TABLE: [Row; 23] = [
         summary: "configured hosts and their ssh state",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Logs,
@@ -303,6 +361,7 @@ pub static TABLE: [Row; 23] = [
             ("--owner chat|ghost|adopted", "whose shells"),
             ("--since 2h", "not older than this (s, m, h or d)"),
         ],
+        completions: &[Complete::Host],
     },
     Row {
         id: Command::Log,
@@ -316,6 +375,7 @@ pub static TABLE: [Row; 23] = [
             ("n / p", "step through the commands"),
             ("space", "replay the command"),
         ],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Runs,
@@ -326,6 +386,7 @@ pub static TABLE: [Row; 23] = [
         summary: "recent chat turns and ghost runs",
         see: None,
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Run,
@@ -336,6 +397,7 @@ pub static TABLE: [Row; 23] = [
         summary: "the end of one run's log",
         see: Some("/runs"),
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
     Row {
         id: Command::Stop,
@@ -346,6 +408,7 @@ pub static TABLE: [Row; 23] = [
         summary: "ask a run to stop",
         see: Some("/runs"),
         forms: &[],
+        completions: NONE_COMPLETIONS,
     },
 ];
 
