@@ -150,7 +150,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 03a | live-output-daemon ([phase-03a-live-output-daemon.md](phase-03a-live-output-daemon.md)): a throttled, masked tail frame while a foreground command runs, local and remote | done |
 | 03b | live-output-client ([phase-03b-live-output-client.md](phase-03b-live-output-client.md)): the tail drawn under the running tool, replaced by the final result | done |
 | 04a | command-table ([phase-04a-command-table.md](phase-04a-command-table.md)): one table for dispatch, `/help` and `/help <command>` | done        |
-| 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | todo |
+| 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | in-progress |
 | 05a | prompt-eval: the live tool-choice eval and the 2.23.0 baseline | todo |
 | 05b | prompt-base-role: base plus role loading, `[ai] role` in place of `[ai] prompt`, and a mid-chat switch that keeps the conversation | todo |
 | 06a | tool-groups: `config` and `sandboxes` become core; "use when" lines for the rest | todo |

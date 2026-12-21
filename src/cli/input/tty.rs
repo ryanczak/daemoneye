@@ -82,6 +82,8 @@ pub enum Key {
     Home,
     End,
     Enter,
+    /// Tab (0x09) — complete the word at the cursor.
+    Tab,
     /// Insert a newline in the editor (Alt+Enter / Ctrl+J).
     CtrlJ,
     CtrlA,
@@ -157,6 +159,7 @@ pub async fn read_key(stdin: &AsyncStdin) -> Option<Key> {
     let b = stdin.read_byte().await?;
     Some(match b {
         b'\r' | b'\n' => Key::Enter,
+        b'\x09' => Key::Tab,
         b'\x7f' | b'\x08' => Key::Backspace,
         b'\x01' => Key::CtrlA,
         b'\x03' => Key::CtrlC,
@@ -491,6 +494,14 @@ mod tests {
         write_bytes(&write_file, b"\r").await;
         let key = read_key_bounded(&stdin).await;
         assert_eq!(key, Some(Key::Enter), "bare CR should yield Enter");
+    }
+
+    #[tokio::test]
+    async fn tab_is_a_key() {
+        let (stdin, write_file) = make_pipe_stdin();
+        write_bytes(&write_file, b"\x09").await;
+        let key = read_key_bounded(&stdin).await;
+        assert_eq!(key, Some(Key::Tab), "byte 0x09 should yield Key::Tab");
     }
 
     #[tokio::test]

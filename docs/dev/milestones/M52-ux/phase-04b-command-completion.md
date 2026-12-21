@@ -1,7 +1,7 @@
 # Phase 04b: command-completion
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-04a (done)
 **Estimated diff:** ~450 lines with tests
 **Tags:** language=rust, kind=feature, size=m
@@ -114,3 +114,15 @@ The reviewer runs a real chat in a throwaway HOME, with two models, a host, a pr
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-21 21:45 (started)
+
+Task breakdown, in edit order:
+
+1. `Key::Tab` in `src/cli/input/tty.rs` + `tab_is_a_key` test.
+2. Completion kinds on the table rows in `src/slash_commands.rs`.
+3. `src/cli/completion.rs`: the pure decision function, then the candidate sources (models, prompts, skills, sessions, hosts, profiles, gates, command names, shell ids), with `tab_completes_a_command_name`, `tab_completes_each_argument`, `tab_lists_at_most_three_lines`, `tab_does_nothing_on_prose_or_mid_line`, `a_shell_id_needs_the_daemon`.
+4. `Key::Tab` arm in `handle_input_key` (`src/cli/commands/chat_loop.rs`).
+5. README § "Chat keys" Tab row; CLAUDE.md key-files row for `completion.rs`.
+
+Then DoD commands, the three mutation checks, and end-to-end evidence entry.
