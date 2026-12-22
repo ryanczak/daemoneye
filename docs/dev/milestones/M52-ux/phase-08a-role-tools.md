@@ -1,7 +1,7 @@
 # Phase 08a: role-tools
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-05d (done)
 **Estimated diff:** ~500 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -92,3 +92,13 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 12:00 (started)
+
+**Task list** (edit order):
+1. `Gate::Prompts` + `[approvals] prompts` (gate.rs, gate_tests.rs, approvals.rs), test `the_prompts_gate_defaults_to_ask_and_is_never_granted`. Commit.
+2. `read_file` unblocks `etc/prompts/` (read.rs, file_ops/mod.rs doc, read_tests.rs), test `read_file_reads_a_role_file`. Commit.
+3. Tool wiring: `ArtifactCall::{ListRoles,WriteRole,DeleteRole}`, pending.rs/pending_wire.rs/pending_summary.rs, defs.rs (deferred group `roles`), dispatch.rs arm + dispatch_artifacts.rs, APPROVAL_GATED_TOOLS, GROUP_USE_WHEN. Commit.
+4. `src/daemon/executor/knowledge/roles.rs` + `roles_tests.rs`: `list_roles`, `write_role`, `delete_role`; `config/seeds.rs` `restore_builtin_role`; name check in `config/roles.rs`. Tests: the six named executor tests. Commit.
+5. Docs: base.md, CLAUDE.md, README.md, doc_truth follow-ups. Commit.
+6. DoD: fmt, build, clippy, test; the two mutation checks; end-to-end evidence entry.

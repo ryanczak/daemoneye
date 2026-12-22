@@ -73,6 +73,7 @@ takes only `"ask"` or `"deny"`.
 | `approvals.kits` | `GateSetting` | `ask` | reload | `write_kit`, `delete_kit`. |
 | `approvals.mcp` | `GateSetting` | `ask` | reload | MCP tool calls (`[mcp.servers.<n>] auto_approve` stays as a per-tool `allow`). |
 | `approvals.new_hosts` | `GateSetting` | `ask` | reload | A command to an unconfigured destination. |
+| `approvals.prompts` | `GateSetting` | `ask` | reload | `write_role`, `delete_role` (the role prompts under `etc/prompts/`). Never grantable: the `[A]` offer is never shown and no session grant covers a role write. |
 | `approvals.remote_commands` | `GateSetting` | `ask` | reload | Non-sudo commands on a configured `[hosts.*]` host. |
 | `approvals.remote_sudo` | `GateSetting` | `ask` | reload | Sudo commands on a configured host. |
 | `approvals.restart` | `GateSetting` | `ask` | reload | `restart_daemon`. |

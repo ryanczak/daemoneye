@@ -95,6 +95,11 @@ pub struct ApprovalsConfig {
     /// `restart_daemon`.
     #[serde(default = "default_gate_ask")]
     pub restart: GateSetting,
+    /// `write_role`, `delete_role` (the role prompts under
+    /// `etc/prompts/`). Never grantable: the `[A]` offer is never shown and
+    /// no session grant covers a role write.
+    #[serde(default = "default_gate_ask")]
+    pub prompts: GateSetting,
     /// Approve every call that would otherwise be asked, without prompting,
     /// in every chat session (the floor gates and credential prompts stay
     /// asked, and `deny` still refuses). One session turns it on with
@@ -113,8 +118,8 @@ pub struct ApprovalsConfig {
     pub ghost_commands: bool,
 }
 
-/// The 24 gate keys, in the README's gate-table order.
-pub const GATE_NAMES: [&str; 24] = [
+/// The 25 gate keys, in the README's gate-table order.
+pub const GATE_NAMES: [&str; 25] = [
     "commands",
     "sudo",
     "remote_commands",
@@ -139,6 +144,7 @@ pub const GATE_NAMES: [&str; 24] = [
     "kits",
     "config",
     "restart",
+    "prompts",
 ];
 
 /// The gates that also take `"safe"`.
@@ -182,6 +188,7 @@ impl Default for ApprovalsConfig {
             kits: default_gate_ask(),
             config: default_gate_ask(),
             restart: default_gate_ask(),
+            prompts: default_gate_ask(),
             yolo: false,
             safe_commands: SafeCommandsConfig::default(),
             ghost_commands: false,
@@ -374,6 +381,7 @@ impl ApprovalsConfig {
             kits,
             config,
             restart,
+            prompts,
             ..
         } = self;
         vec![
@@ -401,6 +409,7 @@ impl ApprovalsConfig {
             ("kits", kits),
             ("config", config),
             ("restart", restart),
+            ("prompts", prompts),
         ]
     }
 

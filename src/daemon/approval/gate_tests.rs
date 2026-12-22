@@ -35,6 +35,7 @@ fn cfg_with(gate: Gate, mode: ApprovalMode) -> ApprovalsConfig {
         Gate::Kits => cfg.kits = GateSetting::new(mode),
         Gate::Config => cfg.config = GateSetting::new(mode),
         Gate::Restart => cfg.restart = GateSetting::new(mode),
+        Gate::Prompts => cfg.prompts = GateSetting::new(mode),
     }
     cfg
 }
@@ -82,6 +83,7 @@ fn every_gate_is_named_by_its_config_key() {
             "kits",
             "config",
             "restart",
+            "prompts",
         ]
     );
 
@@ -531,5 +533,49 @@ fn a_preapproved_request_is_a_config_allow() {
         decide(&cfg, &session, &req),
         ask(false),
         "a session ask-override beats preapproved"
+    );
+}
+
+/// The prompts gate (08a): a default config asks, it is not a floor gate,
+/// and it is never grantable — no session grant, override offer or YOLO
+/// covers a role write.
+#[test]
+fn the_prompts_gate_defaults_to_ask_and_is_never_granted() {
+    assert_eq!(
+        Gate::Prompts.setting(&ApprovalsConfig::default()).mode(),
+        ApprovalMode::Ask,
+        "the default config's prompts mode is ask"
+    );
+    assert!(!Gate::Prompts.is_floor(), "prompts is not a floor gate");
+    assert!(
+        !Gate::Prompts.grantable(),
+        "prompts is never granted: not by [A], not by a session grant"
+    );
+    let mut session = SessionGrants::default();
+    let refusal = session.grant(Gate::Prompts, None).unwrap_err();
+    assert_eq!(refusal, Refusal::NotGrantable(Gate::Prompts));
+    let mut cfg = ApprovalsConfig::default();
+    let mut session = SessionGrants::default();
+    session
+        .set_override(&cfg, Gate::Prompts, Override::Allow)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::Prompts)),
+        allow(AllowSource::Session),
+        "an override behaves as for any other non-floor gate"
+    );
+    cfg.prompts = GateSetting::new(ApprovalMode::Allow);
+    cfg.yolo = true;
+    let mut session = SessionGrants::default();
+    session.set_yolo(true);
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::Prompts)),
+        allow(AllowSource::Config),
+        "config allow behaves as for any other non-floor gate"
+    );
+    let cfg = cfg_with(Gate::Prompts, ApprovalMode::Deny);
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::Prompts)),
+        Decision::Deny
     );
 }

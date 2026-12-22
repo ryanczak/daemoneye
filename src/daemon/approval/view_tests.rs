@@ -90,7 +90,7 @@ fn the_view_counts_every_gate_in_table_order() {
     let keys: Vec<&str> = state.gates.iter().map(|g| g.gate.as_str()).collect();
     let expected: Vec<&str> = Gate::ALL.iter().map(|g| g.key()).collect();
     assert_eq!(keys, expected);
-    assert_eq!(keys.len(), 24);
+    assert_eq!(keys.len(), 25);
     assert_eq!(state.yolo_source, "off");
 }
 
