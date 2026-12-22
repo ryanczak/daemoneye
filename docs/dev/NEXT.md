@@ -27,7 +27,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 08a role-tools
+**Active phase:** M52 phase 08b1 prompts-cli
+([`phase-08b1-prompts-cli.md`](milestones/M52-ux/phase-08b1-prompts-cli.md)),
+todo.
+Phase 08a role-tools
 ([`phase-08a-role-tools.md`](milestones/M52-ux/phase-08a-role-tools.md)),
 done 2026-12-22 (escalated: list_roles ghost refusal taken over).
 Phase 05d agent-role

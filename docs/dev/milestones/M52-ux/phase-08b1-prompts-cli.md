@@ -1,0 +1,90 @@
+# Phase 08b1: prompts-cli
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase-08a (done)
+**Estimated diff:** ~450 lines, about half of them tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+The agent can now list, write and reset roles (`list_roles`, `write_role`, `delete_role` in `src/daemon/executor/knowledge/roles.rs`). The user cannot do the same from the shell: `daemoneye prompts` (`src/cli/commands/prompts.rs`) only lists names, diffs a built-in and exports one. This phase moves the role rules into `src/config/roles.rs`, where the agent's tools and the CLI share them, and adds `daemoneye prompts show`, `create`, `edit` and `delete`. The chat's `/prompt` is the next phase (08b2).
+
+## Design
+
+**One set of rules, in `src/config/roles.rs`.** Move them out of `knowledge/roles.rs`, which then calls them, with its behaviour and tests unchanged:
+- `check_role_name`, plus one new rule: the words `list`, `show`, `create`, `edit`, `delete`, `diff`, `export`, `default` and `none` are refused as role names. They are subcommands of `daemoneye prompts` and `/prompt`.
+- `MAX_ROLE_BYTES` (16 KiB) and the content check: not empty after trimming, at most that size.
+- The listing rows: `role_rows(configured: &str) -> Vec<RoleRow>`, where a `RoleRow` carries the name, built-in or custom, the state for a built-in only (`shipped` / `modified`), whether it is the configured role, and the file path. `list_roles` renders these rows exactly as it does today.
+- The atomic write: a temp file and a rename in `etc/prompts/`.
+- The delete decision: `delete_plan(name, configured) -> DeletePlan`, one of these:
+  - remove a custom role;
+  - restore a modified built-in through `config::restore_builtin_role`;
+  - nothing to do, because a built-in already has the shipped text or has no file;
+  - refused: an unknown name (the message lists the roles) or the configured custom role.
+
+**`daemoneye prompts`** (`PromptsCommands`). These run without a daemon. A running chat picks up a change from its next turn.
+- `list` (the default): one line per role from `role_rows`, with the role's first non-empty line cut to 60 characters. The configured role is read with `config::current()`, which loads the config in a CLI process.
+- `show <name>`: prints the role's text (`role_text`: the file, or the built-in). An unknown name exits 2 and names `daemoneye prompts list`.
+- `create <name> [--from <file>]`: a new role. With `--from`, its text is that file's text, and `-` means stdin. Without it, the editor opens on an empty file. The name and content checks run first. An existing role (a file, or a built-in name) is refused, with exit 1 and a pointer to `edit`. An empty result writes nothing and exits 1.
+- `edit <name>`: the editor opens on a copy of the role's text: the file, or the shipped text for a built-in with no file. The edit goes in `etc/prompts/.<name>.md.edit` and is renamed onto the role file when it changed and passes the content check. If nothing changed, it says "no change", writes nothing and exits 0. If the result is empty or too large, it writes nothing and exits 1. The `.edit` copy is removed on every path. An unknown name exits 2 and names `create`.
+- `delete <name> [--yes]`: `delete_plan`. A remove or a restore asks `y/N` on a terminal. Off a terminal without `--yes`, it refuses and exits 1, as `daemoneye skill remove` does: reuse that file's `confirm` and terminal check, made shareable. A refusal exits 1. "Nothing to do" exits 0.
+- `diff` and `export` stay as they are.
+
+**The editor.** `$VISUAL`, then `$EDITOR`, then `vi`. It runs as `sh -c '<editor> "$1"' sh <path>`, so an editor with arguments (`code -w`) works. A failed launch or a non-zero exit writes nothing and exits 1. The core takes the editor command as a parameter, so tests pass a script and never set an environment variable.
+
+**Docs.** The README's `daemoneye prompts` usage, and CLAUDE.md's `config/` key-files row (`roles.rs` now holds the name check, the rows and the delete plan).
+
+## Facts
+
+1. Tests that touch role files take `crate::test_home()` once each (it is not re-entrant). Never write under the real `~/.daemoneye`. Tests never set `EDITOR`, `VISUAL` or any other environment variable: tests run in parallel.
+2. A test editor is a small `sh` script written into the test's temp HOME and made executable. It replaces or leaves the file given as `$1`.
+3. The CLI cores return text and an exit code, and only the dispatch prints and exits, the way `prompts_diff_report` does today. Test the cores, not `process::exit`.
+4. Never run the `daemoneye` binary (`cargo run` included) without `HOME` set to a temporary directory **on the same command line**.
+5. `tests/layering.rs`: `config` must not reference `daemon` or `cli`. The shared rules depend only on `config` itself.
+
+**Closed file list:** `src/config/roles.rs`, `src/config/mod.rs` (re-exports), `src/config/seeds.rs` (only if `delete_plan` needs a helper), `src/daemon/executor/knowledge/roles.rs` and `roles_tests.rs`, `src/cli/commands/prompts.rs`, `src/cli/commands/skill.rs` (making `confirm` and the terminal check shareable), `src/cli/local_cmds.rs` (`run_prompts`), `src/cli/mod.rs` (re-exports), `README.md`, `CLAUDE.md`, this phase doc. Put the new CLI tests in a `prompts_tests.rs` child file if `prompts.rs` would pass 800 production lines.
+
+You have 1200 turns (max_turns). Use them efficiently. **Make your first edit within your first 15 turns**: move `check_role_name` into `config/roles.rs` and add the reserved words. Edit order: the shared rules (with `knowledge/roles.rs` calling them, and its tests still green), then `show`, `create`, `edit`, `delete`, `list`, then the docs. Commit after each step that builds.
+
+## Tests (names are fixed)
+
+- `check_role_name_refuses_the_subcommand_words`: each of the nine words is refused; `ops`, `my-role` and `a1_b` pass.
+- `role_rows_mark_built_in_custom_and_configured`: a modified `sre.md`, a custom role and `[ai] role` naming it. The rows say built-in, modified, custom with no state, and configured on only that one.
+- `prompts_show_prints_the_file_or_the_built_in`: an edited file shows its text. With no file, the built-in text shows. An unknown name gives exit 2.
+- `prompts_create_writes_a_new_role_and_refuses_an_existing_one`: `--from` a temp file writes the role. A second create of the same name, and a create of `sre`, are refused with exit 1 and change nothing.
+- `prompts_edit_writes_back_what_the_editor_saved`: a test editor that replaces the text. The role file holds the new text, and no `.edit` file is left.
+- `prompts_edit_leaves_the_file_alone_when_the_editor_changes_nothing`: a test editor that exits 0 without writing. The file is unchanged, the result says "no change", and no `.edit` file is left.
+- `prompts_delete_removes_a_custom_role_and_restores_a_built_in`: with yes given, a custom file is gone and a modified `sre.md` holds the shipped text again.
+- `prompts_delete_refuses_the_configured_role`: exit 1, and the file is still there.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore it from the copy, and confirm with `cmp`; the named test must FAIL, and a mutation that does not compile is not evidence)
+
+1. Drop the reserved-word rule from `check_role_name` → `check_role_name_refuses_the_subcommand_words`.
+2. In `edit`, write the copy back even when it is unchanged and rename it before comparing, or skip the `.edit` cleanup → `prompts_edit_leaves_the_file_alone_when_the_editor_changes_nothing`.
+
+**Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the Design and the eight named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the two mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry titled "(end-to-end verification)", with each mutation's failed test name and its `test result:` line.
+
+## Acceptance criteria (1–3 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in check_role_name_refuses_the_subcommand_words role_rows_mark_built_in_custom_and_configured prompts_show_prints_the_file_or_the_built_in prompts_create_writes_a_new_role_and_refuses_an_existing_one prompts_edit_writes_back_what_the_editor_saved prompts_edit_leaves_the_file_alone_when_the_editor_changes_nothing prompts_delete_removes_a_custom_role_and_restores_a_built_in prompts_delete_refuses_the_configured_role; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
+2. `grep -c "fn check_role_name" src/config/roles.rs src/daemon/executor/knowledge/roles.rs` prints `src/config/roles.rs:1` and `src/daemon/executor/knowledge/roles.rs:0`.
+3. `cargo build -q && H=$(mktemp -d) && HOME=$H ./target/debug/daemoneye prompts --help | grep -cE "^ +(show|create|edit|delete) "; rm -rf "$H"` prints `4`.
+4. The four gates exit 0.
+
+## Out of scope
+
+- The chat's `/prompt` subcommands and their completion (08b2).
+- Any change to `list_roles`, `write_role` or `delete_role` behaviour.
+- A role naming tools or a model: a role is text only.
+
+## Update Log
+
+<!-- entries appended below this line -->
