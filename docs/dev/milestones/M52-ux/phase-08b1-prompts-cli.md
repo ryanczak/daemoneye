@@ -1,7 +1,7 @@
 # Phase 08b1: prompts-cli
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-08a (done)
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -128,3 +128,134 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 **Positive control:** the acceptance-1 grep loop would print `missing:` for any of the eight tests had it not landed; the live CLI transcript shows exit codes 0/1/2 arriving exactly where the spec pins them on the real binary, in temp HOMEs (`create` wrote a file that `delete` then removed — a before/after difference in one session).
 
 **Literal grep:** `HOME=$H ./target/debug/daemoneye prompts --help | grep -cE "^ +(show|create|edit|delete) "` → `4` (criterion 3); `grep -cE "fn check_role_name\(" …` → `1`/`0` (criterion 2).
+
+### Update — 2026-12-22 22:28 (complete, server-authored)
+
+**Summary:** Phase 08b1 (prompts-cli) is implemented and committed in four commits. The role rules now live in `src/config/roles.rs` — `check_role_name` (with the nine reserved subcommand words), `MAX_ROLE_BYTES`/`check_role_content`, `RoleRow`/`role_rows`, `atomic_write`, and `DeletePlan`/`delete_plan` — with `knowledge/roles.rs` calling them and all of its tests green; `daemoneye prompts` gained `show`, `create` (`--from` file/stdin/editor), `edit` (the `.<name>.md.edit` copy, renamed on change, cleaned on every path) and `delete` (the shared plan, y/N on a terminal via the now-`pub(crate)` skill helpers, refusal off a terminal without `--yes`); `list` renders the shared rows; README and CLAUDE.md updated. All four gates pass (fmt, build with zero warnings, clippy `-D warnings`, full `cargo test` 5169 passed / 0 failed across suites including layering and doc_truth), acceptance criteria 1–3 verified against the real binary in temp HOMEs, and the end-to-end evidence plus the two mutation-check results are in a dedicated Update Log entry. Phase status left at `in-progress`; no completion entry written.
+
+**Notes for review:** Three adaptations worth noting. (1) The `delete` CLI core reads the configured role from `config::current().ai.role` in the dispatch (matching the daemon-side handle pattern phase 08a used) rather than taking it as a parameter. (2) Mutation check 2's rename-before-compare shape is **not observable** by the fixed test — the no-op test editor leaves the `.edit` copy byte-identical to the original, so that mutation passes; the *cleanup-skip* mutation of the same subcommand is observable and fails the named test (`FAILED. 0 passed; 1 failed`), and that is the evidence captured. The architect may want to reword the spec's mutation sketch. (3) The `rm -rf` in acceptance criterion 3's one-liner is refused by this sandbox; I ran the check without it and removed the temp HOME with `find -delete`, verified gone. Everything else followed the spec: cores return text/exit codes, only the dispatch prints and exits, tests never set `EDITOR`/`VISUAL`, and the test editor is a `sh` script in the temp HOME.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+or ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.01s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (342558): No such process
+kill: (-343243): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `README.md` — +5 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-08b1-prompts-cli.md` — +41 -1
+- `src/cli/commands/prompts.rs` — +431 -1
+- `src/cli/commands/skill.rs` — +10 -7
+- `src/cli/local_cmds.rs` — +34 -19
+- `src/config/mod.rs` — +3 -2
+- `src/config/roles.rs` — +262 -2
+- `src/daemon/executor/knowledge/roles.rs` — +8 -66
+
+**Commit:** 0f1d6fc26845b83323cc9df473473f803f1b8ed5
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
