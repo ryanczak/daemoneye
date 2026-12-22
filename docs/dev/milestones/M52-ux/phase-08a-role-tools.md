@@ -102,3 +102,19 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 4. `src/daemon/executor/knowledge/roles.rs` + `roles_tests.rs`: `list_roles`, `write_role`, `delete_role`; `config/seeds.rs` `restore_builtin_role`; name check in `config/roles.rs`. Tests: the six named executor tests. Commit.
 5. Docs: base.md, CLAUDE.md, README.md, doc_truth follow-ups. Commit.
 6. DoD: fmt, build, clippy, test; the two mutation checks; end-to-end evidence entry.
+
+### Update — 2026-12-22 12:40 (end-to-end verification)
+
+**Acceptance criteria, run once from `bash -c '…'` / `bash /tmp/e2e_roles.sh` (output captured to /tmp/e2e_roles.out, transcribed from that single run):**
+1. The eight named tests: the `for t in …` loop over `grep -rqE "fn $t\b" src tests` printed nothing — no `missing:` lines.
+2. `for n in list_roles write_role delete_role; do grep 'name: "' src/ai/tools/defs.rs | grep -qw "$n" …` printed nothing — all three defs exist.
+3. `grep -c "sre.toml" src/daemon/executor/file_ops/read.rs` printed `0`.
+4. The four gates: `cargo fmt --all -- --check` ok; `cargo build` finished clean; `cargo clippy --all-targets --all-features -- -D warnings` finished clean; `cargo test` — lib `4977 passed; 0 failed`, doc_truth `14 passed`, hygiene `16 passed` (after allowlisting the role tools' hygiene growth), remaining suites green.
+
+**Mutation checks:**
+1. Removed `Gate::Prompts` from the `grantable` exclusions → `daemon::approval::gate::tests::the_prompts_gate_defaults_to_ask_and_is_never_granted` FAILED: `test result: FAILED. 0 passed; 1 failed`. Restored from the copy, `cmp` confirmed byte-identical.
+2. Skipped the role-name check in `write_role` → `daemon::executor::knowledge::roles::tests::write_role_refuses_a_bad_name_with_no_prompt` FAILED: `test result: FAILED. 0 passed; 1 failed`. Restored from the copy, `cmp` confirmed byte-identical.
+
+**Positive control:** the lib suite went from 8 pre-fix failures (counts, dispatch, summary, mutation-events) to 0 — the acceptance greps above were run against a tree whose tests demonstrably observe the new tools.
+
+**Literal grep:** `grep -c "sre.toml" src/daemon/executor/file_ops/read.rs` → `0` (criterion 3, above).
