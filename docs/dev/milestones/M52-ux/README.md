@@ -155,7 +155,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 05b1 | prompt-loader ([phase-05b1-prompt-loader.md](phase-05b1-prompt-loader.md)): every system prompt is a role on top of one built-in base; `daemoneye` and `sre` ship | done (escalated: bounce taken over)      |
 | 05b2 | role-key ([phase-05b2-role-key.md](phase-05b2-role-key.md)): `[ai] role` in place of `[ai] prompt` (the daemon removes the old key), and a mid-chat switch that keeps the conversation | done (escalated: hard fail, taken over) |
 | 06a | tool-groups ([phase-06a-tool-groups.md](phase-06a-tool-groups.md)): `config` and `sandboxes` become core; "use when" lines for the rest | done (escalated: bug-06a-1 taken over) |
-| 06b | capabilities-block: live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |
+| 06b | capabilities-block ([phase-06b-capabilities-block.md](phase-06b-capabilities-block.md)): live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |
 | 07a | profile-limits: `memory` and `cpus` per sandbox profile | todo |
 | 07b | sandbox-manage: `list_sandboxes` (read-only, no approval), plus gated tools to stop and remove DaemonEye's sandboxes | todo |
 | 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | todo |

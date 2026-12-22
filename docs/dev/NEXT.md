@@ -27,7 +27,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none (06b capabilities-block is next to draft).
+**Active phase:** M52 phase 06b capabilities-block
+([`phase-06b-capabilities-block.md`](milestones/M52-ux/phase-06b-capabilities-block.md)),
+todo, drafted 2026-12-21.
 Phase 06a tool-groups
 ([`phase-06a-tool-groups.md`](milestones/M52-ux/phase-06a-tool-groups.md)),
 done 2026-12-21 (escalated: bug-06a-1 taken over).
