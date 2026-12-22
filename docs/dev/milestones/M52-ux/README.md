@@ -22,6 +22,7 @@
 1. **Promote the key tool groups.** `config` and `sandboxes` become core. The other groups stay on demand, and each catalog line says when to use the group. The prompt states the live capabilities.
 2. **Built-in base plus role.** DaemonEye owns a base prompt (tools, approvals, context) that upgrades with each release. A small editable role file sits on top. The new default role is a general shell-orchestrating agent, and SRE ships as one of the roles. Decision 8 settles the details.
 3. **Chat fixes the order and streams live output.** Text always appears before the tool call it introduces, every tool call shows as soon as it starts, and the last lines of a running command update live.
+   - *Amended by the PE, 2026-12-22:* the live tail goes. A running tool shows its name and elapsed time (`run_terminal_command 12s`, status-bar style: `45s`, `3m12s`, `1h05m`), and the command and its output commit at completion as before. A running background command shows the same way, one dim line each just above the prompt. Phases 03c and 03d.
 4. **All four extras are in scope:** sandbox list / stop / remove tools, slash command completion, prompt (role) management, and per-profile sandbox memory and CPU limits.
 5. **`top` shows what the chat status bar shows, in the same style:** the same glyph sets, layouts that scale to the space, and live values, through the bar's own code and not a second copy.
 6. **`daemoneye status` follows the new `top`:** the same look and the same rendering code, problems first, zero counters hidden, plain text when piped. The lifetime counters move to `daemoneye status --all`.
@@ -149,6 +150,8 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 02e | background-sudo ([phase-02e-background-sudo.md](phase-02e-background-sudo.md)): a `wait: false` command that needs sudo gets its password before it starts | done |
 | 03a | live-output-daemon ([phase-03a-live-output-daemon.md](phase-03a-live-output-daemon.md)): a throttled, masked tail frame while a foreground command runs, local and remote | done |
 | 03b | live-output-client ([phase-03b-live-output-client.md](phase-03b-live-output-client.md)): the tail drawn under the running tool, replaced by the final result | done |
+| 03c | live-ticker: a running tool shows `<tool> <elapsed>` (`45s`, `3m12s`, `1h05m`) instead of a live tail; the command and its output commit at completion; the daemon's tail code goes, `ToolOutput` stays on the wire and is ignored (PE 2026-12-22). After 08b2 | todo |
+| 03d | background-ticker: one dim line per running `wait: false` command just above the prompt, with its elapsed time, until its completion arrives (PE 2026-12-22). After 03c | todo |
 | 04a | command-table ([phase-04a-command-table.md](phase-04a-command-table.md)): one table for dispatch, `/help` and `/help <command>` | done        |
 | 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | done (escalated: bounced once, taken over) |
 | 05a | prompt-eval ([phase-05a-prompt-eval.md](phase-05a-prompt-eval.md)): the live tool-choice eval and the 2.23.0 baseline (21/45) | done (escalated: hard fail, taken over) |
@@ -164,7 +167,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 05d | agent-role ([phase-05d-agent-role.md](phase-05d-agent-role.md)): a named agent's `prompt` as its ghost's role | done |
 | 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | done |
 | 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | done (bounced: bug-08b1-1; escalated) |
-| 08b2 | prompt-slash: the chat's `/prompt` list, show, create, edit, delete and diff, with completion | todo |
+| 08b2 | prompt-slash ([phase-08b2-prompt-slash.md](phase-08b2-prompt-slash.md)): the chat's `/prompt` list, show, create, edit, delete and diff, with completion | todo |
 | 09a | shell-state: issues #40, #41 and #42 | todo |
 | 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
 | 09c | top-screen: the new layout, colour and folding, and `--once`, on the status bar's glyphs, two-form parts and drop ranks | todo |
