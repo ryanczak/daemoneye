@@ -1,7 +1,7 @@
 # Phase 06a: tool-groups
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: bug-06a-1)
 **Depends on:** phase-05b2 (done)
 **Estimated diff:** ~250 lines, most of it docs and tests
 **Tags:** language=rust, kind=feature, size=s
