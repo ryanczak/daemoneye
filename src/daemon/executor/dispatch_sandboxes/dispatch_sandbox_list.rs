@@ -6,7 +6,7 @@
 //! DaemonEye never appear. Never approval-gated; a Ghost Shell's call is
 //! refused.
 
-use super::{SessionCtx, ToolCallOutcome, call_owner};
+use super::{SessionCtx, ToolCallOutcome};
 use crate::ai::filter::mask_sensitive;
 use crate::ai::types::{CallKind, PendingCall};
 use crate::shell::{SbxRunner, ShellRegistry};
@@ -26,8 +26,10 @@ fn kind_word(name: &str) -> &'static str {
         "run"
     } else if crate::shell::sbx::is_fit_sandbox(name) {
         "fit"
-    } else {
+    } else if crate::shell::sbx::is_cloud_sandbox(name) {
         "cloud"
+    } else {
+        "sandbox"
     }
 }
 
@@ -61,40 +63,47 @@ pub(crate) async fn list_sandboxes_with(
             .to_string();
     }
     if let Err(reason) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
-        return format!(
-            "sandbox unavailable: {}",
-            crate::shell::sbx::describe_unavailable(&reason)
-        );
+        return crate::shell::sbx::describe_unavailable(&reason);
     }
     let listed = run(crate::shell::sbx::ls_args()).await;
-    let local: Vec<(String, String)> = if listed.code == Some(0) {
-        crate::shell::sbx::parse_ls_json(&listed.stdout)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| crate::shell::sbx::is_daemon_sandbox(&s.name))
-            .map(|s| (s.name, s.status))
-            .collect()
-    } else {
-        Vec::new()
+    if listed.code != Some(0) {
+        return format!("Error: sbx ls failed: {}", super::first_error_line(&listed));
+    }
+    let Some(entries) = crate::shell::sbx::parse_ls_json(&listed.stdout) else {
+        return "Error: sbx ls answered with output this daemon cannot read.".to_string();
     };
-    let mut rows: Vec<(String, String)> = local;
+    let mut rows: Vec<(String, String)> = entries
+        .into_iter()
+        .filter(|s| crate::shell::sbx::is_daemon_sandbox(&s.name))
+        .map(|s| (s.name, s.status))
+        .collect();
+    let mut cloud_failure: Option<String> = None;
     let ledger = crate::daemon::executor::sbx_cloud_ledger::names();
     if !ledger.is_empty() {
         let cloud_listed = run(crate::shell::sbx::cloud_ls_args()).await;
-        let cloud: Vec<(String, String)> = if cloud_listed.code == Some(0) {
+        let cloud = if cloud_listed.code == Some(0) {
             crate::shell::sbx::parse_ls_json(&cloud_listed.stdout)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| ledger.contains(&s.name))
-                .map(|s| (s.name, s.status))
-                .collect()
+                .ok_or_else(|| "output this daemon cannot read".to_string())
         } else {
-            Vec::new()
+            Err(super::first_error_line(&cloud_listed))
         };
-        for name in &ledger {
-            match cloud.iter().find(|(n, _)| n == name) {
-                Some((n, status)) => rows.push((n.clone(), status.clone())),
-                None => rows.push((name.clone(), "gone".to_string())),
+        match cloud {
+            Ok(cloud) => {
+                for name in &ledger {
+                    let status = cloud
+                        .iter()
+                        .find(|s| &s.name == name)
+                        .map_or_else(|| "gone".to_string(), |s| s.status.clone());
+                    rows.push((name.clone(), status));
+                }
+            }
+            // A failed cloud listing says nothing about whether a ledger
+            // sandbox still exists: list each as unknown and say why.
+            Err(reason) => {
+                for name in &ledger {
+                    rows.push((name.clone(), "unknown".to_string()));
+                }
+                cloud_failure = Some(format!("sbx --cloud ls failed: {reason}"));
             }
         }
     }
@@ -102,7 +111,7 @@ pub(crate) async fn list_sandboxes_with(
         return "No sandboxes: this daemon has created none.".to_string();
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let lines: Vec<String> = rows
+    let mut lines: Vec<String> = rows
         .iter()
         .map(|(name, status)| {
             let mut shells: Vec<String> = crate::shell::with_shells(reg, |store| {
@@ -118,6 +127,7 @@ pub(crate) async fn list_sandboxes_with(
             sandbox_line(name, status, &shells)
         })
         .collect();
+    lines.extend(cloud_failure);
     mask_sensitive(&lines.join("\n"))
 }
 
@@ -133,7 +143,6 @@ pub(crate) async fn dispatch_list(
             "Error: list_sandboxes dispatch reached with a non-list call.".to_string(),
         ));
     };
-    let _caller = call_owner(is_ghost, ctx.session_id);
     let run = ctx.sandboxes.sbx_runner();
     let reg = ctx.shells;
     let enabled = crate::config::current().sandbox.enabled;
@@ -195,6 +204,7 @@ mod tests {
 
     #[test]
     fn list_sandboxes_shows_only_the_daemons_sandboxes() {
+        let (_home, _dir) = crate::test_home();
         let reg = registry_with(vec![record(3, Some("de-chat-a".to_string()), false)]);
         let (runner, calls, canned) = fake();
         push_ready(&canned);
@@ -222,6 +232,7 @@ mod tests {
 
     #[test]
     fn list_sandboxes_says_when_the_sandbox_is_off_or_unavailable() {
+        let (_home, _dir) = crate::test_home();
         let reg = registry_with(Vec::new());
         let (runner, calls, _canned) = fake();
         let off = tokio_block(list_sandboxes_with(&reg, &runner, false, false));
@@ -243,6 +254,11 @@ mod tests {
         assert!(
             failed.starts_with("sandbox unavailable:"),
             "a failed preflight: {failed:?}"
+        );
+        assert_eq!(
+            failed.matches("sandbox unavailable:").count(),
+            1,
+            "the prefix appears once: {failed:?}"
         );
     }
 
@@ -307,6 +323,7 @@ mod tests {
 
     #[test]
     fn nothing_to_list_says_so() {
+        let (_home, _dir) = crate::test_home();
         let reg = registry_with(Vec::new());
         let (runner, _calls, canned) = fake();
         push_ready(&canned);
@@ -317,6 +334,76 @@ mod tests {
         ));
         let result = tokio_block(list_sandboxes_with(&reg, &runner, true, false));
         assert_eq!(result, "No sandboxes: this daemon has created none.");
+    }
+
+    #[test]
+    fn list_sandboxes_reports_a_failed_listing() {
+        let (_home, _dir) = crate::test_home();
+        let reg = registry_with(Vec::new());
+
+        // The local listing fails after a healthy preflight.
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "sbx: listing broke\n"));
+        let failed = tokio_block(list_sandboxes_with(&reg, &runner, true, false));
+        assert_eq!(failed, "Error: sbx ls failed: sbx: listing broke");
+
+        // The local listing answers something unreadable.
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(run(Some(0), "not json", ""));
+        let unreadable = tokio_block(list_sandboxes_with(&reg, &runner, true, false));
+        assert!(
+            unreadable.starts_with("Error: sbx ls answered with output"),
+            "an unreadable listing: {unreadable:?}"
+        );
+
+        // The cloud listing fails: the ledger name is unknown, not gone.
+        let cloud = crate::shell::sbx::sandbox_name(
+            crate::shell::sbx::SandboxKind::CloudGhost,
+            "ledger-unknown",
+        );
+        assert!(
+            crate::daemon::executor::sbx_cloud_ledger::record(&cloud),
+            "the ledger record writes"
+        );
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(run(Some(0), "[]", ""));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "sbx: not signed in\n"));
+        let cloud_failed = tokio_block(list_sandboxes_with(&reg, &runner, true, false));
+        assert_eq!(
+            cloud_failed,
+            format!(
+                "{cloud} (cloud, unknown): no shells\n\
+                 sbx --cloud ls failed: sbx: not signed in"
+            )
+        );
+    }
+
+    #[test]
+    fn list_sandboxes_leaves_out_exited_shells() {
+        let (_home, _dir) = crate::test_home();
+        let reg = registry_with(vec![
+            record(3, Some("de-chat-a".to_string()), false),
+            record(4, Some("de-chat-a".to_string()), true),
+            record(5, Some("de-shell-keep-dev".to_string()), true),
+        ]);
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(run(Some(0), LS_DAEMON, ""));
+        let result = tokio_block(list_sandboxes_with(&reg, &runner, true, false));
+        assert_eq!(
+            result,
+            "de-chat-a (chat, running): shells: s3\n\
+             de-shell-keep-dev (kept shell, stopped): no shells"
+        );
     }
 
     fn tokio_block<F: std::future::Future>(fut: F) -> F::Output {
