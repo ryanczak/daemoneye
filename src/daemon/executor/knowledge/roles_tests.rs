@@ -23,7 +23,7 @@ fn reply(id: &str, answer: ApprovalAnswer) -> Vec<u8> {
         id: id.to_string(),
         answer,
     })
-    .unwrap_or_else(|_| String::new().into());
+    .unwrap_or_default();
     format!("{line}\n").into_bytes()
 }
 
