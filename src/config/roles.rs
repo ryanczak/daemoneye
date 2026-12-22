@@ -182,6 +182,7 @@ pub fn atomic_write(path: &std::path::Path, content: &str) -> std::io::Result<()
 }
 
 /// What `delete_role` / `daemoneye prompts delete` do with one role.
+#[derive(Debug)]
 pub enum DeletePlan {
     /// Remove the custom role's file.
     Remove { path: std::path::PathBuf },
@@ -396,5 +397,63 @@ mod tests {
             "*.md stems plus the built-ins, sorted, without duplicates; \
              the old sre.toml is not a role"
         );
+    }
+
+    #[test]
+    fn check_role_name_refuses_the_subcommand_words() {
+        for bad in [
+            "list", "show", "create", "edit", "delete", "diff", "export", "default", "none",
+        ] {
+            assert!(
+                check_role_name(bad).is_err(),
+                "'{bad}' is a prompts subcommand and is refused"
+            );
+        }
+        for good in ["ops", "my-role", "a1_b"] {
+            assert!(
+                check_role_name(good).is_ok(),
+                "'{good}' is not reserved and passes"
+            );
+        }
+    }
+
+    #[test]
+    fn role_rows_mark_built_in_custom_and_configured() {
+        let (_guard, _home) = crate::test_home();
+        std::fs::create_dir_all(prompts_dir()).unwrap();
+        std::fs::write(prompts_dir().join("sre.md"), "an edited sre role\n").unwrap();
+        std::fs::write(prompts_dir().join("mine.md"), "my own role\n").unwrap();
+
+        let rows = role_rows("mine");
+        let find = |name: &str| {
+            rows.iter()
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("no row for '{name}'"))
+        };
+        let sre = find("sre");
+        assert!(sre.built_in, "sre is built-in");
+        assert_eq!(sre.state, Some("modified"), "the edited sre.md is modified");
+        let mine = find("mine");
+        assert!(!mine.built_in, "mine is custom");
+        assert_eq!(mine.state, None, "a custom role has no shipped state");
+        assert!(mine.configured, "mine is the configured role");
+        assert!(!sre.configured, "sre is not the configured role");
+        assert!(!find("daemoneye").configured, "only one row is configured");
+        assert_eq!(mine.path, role_file("mine"), "the row carries the path");
+    }
+
+    #[test]
+    fn delete_plan_refuses_an_unknown_name_with_the_role_list() {
+        let (_guard, _home) = crate::test_home();
+        match delete_plan("nosuchrole", "") {
+            DeletePlan::Refused { message } => {
+                assert!(message.contains("no such role"), "{message}");
+                assert!(
+                    message.contains("daemoneye"),
+                    "the refusal lists the roles: {message}"
+                );
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
     }
 }

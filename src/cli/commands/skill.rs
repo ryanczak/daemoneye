@@ -129,8 +129,9 @@ pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
 }
 
 /// The `y`/`N` question: reads one line from stdin. Off a terminal without
-/// `--yes` the caller refuses instead of asking.
-fn confirm(question: &str) -> bool {
+/// `--yes` the caller refuses instead of asking. Shared with
+/// `daemoneye prompts delete`.
+pub(crate) fn confirm(question: &str) -> bool {
     print!("{question} ");
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
@@ -141,17 +142,19 @@ fn confirm(question: &str) -> bool {
     input.trim().eq_ignore_ascii_case("y")
 }
 
-/// The stdin terminal check: without `--yes`, install and remove refuse off
-/// a terminal rather than reading a piped answer.
-fn stdin_is_terminal() -> bool {
+/// The stdin terminal check: without `--yes`, install, update and remove
+/// refuse off a terminal rather than reading a piped answer. Shared with
+/// `daemoneye prompts delete`.
+pub(crate) fn stdin_is_terminal() -> bool {
     use std::io::IsTerminal as _;
     std::io::stdin().is_terminal()
 }
 
 /// The off-terminal refusal: a message and the exit code the caller
 /// returns, without `process::exit` — the caller's `Ok`/`Err` return lets
-/// the `Prepared` (and the quarantine) drop normally.
-fn off_terminal_refusal(verb: &str) -> anyhow::Result<i32> {
+/// the `Prepared` (and the quarantine) drop normally. Shared with
+/// `daemoneye prompts delete`.
+pub(crate) fn off_terminal_refusal(verb: &str) -> anyhow::Result<i32> {
     eprintln!("refusing to {verb} off a terminal without --yes; pass --yes to skip the question");
     Ok(1)
 }

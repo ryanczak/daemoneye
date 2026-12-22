@@ -19,24 +19,37 @@ pub enum SchedCommands {
     },
 }
 
-/// List all available roles from ~/.daemoneye/etc/prompts/.
+/// List all available roles from ~/.daemoneye/etc/prompts/ over the shared
+/// `role_rows`: one line per role, its first non-empty line cut to 60
+/// characters, the configured role marked.
 pub fn run_prompts() -> Result<()> {
-    use crate::config::{prompts_dir, role_names, role_text};
+    use crate::config::prompts_dir;
 
     let dir = prompts_dir();
-    let mut entries: Vec<(String, String)> = Vec::new();
-
-    for name in role_names() {
-        let preview: String = role_text(&name)
-            .unwrap_or_default()
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or_default()
-            .chars()
-            .take(60)
-            .collect();
-        entries.push((name, preview));
-    }
+    let configured = crate::config::current().ai.role.clone();
+    let rows = crate::config::role_rows(&configured);
+    let entries: Vec<(String, String, String, String)> = rows
+        .iter()
+        .map(|r| {
+            let preview: String = crate::config::role_text(&r.name)
+                .unwrap_or_default()
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or_default()
+                .chars()
+                .take(60)
+                .collect();
+            let kind = if r.built_in { "built-in" } else { "custom" };
+            let mut marks = String::new();
+            if let Some(state) = r.state {
+                marks.push_str(&format!(" ({state})"));
+            }
+            if r.configured {
+                marks.push_str(" (configured)");
+            }
+            (r.name.clone(), kind.to_string(), marks, preview)
+        })
+        .collect();
 
     if entries.is_empty() {
         println!("No prompts found in {}", dir.display());
@@ -46,17 +59,19 @@ pub fn run_prompts() -> Result<()> {
 
     let name_width = entries
         .iter()
-        .map(|(n, _)| n.len())
+        .map(|(n, _, _, _)| n.len())
         .max()
         .unwrap_or(4)
         .max(4);
     println!("\x1b[1mAvailable prompts\x1b[0m  ({})", dir.display());
     println!();
-    for (name, desc) in &entries {
+    for (name, kind, marks, preview) in &entries {
         println!(
-            "  \x1b[1m\x1b[96m{:<width$}\x1b[0m  {}",
+            "  \x1b[1m\x1b[96m{:<width$}\x1b[0m  {}{}  {}",
             name,
-            desc,
+            kind,
+            marks,
+            preview,
             width = name_width
         );
     }
