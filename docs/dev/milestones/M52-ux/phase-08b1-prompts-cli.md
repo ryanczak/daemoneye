@@ -1,7 +1,7 @@
 # Phase 08b1: prompts-cli
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: [bug-08b1-1](bugs/bug-08b1-1.md))
 **Depends on:** phase-08a (done)
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -78,6 +78,13 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 2. `grep -c "fn check_role_name" src/config/roles.rs src/daemon/executor/knowledge/roles.rs` prints `src/config/roles.rs:1` and `src/daemon/executor/knowledge/roles.rs:0`.
 3. `cargo build -q && H=$(mktemp -d) && HOME=$H ./target/debug/daemoneye prompts --help | grep -cE "^ +(show|create|edit|delete) "; rm -rf "$H"` prints `4`.
 4. The four gates exit 0.
+
+### Bounce criteria (bug-08b1-1; 5–8 fail today)
+
+5. `grep -c "fn listed_state" src/daemon/executor/knowledge/roles.rs` prints `0`.
+6. `grep -q "role_rows(" src/daemon/executor/knowledge/roles.rs && grep -q "delete_plan(" src/daemon/executor/knowledge/roles.rs && echo shared` prints `shared`.
+7. `grep -c "unreachable!" src/cli/commands/prompts.rs` prints `0`.
+8. `for t in prompts_show_returns_the_file_text_not_the_built_in prompts_edit_with_no_change_says_so_and_keeps_the_file role_text_reads_a_hand_made_role_with_capitals; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
 
 ## Out of scope
 
