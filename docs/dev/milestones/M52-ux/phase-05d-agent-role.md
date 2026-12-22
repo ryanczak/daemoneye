@@ -1,7 +1,7 @@
 # Phase 05d: agent-role
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-05b1 (done), phase-05e (done)
 **Estimated diff:** ~200 lines, most of them tests
 **Tags:** language=rust, kind=feature, size=s
@@ -287,3 +287,11 @@ kill: (-54421): No such process
 **Commit:** 35e23aece5ee43e7880fee8433c7a8d96bab9cf0
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `system_base_for` extracted in `ghost/prompt.rs` to keep `build_ghost_prompt` under the function cap; the tests sit in `ghost.rs` beside `ghost_prompt_skills_tests`. Both inside the closed list.
+- **Calibration:** none. Opus review: approve, four nits (test helper verbosity, one removed blank line, "unreadable" wording for a missing agent, the warn line untested), none worth a bounce.
