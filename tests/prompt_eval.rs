@@ -223,6 +223,7 @@ async fn one_try(
         session_id: None,
         tool_policy: None,
         agent_name: None,
+        mcp_servers: &[],
     };
     // A fresh chat holds no shells yet.
     let shells = daemoneye::shell::ShellRegistry::default();

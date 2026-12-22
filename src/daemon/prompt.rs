@@ -44,6 +44,8 @@ pub struct PromptCtx<'a> {
     pub tool_policy: Option<&'a crate::agents::ToolPolicy>,
     /// Agent name for briefing injection (ghost shells only).
     pub agent_name: Option<&'a str>,
+    /// The MCP supervisor's snapshot, for the `[CAPABILITIES]` block.
+    pub mcp_servers: &'a [crate::mcp::McpServerStatus],
 }
 
 /// Format the current time line injected on every turn.
@@ -97,6 +99,8 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
     let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(shells, ctx.config);
+    let capabilities_block =
+        crate::daemon::capabilities::capabilities_block(ctx.config, ctx.mcp_servers);
 
     format!(
         "## Host Context\n```\n{sys_ctx}\n```\n\n\
@@ -113,7 +117,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
          {manifest_block}\
          {skills_catalog_block}\
          {auto_search_block}\
-         {hosts_block}{shell_block}\
+         {hosts_block}{capabilities_block}{shell_block}\
          ## Terminal Session\n```\n{session_summary}\n```\n\n\
          {current_time_line}User: {}",
         ctx.safe_query
@@ -186,6 +190,8 @@ pub fn build_subsequent_turn_prompt_in(
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
     let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(shells, ctx.config);
+    let capabilities_block =
+        crate::daemon::capabilities::capabilities_block(ctx.config, ctx.mcp_servers);
 
     // Build session tags for dynamic memory retrieval.
     let recent_keywords: Vec<String> = ctx
@@ -224,14 +230,14 @@ pub fn build_subsequent_turn_prompt_in(
             &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
         );
         format!(
-            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}\
+            "{budget_note}{hosts_block}{capabilities_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}\
              [Terminal snapshot — auto-refreshed (pane activity detected)]\n\
              ```\n{session_summary}\n```\n\nUser: {}",
             ctx.safe_query
         )
     } else {
         format!(
-            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}User: {}",
+            "{budget_note}{hosts_block}{capabilities_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}User: {}",
             ctx.safe_query
         )
     }
@@ -259,6 +265,7 @@ mod tests {
             session_id,
             tool_policy: None,
             agent_name: None,
+            mcp_servers: &[],
         }
     }
 
@@ -400,6 +407,34 @@ mod tests {
             !without.contains("[HOSTS]"),
             "no hosts, no block: {without}"
         );
+    }
+
+    /// Both turn builders carry the `[CAPABILITIES]` block ahead of the
+    /// user's text, with the MCP snapshot the context was given.
+    #[test]
+    fn prompts_carry_the_capabilities_block() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        let config = crate::config::Config::default();
+        let servers = [crate::mcp::McpServerStatus {
+            name: "github".to_string(),
+            transport: crate::config::McpTransport::Stdio,
+            state: crate::mcp::McpServerState::Connecting,
+        }];
+        let mut base = ctx_with(&config, None, false);
+        base.mcp_servers = &servers;
+        for prompt in [
+            build_subsequent_turn_prompt(&base),
+            build_first_turn_prompt(&base),
+        ] {
+            assert!(prompt.contains("[CAPABILITIES]"), "{prompt}");
+            assert!(prompt.contains("github (connecting)"), "{prompt}");
+            assert!(
+                prompt.find("[CAPABILITIES]") < prompt.find("User: hello"),
+                "the block is in the context, ahead of the user's text: {prompt}"
+            );
+        }
     }
 
     /// The first-turn prompt carries the `## Available Skills` catalog

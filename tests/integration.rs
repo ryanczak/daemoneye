@@ -2439,6 +2439,7 @@ fn g4_briefing_injects_on_next_run() {
         session_id: None,
         tool_policy: None,
         agent_name: Some("inject-test-agent"),
+        mcp_servers: &[],
     };
 
     let prompt = build_first_turn_prompt_in(&ctx, &daemoneye::shell::ShellRegistry::default());

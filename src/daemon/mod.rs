@@ -12,6 +12,7 @@ pub mod auto_name;
 pub mod auto_turn;
 pub mod away_digest;
 pub mod briefing;
+pub mod capabilities;
 pub mod context;
 pub mod counters;
 pub mod digest;

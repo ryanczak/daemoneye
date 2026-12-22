@@ -221,6 +221,7 @@ where
         effective_prompt_tokens,
         history_count,
         this_turn_count,
+        state.mcp.snapshot(),
     )
     .await
     {

@@ -49,6 +49,7 @@ pub(crate) mod schedule;
 pub(crate) mod shell_exec;
 pub mod shell_label;
 pub mod shell_sandbox;
+pub(crate) mod tool_hint;
 
 mod command_gate;
 #[cfg(test)]

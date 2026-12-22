@@ -386,6 +386,7 @@ pub(super) async fn assemble_ask_prompts_off_runtime(
     effective_prompt_tokens: u32,
     history_count: usize,
     this_turn_count: usize,
+    mcp_servers: Vec<crate::mcp::McpServerStatus>,
 ) -> Result<AssembledAskPrompts> {
     let (req, sessions, config) = (req.clone(), sessions.clone(), config.clone());
     tokio::task::spawn_blocking(move || {
@@ -399,6 +400,7 @@ pub(super) async fn assemble_ask_prompts_off_runtime(
             effective_prompt_tokens,
             history_count,
             this_turn_count,
+            &mcp_servers,
         )
     })
     .await
@@ -416,6 +418,7 @@ pub(super) fn assemble_ask_prompts(
     effective_prompt_tokens: u32,
     history_count: usize,
     this_turn_count: usize,
+    mcp_servers: &[crate::mcp::McpServerStatus],
 ) -> AssembledAskPrompts {
     let safe_query = mask_sensitive(&req.effective_query);
     let inject_snapshot = is_first_turn;
@@ -478,6 +481,7 @@ pub(super) fn assemble_ask_prompts(
         session_id: req.session_id.as_deref(),
         tool_policy: tool_policy_owned.as_ref(),
         agent_name: agent_name_owned.as_deref(),
+        mcp_servers,
     };
 
     let user_prompt = if is_first_turn {
@@ -681,6 +685,7 @@ mod off_runtime_tests {
             1000,
             2,
             3,
+            &[],
         );
         let off = rt
             .block_on(assemble_ask_prompts_off_runtime(
@@ -693,6 +698,7 @@ mod off_runtime_tests {
                 1000,
                 2,
                 3,
+                Vec::new(),
             ))
             .expect("off-runtime assembly succeeds in tests");
         assert_eq!(off.user_prompt, inline.user_prompt, "user prompt matches");
@@ -723,8 +729,18 @@ mod role_prompt_tests {
             unattended: false,
         };
         let shells = crate::shell::ShellRegistry::default();
-        let assembled =
-            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 2, 3);
+        let assembled = assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            &shells,
+            false,
+            false,
+            1000,
+            2,
+            3,
+            &[],
+        );
         let sre_role = crate::config::roles::builtin_role_of("sre").unwrap_or_default();
         assert!(
             assembled.sys_prompt.starts_with(sre_role.trim_end()),
@@ -736,8 +752,18 @@ mod role_prompt_tests {
         );
 
         req.prompt_override = None;
-        let assembled =
-            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 2, 3);
+        let assembled = assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            &shells,
+            false,
+            false,
+            1000,
+            2,
+            3,
+            &[],
+        );
         let daemoneye_role = crate::config::roles::builtin_role_of("daemoneye").unwrap_or_default();
         assert!(
             assembled.sys_prompt.starts_with(daemoneye_role.trim_end()),
@@ -778,12 +804,32 @@ mod role_prompt_tests {
 
         let mut req = base_req;
         req.prompt_override = Some("sre".to_string());
-        let sre_turn =
-            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 1, 2);
+        let sre_turn = assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            &shells,
+            false,
+            false,
+            1000,
+            1,
+            2,
+            &[],
+        );
 
         req.prompt_override = Some("daemoneye".to_string());
-        let daemoneye_turn =
-            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 1, 2);
+        let daemoneye_turn = assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            &shells,
+            false,
+            false,
+            1000,
+            1,
+            2,
+            &[],
+        );
 
         let sre_role = crate::config::roles::builtin_role_of("sre").unwrap_or_default();
         let daemoneye_role = crate::config::roles::builtin_role_of("daemoneye").unwrap_or_default();
