@@ -198,7 +198,7 @@ async fn list_roles_marks_built_in_custom_and_configured() {
     )
     .unwrap();
     with_ai_role("mine");
-    let outcome = list_roles().await.expect("list_roles returns Ok");
+    let outcome = list_roles(false).await.expect("list_roles returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
         panic!("expected a Result, got {outcome:?}");
     };
@@ -207,12 +207,31 @@ async fn list_roles_marks_built_in_custom_and_configured() {
     assert!(sre_line.contains("modified"), "got: {sre_line}");
     let mine_line = text.lines().find(|l| l.starts_with("mine ")).unwrap();
     assert!(mine_line.contains("custom"), "got: {mine_line}");
-    assert!(mine_line.contains("configured"), "got: {mine_line}");
+    assert!(mine_line.contains("(configured)"), "got: {mine_line}");
+    assert!(
+        !mine_line.contains("shipped") && !mine_line.contains("modified"),
+        "a custom role has no shipped state: {mine_line}"
+    );
     let daemoneye_line = text.lines().find(|l| l.starts_with("daemoneye ")).unwrap();
     assert!(daemoneye_line.contains("shipped"), "got: {daemoneye_line}");
+    assert!(
+        !sre_line.contains("(configured)") && !daemoneye_line.contains("(configured)"),
+        "only the configured role is marked: {text}"
+    );
     assert!(text.contains("read_file"), "got: {text}");
     assert!(text.contains("set_config ai.role"), "got: {text}");
     assert!(text.contains("/prompt"), "got: {text}");
+}
+
+#[tokio::test]
+async fn list_roles_is_refused_to_a_ghost() {
+    let (_home, _dir) = crate::test_home();
+    let outcome = list_roles(true).await.expect("list_roles returns Ok");
+    let ToolCallOutcome::Result(text) = outcome else {
+        panic!("expected a Result, got {outcome:?}");
+    };
+    assert!(text.starts_with("Error:"), "a ghost is refused: {text}");
+    assert!(!text.contains("built-in"), "no role is listed: {text}");
 }
 
 #[tokio::test]

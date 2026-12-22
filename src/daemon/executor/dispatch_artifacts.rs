@@ -151,7 +151,7 @@ where
             knowledge::delete_agent(id, name, is_ghost, session_id, sessions, human, client).await
         }
 
-        ArtifactCall::ListRoles {} => knowledge::roles::list_roles().await,
+        ArtifactCall::ListRoles {} => knowledge::roles::list_roles(is_ghost).await,
 
         ArtifactCall::WriteRole { name, content } => {
             knowledge::roles::write_role(id, name, content, artifact_ctx, sessions, human, client)

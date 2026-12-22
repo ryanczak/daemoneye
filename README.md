@@ -222,8 +222,8 @@ A command that hides `sudo` from a naive word scan therefore gets the `sudo` gat
 | `mcp` | MCP tool calls |
 | `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit` | Sandbox shells, `run_sandbox`, ports and templates, and sandbox fitting |
 | `skills`, `kits`, `config` | The skill, kit and config writers |
-| `prompts` | The role prompts: `write_role` and `delete_role` |
 | `restart` | `restart_daemon` (floor) |
+| `prompts` | The role prompts: `write_role` and `delete_role` |
 
 Each gate takes one mode:
 
@@ -804,7 +804,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `delete_runbook` **⚠** | Delete a runbook |
 | `write_kit` **⚠** | Create or replace an sbx kit in `~/.daemoneye/kits/`; sbx validates it before you are asked, and every write is asked |
 | `delete_kit` **⚠** | Delete an sbx kit; always asked |
-| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; "everything under the daemon's own `etc/prompts/` (the role prompts the `roles` group writes) is readable; other credential paths are refused outright: well-known private keys, `.env`, and `~/.ssh` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
+| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; everything under the daemon's own `etc/prompts/` (the role prompts the `roles` group writes) is readable; other credential paths are refused outright: well-known private keys, `.env`, and `~/.ssh` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
 | `search_repository` | Search runbooks, scripts, skills, memory, or the event log |
 | `get_shell_context` | The open PTY shells and which one commands land in by default, on demand |
 | `list_shells` | List the PTY shells the daemon is running — id (`s3`), owner, age, flags (`dedicated` / `exited`), program status when a program in the shell reported one over OSC 7501 (shown before the screen-scraped foreground, masked), and what held the shell when last observed (`running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`); `scope` selects this session's shells (default) or all; exited shells are omitted |

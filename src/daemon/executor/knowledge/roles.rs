@@ -54,28 +54,35 @@ pub fn check_role_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The seed state of a built-in role's file on disk, for the listing. A
-/// custom role (or a missing file) reads as `shipped` — the listing only
-/// says `modified` for a built-in whose file was edited.
-fn listed_state(name: &str) -> &'static str {
+/// The seed state of a built-in role's file on disk, for the listing:
+/// `modified` for a built-in whose file was edited, otherwise `shipped`
+/// (a missing file included). `None` for a custom role, which has no
+/// shipped text to compare with.
+fn listed_state(name: &str) -> Option<&'static str> {
     if !BUILTIN_ROLES.contains(&name) {
-        return "custom";
+        return None;
     }
     let on_disk = std::fs::read_to_string(role_file(name)).ok();
     let record = std::fs::read_to_string(crate::config::role_seed_path(name))
         .ok()
         .map(|r| r.trim().to_string());
     let builtin = builtin_role_of(name).unwrap_or_default();
-    match seed_state(on_disk.as_deref(), record.as_deref(), builtin) {
-        SeedState::Modified | SeedState::Unrecorded => "modified",
-        _ => "shipped",
-    }
+    Some(
+        match seed_state(on_disk.as_deref(), record.as_deref(), builtin) {
+            SeedState::Modified | SeedState::Unrecorded => "modified",
+            _ => "shipped",
+        },
+    )
 }
 
 /// `list_roles`: one line per role, sorted by name, plus the pointer lines
-/// that say how to read a role and how to switch one.
-pub async fn list_roles() -> anyhow::Result<ToolCallOutcome> {
-    let configured = approvals_config_ai_role();
+/// that say how to read a role and how to switch one. Refused to ghosts,
+/// like the role writers.
+pub async fn list_roles(is_ghost: bool) -> anyhow::Result<ToolCallOutcome> {
+    if is_ghost {
+        return result("Error: the role tools are not available in a Ghost Shell.".to_string());
+    }
+    let configured = configured_role();
     let mut lines = Vec::new();
     for name in role_names() {
         let kind = if BUILTIN_ROLES.contains(&name.as_str()) {
@@ -83,14 +90,16 @@ pub async fn list_roles() -> anyhow::Result<ToolCallOutcome> {
         } else {
             "custom"
         };
-        let state = listed_state(&name);
-        let configured_mark = if configured.as_deref() == Some(name.as_str()) {
+        let state = listed_state(&name)
+            .map(|s| format!(", {s}"))
+            .unwrap_or_default();
+        let configured_mark = if configured == name {
             " (configured)"
         } else {
             ""
         };
         lines.push(format!(
-            "{name} — {kind}, {state}{configured_mark}: {}",
+            "{name} — {kind}{state}{configured_mark}: {}",
             role_file(&name).display()
         ));
     }
@@ -103,10 +112,9 @@ pub async fn list_roles() -> anyhow::Result<ToolCallOutcome> {
     result(crate::ai::filter::mask_sensitive(&out))
 }
 
-/// The `[ai] role` value from the running config; `None` when no config is
-/// readable (the listing then shows no `(configured)` mark).
-fn approvals_config_ai_role() -> Option<String> {
-    Some(crate::config::current().ai.role.clone())
+/// The `[ai] role` the running config names (`config::current()`).
+fn configured_role() -> String {
+    crate::config::current().ai.role.clone()
 }
 
 /// The `prompts` gate, always asked: a role write is never session-approved.
@@ -263,7 +271,13 @@ where
     if built_in {
         let shipped = builtin_role_of(name).unwrap_or_default();
         let on_disk = std::fs::read_to_string(&path).ok();
-        if on_disk.as_deref() == Some(shipped) || on_disk.is_none() {
+        if on_disk.is_none() {
+            return result(format!(
+                "Nothing to delete: '{name}' is a built-in role with no file on disk, so it \
+                 already uses the shipped text."
+            ));
+        }
+        if on_disk.as_deref() == Some(shipped) {
             return result(format!(
                 "Nothing to delete: '{name}' is a built-in role and its file already holds \
                  the shipped text."
@@ -314,7 +328,7 @@ where
             Err(e) => result(format!("Failed to restore role '{name}': {e}")),
         }
     } else {
-        if approvals_config_ai_role().as_deref() == Some(name) {
+        if configured_role() == name {
             return result(format!(
                 "Role '{name}' not deleted: it is the configured [ai] role. Set another \
                  role first with set_config ai.role <name>."

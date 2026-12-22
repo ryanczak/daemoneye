@@ -1,7 +1,7 @@
 # Phase 08a: role-tools
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-05d (done)
 **Estimated diff:** ~500 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -268,3 +268,22 @@ kill: (-225128): No such process
 **Commit:** e4c7559a2e5c81f0b20af46fecb14a90ffb618cc
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 21:30 (architect takeover of the review findings)
+
+The Opus review bounced on one Design item: `list_roles` was not refused to ghosts. Fixed directly (small, no re-dispatch):
+- `list_roles(is_ghost)` refuses a ghost; `dispatch_artifacts.rs` passes `is_ghost`. New test `list_roles_is_refused_to_a_ghost`. Mutation (`if is_ghost && false`) → `test result: FAILED. 0 passed; 1 failed`; restored and confirmed with `cmp`.
+- A custom role's line no longer prints a state (`mine — custom (configured): …`); `list_roles_marks_built_in_custom_and_configured` now also checks that a custom line has no state and that only the configured role is marked.
+- `approvals_config_ai_role` renamed `configured_role`, returning the running config's `[ai] role`.
+- `delete_role` on a built-in with no file says so instead of claiming the file holds the shipped text.
+- README: the stray quote in the `read_file` row; the `prompts` gate row after `restart`, matching `GATE_NAMES`. The allowlist reason for `args.rs` sits above its entry.
+
+Gates: fmt, build, clippy and test exit 0 (lib 4978 passed).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** escalated
+- **Bounces:** 1 (Opus review: `list_roles` not refused to ghosts — taken over by the architect)
+- **Executor:** GLM-5.3-Flash, review fixes by Claude Code (direct)
+- **Scope deviations:** the configured-role check reads `config::current()`; three hygiene allowlist entries grew with reasons (`pending_wire::arguments_value`, `args.rs`, `dispatch_artifacts::dispatch`).
+- **Calibration:** a "Refused to ghosts" line on a read-only tool needs its own named test; the executor implemented the refusals that had tests and missed the one that did not.

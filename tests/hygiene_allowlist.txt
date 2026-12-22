@@ -96,10 +96,9 @@ fn src/daemon/executor/route.rs route 228
 # `impl_tool_args!` lines. M50 phase-11c — `save_template` adds
 # `SaveTemplateArgs` and its `impl_tool_args!` line. M52 phase-07b2 —
 # `stop_sandbox` / `remove_sandbox` add their args structs and their
-# `impl_tool_args!` lines.
+# `impl_tool_args!` lines. M52 phase-08a — `write_role` / `delete_role` add
+# their args structs and their `impl_tool_args!` lines.
 file src/ai/tools/args.rs 862
-# M52 phase-08a — `write_role` / `delete_role` add their args structs and
-# their `impl_tool_args!` lines.
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.
