@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 05a prompt-eval
-([`phase-05a-prompt-eval.md`](milestones/M52-ux/phase-05a-prompt-eval.md)),
+**Active phase:** M52 phase 05b1 prompt-loader
+([`phase-05b1-prompt-loader.md`](milestones/M52-ux/phase-05b1-prompt-loader.md)),
 todo, drafted 2026-12-21.
+Phase 05a prompt-eval
+([`phase-05a-prompt-eval.md`](milestones/M52-ux/phase-05a-prompt-eval.md)),
+done 2026-12-21 (escalated: read-only stall, taken over); the 2.23.0 baseline scored 21/45.
 Phase 04b command-completion
 ([`phase-04b-command-completion.md`](milestones/M52-ux/phase-04b-command-completion.md)),
 done 2026-12-21 (escalated: bounced once, false_completion, taken over).
