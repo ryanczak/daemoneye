@@ -1256,23 +1256,33 @@ async fn read_file_admits_the_config_with_secrets_masked() {
     );
 }
 
-/// Preservation: `etc/prompts/sre.toml` keeps today's refusal.
+/// `read_file` reads a role file: `etc/prompts/sre.md` and the legacy
+/// `etc/prompts/sre.toml` both come back as text, not a refusal.
 #[tokio::test]
-async fn read_file_still_refuses_the_prompt_file() {
-    let (_home, dir) = config_read_test_home();
-    let sre = dir.path().join(".daemoneye/etc/prompts/sre.toml");
-    std::fs::create_dir_all(sre.parent().unwrap()).unwrap();
-    std::fs::write(&sre, "system = \"x\"\n").unwrap();
-    let result = super::run_read_file(&reg(), sre.to_str().unwrap(), None, None, None, None)
-        .await
-        .unwrap();
-    let ToolCallOutcome::Result(s) = result else {
-        panic!()
-    };
-    assert!(
-        s.contains("credential files"),
-        "the prompt file stays refused: {s:?}"
-    );
+async fn read_file_reads_a_role_file() {
+    let (_home, dir) = crate::test_home();
+    let prompts = dir.path().join(".daemoneye/etc/prompts");
+    std::fs::create_dir_all(&prompts).unwrap();
+    for (name, text) in [
+        ("sre.md", "# The SRE role\nkeep the pager quiet\n"),
+        ("sre.toml", "an old prompt file\n"),
+    ] {
+        let path = prompts.join(name);
+        std::fs::write(&path, text).unwrap();
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let ToolCallOutcome::Result(s) = result else {
+            panic!("expected a Result")
+        };
+        let expected = if name.ends_with(".md") {
+            "keep the pager quiet"
+        } else {
+            "an old prompt file"
+        };
+        assert!(s.contains(expected), "{name} reads back as text: {s:?}");
+        assert!(!s.contains("credential"), "{name} is not refused: {s:?}");
+    }
 }
 
 #[test]

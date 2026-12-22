@@ -209,18 +209,6 @@ fn validate_read_file_request(path: &str, pattern: Option<&str>) -> Option<Strin
                 .to_string(),
         );
     }
-    let blocked = super::guard_roots()
-        .into_iter()
-        .flat_map(|root| [root.join("etc").join("prompts").join("sre.toml")]);
-    if blocked.into_iter().any(|b| b == candidate) {
-        return Some(
-            "Error: read_file cannot access daemoneye credential files \
-             (etc/prompts/sre.toml). These may contain sensitive API keys. \
-             Use read_script, read_runbook, read_memory, or search_repository \
-             for other daemoneye-managed data."
-                .to_string(),
-        );
-    }
     None
 }
 
