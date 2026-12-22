@@ -1,7 +1,7 @@
 # Phase 07b1: list-sandboxes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-07a (done)
 **Estimated diff:** ~350 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -179,3 +179,147 @@ both updated to 68 tools / 45 core).
 architect will re-run the live prompt eval against the 2.23.0 baseline — the
 `sandbox-list` case"); the fixture already accepts `list_sandboxes` and was
 left untouched as the spec required.
+
+### Update — 2026-12-22 08:17 (complete, server-authored)
+
+**Summary:** Phase 07b1 (`list_sandboxes`) is complete. Summary + Notes for review:
+
+**What I built.** A read-only, not-approval-gated core tool `list_sandboxes` that lists only the sandboxes this daemon created: local `sbx ls --json` entries passing `is_daemon_sandbox` (the same filter `sandbox_rows` uses), plus — only when the cloud ledger is non-empty — the ledger's names from `sbx --cloud ls --json`, an absent one shown as `gone`. One line per sandbox sorted by name, carrying kind from the name prefix (`ghost`/`chat`/`shell`/`kept shell`/`run`/`fit`/`cloud`), sbx's status word, and live shells by id or `no shells`; output masked. Off / preflight-failed / empty / ghost-refusal each answer a plain result. Per the spec's file list, the seam lives in `src/daemon/executor/dispatch_sandboxes/dispatch_sandbox_list.rs` (child module of `dispatch_sandboxes`), re-exported through `dispatch_sandboxes.rs`, which grew only the `mod`/`pub use` lines; `route.rs` gained one arm. Texts updated: one bullet in `base.md`, the capabilities sandbox-on line, CLAUDE.md table row + 68/45 counts, README Core table + numbers; `dispatch_tests.rs` count pins and the `route` hygiene allowlist entry (219→222) updated. The `sandbox-list` prompt-eval fixture was left untouched.
+
+**Verification.** All four DoD commands pass clean (`fmt --check`, build, clippy `-D warnings`, full suite `ok.` everywhere, 4955 lib tests). Both acceptance criteria that failed today now pass, both mutation checks ran and FAILED as required (dropped `is_daemon_sandbox` filter; skipped the enabled check), each restored from a copy and `cmp`-verified. Evidence and the pinned-literal grep (`defs.rs:945`) are in the phase doc's end-to-end verification entry.
+
+**Notes for review.** The cloud line carries its status from the cloud listing; a ledger name absent there renders `gone`. The disabled-sandbox sentence says `The sandbox is off ([sandbox] enabled = false), …` — the spec pinned `sandbox unavailable: <reason>` only for preflight failure, which is honored verbatim. `call_owner` is not consulted in the seam since the tool needs no owner check beyond the ghost refusal (matching `inspect_sandbox`'s registry/owner gating, which does not apply to a name-based listing). Live prompt eval left to the architect per the phase doc.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.07s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.57s
+
+
+TEST
+ ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (3744142): No such process
+kill: (-3744809): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +5 -3
+- `README.md` — +2 -1
+- `assets/prompts/base.md` — +1 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-07b1-list-sandboxes.md` — +78 -1
+- `src/ai/tools/defs.rs` — +10 -0
+- `src/ai/tools/dispatch.rs` — +5 -0
+- `src/ai/tools/dispatch_summary_tests.rs` — +1 -0
+- `src/ai/tools/dispatch_tests.rs` — +6 -6
+- `src/ai/types/pending.rs` — +4 -0
+- `src/ai/types/pending_summary.rs` — +1 -0
+- `src/ai/types/pending_wire.rs` — +1 -0
+- `src/daemon/capabilities.rs` — +2 -2
+- `src/daemon/executor/dispatch_sandboxes/dispatch_sandbox_list.rs` — +329 -0
+- `src/daemon/executor/dispatch_sandboxes.rs` — +4 -0
+- `src/daemon/executor/route.rs` — +3 -0
+- `tests/hygiene_allowlist.txt` — +2 -1
+
+**Commit:** d3b55ec842d98d91bbcadee45818a391e56f7ca7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
