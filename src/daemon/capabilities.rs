@@ -40,8 +40,8 @@ fn sandbox_line(config: &crate::config::Config) -> String {
         line.push_str(&format!("; scheduled scripts use `{script}`"));
     }
     line.push_str(
-        "; use `open_shell` with `sandbox`, `run_sandbox` and \
-         `inspect_sandbox` — not `sbx` in a shell",
+        "; use `open_shell` with `sandbox`, `run_sandbox`, `inspect_sandbox` and \
+         `list_sandboxes` — not `sbx` in a shell",
     );
     line
 }

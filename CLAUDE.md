@@ -191,7 +191,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**67 tools: 44 core + 23 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**68 tools: 45 core + 23 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -216,6 +216,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `recall_context` | core | Retrieve archived turns compacted out of live context — by BM25 query (ranked), by turn range, or both. Optional `scope: "all"` searches every session; cross-session hits are labeled. The answer to an `[elided: …]` placeholder or a too-coarse epoch summary. |
 | `load_tools` | core | Pull one or more deferred groups into the active tool set for the rest of the session. `groups` is an array of group names. |
 | `inspect_sandbox` | core | Report what a sandbox shell's live sandbox looks like from sbx's side: state, uptime, agent, size (cpus / memory), kits, effective working directory, sessions, and the ports published out of it (host ip:port -> sandbox port/protocol, from `sbx port ls`). `shell` is a sandbox shell id (\"s3\") this session owns — one opened with `open_shell`'s `sandbox` argument; another session's shell, a host shell, an exited or unknown id, and a Ghost Shell's call are refused. Read-only, no approval; output is masked |
+| `list_sandboxes` | core | List the sandboxes this daemon created, sorted by name: one line each with its kind read from the name prefix (`ghost`, `chat`, `shell`, `kept shell` for `de-shell-keep-*`, `run`, `fit`, `cloud`), sbx's status word, and the live shells in it by id (`shells: s3, s5`) or `no shells`. A local `sbx ls --json` entry is listed only when it passes `is_daemon_sandbox` — a sandbox made outside DaemonEye never appears; a cloud name in this daemon's ledger is listed with its status from `sbx --cloud ls --json`, or as `gone` when the listing no longer shows it. With the sandbox off, a failed preflight (`sandbox unavailable: <reason>`) or nothing to list, a plain sentence answers. Refused to ghosts. Read-only, no approval; output is masked |
 | `publish_port` | core | Publish a port out of a sandbox shell's live sandbox so the user can reach it from this machine (127.0.0.1 only). `spec` is `[[127.0.0.1:]HOST_PORT:]SANDBOX_PORT[/PROTOCOL]` in sbx's syntax; with no host port sbx allocates one. The user is asked every time — never covered by a session grant. The result re-lists the sandbox's ports. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
 | `unpublish_port` | core | Take a published port away again from a sandbox shell's live sandbox. `spec` names the port as it was published. The user is asked every time — never covered by a session grant. The result re-lists the sandbox's ports. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
 | `save_template` | core | Save a sandbox shell's live sandbox as an sbx template so a profile can build from it with `template = \"<tag>\"`. The sandbox is stopped first — every shell running in it ends, which the panel names — then `sbx template save` snapshots its image; the result names the saved image and its size. `tag` is an image tag, such as my-env:v1; saving the same tag again overwrites it. The user is asked every time — never covered by a session grant. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
@@ -354,8 +355,9 @@ in 2.17.0: a config holding one refuses to load.
     shell of the profile reuses it. `clone` needs `keep`.
   - `run_sandbox` runs one command in a `de-run-*` sandbox and removes
     it.
-  - The sandbox tools `inspect_sandbox`, `publish_port`,
-    `unpublish_port` and `save_template` are core (always available).
+  - The sandbox tools `inspect_sandbox`, `list_sandboxes`,
+    `publish_port`, `unpublish_port` and `save_template` are core
+    (always available).
   - Further profile keys: `env`, `env_file`, `workdir`, `user`,
     `template`, `pull`, `publish`, `memory`, `cpus`. They are checked by
     `config/sandbox_template.rs` and `config/sandbox_limits.rs`.
