@@ -1,7 +1,7 @@
 # Phase 05b2: role-key
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** phase-05b1 (done)
 **Estimated diff:** ~300 lines of code and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -93,3 +93,30 @@ Work has begun on phase 05b2 (role-key). Task breakdown, in edit order:
 4. Generated docs (`config-reference.md` via bless), README `[ai] prompt` mentions → `[ai] role`, CLAUDE.md `workspace_check.rs` row.
 
 Tests to add: `the_ai_role_key_names_the_role`, `an_old_prompt_key_warns_and_loads`, `the_daemon_removes_the_old_prompt_key`, `a_role_switch_keeps_the_conversation`.
+
+### 2026-12-21 — architect takeover (Claude Code, direct)
+
+The executor's run hard-failed (`NoProgressStall`, 100 read-only turns, 410 turns). It had committed the rename (`c5066af4`) and the removed-key warning (`eaf2e3a4`), and left `prompt_key_removal.rs` and `a_role_switch_keeps_the_conversation` uncommitted. What was missing or wrong:
+- **A config holding `[ai] prompt` did not load:** `AiConfig` is `deny_unknown_fields`, so the warning alone could not help. `AiConfig` now accepts the key as a hidden, ignored field (`serde::de::IgnoredAny`, `#[schemars(skip)]`, never serialized).
+- **The start-up removal never removed anything:** the edit core's `plan_edit` refuses a key `explain` does not know, and `ai.prompt` left the schema. The removal now edits with `toml_edit` (comments kept), refuses a candidate with an `Error`, and writes with the core's `write_config_atomically`. Its `an_edit_core_refusal_keeps_the_key` test passed only because of that bug; it is replaced by `a_config_check_error_keeps_the_key` (an unknown key the removal cannot fix). A non-string value is removed too.
+- The removal's note checked `sre.md` instead of `sre.toml`.
+- `a_role_switch_keeps_the_conversation` built the sent messages with a test-only copy of the loader; it now checks the session's stored history after both turns.
+- `the_ai_role_key_names_the_role` and `an_old_prompt_key_warns_and_loads` were missing; written in `src/config/tests.rs`. The second checks the one report at the removed key and that nothing is an `Error` (the default model's pricing warning also appears, so "exactly one diagnostic" in the spec was wrong).
+
+**Real-HOME side effect:** the executor ran `cargo run -- config explain …` (and a `config unset ai.role`, refused) with the real HOME, which seeded `daemoneye.md`, `sre.md` and their records into `~/.daemoneye/etc/prompts/`. The architect confirmed the four files were byte-identical to the built-ins and removed them; `config.toml` was untouched, and `config.schema.json` matches 2.23.0's.
+
+Mutations (each restored and `cmp`-checked; each named test FAILED):
+- the `ai.prompt` diagnostic as an `Error` → `an_old_prompt_key_warns_and_loads`: `test result: FAILED. 0 passed; 1 failed`
+- the removal re-serializes the parsed table (drops the comment) → `the_daemon_removes_the_old_prompt_key`: `test result: FAILED. 0 passed; 1 failed`
+
+Acceptance: criterion 1 prints nothing; criterion 2 prints `0`; criterion 3: `cargo test` exit 0, lib `test result: ok. 4937 passed; 0 failed; 10 ignored`, every other `test result:` ok. fmt, build and clippy exit 0.
+
+End to end (throwaway HOME, recording fake model): a `config.toml` with a comment and `[ai] prompt = "sre"` lost the line at start and kept the comment (an empty `[ai]` table stays). daemon.log: `config.toml: removed the key [ai] prompt = "sre" (roles replaced prompts in 2.24.0); the daemon now uses the role \`daemoneye\`. etc/prompts/sre.toml is no longer read.` The first ask's system prompt started "You are DaemonEye, a conductor…"; after `daemoneye config set ai.role sre` the next started "You are a principal site reliability engineer…", both with the base. `sre.toml` kept (44618 bytes).
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none (hard fail, taken over)
+- **Executor:** GLM-5.3-Flash (rexyMCP), then Claude Code (direct)
+- **Scope deviations:** the removal does not go through `plan_edit` (it refuses a key the schema no longer has); same check and atomic write
+- **Calibration:** phase docs must forbid running the `daemoneye` binary without a temporary HOME; the executor's `cargo run` seeded the real `~/.daemoneye`
