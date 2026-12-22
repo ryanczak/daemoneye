@@ -1,7 +1,7 @@
 # Phase 04b: command-completion
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-04a (done)
 **Estimated diff:** ~450 lines with tests
 **Tags:** language=rust, kind=feature, size=m
@@ -20,7 +20,7 @@ At the chat prompt, Tab completes a slash command's name and the arguments the c
 
 Matching is by prefix and is case-sensitive.
 
-**What completes** (the first word: command names, not aliases; `/se` lists `/session  /shell  /shells`):
+**What completes** (the first word: command names, not aliases; `/se` → `/session `, `/sh` → `/shell`):
 
 | Command | First argument | Second argument |
 |---|---|---|
@@ -72,7 +72,7 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Tests (names are fixed)
 
 - `tab_is_a_key` (`tty.rs`): byte `0x09` reads as `Key::Tab`.
-- `tab_completes_a_command_name`: `/he` → `/help `; `/limi` → `/limits` with no space; `/sh` grows to `/shell`; `/se` lists `/session`, `/shell`, `/shells`; `/zz` gives nothing.
+- `tab_completes_a_command_name`: `/he` → `/help `; `/limi` → `/limits` with no space; `/sh` grows to `/shell`; `/se` → `/session `; `/zz` gives nothing.
 - `tab_completes_each_argument`: one case for each row of the Design's table, with candidates given to the pure function. For example `/approvals revoke ` lists the gates and `all`; `/approvals commands ` lists `on ask off`; `/session load i` → `/session load incident-42 `.
 - `tab_lists_at_most_three_lines`: forty candidates at width 40 give three list lines, the last ending `… N more` with the right N.
 - `tab_does_nothing_on_prose_or_mid_line`: `help me`, `/help` with the cursor before its end, a two-line input, and a position the table does not complete (`/limits `, `/run `).
@@ -353,3 +353,31 @@ kill: (-2522049): No such process
 **Commit:** c502db72e80452dcfc65b483aa14c53433d33455
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-21 (review bounce, architect takeover)
+
+The Opus review and the architect's real chat (throwaway HOME, two models, a host, two profiles, a skill, two saved sessions, 80 and 50 columns) both found the phase not done, although every gate passed:
+
+- **Blocker:** the second argument never completed. `position` handed `refine` the command name (`approvals`, `session`), not the first argument, so `/approvals revoke com`, `/approvals commands `, `/approvals yolo ` and `/session load|delete|rename ` gave nothing. `tab_completes_each_argument` bound the kind column as `_kind` and never checked it; the Update Log's mutation 2 "failed" only because the test's own candidates were changed with it.
+- **Major:** the first word matched letters in order, not a prefix (`/sl` → `/shell /shells /skill /skills`, `/se` listed `/shell`). The Design's `/se` example was the architect's spec bug; the rule stated beside it (prefix) wins, and the example is corrected.
+- **Major:** the list ignored the pane width, printed `… 0 more` for four candidates, and was not dim.
+- **Major:** `common_prefix` sliced by byte: two candidates differing in a multi-byte character panicked the chat client.
+- **Major:** `/help ap` gave nothing (command candidates carry their `/`).
+
+Taken over by the architect (`a651e663`): the refinement is keyed on the first argument, with the second `/approvals` position its own kind (`Complete::ApprovalsSecond`); matching is a case-sensitive prefix everywhere; an argument position drops the `/` from command candidates; `complete` takes the pane width, and `list_lines` packs the sorted candidates into at most three rows of that width, ending the third with `… N more` only when some do not fit; the list is committed dim; `common_prefix` cuts on a character boundary. Tests: `tab_completes_each_argument` asserts the kind `position` gives for every case and the positions that complete nothing; `tab_lists_at_most_three_lines` pins the rows at width 40 and checks every row fits; new `tab_handles_text_beyond_ascii`; `a_shell_id_needs_the_daemon` adds a socket that accepts and never answers (bounded at 500 ms).
+
+Evidence:
+- Gates: fmt, build and clippy exit 0; `cargo test` exit 0, every `test result:` ok (lib 4923 passed, 0 failed, 10 ignored).
+- Criteria 1–3 as specified (`Key::Tab` count 1). No `unwrap`/`expect`/`panic!` in production code.
+- Five mutations, each failing its named test and restored (`cmp` clean): refinement fed `""` → `tab_completes_each_argument`; first word matched on two characters → `tab_completes_a_command_name`; width ×100 → `tab_lists_at_most_three_lines`; the old byte-slicing `common_prefix` → `tab_handles_text_beyond_ascii`; 5000 ms bound → `a_shell_id_needs_the_daemon` (5.01 s).
+- Real chat at 80 and 50 columns: `/se` → `/session `, `/sess` → `/session `, `/sh` → `/shell`, `/sl` and `/ss` nothing, `/he` → `/help `, `/help ap` → `/help approvals `, `/session l` lists `list  load`, `/session load ` lists `mywork  other-one`, `/session delete m` → `mywork `, `/session save m` nothing, `/approvals rev` → `revoke `, `/approvals revoke com` → `commands `, `/approvals commands ` lists `ask  off  on`, `/approvals yolo ` → `o`, `/model ` lists, `/model o` → `opus `, `/prompt ` lists `default  ops  sre`, `/skill ` → `demo-skill `, `/shell ` and `/logs ` → `zoid `, `/limits` and `/exit` unchanged, `/tail ` nothing with no shell, `s0 ` with one, nothing (no hang) with the daemon stopped, `hello /he` and a mid-line cursor nothing; `/` fits all 23 commands in three rows at 80 and ends `… 8 more` at 50. The list is drawn with SGR 2 (dim).
+
+Known gaps (logged, not fixed): Tab pressed while a turn is running (type-ahead) does nothing; an unbracketed paste containing a tab now completes once per tab, where it was dropped before.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (false_completion)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct takeover)
+- **Scope deviations:** the M52 README row (bookkeeping), and the Design's `/se` example, corrected by the architect
+- **Calibration:** a test table with a column it never asserts is a fake test; name the assertion on each column in the spec
