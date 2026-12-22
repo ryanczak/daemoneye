@@ -439,7 +439,10 @@ mod tests {
         crate::mcp::McpCatalog::build(&[("srv", &entry, &tools)])
     }
 
-    async fn run_load_tools(groups: &[&str], catalog: &crate::mcp::McpCatalog) -> String {
+    pub(super) async fn run_load_tools(
+        groups: &[&str],
+        catalog: &crate::mcp::McpCatalog,
+    ) -> String {
         let (_guard, _home) = crate::test_home();
         let (daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
@@ -537,5 +540,43 @@ mod tests {
         let static_call = spawn_ghost_call();
         let r = crate::daemon::stream::tool_result_for_tests(&static_call, "out".to_string());
         assert_eq!(r.tool_name, "spawn_ghost_shell");
+    }
+}
+
+#[cfg(test)]
+mod core_group_tests {
+    use super::tests::run_load_tools;
+
+    /// Phase-06a: loading the now-core groups is not an error — the result
+    /// says they are always available and any other group still loads beside
+    /// them; a truly unknown group is still refused.
+    #[tokio::test]
+    async fn loading_a_core_group_is_not_an_error() {
+        let catalog = crate::mcp::McpCatalog::default();
+        let text = run_load_tools(&["config", "runs"], &catalog).await;
+        assert!(
+            text.contains("always available"),
+            "the result must say the config tools are always available: {text}"
+        );
+        assert!(
+            text.contains("runs"),
+            "the runs group must still load: {text}"
+        );
+        assert!(
+            !text.contains("Unknown group"),
+            "config must not be refused: {text}"
+        );
+
+        let text = run_load_tools(&["sandboxes"], &catalog).await;
+        assert!(
+            text.contains("always available"),
+            "the result must say the sandbox tools are always available: {text}"
+        );
+
+        let text = run_load_tools(&["nope"], &catalog).await;
+        assert!(
+            text.contains("Unknown group(s): nope"),
+            "an unknown group is still refused: {text}"
+        );
     }
 }

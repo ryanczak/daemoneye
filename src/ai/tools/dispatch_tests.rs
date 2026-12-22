@@ -1,13 +1,13 @@
 use super::super::defs::{APPROVAL_GATED_TOOLS, TOOLS};
 use super::super::dynamic::ToolSelection;
 use super::super::schema::{
-    Category, ParamTy, ToolDef, category_of, enum_values, get_tool_definition, render_anthropic,
-    render_gemini, select_tools, tools_in_group,
+    Category, ParamTy, ToolDef, category_of, deferred_catalog_text, enum_values,
+    get_tool_definition, render_anthropic, render_gemini, select_tools, tools_in_group,
 };
 use super::*;
 use crate::ai::{ArtifactCall, FileCall, RunLogCall};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn tool_table_counts_are_current() {
@@ -2051,4 +2051,89 @@ fn run_sandbox_is_approval_gated() {
         "run_sandbox is core (deferred_group: None)"
     );
     assert_eq!(def.category, Category::Run);
+}
+
+/// Phase-06a: the config and sandbox tools are core — present in the default
+/// render, and no tool carries the `config` or `sandboxes` group any more.
+#[test]
+fn config_and_sandbox_tools_are_core() {
+    let names = rendered_names(&get_tool_definition(&ToolSelection::default()));
+    for core_tool in [
+        "find_config_keys",
+        "set_config",
+        "restart_daemon",
+        "inspect_sandbox",
+        "save_template",
+    ] {
+        assert!(
+            names.contains(&core_tool.to_string()),
+            "{core_tool} must be core (in the default render)"
+        );
+    }
+    for t in TOOLS.iter() {
+        assert_ne!(
+            t.deferred_group,
+            Some("config"),
+            "{} must not be deferred under config",
+            t.name
+        );
+        assert_ne!(
+            t.deferred_group,
+            Some("sandboxes"),
+            "{} must not be deferred under sandboxes",
+            t.name
+        );
+    }
+}
+
+/// Phase-06a: every deferred group has a "use when" line, every line names a
+/// real group, and the catalog carries each group's line. The `load_tools`
+/// description no longer calls the groups "rarely-used".
+#[test]
+fn every_deferred_group_says_when_to_use_it() {
+    let groups: BTreeSet<&str> = TOOLS.iter().filter_map(|t| t.deferred_group).collect();
+    assert!(!groups.is_empty(), "there are deferred groups to describe");
+    for group in &groups {
+        assert!(
+            !tools_in_group(group).is_empty(),
+            "group {group} has no members"
+        );
+        let line = format!("  - {group}: use ");
+        let catalog = deferred_catalog_text();
+        assert!(
+            catalog.contains(&line),
+            "deferred_catalog_text must carry a 'use when' line for group {group}: {catalog}"
+        );
+    }
+    let rendered = get_tool_definition(&ToolSelection::default());
+    let arr = rendered.as_array().unwrap();
+    let load_tools = arr.iter().find(|e| e["name"] == "load_tools").unwrap();
+    let desc = load_tools["description"].as_str().unwrap();
+    assert!(
+        !desc.contains("rarely"),
+        "load_tools' description must not call the groups rarely-used: {desc}"
+    );
+    for group in &groups {
+        assert!(
+            desc.contains(group),
+            "load_tools' description must name group {group}"
+        );
+    }
+    // Every line in the table names a group that exists: parse the catalog's
+    // group tokens back out and compare with TOOLS.
+    for line in catalog_lines() {
+        let token = line.trim_start_matches("  - ").split(':').next().unwrap();
+        assert!(
+            groups.contains(token),
+            "catalog line names group {token:?}, which no tool carries"
+        );
+    }
+}
+
+fn catalog_lines() -> Vec<String> {
+    deferred_catalog_text()
+        .lines()
+        .filter(|l| l.starts_with("  - "))
+        .map(str::to_string)
+        .collect()
 }
