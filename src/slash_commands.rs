@@ -98,6 +98,10 @@ pub enum Complete {
     ApprovalsGateMode,
     /// The gate names and `all` (after `revoke`).
     ApprovalsRevoke,
+    /// The second `/approvals` argument, which depends on the first:
+    /// `cli::completion` turns it into `ApprovalsGateMode`, `ApprovalsRevoke`
+    /// or `ApprovalsYolo`.
+    ApprovalsSecond,
     /// `on off` (after `yolo`).
     ApprovalsYolo,
     /// The configured host names.
@@ -241,7 +245,7 @@ pub static TABLE: [Row; 23] = [
             ("/approvals reset", "the same as revoke all"),
             ("/approvals yolo on|off", "turn YOLO on or off"),
         ],
-        completions: &[Complete::ApprovalsAction, Complete::ApprovalsRevoke],
+        completions: &[Complete::ApprovalsAction, Complete::ApprovalsSecond],
     },
     Row {
         id: Command::Limits,

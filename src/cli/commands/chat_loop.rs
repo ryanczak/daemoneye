@@ -583,13 +583,18 @@ async fn apply_completion(state: &mut InputState, renderer: &mut RatatuiRenderer
         return;
     };
     let candidates = crate::cli::completion::candidates(kind).await;
-    match crate::cli::completion::complete(&text, cursor, &candidates) {
+    match crate::cli::completion::complete(&text, cursor, &candidates, terminal_width()) {
         crate::cli::completion::Answer::Nothing => {}
         crate::cli::completion::Answer::Replace(new_text) => {
             state.current_line_mut().replace_with(&new_text);
         }
         crate::cli::completion::Answer::List(lines) => {
-            let _ = renderer.commit(&format!("{}\n", lines.join("\n")));
+            let dim = ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM);
+            let lines: Vec<ratatui::text::Line<'static>> = lines
+                .into_iter()
+                .map(|l| ratatui::text::Line::styled(l, dim))
+                .collect();
+            let _ = renderer.commit_styled(&lines);
         }
     }
 }

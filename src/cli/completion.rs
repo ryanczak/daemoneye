@@ -34,35 +34,37 @@ pub fn position(line: &str) -> Option<(usize, Complete)> {
     if word_start == 0 {
         return Some((0, Complete::Command));
     }
-    let words = &line[1..word_start - 1];
-    let first_arg = words.split(' ').next().unwrap_or("");
-    let row = resolve(first_arg)?;
-    let position_index = line[..word_start].split(' ').count() - 1;
+    // The words before the one being completed: the command, then its
+    // arguments so far.
+    let mut before = line[1..word_start - 1].split(' ');
+    let row = resolve(before.next().unwrap_or(""))?;
+    let first_arg = before.next();
+    let position_index = usize::from(first_arg.is_some()) + before.count();
     let kind = row
         .completions
-        .get(position_index.saturating_sub(1))
+        .get(position_index)
         .copied()
         .unwrap_or(Complete::Nothing);
-    Some((word_start, refine(first_arg, kind)))
+    Some((word_start, refine(first_arg.unwrap_or(""), kind)))
 }
 
-/// A second argument whose candidates depend on the first word: `/approvals`
-/// after a gate takes the modes, after `yolo` the on/off pair, and `/session`
-/// takes session names only after `load`, `delete` and `rename`.
+/// A second argument whose candidates depend on the first: `/approvals`
+/// after a gate takes the modes, after `revoke` the gates and `all`, after
+/// `yolo` the on/off pair; `/session` takes session names only after
+/// `load`, `delete` and `rename` (and their aliases).
 fn refine(first_arg: &str, kind: Complete) -> Complete {
     match kind {
         Complete::SessionName => {
-            let takes_names = matches!(
+            if matches!(
                 first_arg,
                 "load" | "resume" | "delete" | "rm" | "rename" | "mv"
-            );
-            if takes_names {
+            ) {
                 Complete::SessionName
             } else {
                 Complete::Nothing
             }
         }
-        Complete::ApprovalsRevoke => {
+        Complete::ApprovalsSecond => {
             if first_arg == "revoke" {
                 Complete::ApprovalsRevoke
             } else if first_arg == "yolo" {
@@ -78,9 +80,10 @@ fn refine(first_arg: &str, kind: Complete) -> Complete {
 }
 
 /// The pure decision: what Tab does with the line, its cursor and the
-/// candidates for the kind the position asks for. Command-name candidates
-/// carry their `/`; argument candidates do not.
-pub fn complete(line: &str, cursor: usize, candidates: &[String]) -> Answer {
+/// candidates for the kind the position asks for, on a pane `width` columns
+/// wide. Command-name candidates carry their `/`, which an argument position
+/// (`/help <command>`) leaves off.
+pub fn complete(line: &str, cursor: usize, candidates: &[String], width: usize) -> Answer {
     if cursor != line.chars().count() {
         return Answer::Nothing;
     }
@@ -88,98 +91,118 @@ pub fn complete(line: &str, cursor: usize, candidates: &[String]) -> Answer {
         return Answer::Nothing;
     };
     let word = &line[start..];
-    let first_word = start == 0;
     let mut matches: Vec<&str> = candidates
         .iter()
-        .map(|s| s.as_str())
-        .filter(|c| matches_word(word, c, first_word))
+        .map(|c| {
+            if start == 0 {
+                c.as_str()
+            } else {
+                c.trim_start_matches('/')
+            }
+        })
+        .filter(|c| c.starts_with(word))
         .collect();
     matches.sort_unstable();
+    matches.dedup();
     match matches.as_slice() {
         [] => Answer::Nothing,
         [one] => {
             let mut head = line[..start].to_string();
             head.push_str(one);
-            if need_space(line, one, start) {
+            if need_space(one, start) {
                 head.push(' ');
             }
             Answer::Replace(head)
         }
         many => {
             let shared = common_prefix(many);
-            if !word.is_empty() && shared.len() > word.len() {
-                let mut head = line[..start].to_string();
-                head.push_str(shared);
-                Answer::Replace(head)
+            if shared.len() > word.len() {
+                Answer::Replace(format!("{}{shared}", &line[..start]))
             } else {
-                Answer::List(list_lines(many))
+                Answer::List(list_lines(many, width))
             }
         }
     }
 }
 
-/// Whether one candidate matches the word: a plain prefix for arguments, and
-/// for the command name an in-order match that anchors the first letter —
-/// `/se` reaches `/session`, `/shell` and `/shells`, `/he` only `/help`.
-fn matches_word(word: &str, candidate: &str, first_word: bool) -> bool {
-    if !first_word {
-        return candidate.starts_with(word);
-    }
-    let word = word.trim_start_matches('/');
-    let candidate = candidate.trim_start_matches('/');
-    let mut letters = candidate.chars();
-    let Some(first) = letters.next() else {
-        return word.is_empty();
-    };
-    let Some(leading) = word.chars().next() else {
-        return true;
-    };
-    if leading != first {
-        return false;
-    }
-    word.chars().skip(1).all(|w| letters.any(|c| c == w))
-}
-
 /// Whether a completed word takes a space after it: a first word that names
 /// a command does only when the command takes arguments; any later word does.
-fn need_space(_line: &str, completed: &str, start: usize) -> bool {
-    if start > 0 {
-        return true;
-    }
-    let name = format!("/{completed}");
-    resolve(&name).is_none_or(|row| !row.args.is_empty())
+fn need_space(completed: &str, start: usize) -> bool {
+    start > 0 || resolve(completed).is_none_or(|row| !row.args.is_empty())
 }
 
+/// The longest prefix every word shares, cut on a character boundary.
 fn common_prefix<'a>(words: &[&'a str]) -> &'a str {
-    let mut prefix = words[0];
-    for w in words[1..].iter() {
-        while !w.starts_with(prefix) {
-            prefix = &prefix[..prefix.len() - 1];
+    let first = words[0];
+    let mut end = first.len();
+    for w in &words[1..] {
+        let shared = first
+            .char_indices()
+            .zip(w.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((i, a), _)| i + a.len_utf8());
+        end = end.min(shared);
+    }
+    &first[..end]
+}
+
+const LIST_INDENT: &str = "  ";
+const LIST_GAP: &str = "  ";
+const MAX_LIST_LINES: usize = 3;
+
+/// The screen lines a several-candidate press shows: the candidates sorted,
+/// two spaces apart, packed into rows that fit `width` columns, at most
+/// three rows; a list that does not fit ends its third row with `… N more`.
+fn list_lines(sorted: &[&str], width: usize) -> Vec<String> {
+    let width = width.max(20);
+    let row = |items: &[&str]| format!("{LIST_INDENT}{}", items.join(LIST_GAP));
+    let rows = pack_rows(sorted, width);
+    if rows.len() <= MAX_LIST_LINES {
+        return rows.iter().map(|r| row(r)).collect();
+    }
+    let mut lines: Vec<String> = rows[..MAX_LIST_LINES - 1].iter().map(|r| row(r)).collect();
+    let shown: usize = rows[..MAX_LIST_LINES - 1].iter().map(Vec::len).sum();
+    let rest = &sorted[shown..];
+    let mut last: Vec<&str> = Vec::new();
+    for (k, item) in rest.iter().enumerate() {
+        let mut trial = last.clone();
+        trial.push(item);
+        let hidden = rest.len() - k - 1;
+        let text = format!("{}{LIST_GAP}… {hidden} more", row(&trial));
+        if text.chars().count() > width {
+            break;
+        }
+        last = trial;
+    }
+    let more = format!("… {} more", rest.len() - last.len());
+    lines.push(if last.is_empty() {
+        format!("{LIST_INDENT}{more}")
+    } else {
+        format!("{}{LIST_GAP}{more}", row(&last))
+    });
+    lines
+}
+
+/// The candidates in order, packed greedily into rows of at most `width`
+/// columns (a candidate wider than the row gets a row of its own).
+fn pack_rows<'a>(items: &[&'a str], width: usize) -> Vec<Vec<&'a str>> {
+    let mut rows: Vec<Vec<&'a str>> = Vec::new();
+    let mut used = 0;
+    for item in items {
+        let len = item.chars().count();
+        match rows.last_mut() {
+            Some(r) if used + LIST_GAP.len() + len <= width => {
+                r.push(item);
+                used += LIST_GAP.len() + len;
+            }
+            _ => {
+                rows.push(vec![item]);
+                used = LIST_INDENT.len() + len;
+            }
         }
     }
-    prefix
-}
-
-/// The screen lines a several-candidate press shows: one dim row listing
-/// them sorted, separated by two spaces, at most three rows, a longer list
-/// ending with `… N more`. Command-name candidates already carry their `/`.
-fn list_lines(sorted: &[&str]) -> Vec<String> {
-    const MAX_LINES: usize = 3;
-    let count = sorted.len();
-    let row = |items: &[&str]| format!("  {}", items.join("  "));
-    if count <= MAX_LINES {
-        return vec![row(sorted)];
-    }
-    // Two rows of candidates, then one row naming the rest.
-    let per_row = count.div_ceil(MAX_LINES);
-    let shown = per_row * (MAX_LINES - 1);
-    let mut lines: Vec<String> = sorted
-        .chunks(per_row)
-        .take(MAX_LINES - 1)
-        .map(row)
-        .collect();
-    lines.push(format!("  … {} more", count - shown));
-    lines
+    rows
 }
 
 /// The candidates one kind reads, at the moment Tab is pressed. Sources the
@@ -187,7 +210,7 @@ fn list_lines(sorted: &[&str]) -> Vec<String> {
 /// empty list, never an error.
 pub(crate) async fn candidates(kind: Complete) -> Vec<String> {
     match kind {
-        Complete::Nothing => Vec::new(),
+        Complete::Nothing | Complete::ApprovalsSecond => Vec::new(),
         Complete::Command => command_names(),
         Complete::Model => config_candidates(|config| {
             let mut names: Vec<String> = config.models.keys().cloned().collect();
@@ -293,42 +316,40 @@ mod tests {
     }
 
     fn at_end(line: &str, candidates: &[String]) -> Answer {
-        complete(line, line.chars().count(), candidates)
+        complete(line, line.chars().count(), candidates, 80)
+    }
+
+    fn list(lines: &[&str]) -> Answer {
+        Answer::List(names(lines))
     }
 
     #[test]
     fn tab_completes_a_command_name() {
         let commands = command_names();
         // One candidate that takes arguments: the word becomes it, with a space.
+        assert_eq!(at_end("/he", &commands), Answer::Replace("/help ".into()));
         assert_eq!(
-            at_end("/he", &names(&["/help", "/hosts"])),
-            Answer::Replace("/help ".to_string()),
-            "/he reaches only /help, which takes arguments"
+            at_end("/se", &commands),
+            Answer::Replace("/session ".into())
         );
         // One candidate that takes no arguments: no trailing space.
         assert_eq!(
             at_end("/limi", &commands),
-            Answer::Replace("/limits".to_string()),
-            "/limits takes no arguments, so no space follows"
+            Answer::Replace("/limits".into())
+        );
+        assert_eq!(
+            at_end("/limits", &commands),
+            Answer::Replace("/limits".into())
         );
         // Several candidates sharing a longer prefix: the word grows to it.
-        assert_eq!(
-            at_end("/sh", &commands),
-            Answer::Replace("/shell".to_string()),
-            "/shell and /shells share the prefix /shell"
-        );
-        // Several candidates and nothing to add: the list.
-        assert_eq!(
-            at_end("/se", &commands),
-            Answer::List(vec!["  /session  /shell  /shells".to_string()]),
-            "/se reaches three commands, which share no longer prefix"
-        );
-        // No candidate: nothing.
-        assert_eq!(
-            at_end("/zz", &commands),
-            Answer::Nothing,
-            "/zz names no command"
-        );
+        assert_eq!(at_end("/sh", &commands), Answer::Replace("/shell".into()));
+        // Several candidates and nothing to add: the list, sorted.
+        assert_eq!(at_end("/shell", &commands), list(&["  /shell  /shells"]));
+        // Matching is by prefix and case-sensitive: letters in order are not
+        // a prefix, and aliases are not offered.
+        for word in ["/sl", "/ss", "/hs", "/lg", "/zz", "/HE", "/q"] {
+            assert_eq!(at_end(word, &commands), Answer::Nothing, "{word}");
+        }
     }
 
     #[test]
@@ -339,236 +360,290 @@ mod tests {
             .collect();
         let mut gates_and_all = gates.clone();
         gates_and_all.push("all".to_string());
-        let mut actions_and_gates: Vec<String> = ["list", "revoke", "reset", "yolo"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        actions_and_gates.extend(gates.iter().cloned());
-        let cases: Vec<(&str, Complete, &str, Vec<String>, Answer)> = vec![
+        let sessions = names(&["incident-42", "nightly"]);
+        // (line, the kind its position asks for, candidates of that kind, answer)
+        let cases: Vec<(&str, Complete, Vec<String>, Answer)> = vec![
             (
-                "/help ",
+                "/help ap",
                 Complete::Command,
-                "command names",
                 command_names(),
-                Answer::List(vec![
-                    "  /agents  /approvals  /attach  /clear  /exit  /help  /hosts  /limits".to_string(),
-                    "  /log  /logs  /model  /prompt  /refresh  /run  /runs  /sandbox".to_string(),
-                    "  … 7 more".to_string(),
-                ]),
+                Answer::Replace("/help approvals ".into()),
             ),
             (
                 "/model ",
                 Complete::Model,
-                "model names",
                 names(&["default", "sonnet"]),
-                Answer::List(vec!["  default  sonnet".to_string()]),
+                list(&["  default  sonnet"]),
+            ),
+            (
+                "/model s",
+                Complete::Model,
+                names(&["default", "sonnet"]),
+                Answer::Replace("/model sonnet ".into()),
             ),
             (
                 "/prompt ",
                 Complete::Prompt,
-                "prompt names",
                 names(&["default", "sre"]),
-                Answer::List(vec!["  default  sre".to_string()]),
+                list(&["  default  sre"]),
             ),
             (
                 "/skill ",
                 Complete::Skill,
-                "skill names",
                 names(&["triage"]),
-                Answer::Replace("/skill triage ".to_string()),
+                Answer::Replace("/skill triage ".into()),
             ),
             (
                 "/session ",
                 Complete::SessionAction,
-                "session actions",
                 names(&["list", "save", "load", "delete", "rename"]),
-                Answer::List(vec![
-                    "  delete  list".to_string(),
-                    "  load  rename".to_string(),
-                    "  … 1 more".to_string(),
-                ]),
+                list(&["  delete  list  load  rename  save"]),
+            ),
+            (
+                "/session l",
+                Complete::SessionAction,
+                names(&["list", "load"]),
+                list(&["  list  load"]),
             ),
             (
                 "/session load i",
                 Complete::SessionName,
-                "session names",
-                names(&["incident-42", "nightly"]),
-                Answer::Replace("/session load incident-42 ".to_string()),
+                sessions.clone(),
+                Answer::Replace("/session load incident-42 ".into()),
             ),
             (
-                "/approvals ",
+                "/session delete n",
+                Complete::SessionName,
+                sessions.clone(),
+                Answer::Replace("/session delete nightly ".into()),
+            ),
+            (
+                "/session rename ",
+                Complete::SessionName,
+                sessions.clone(),
+                list(&["  incident-42  nightly"]),
+            ),
+            (
+                "/approvals rev",
                 Complete::ApprovalsAction,
-                "approvals actions and gates",
-                actions_and_gates.clone(),
-                Answer::List(vec![
-                    "  agents  commands  config  deletes  file_edits  fit  ghost_spawn  kits  list  mcp".to_string(),
-                    "  new_hosts  remote_commands  remote_sudo  reset  restart  revoke  runbooks  sandbox_changes  sandbox_escape  sandbox_runs".to_string(),
-                    "  … 8 more".to_string(),
-                ]),
+                names(&["list", "revoke", "reset", "yolo"]),
+                Answer::Replace("/approvals revoke ".into()),
+            ),
+            (
+                "/approvals revoke com",
+                Complete::ApprovalsRevoke,
+                gates_and_all.clone(),
+                Answer::Replace("/approvals revoke commands ".into()),
+            ),
+            (
+                "/approvals revoke a",
+                Complete::ApprovalsRevoke,
+                gates_and_all.clone(),
+                list(&["  agents  all"]),
             ),
             (
                 "/approvals commands ",
                 Complete::ApprovalsGateMode,
-                "gate modes",
                 names(&["on", "ask", "off"]),
-                Answer::List(vec!["  ask  off  on".to_string()]),
-            ),
-            (
-                "/approvals revoke ",
-                Complete::ApprovalsRevoke,
-                "gates and all",
-                gates_and_all.clone(),
-                Answer::List(vec![
-                    "  agents  all  commands  config  deletes  file_edits  fit  ghost_spawn  kits".to_string(),
-                    "  mcp  new_hosts  remote_commands  remote_sudo  restart  runbooks  sandbox_changes  sandbox_escape  sandbox_runs".to_string(),
-                    "  … 7 more".to_string(),
-                ]),
+                list(&["  ask  off  on"]),
             ),
             (
                 "/approvals yolo ",
                 Complete::ApprovalsYolo,
-                "yolo on off",
                 names(&["on", "off"]),
-                Answer::List(vec!["  off  on".to_string()]),
+                Answer::Replace("/approvals yolo o".into()),
+            ),
+            (
+                "/approvals yolo o",
+                Complete::ApprovalsYolo,
+                names(&["on", "off"]),
+                list(&["  off  on"]),
             ),
             (
                 "/shell ",
                 Complete::Host,
-                "host names",
                 names(&["pinky"]),
-                Answer::Replace("/shell pinky ".to_string()),
+                Answer::Replace("/shell pinky ".into()),
             ),
             (
                 "/logs ",
                 Complete::Host,
-                "host names",
                 names(&["pinky"]),
-                Answer::Replace("/logs pinky ".to_string()),
+                Answer::Replace("/logs pinky ".into()),
             ),
             (
                 "/sandbox ",
                 Complete::Profile,
-                "profile names",
                 names(&["tight"]),
-                Answer::Replace("/sandbox tight ".to_string()),
+                Answer::Replace("/sandbox tight ".into()),
             ),
             (
-                "/attach s",
+                "/attach ",
                 Complete::ShellId,
-                "shell ids",
                 names(&["s1", "s12"]),
-                Answer::Replace("/attach s1".to_string()),
+                Answer::Replace("/attach s1".into()),
             ),
             (
-                "/tail s",
+                "/tail s1",
                 Complete::ShellId,
-                "shell ids",
                 names(&["s1", "s12"]),
-                Answer::Replace("/tail s1".to_string()),
+                list(&["  s1  s12"]),
             ),
             (
                 "/watch s",
                 Complete::ShellId,
-                "shell ids by the alias",
                 names(&["s1", "s12"]),
-                Answer::Replace("/watch s1".to_string()),
+                Answer::Replace("/watch s1".into()),
             ),
         ];
-        for (line, _kind, what, candidates, want) in cases {
-            assert_eq!(at_end(line, &candidates), want, "{what}: {line:?}");
+        for (line, kind, candidates, want) in cases {
+            assert_eq!(
+                position(line).map(|p| p.1),
+                Some(kind),
+                "the kind at {line:?}"
+            );
+            assert_eq!(at_end(line, &candidates), want, "{line:?}");
         }
-        // A position past the table's kinds completes nothing.
+        // Positions that complete nothing: the second word after an action
+        // that takes no names, a third word, an unknown first argument.
+        for line in [
+            "/session save ",
+            "/session list ",
+            "/session save nightly ",
+            "/session rename a ",
+            "/approvals reset ",
+            "/approvals list ",
+            "/approvals nope ",
+            "/approvals yolo on ",
+            "/model default ",
+            "/limits ",
+            "/run ",
+        ] {
+            assert_eq!(
+                position(line).map(|p| p.1),
+                Some(Complete::Nothing),
+                "{line:?}"
+            );
+        }
+        // The sources give nothing for a kind that must be refined first.
         assert_eq!(
-            at_end("/session save nightly ", &[]),
-            Answer::Nothing,
-            "the description argument of /session save completes nothing"
-        );
-        assert_eq!(
-            at_end("/approvals reset ", &[]),
-            Answer::Nothing,
-            "/approvals reset takes no argument"
+            position("/nope "),
+            None,
+            "an unknown command completes nothing"
         );
     }
 
     #[test]
     fn tab_lists_at_most_three_lines() {
-        // Forty candidates: three rows, the last ending with the hidden count.
+        // Forty twelve-column candidates at width 40: two to a row, and the
+        // third row holds what fits beside the hidden count.
         let candidates: Vec<String> = (0..40).map(|i| format!("candidate-{i:02}")).collect();
-        let answer = at_end("/model ", &candidates);
-        let Answer::List(lines) = answer else {
-            panic!("forty candidates should list, got {answer:?}");
+        let answer = complete("/model candidate-", 17, &candidates, 40);
+        assert_eq!(
+            answer,
+            list(&[
+                "  candidate-00  candidate-01",
+                "  candidate-02  candidate-03",
+                "  candidate-04  candidate-05  … 34 more",
+            ])
+        );
+        // What fits in three rows is shown whole, with no count.
+        let four = names(&["/shell", "/shells", "/skill", "/skills"]);
+        let Answer::List(lines) = complete("/model s", 8, &four, 20) else {
+            panic!("four candidates list");
         };
-        assert_eq!(lines.len(), 3, "at most three list lines: {lines:?}");
-        assert!(
-            lines[2].ends_with("… 12 more"),
-            "the last line names the 12 hidden: {:?}",
-            lines[2]
+        assert!(lines.iter().all(|l| !l.contains("more")), "{lines:?}");
+        // Every command at 80 columns: three rows, each within the width.
+        let Answer::List(lines) = complete("/help ", 6, &command_names(), 80) else {
+            panic!("every command lists");
+        };
+        assert!(lines.len() <= 3, "{lines:?}");
+        assert!(lines.iter().all(|l| l.chars().count() <= 80), "{lines:?}");
+        // A candidate wider than the pane gets a row of its own.
+        let wide = names(&["a-very-long-profile-name-indeed", "b"]);
+        assert_eq!(
+            complete("/sandbox ", 9, &wide, 20),
+            list(&["  a-very-long-profile-name-indeed", "  b"])
+        );
+    }
+
+    #[test]
+    fn tab_handles_text_beyond_ascii() {
+        // Two candidates that differ in their second character, a multi-byte
+        // one: no shared prefix past the first letter, and no panic.
+        assert_eq!(
+            at_end("/model ", &names(&["aé", "aè"])),
+            Answer::Replace("/model a".into())
         );
         assert_eq!(
-            lines[0],
-            format!("  {}", candidates[..14].join("  ")),
-            "the first row lists its share, sorted, two spaces apart"
+            at_end("/model a", &names(&["aé", "aè"])),
+            list(&["  aè  aé"])
+        );
+        assert_eq!(
+            at_end("/model c", &names(&["café-a", "café-b"])),
+            Answer::Replace("/model café-".into())
+        );
+        assert_eq!(
+            at_end("/model é", &names(&["étape"])),
+            Answer::Replace("/model étape ".into())
         );
     }
 
     #[test]
     fn tab_does_nothing_on_prose_or_mid_line() {
         let commands = command_names();
-        // Prose: not a slash command.
+        assert_eq!(at_end("help me", &commands), Answer::Nothing, "prose");
+        assert_eq!(at_end("", &commands), Answer::Nothing, "an empty line");
         assert_eq!(
-            at_end("help me", &commands),
+            complete("/help", 1, &commands, 80),
             Answer::Nothing,
-            "prose never completes"
+            "a cursor before the end"
         );
-        // The cursor is before the end of the line.
-        assert_eq!(
-            complete("/help", 1, &commands),
-            Answer::Nothing,
-            "a cursor before the end never completes"
-        );
-        // A two-line input.
         assert_eq!(
             at_end("/help\n/he", &commands),
             Answer::Nothing,
-            "a multi-line input never completes"
+            "a multi-line input"
         );
-        // A slash command mid-prose.
         assert_eq!(
             at_end("hello /he", &commands),
             Answer::Nothing,
-            "a slash command mid-prose completes nothing"
-        );
-        // Positions the table does not complete.
-        assert_eq!(
-            at_end("/limits ", &[]),
-            Answer::Nothing,
-            "/limits takes no arguments"
+            "a command mid-prose"
         );
         assert_eq!(
-            at_end("/run ", &[]),
+            at_end("/help /he", &commands),
             Answer::Nothing,
-            "/run ids are out of scope"
-        );
-        assert_eq!(
-            at_end("/skills ", &[]),
-            Answer::Nothing,
-            "/skills takes no arguments"
+            "a slash in an argument"
         );
     }
 
     #[tokio::test]
     async fn a_shell_id_needs_the_daemon() {
         let (_guard, _home) = crate::test_home();
+        // No daemon: the connect fails at once.
+        let started = std::time::Instant::now();
+        assert!(candidates(Complete::ShellId).await.is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        // A daemon that accepts and never answers: the 500 ms bound ends it.
+        let socket = crate::config::default_socket_path();
+        if let Some(dir) = socket.parent() {
+            std::fs::create_dir_all(dir).expect("socket dir");
+        }
+        let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+        let held = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                kept.push(stream);
+            }
+        });
         let started = std::time::Instant::now();
         let ids = candidates(Complete::ShellId).await;
+        let took = started.elapsed();
+        held.abort();
+        assert!(ids.is_empty(), "a silent daemon gives no ids: {ids:?}");
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "the shell-id source returns within one second, took {:?}",
-            started.elapsed()
-        );
-        assert!(
-            ids.is_empty(),
-            "no daemon answers on a plain test socket: {ids:?}"
+            took >= std::time::Duration::from_millis(450)
+                && took < std::time::Duration::from_millis(1500),
+            "the wait is bounded at 500 ms, took {took:?}"
         );
     }
 }

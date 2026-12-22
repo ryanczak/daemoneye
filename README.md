@@ -713,7 +713,7 @@ At a tool-approval prompt, typing a message instead of `Y`/`A`/`N` redirects the
 
 | Key | Effect |
 |---|---|
-| `Tab` | Complete the slash command under the cursor, or its argument: command names, models, prompts, skills, saved sessions, hosts, sandbox profiles, approval gates and live shell ids. Several candidates show on one dim line above the prompt |
+| `Tab` | Complete the slash command under the cursor, or its argument: command names, models, prompts, skills, saved sessions, hosts, sandbox profiles, approval gates and live shell ids. Candidates that share a longer prefix grow the word to it; otherwise they are listed, dim, above the prompt in at most three lines |
 | `ctrl+o` | Open the full-transcript viewer — works at the prompt and mid-turn while the agent is streaming |
 | `Esc` / `Ctrl+C` | Once warns, twice aborts the in-flight turn (the daemon cancels the provider stream) |
 | `Ctrl+C` at the prompt | Clear the input line; press twice within a second to quit |
