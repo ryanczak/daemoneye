@@ -58,7 +58,7 @@ test src/daemon/executor/sbx_tests.rs 2862
 # publish_port / unpublish_port (the minimal_args arms and the group entries).
 # M50 phase-11c — save_template (the minimal_args arm and the group entry).
 # M52 phase-06a — the core-group, use-when catalog and config/sandbox-core tests.
-test src/ai/tools/dispatch_tests.rs 2139
+test src/ai/tools/dispatch_tests.rs 2152
 
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.

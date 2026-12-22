@@ -2137,3 +2137,16 @@ fn catalog_lines() -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Phase-06a end-to-end capture: the rendered `load_tools` description with
+/// its "use when" catalog, printed for the Update Log.
+#[test]
+fn e2e_load_tools_catalog_text() {
+    let rendered = get_tool_definition(&ToolSelection::default());
+    let arr = rendered.as_array().unwrap();
+    let load_tools = arr.iter().find(|e| e["name"] == "load_tools").unwrap();
+    println!(
+        "PASTE MATCH >>>\n{}\n<<<",
+        load_tools["description"].as_str().unwrap()
+    );
+}
