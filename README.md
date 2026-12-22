@@ -517,7 +517,7 @@ Keys are listed in [Transcript viewer keys](#transcript-viewer-keys).
 
 ### 🧰 On-Demand Tool Loading
 
-DaemonEye's AI tools are split into a **core** set (sent with every request) and **deferred** groups that are omitted by default to keep each request's context small. When the model needs a rarely-used capability it pulls the group in with a single `load_tools` call, and those tool schemas appear on subsequent turns. This is a context-budget optimization and is independent of the `ToolPolicy` / `GhostPolicy` gates, which restrict tools at execution time.
+DaemonEye's AI tools are split into a **core** set (sent with every request) and **deferred** groups that are omitted by default to keep each request's context small. When the model needs a deferred capability it pulls the group in with a single `load_tools` call, and those tool schemas appear on subsequent turns; the `load_tools` description lists the groups and when to load each. The `config` and sandbox tools are core and always available. This is a context-budget optimization and is independent of the `ToolPolicy` / `GhostPolicy` gates, which restrict tools at execution time.
 
 See [AI tools](#ai-tools) for the full inventory.
 
@@ -784,7 +784,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **67 tools**. The 34 **core** tools are sent with every request; the 33 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **67 tools**. The 44 **core** tools are sent with every request; the 23 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time. The `config` and sandbox tools are core (always available); the `load_tools` catalog says when to load each remaining group.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -793,7 +793,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | Tool | What it does |
 |---|---|
 | `run_terminal_command` **⚠** | Run a command in a PTY shell. `wait?` picks the mode: omitted or `true` waits and returns the captured output with the real exit code; `wait: false` returns immediately with the shell id, which you then follow with `watch_shell` or `read_shell` (the outcome arrives as a `[Background Task Completed]` message; a timeout at the one-hour background cap is interrupted with Ctrl-C and the completion message names the exit code — it never says a dead command may still be running). A background sudo must come first in the command: its password is asked for only right after the start, and one that needs it later gets none, which the completion message says. `shell?` targets a PTY shell (`"s3"` from `list_shells`, or `"new"` for one fresh shell; omitted, the command reuses this session's lowest-numbered open shell and another session's shell is refused). Directory, variables and sudo authorization carry over between commands; `set -e`, `-u`, `-x` and `pipefail` do not, and a command that could end the shell (`exit`, `exec`, `set -e`, `set -u`) runs in a subshell; `host?` runs it on a configured `[hosts.<name>]` host (omitted or `"local"` = the daemon host; a shell id on a different host is refused, never relocated; a configured host that is the daemon's own machine is refused); `timeout_secs?` bounds the wait (default 45 s, capped 3600) — a timed-out command is interrupted with Ctrl-C and recorded with its exit code; `interactive: true` launches a program that never exits — a TUI like `vim`, `top` or `claude`, or a REPL — by typing it in and returning the settled screen, with nothing waiting for the program (drive it with `send_input`, read it with `read_shell_screen`; `ssh`/`mosh` launch this way automatically) |
-| `edit_file` **⚠** | Create, edit, delete, or copy a file; shows a coloured unified diff before approval. `host?` writes on a configured `[hosts.<name>]` host — omitted or `"local"` = the daemon host; the operation runs in a shell there after the same approval prompt; `sudo: true` edits a root-owned file on that host (`edit` only), with the password asked in the chat and no session approval. All of `~/.daemoneye/` is blocked — the daemon's own `etc/config.toml` changes go through the `config` group's `set_config` / `unset_config`, not `edit_file` |
+| `edit_file` **⚠** | Create, edit, delete, or copy a file; shows a coloured unified diff before approval. `host?` writes on a configured `[hosts.<name>]` host — omitted or `"local"` = the daemon host; the operation runs in a shell there after the same approval prompt; `sudo: true` edits a root-owned file on that host (`edit` only), with the password asked in the chat and no session approval. All of `~/.daemoneye/` is blocked — the daemon's own `etc/config.toml` changes go through `set_config` / `unset_config` (always available), not `edit_file` |
 | `write_script` **⚠** | Create or update a script in `~/.daemoneye/scripts/` (written `chmod 700`) |
 | `delete_script` **⚠** | Delete a script |
 | `write_runbook` **⚠** | Create or update a runbook in `~/.daemoneye/runbooks/` |
@@ -826,13 +826,22 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `await_agent_result` | Wait for a spawned agent ghost shell and return its result |
 | `load_tools` | Pull a deferred tool group into the active tool set |
 | `activate_skill` | Load an installed Agent Skill's instructions into the conversation: the substituted body ($ARGUMENTS, $N, named arguments; inline and fenced `` !`cmd` `` commands are never run — they return as `[not run: …]`), the skill's directory, its readiness on this host (never a refusal), the daemon-host note, and a `<skill_resources>` list of the skill's other files. Skills live in `~/.daemoneye/skills/<name>/`. Activating the same skill twice in one session returns a short already-active note. Refusals (no side effect): skills disabled (`[skills] enabled = false`), a ghost, an unknown name (with the installed ones listed), an invalid skill, and `disable-model-invocation: true`. Masked |
+| `find_config_keys` | Find config keys by what they do: the query's words matched against every key's dotted path and description (the generated reference's rows), up to 20, best first, as `path — type — summary` |
+| `explain_config_key` | One key's type, default, reload class, dependencies and documentation (`config explain`), then the value the daemon runs with secrets masked, or `not set`; while a restart is pending, config.toml's value too |
+| `set_config` **⚠** | Set one key in `config.toml` through the M46 edit core (comments and order kept): a candidate with an `Error`, an unknown key or a literal secret is refused with no prompt; otherwise the file-edit panel with the masked diff and `always_asked`, the atomic write, then the reload, whose report the result carries. Refused to ghosts |
+| `set_config_secret` **⚠** | Set a secret key (`secret_paths()`: a model's `api_key`, `webhook.secret`, an MCP server's `bearer_token` / header) without the value reaching the model: a non-secret key or a ghost is refused; the `{ file = "~/.daemoneye/etc/secrets/<key>" }` reference is planned through the edit core (its not-yet-written file allowed), the file-edit panel is always asked unless the key already names that file (a rotation), then the value is asked with `CredentialPrompt` (empty = cancelled) — or, with `move_literal: true`, taken from the literal the key already holds, with no value prompt (a key holding no literal is refused before any prompt) — written `0600` (directory `0700`), the config re-planned strictly and written, and reloaded. The value is never in a result, frame, log or event |
+| `unset_config` **⚠** | Remove one key, table or array element from `config.toml` the same way as `set_config`. Refused to ghosts |
+| `restart_daemon` **⚠** | Restart the daemon to apply the keys `set_config` reported as waiting for a restart. The user is always asked (yes/no, never session-approved); the panel names the waiting keys and any ghost runs `cancel_running: true` would cancel. On approval the intent is recorded and the restart begins after this answer — the chat reconnects by itself. A config error or a ghost run in flight (without `cancel_running`) is refused before the prompt. Refused to ghosts |
+| `inspect_sandbox` | Report what a sandbox shell's live sandbox looks like from sbx's side: state, uptime, agent, size (cpus / memory), kits, effective working directory, sessions, and the ports published out of it (host ip:port -> sandbox port/protocol, from `sbx port ls`). `shell` is a sandbox shell id ("s3") this session owns — one opened with `open_shell`'s `sandbox` argument; another session's shell, a host shell, an exited or unknown id, and a Ghost Shell's call are refused. Read-only, no approval; output is masked |
+| `publish_port` **⚠** | Publish a port out of a sandbox shell's live sandbox so the user can reach it from this machine (127.0.0.1 only). `spec` is `[[127.0.0.1:]HOST_PORT:]SANDBOX_PORT[/PROTOCOL]` in sbx's syntax; with no host port sbx allocates one. The user is asked every time — never covered by a session grant. The result re-lists the sandbox's ports. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
+| `unpublish_port` **⚠** | Take a published port away again from a sandbox shell's live sandbox. `spec` names the port as it was published. The user is asked every time — never covered by a session grant. The result re-lists the sandbox's ports. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
+| `save_template` **⚠** | Save a sandbox shell's live sandbox as an sbx template so a profile can build from it with `template = "<tag>"`. The sandbox is stopped first — every shell running in it ends, which the panel names — then `sbx template save` snapshots its image; the result names the saved image and its size. `tag` is an image tag, such as my-env:v1; saving the same tag again overwrites it. The user is asked every time — never covered by a session grant. Refused to ghosts and to a shell that is not a sandbox shell this session owns. IPC: `SandboxShellPrompt` (with `action`) / `SandboxShellResponse` |
 
 ### Deferred
 
 | Group | Tools |
 |---|---|
 | `agents` | `create_agent` **⚠**, `read_agent`, `list_agents`, `delete_agent` **⚠** |
-| `config` | `find_config_keys`, `explain_config_key`, `set_config` **⚠**, `set_config_secret` **⚠**, `unset_config` **⚠**, `restart_daemon` **⚠** |
 | `runbooks` | `read_runbook`, `list_runbooks` |
 | `kits` | `read_kit`, `list_kits` |
 | `scripts` | `read_script`, `list_scripts` |
@@ -841,7 +850,6 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `history` | `list_shell_logs`, `read_shell_log` |
 | `skills` | `list_skills`, `install_skill` **⚠**, `update_skill` **⚠**, `remove_skill` **⚠**, `write_skill` **⚠** |
 | `fit` | `trial_sandbox` **⚠**, `apply_sandbox_fit` **⚠** |
-| `sandboxes` | `inspect_sandbox`, `publish_port` **⚠**, `unpublish_port` **⚠**, `save_template` **⚠** |
 
 * `run_log_tail` reads the last N records of one run's turn log (`~/.daemoneye/var/log/runs/<run_id>.jsonl`); limit clamped inside the reader at 200, default 50 — the header says when a request was clamped.
 * `run_log_search` searches one run's turn log for records containing a substring, case-insensitively, under the same clamp.

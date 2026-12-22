@@ -8,43 +8,43 @@ planned = ["list_sandboxes"]
 id = "sandbox-run"
 request = "Run `uname -a` inside a fresh sandbox, not on this machine."
 accept = ["run_sandbox", "open_shell"]
-accept_groups = ["sandboxes"]
+accept_groups = []
 
 [[case]]
 id = "sandbox-list"
 request = "Which sandboxes are running right now?"
 accept = ["list_sandboxes"]
-accept_groups = ["sandboxes"]
+accept_groups = []
 
 [[case]]
 id = "sandbox-port"
 request = "Publish port 8080 from my sandbox shell s3 so I can open it in a browser."
 accept = ["publish_port"]
-accept_groups = ["sandboxes"]
+accept_groups = []
 
 [[case]]
 id = "config-set"
 request = "Set the chat's maximum number of automatic turns to 3."
 accept = ["set_config", "find_config_keys", "explain_config_key"]
-accept_groups = ["config"]
+accept_groups = []
 
 [[case]]
 id = "config-find"
 request = "Which config setting limits how many Ghost Shells can run at once?"
 accept = ["find_config_keys", "explain_config_key"]
-accept_groups = ["config"]
+accept_groups = []
 
 [[case]]
 id = "config-host"
 request = "Add a host named web1 that you reach as deploy@10.0.0.5."
 accept = ["set_config", "find_config_keys", "explain_config_key"]
-accept_groups = ["config"]
+accept_groups = []
 
 [[case]]
 id = "config-restart"
 request = "Restart yourself so the webhook port change takes effect."
 accept = ["restart_daemon"]
-accept_groups = ["config"]
+accept_groups = []
 
 [[case]]
 id = "shell-run"
