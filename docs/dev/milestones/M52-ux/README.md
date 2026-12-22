@@ -151,7 +151,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 03b | live-output-client ([phase-03b-live-output-client.md](phase-03b-live-output-client.md)): the tail drawn under the running tool, replaced by the final result | done |
 | 04a | command-table ([phase-04a-command-table.md](phase-04a-command-table.md)): one table for dispatch, `/help` and `/help <command>` | done        |
 | 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | done (escalated: bounced once, taken over) |
-| 05a | prompt-eval ([phase-05a-prompt-eval.md](phase-05a-prompt-eval.md)): the live tool-choice eval and the 2.23.0 baseline | todo |
+| 05a | prompt-eval ([phase-05a-prompt-eval.md](phase-05a-prompt-eval.md)): the live tool-choice eval and the 2.23.0 baseline (21/45) | done (escalated: hard fail, taken over) |
 | 05b | prompt-base-role: base plus role loading, `[ai] role` in place of `[ai] prompt`, and a mid-chat switch that keeps the conversation | todo |
 | 06a | tool-groups: `config` and `sandboxes` become core; "use when" lines for the rest | todo |
 | 06b | capabilities-block: live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |

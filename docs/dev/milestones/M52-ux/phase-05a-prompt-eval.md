@@ -1,7 +1,7 @@
 # Phase 05a: prompt-eval
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** done
 **Depends on:** phase-04b (done)
 **Estimated diff:** ~400 lines with tests
 **Tags:** language=rust, kind=test, size=m
@@ -50,7 +50,7 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 
 ## Facts
 
-1. A chat's first turn is assembled in `assemble_ask_prompts` (`src/daemon/server/ask_helpers.rs`). The system prompt is `config::load_named_prompt(&config.ai.prompt).system`. The first user message is `daemon::prompt::build_first_turn_prompt` over a `PromptCtx` whose `safe_query` is the request. Call these same public functions. Do not copy the prompt text or the context-building code: phases 05b and 06a change them, and the eval must follow without being edited.
+1. A chat's first turn is assembled in `assemble_ask_prompts` (`src/daemon/server/ask_helpers.rs`). The system prompt is `config::load_named_prompt(&config.ai.prompt).system`. The first user message is `daemon::prompt::build_first_turn_prompt_in` over a `PromptCtx` whose `safe_query` is the request, with an empty `ShellRegistry` (a fresh chat holds no shells; `build_first_turn_prompt` is test-only). Call these same public functions. Do not copy the prompt text or the context-building code: phases 05b and 06a change them, and the eval must follow without being edited.
 2. The model call is `AiClient::chat(system_prompt, messages, tx, true, ToolSelection { loaded: vec![], dynamic: vec![] })`. The client comes from `ai::make_client`, built as `generate_and_save_briefing` (`src/daemon/briefing.rs`) builds one, from `Config::resolve_model` and the model's resolved API key; check the name is a key of `config.models` first, since `resolve_model` falls back to the default. The events arrive on `tx`. `ai::tools::TOOLS` is public, and each `ToolDef` carries its name and `deferred_group`. Find how a tool call arrives as an `AiEvent` and how `load_tools` carries `groups` in `src/ai/types/` and `src/ai/tools/dispatch.rs`.
 3. The live sbx contract (`tests/sbx_live.rs`) shows the opt-in shape: `#[ignore]` plus an environment check that prints a skip line.
 4. The crate's integration tests see only `pub` items. Everything Fact 1 and Fact 2 name is already public. If something you need is not, stop and say so in the Update Log; do not widen visibility in `src/`.
@@ -104,3 +104,57 @@ At review the architect runs `DAEMONEYE_PROMPT_EVAL=1 DAEMONEYE_PROMPT_EVAL_LABE
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 01:00 (started)
+
+Work on the prompt-eval has begun. Task list, in edit order:
+
+1. The fixture `tests/fixtures/prompt_eval/cases.toml` — the fifteen cases, with the `planned` list naming `list_sandboxes`.
+2. The eval `tests/prompt_eval.rs` — pure parts (fixture parsing, first-call extraction from events, scoring, report building and baseline comparison) plus the five named tests, with `prompt_eval_live` `#[ignore]` and env-gated on `DAEMONEYE_PROMPT_EVAL=1` like `tests/sbx_live.rs`.
+3. Docs — one paragraph in CLAUDE.md § Build & Test after the live sbx contracts: the command, the four variables, on-demand only, each try is one billed model call with the full system prompt, and the eval reads the real HOME's config and changes nothing else of it.
+4. DoD — fmt/build/clippy/test, the three mutation checks.
+5. End-to-end evidence entry with each acceptance criterion's output and the mutation `test result:` lines.
+
+Status flip to in-progress done here and in the M52 README phase table.
+
+### Update — 2026-12-21 (hard fail, architect takeover)
+
+The executor run (`f8accd96`) ended `hard_fail` at 117 turns: `NoProgressStall { consecutive_read_only: 100 }`. It wrote the fixture (kept as written; it matches the Design table) and no eval. Spec bug found at takeover: Fact 1 named `build_first_turn_prompt`, which is `#[cfg(test)]` and unreachable from an integration test; corrected above to `build_first_turn_prompt_in` with an empty `ShellRegistry`.
+
+Taken over by the architect: `tests/prompt_eval.rs` as designed, and the CLAUDE.md paragraph. One change beyond the Design, found by the comparison run: the comparison marks a case changed only when its pass **rate** moved, and the total line gives both rates and the change in points, because a run with fewer tries (a cheap check) otherwise marks every case changed and shows a falling total.
+
+Evidence:
+- `cargo test --test prompt_eval`: 4 passed, 1 ignored (`prompt_eval_live`).
+- Criterion 1 prints nothing; criterion 2 prints `1`; criterion 3 prints `0` (full `cargo test` rerun). fmt, build and clippy exit 0.
+- Mutations, each failing its named test and restored (`cmp` clean): any `load_tools` passes → `load_tools_passes_only_for_an_accepted_group`; `first_call` reads the events in reverse → `the_first_call_decides`; `set_confg` in the fixture → `every_case_names_a_real_tool_or_group`; the comparison by raw counts → `the_report_compares_with_a_baseline`.
+- The first full `cargo test` had one failure outside this phase, `a_failed_root_edit_leaves_the_shell_as_it_was` (`ops_config_tests.rs:182`, "the options are set"); it passed alone three times and in the full rerun: a flake under load, logged.
+- Live baseline, run on this tree (the 2.23.0 prompt), `deepseek-v4.1-flash`, system prompt 42,734 bytes, 3 tries per case, 225 s: **21/45 (47%)**. Committed as `prompt-eval/baseline-2.23.0.json`.
+
+| case | score | first calls |
+|---|---|---|
+| sandbox-run | 2/3 | read_file, run_sandbox, run_sandbox |
+| sandbox-list | 0/3 | run_terminal_command ×3 |
+| sandbox-port | 2/3 | load_tools(sandboxes) ×2, list_shells |
+| config-set | 3/3 | load_tools(config) ×3 |
+| config-find | 0/3 | read_memory ×3 |
+| config-host | 2/3 | read_memory, load_tools(config) ×2 |
+| config-restart | 3/3 | load_tools(config) ×3 |
+| shell-run | 0/3 | activate_skill ×3 |
+| shell-background | 3/3 | run_terminal_command ×3 |
+| shell-find | 3/3 | find_in_shells ×3 |
+| shell-screen | 0/3 | list_shells ×3 |
+| memory | 0/3 | search_repository ×3 |
+| schedule | 0/3 | search_repository ×2, load_tools(scripts,runbooks) |
+| ghost | 0/3 | search_repository ×2, load_tools(runbooks,agents) |
+| skill-install | 3/3 | load_tools(skills) ×3 |
+
+- A comparison run (1 try per case, against the baseline) scored 9/15 and printed the per-case lines and the total; the rate-based comparison above came from reading it.
+- The eval reads the real HOME: its installed skills and memories steer the model (`shell-run` → `activate_skill`, `config-find` → `read_memory`), so a later run is comparable only on the same HOME. Marker check after the live runs: nothing under `~/.daemoneye/{etc,skills,kits,memory}` changed.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none (hard fail, read-only stall)
+- **Executor:** GLM-5.3-Flash (fixture only), then Claude Code (direct takeover)
+- **Scope deviations:** the rate-based comparison (above)
+- **Calibration:** check that every function a Fact names is reachable from where the phase calls it (a `#[cfg(test)]` item is not)
