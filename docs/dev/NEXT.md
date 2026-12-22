@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 05b2 role-key
-([`phase-05b2-role-key.md`](milestones/M52-ux/phase-05b2-role-key.md)),
+**Active phase:** M52 phase 06a tool-groups
+([`phase-06a-tool-groups.md`](milestones/M52-ux/phase-06a-tool-groups.md)),
 todo, drafted 2026-12-21.
+Phase 05b2 role-key
+([`phase-05b2-role-key.md`](milestones/M52-ux/phase-05b2-role-key.md)),
+done 2026-12-21 (escalated: hard fail, taken over).
 Phase 05b1 prompt-loader
 ([`phase-05b1-prompt-loader.md`](milestones/M52-ux/phase-05b1-prompt-loader.md)),
 done 2026-12-21 (escalated: bug-05b1-1 taken over).
