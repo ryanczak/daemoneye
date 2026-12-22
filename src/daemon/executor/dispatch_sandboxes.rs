@@ -445,6 +445,10 @@ pub(crate) async fn save_template_with<C: super::client::ToolClient>(
     Ok(ToolCallOutcome::Result(mask_sensitive(&result)))
 }
 
+/// The `list_sandboxes` seam's child module (M52 07b1).
+mod dispatch_sandbox_list;
+pub(crate) use dispatch_sandbox_list::dispatch_list;
+
 pub(super) async fn dispatch(
     call: &PendingCall,
     ctx: SessionCtx<'_>,
