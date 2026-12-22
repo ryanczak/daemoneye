@@ -1651,7 +1651,7 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "prompt",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Role-defining system prompt addition layered on top of the default SRE prompt when this agent runs. Required when creating a new agent; on an update an omitted prompt keeps the current one.",
+                description: "The agent's role: the text placed before the built-in base in its ghosts' system prompt, in place of the configured `[ai]` role. Required when creating a new agent; on an update an omitted prompt keeps the current one.",
             },
             ParamDef {
                 name: "model",

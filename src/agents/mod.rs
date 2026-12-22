@@ -21,8 +21,9 @@ pub struct AgentConfig {
     /// Short human-readable description shown in listings.
     #[serde(default)]
     pub description: String,
-    /// Role-defining system prompt addition layered on top of (or replacing)
-    /// the default SRE prompt when this agent runs.
+    /// The agent's role: the text placed before the built-in base in its
+    /// ghosts' system prompt, in place of the configured `[ai]` role.
+    /// Empty means the configured role.
     #[serde(default)]
     pub prompt: String,
     /// Model key from `[models.*]` in config.toml. None = use daemon default.

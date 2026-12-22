@@ -18,7 +18,32 @@ pub(super) fn build_ghost_prompt(
     config: &Config,
 ) -> GhostPrompt {
     let prompt_name = config.ai.role.clone();
-    let system_base = crate::config::system_prompt(&prompt_name);
+    let agent_prompt = with_sessions(sessions, |store| {
+        store
+            .get(session_id)
+            .and_then(|e| e.ghost_config().and_then(|gc| gc.agent.clone()))
+    })
+    .filter(|name| !name.is_empty())
+    .map(|name| (name.clone(), crate::agents::load_agent(&name)))
+    .and_then(|(name, loaded)| match loaded {
+        Ok(agent) if !agent.prompt.trim().is_empty() => Some(agent.prompt),
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!(
+                "Ghost Shell {}: agent '{}' unreadable, using the configured \
+                 role '{}': {}",
+                session_id,
+                name,
+                prompt_name,
+                e
+            );
+            None
+        }
+    });
+    let system_base = match agent_prompt {
+        Some(prompt) => crate::config::system_prompt_for_text(&prompt),
+        None => crate::config::system_prompt(&prompt_name),
+    };
     let sys_context = get_or_init_sys_context();
 
     let daemon_ceiling = config.ghost.max_ghost_turns;

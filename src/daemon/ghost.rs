@@ -2103,3 +2103,107 @@ mod ghost_prompt_skills_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ghost_prompt_agent_role_tests {
+    use super::prompt::build_ghost_prompt;
+    use crate::daemon::session::{GhostTrigger, SessionEntry, SessionStore, with_sessions};
+
+    const CONFIGURED_ROLE_FIRST_LINE: &str = "You are DaemonEye, a conductor";
+
+    fn ghost_entry_for(agent: Option<&str>) -> SessionEntry {
+        SessionEntry::new_ghost(
+            "agent-role-rb",
+            crate::ipc::GhostConfig {
+                agent: agent.map(|a| a.to_string()),
+                ..Default::default()
+            },
+            GhostTrigger::Interactive,
+            Vec::new(),
+        )
+    }
+
+    fn prompt_for(entry: SessionEntry) -> String {
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("g-agent-role".to_string(), entry);
+        });
+        let config = crate::config::Config::default();
+        build_ghost_prompt("g-agent-role", &sessions, &config).system
+    }
+
+    fn write_agent(name: &str, prompt: &str) {
+        crate::agents::save_agent(&crate::agents::AgentConfig {
+            name: name.to_string(),
+            description: format!("test agent {name}"),
+            prompt: prompt.to_string(),
+            ..crate::agents::AgentConfig {
+                name: name.to_string(),
+                description: String::new(),
+                prompt: String::new(),
+                model: None,
+                sandbox: None,
+                memory_namespace: String::new(),
+                max_turns: None,
+                auto_approve_read_only: false,
+                auto_approve_scripts: Vec::new(),
+                read_namespaces: Vec::new(),
+                skills: Vec::new(),
+                tools: None,
+            }
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_ghost_runs_in_its_agents_prompt() {
+        let (_guard, _dir) = crate::test_home();
+        write_agent(
+            "role-test-agent",
+            "A uniquely identifiable agent role sentence.",
+        );
+
+        let system = prompt_for(ghost_entry_for(Some("role-test-agent")));
+        assert!(
+            system.starts_with("A uniquely identifiable agent role sentence."),
+            "the agent's prompt comes first: {system}"
+        );
+        assert!(
+            system.contains(crate::config::BASE_PROMPT),
+            "the prompt carries the built-in base: {system}"
+        );
+        assert!(
+            !system.contains(CONFIGURED_ROLE_FIRST_LINE),
+            "the configured role's text is replaced, not layered: {system}"
+        );
+    }
+
+    #[test]
+    fn a_ghost_with_no_agent_prompt_keeps_the_configured_role() {
+        let (_guard, _dir) = crate::test_home();
+        write_agent("empty-prompt-agent", "");
+
+        let with_empty = prompt_for(ghost_entry_for(Some("empty-prompt-agent")));
+        assert!(
+            with_empty.starts_with(CONFIGURED_ROLE_FIRST_LINE),
+            "an agent whose prompt is empty keeps the configured role: {with_empty}"
+        );
+
+        let without_agent = prompt_for(ghost_entry_for(None));
+        assert!(
+            without_agent.starts_with(CONFIGURED_ROLE_FIRST_LINE),
+            "a ghost with no agent keeps the configured role: {without_agent}"
+        );
+    }
+
+    #[test]
+    fn a_ghost_whose_agent_is_gone_keeps_the_configured_role() {
+        let (_guard, _dir) = crate::test_home();
+
+        let system = prompt_for(ghost_entry_for(Some("vanished-agent")));
+        assert!(
+            system.starts_with(CONFIGURED_ROLE_FIRST_LINE),
+            "a missing agent falls back to the configured role: {system}"
+        );
+    }
+}
