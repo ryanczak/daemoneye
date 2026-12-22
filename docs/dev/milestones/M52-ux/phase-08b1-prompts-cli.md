@@ -1,7 +1,7 @@
 # Phase 08b1: prompts-cli
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: [bug-08b1-1](bugs/bug-08b1-1.md))
+**Status:** review
 **Depends on:** phase-08a (done)
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -287,3 +287,127 @@ Gates after the fix: `cargo fmt --all -- --check` ok, `cargo build` zero warning
 - `grep -c "unreachable!" src/cli/commands/prompts.rs` → `0`
 - the criterion-8 loop over the three new test names printed nothing
 - `grep -cE "fn check_role_name\(" src/config/roles.rs src/daemon/executor/knowledge/roles.rs` → `1` / `0`
+
+### Update — 2026-12-22 23:22 (complete, server-authored)
+
+**Summary:** The bug-08b1-1 bounce is fixed in one code commit (`27c283aa`) plus a docs commit (`7749df0e`). `list_roles` now renders the shared `config::roles::role_rows` and `delete_role` acts on the shared `delete_plan` (`fn listed_state` grep → 0, `role_rows(`/`delete_plan(` grep → `shared`), with all 11 `knowledge::roles` tests passing unmodified; the four CLI cores (`show`/`create`/`edit`/`delete`) return `(text, exit, is_stderr)` and never print — only `run_prompts_cmd`'s `emit` helper prints and exits — and both `unreachable!`s are gone (grep → 0). I also reverted the unrequested `role_text` change so it reads any name `validate_path_name` accepts (new test `role_text_reads_a_hand_made_role_with_capitals`) and restored the lost full stop in the empty-content refusal. The three new DoD tests from the bug report pass, including the inode-unchanged check in `prompts_edit_with_no_change_says_so_and_keeps_the_file`; both mutation checks were re-run and each made its named test FAIL, and the file was restored byte-identical after each. All four gates exit 0 (lib 4990 passed, full `cargo test` 5172 passed / 0 failed), the bounce criteria 5–8 greps all print as specified, and a live-binary spot check in a temp HOME confirmed `prompts list`, `show` (file text, and exit 2 with the `prompts list` hint for an unknown name) behave as pinned.
+
+**Notes for review:** Two things worth knowing. (1) The `DeletePlan` refusal/nothing messages in `config/roles.rs` were already word-identical to what `delete_role` used to say inline, so swapping to the shared plan changed no visible output — that's why the existing tests pass untouched; if you want the agent-tool wording to drift from the CLI's in future, the shared enum will need a flag. (2) The no-change test pins the inode (via `MetadataExt::ino`) rather than mtime, which is strictly stronger and immune to same-second mtime granularity. The end-to-end live check was run against the real binary in a temp `HOME` on the same command line; the earlier phase's full transcript evidence stands from the prior run since this bounce touched only internals plus the two reverted behaviors.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+tp_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.92s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (436146): No such process
+kill: (-436861): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M52-ux/phase-08b1-prompts-cli.md` — +21 -0
+- `src/cli/commands/prompts.rs` — +206 -105
+- `src/config/roles.rs` — +20 -4
+- `src/daemon/executor/knowledge/roles.rs` — +103 -153
+
+**Commit:** 7749df0ed813bb0f3e0fbaeb3108674f385c4a09
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
