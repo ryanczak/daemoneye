@@ -266,3 +266,24 @@ kill: (-343243): No such process
 **Commit:** 0f1d6fc26845b83323cc9df473473f803f1b8ed5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 15:17 (progress)
+
+Bounce bug-08b1-1 addressed, one commit (`27c283aa`):
+
+1. **`list_roles` renders `role_rows`; `delete_role` acts on `delete_plan`.** `listed_state` and the inline delete decision are gone from `knowledge/roles.rs` (greps below). Output text is unchanged — all 11 `knowledge::roles` tests pass unmodified, including the ghost refusal, the diff panels and the exact refusal wording (the wording now comes from the shared `DeletePlan` messages in `config/roles.rs`, which were already identical).
+2. **The four CLI cores return `(text, exit, is_stderr)` and never print.** `run_prompts_cmd` prints each core's text on its channel (stdout or stderr) and exits with its code via one `emit` helper — the only place that prints and exits, as `prompts_diff_report`'s pattern. The eight 08b1 tests were rewritten to assert the returned text (not just exit codes): `show`'s text is checked against the file and the built-in; the `create` refusals are checked for their pointers; the `edit` no-change result says "no change".
+3. **Both `unreachable!`s removed** — `prompts_delete` matches each `DeletePlan` arm once, sharing one off-terminal refusal closure.
+4. **`role_text` reads every name `validate_path_name` takes again** (the `check_role_name` change from the first run is reverted), with the new `role_text_reads_a_hand_made_role_with_capitals` pinning it. Writes and the CLI's create, edit, delete keep `check_role_name`.
+5. **The lost full stop restored** in `check_role_content`'s empty refusal.
+
+New tests from the bug's Definition of done, all passing: `prompts_show_returns_the_file_text_not_the_built_in` (the returned text holds the edited file's text and not the built-in's first line), `prompts_edit_with_no_change_says_so_and_keeps_the_file` (the text says "no change", and the role file's inode is unchanged — checked via `MetadataExt::ino`, not just mtime) and `role_text_reads_a_hand_made_role_with_capitals`.
+
+Gates after the fix: `cargo fmt --all -- --check` ok, `cargo build` zero warnings, `cargo clippy --all-targets --all-features -- -D warnings` clean, `cargo test` 5172 passed / 0 failed across all suites (lib 4990, layering 13 including config→daemon/cli still absent, doc_truth green).
+
+**Bounce-criterion greps (each run once):**
+- `grep -c "fn listed_state" src/daemon/executor/knowledge/roles.rs` → `0`
+- `grep -q "role_rows(" … && grep -q "delete_plan(" … && echo shared` → `shared`
+- `grep -c "unreachable!" src/cli/commands/prompts.rs` → `0`
+- the criterion-8 loop over the three new test names printed nothing
+- `grep -cE "fn check_role_name\(" src/config/roles.rs src/daemon/executor/knowledge/roles.rs` → `1` / `0`
