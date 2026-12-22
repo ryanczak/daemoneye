@@ -1,7 +1,7 @@
 # Phase 06a: tool-groups
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: bug-06a-1)
+**Status:** done
 **Depends on:** phase-05b2 (done)
 **Estimated diff:** ~250 lines, most of it docs and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -306,3 +306,32 @@ kill: (-3482065): No such process
 **Commit:** 714cd321983fc7174de4b6775a2929683be1fcf8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-21 (bounce, then takeover)
+
+The Opus review re-ran all four gates (exit 0) and all three criteria (pass), accepted the executor's mutation evidence, and found two test gaps, filed as [bug-06a-1](bugs/bug-06a-1.md):
+- `every_deferred_group_says_when_to_use_it` compared the catalog with `TOOLS`, which are both built from `TOOLS`, so a stale `GROUP_USE_WHEN` line could never fail it.
+- The Update Log said the group-pass assertion moved to the `skills` case; it had not, so no test pinned that a `load_tools` of an accepted group passes.
+
+Two minor gaps went into the same fix: the unknown-group refusal's group list was not asserted, and `e2e_load_tools_catalog_text` asserted nothing.
+
+Architect takeover (`GROUP_USE_WHEN` is `pub(crate)`; the test checks the table against `TOOLS`; positive `skill-install` assertions; the refusal must list `runs` and `skills`; the print-only test is gone). Mutations, each restored:
+- a stale `("config", …)` line: `every_deferred_group_says_when_to_use_it` FAILED;
+- `passes()` rejecting every group load: `load_tools_passes_only_for_an_accepted_group` FAILED (`test result: FAILED. 3 passed; 1 failed`);
+- the refusal without `deferred_catalog_text()`: `loading_a_core_group_is_not_an_error` FAILED.
+
+Gates after the fix: fmt, build and clippy exit 0; `cargo test` exit 0, lib `4940 passed; 0 failed; 10 ignored`, every other `test result:` ok.
+
+Real-HOME check: `find ~/.daemoneye/etc ~/.daemoneye/skills ~/.daemoneye/kits ~/.daemoneye/memory -newer marker06a` printed nothing.
+
+Live prompt eval (`prompt-eval/m52-06a.json`, model `openai/deepseek-v4.1-flash`): 21/45 against the stored 2.23.0 baseline's 21/45. The stored baseline counted 10 `load_tools(config|sandboxes)` passes that the new fixture no longer accepts. Re-scored from its first calls under the new fixture, the baseline is **11/45**, so the phase moved the score 11 → 21. The config cases went 0/12 → 9/12, and the first calls are now `find_config_keys` and `explain_config_key`. Still at 0: `sandbox-port` (the model calls `list_shells` first, to find the shell) and `config-restart` (`explain_config_key` first). Both are reasonable first steps; 05c can look at them.
+
+Left for 05c: `assets/prompts/base.md` still says "The same group holds the port tools" and "The same group holds `save_template`", referring to a group that is gone.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06a-1, taken over)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct)
+- **Scope deviations:** `assets/memory/knowledge/webhook-setup.md` (the same "load config first" sentence; correct) and `tests/fixtures/prompt_eval/cases.toml` (forced by the validity check: `config` and `sandboxes` are no longer groups). The hygiene allowlist for `dispatch_tests.rs` was raised to 2152, with a reason.
+- **Calibration:** a "fails a test" criterion about stale table rows must be checked against the table itself, not against output derived from the same source. A phase that changes the groups must list the eval fixture and say how the baseline is re-scored.

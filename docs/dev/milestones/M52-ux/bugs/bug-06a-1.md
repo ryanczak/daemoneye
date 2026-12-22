@@ -1,7 +1,7 @@
 # Bug 1 on phase-06a: the stale use-when check cannot fail, and no test proves a group load passes
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-21)
 **Filed:** 2026-12-21
 
 ## What's wrong
@@ -17,7 +17,7 @@ The phase spec: "a line for a group that does not exist fails a test", and an un
 The test compares the catalog with `TOOLS`, both derived from `TOOLS`, instead of comparing the `GROUP_USE_WHEN` table itself with `TOOLS`.
 
 ## Definition of done
-- [ ] Adding a stale `GROUP_USE_WHEN` entry fails `every_deferred_group_says_when_to_use_it`.
-- [ ] Making `passes()` reject every group load fails `load_tools_passes_only_for_an_accepted_group`.
-- [ ] Dropping the valid-groups list from the unknown-group refusal fails the `core_group_tests` test.
-- [ ] `e2e_load_tools_catalog_text` asserts or is gone.
+- [x] Adding a stale `GROUP_USE_WHEN` entry fails `every_deferred_group_says_when_to_use_it`.
+- [x] Making `passes()` reject every group load fails `load_tools_passes_only_for_an_accepted_group`.
+- [x] Dropping the valid-groups list from the unknown-group refusal fails the `core_group_tests` test.
+- [x] `e2e_load_tools_catalog_text` asserts or is gone.
