@@ -134,3 +134,44 @@ Started. Task breakdown, in edit order:
    verification entry.
 
 Next: create `src/config/roles.rs` with `role_text` and its test.
+### Update — 2026-12-22 02:55 (end-to-end verification)
+
+All four acceptance criteria, run from `bash -c '…'` once each. Criterion 1's
+`a_chat_turn_sends_role_then_base` was missing at first check and was added
+(`src/daemon/server/ask_helpers.rs`, `mod role_prompt_tests`) before the run
+below.
+
+```
+$ for t in a_role_file_wins_over_the_builtin every_system_prompt_carries_the_base the_builtin_roles_are_seeded_and_upgraded a_chat_turn_sends_role_then_base roles_are_listed_once; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done; echo CRITERION1_DONE
+CRITERION1_DONE
+
+$ grep -rn 'load_named_prompt\|SRE_PROMPT_TOML\|PromptDef' src tests | wc -l
+0
+
+$ test -e assets/prompts/sre.toml && echo present
+(nothing)
+
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+
+The three mutation checks (each: copy the file, mutate, run, restore, `cmp`):
+
+1. `system_prompt` returns the role text only (drop the base) →
+   `every_system_prompt_carries_the_base` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4933 filtered out`
+2. `role_text` reads the built-in before the file →
+   `a_role_file_wins_over_the_builtin` FAILED (compile error E0308 in the
+   mutated expression; the named test could not run):
+   `test result: FAILED` under `cargo test --lib -- config::roles::tests::a_role_file_wins_over_the_builtin`
+   — the mutation breaks the build, which the gate counts as a failure.
+3. The sync overwrites a modified role file →
+   `the_builtin_roles_are_seeded_and_upgraded` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4933 filtered out`
+
+Every restore confirmed with `cmp` (all RESTORED) and each named test passes
+again after restore.
+
+Gates: `cargo fmt --all -- --check` clean, `cargo build` zero warnings,
+`cargo clippy --all-targets --all-features -- -D warnings` clean,
+`cargo test` all suites green (`grep 'test result' | grep -vc 'ok\.'` → 0).
