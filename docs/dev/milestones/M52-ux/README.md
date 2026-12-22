@@ -162,7 +162,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | done |
 | 05e | prompt-trim: the base cut to at most two-thirds of 2.23.0's `sre.toml` (aim: half). Deferred groups' details live in their tool descriptions, and text that repeats a schema goes. Drafted by the architect, approved by the PE beside the eval. The loop stops here; lands before 05d | done |
 | 05d | agent-role ([phase-05d-agent-role.md](phase-05d-agent-role.md)): a named agent's `prompt` as its ghost's role | done |
-| 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | in-progress |
+| 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | review      |
 | 08b | role-commands: `daemoneye prompts` and `/prompt` list, show, create, edit, delete and diff | todo |
 | 09a | shell-state: issues #40, #41 and #42 | todo |
 | 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |

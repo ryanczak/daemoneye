@@ -1,7 +1,7 @@
 # Phase 08a: role-tools
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-05d (done)
 **Estimated diff:** ~500 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -118,3 +118,153 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 **Positive control:** the lib suite went from 8 pre-fix failures (counts, dispatch, summary, mutation-events) to 0 — the acceptance greps above were run against a tree whose tests demonstrably observe the new tools.
 
 **Literal grep:** `grep -c "sre.toml" src/daemon/executor/file_ops/read.rs` → `0` (criterion 3, above).
+
+### Update — 2026-12-22 21:17 (complete, server-authored)
+
+**Summary:** Phase 08a (role-tools) is implemented and committed. `Gate::Prompts` and `[approvals] prompts` exist as a non-floor, never-grantable gate defaulting to `ask` (config reference re-blessed, `GATE_NAMES` at 25); `read_file` no longer refuses `etc/prompts/` (the `etc/secrets/` refusal stays); the `roles` deferred group (`list_roles`, `write_role`, `delete_role`) is wired through every step of the checklist (pending, wire, summary, defs, dispatch, `APPROVAL_GATED_TOOLS`, `GROUP_USE_WHEN`, `mutation_events` table) with the executor in `knowledge/roles.rs` — name/content checks with no prompt, a diff-panel ask through the prompts gate, an atomic temp-file+rename write, one `role_write` event, `restore_builtin_role` in `config/seeds.rs` for a modified built-in, and a ghost/unknown/configured-role refusal set. Docs updated: `base.md` (still seven `### ` headings), CLAUDE.md (73 tools, three rows, 25 gates), README.md (tables, counts, `prompts` gate and the never-offers-`[A]` list), and the hygiene allowlist for the measured growth.
+
+**Notes for review:** Two adaptations from the spec sketch: the configured-role check reads `[ai] role` through `config::current()` (the daemon-side handle) rather than a fresh `Config::load()`, and the test seam for it writes a config.toml into the test HOME — the same `current()` path production uses. Both mutation checks were run once and failed the named test (`test result: FAILED. 0 passed; 1 failed`), each restored and byte-compared. The acceptance criteria were each run once from `bash -c`/a captured script: all eight named tests exist, all three defs exist, `grep -c "sre.toml" src/daemon/executor/file_ops/read.rs` → `0`, and all four gates exit 0 (lib 4977 passed / 0 failed; doc_truth 14; hygiene 16). Phase doc status left at `in-progress` per the contract; no `(complete)` entry written.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.00s
+
+
+TEST
+tp_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.52s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (224437): No such process
+kill: (-225128): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +6 -3
+- `README.md` — +7 -5
+- `assets/memory/knowledge/config-reference.md` — +1 -0
+- `assets/prompts/base.md` — +1 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-08a-role-tools.md` — +27 -1
+- `src/ai/tools/args.rs` — +13 -0
+- `src/ai/tools/defs.rs` — +56 -0
+- `src/ai/tools/dispatch.rs` — +7 -0
+- `src/ai/tools/dispatch_summary_tests.rs` — +3 -0
+- `src/ai/tools/dispatch_tests.rs` — +12 -6
+- `src/ai/tools/schema.rs` — +4 -0
+- `src/ai/types/pending.rs` — +16 -0
+- `src/ai/types/pending_summary.rs` — +11 -2
+- `src/ai/types/pending_wire.rs` — +5 -2
+- `src/config/approvals.rs` — +11 -2
+- `src/config/seeds.rs` — +7 -0
+- `src/daemon/approval/gate.rs` — +6 -1
+- `src/daemon/approval/gate_tests.rs` — +46 -0
+- `src/daemon/approval/view_tests.rs` — +1 -1
+- `src/daemon/executor/dispatch_artifacts.rs` — +12 -1
+- `src/daemon/executor/file_ops/mod.rs` — +2 -2
+- `src/daemon/executor/file_ops/read.rs` — +0 -12
+- `src/daemon/executor/file_ops/read_tests.rs` — +26 -16
+- `src/daemon/executor/knowledge/mod.rs` — +1 -0
+- `src/daemon/executor/knowledge/roles.rs` — +373 -0
+- `src/daemon/executor/knowledge/roles_tests.rs` — +361 -0
+- `src/daemon/executor/mutation_events_tests.rs` — +5 -0
+- `tests/hygiene_allowlist.txt` — +8 -2
+
+**Commit:** e4c7559a2e5c81f0b20af46fecb14a90ffb618cc
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
