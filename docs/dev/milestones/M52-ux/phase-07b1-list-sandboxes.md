@@ -1,7 +1,7 @@
 # Phase 07b1: list-sandboxes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: bug-07b1-1)
 **Depends on:** phase-07a (done)
 **Estimated diff:** ~350 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -84,6 +84,8 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 1. `for t in list_sandboxes_shows_only_the_daemons_sandboxes list_sandboxes_says_when_the_sandbox_is_off_or_unavailable list_sandboxes_is_core_and_not_gated; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
 2. `grep -c 'name: "list_sandboxes"' src/ai/tools/defs.rs` prints `1`.
 3. (Preservation) `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+4. (bug-07b1-1) `for t in list_sandboxes_reports_a_failed_listing list_sandboxes_leaves_out_exited_shells; do grep -rqE "fn $t\b" src || echo "missing: $t"; done` prints nothing.
+5. (bug-07b1-1) `grep -c '"sandbox unavailable: {}"' src/daemon/executor/dispatch_sandboxes/dispatch_sandbox_list.rs` prints `0`.
 
 ## End-to-end verification
 
