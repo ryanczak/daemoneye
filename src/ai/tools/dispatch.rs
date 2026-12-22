@@ -90,6 +90,8 @@ pub fn dispatch_tool_event(
             thought_signature: ts,
             kind: CallKind::ListSandboxes {},
         })),
+        "stop_sandbox" => dispatch::<StopSandboxArgs>(id, args, ts),
+        "remove_sandbox" => dispatch::<RemoveSandboxArgs>(id, args, ts),
         "publish_port" => dispatch::<PublishPortArgs>(id, args, ts),
         "unpublish_port" => dispatch::<UnpublishPortArgs>(id, args, ts),
         "save_template" => dispatch::<SaveTemplateArgs>(id, args, ts),

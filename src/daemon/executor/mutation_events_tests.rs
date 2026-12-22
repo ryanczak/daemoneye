@@ -113,6 +113,14 @@ const TABLE: &[Row] = &[
              ~/.daemoneye changes, so there is no artifact event to log",
         ),
     },
+    Row {
+        tools: &["stop_sandbox", "remove_sandbox"],
+        events: None,
+        exemption: Some(
+            "stops or removes an sbx sandbox through sbx; nothing under \
+             ~/.daemoneye changes, so there is no artifact event to log",
+        ),
+    },
 ];
 
 #[test]

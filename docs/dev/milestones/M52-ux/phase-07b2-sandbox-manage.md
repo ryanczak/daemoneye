@@ -1,7 +1,7 @@
 # Phase 07b2: sandbox-manage
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-07b1 (done)
 **Estimated diff:** ~450 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -101,3 +101,77 @@ At review the architect drives the two tools' seams through the unit tests above
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 (started)
+
+Work has begun on phase-07b2 (sandbox-manage). Status flipped to in-progress.
+
+**Task breakdown (edit order per phase doc):**
+1. Add `stop_sandbox` / `remove_sandbox` CallKind variants and their match arms (compiler-guided).
+2. `defs.rs` tool definitions + `APPROVAL_GATED_TOOLS`.
+3. `dispatch.rs` routing.
+4. Shared sandbox-set helper extracted from `list_sandboxes_with` in `dispatch_sandbox_list.rs`.
+5. New child module `dispatch_sandbox_manage.rs`: both seams + the five named tests.
+6. `route.rs` dispatch fns shaped like `dispatch_save_template`.
+7. Texts: `assets/prompts/base.md` sandbox-tools bullet, `capabilities.rs` line + test.
+8. Docs: CLAUDE.md (2 rows, 70/47 counts), README Core table + ⚠ + numbers, `tests/hygiene_allowlist.txt` if gated.
+9. DoD: fmt/build/clippy/test, two mutation checks, end-to-end verification entry, commit(s).
+
+### Update — 2026-12-22 (end-to-end verification)
+
+Each acceptance criterion was run once from `bash -c '…'`, against the real
+checked-in artifacts; output pasted below. The phase's live-`sbx` contract is
+unchanged, so no live `sbx` run (per the phase doc).
+
+**Criterion 1 — the five named tests exist:**
+```
+$ for t in stop_sandbox_asks_then_stops_and_ends_its_shells remove_sandbox_removes_a_kept_sandbox_and_forgets_it stop_and_remove_refuse_what_the_daemon_did_not_make a_declined_remove_makes_no_sbx_call stop_and_remove_are_core_and_gated; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done
+(no output — all five present)
+```
+
+**Criterion 2 — both defs rows:**
+```
+$ grep -cE 'name: "(stop|remove)_sandbox"' src/ai/tools/defs.rs
+2
+```
+
+**Criterion 3 — preservation:**
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+```
+
+**Each named test, run individually (positive control — each reports 1 passed,
+not 0):**
+```
+test daemon::...::stop_sandbox_asks_then_stops_and_ends_its_shells ... test result: ok. 1 passed
+test daemon::...::remove_sandbox_removes_a_kept_sandbox_and_forgets_it ... test result: ok. 1 passed
+test daemon::...::stop_and_remove_refuse_what_the_daemon_did_not_make ... test result: ok. 1 passed
+test daemon::...::a_declined_remove_makes_no_sbx_call ... test result: ok. 1 passed
+test daemon::...::stop_and_remove_are_core_and_gated ... test result: ok. 1 passed
+```
+`list_sandboxes`'s three existing tests pass unchanged (8/8 in
+`dispatch_sandbox_list`, including the two from 07b1's bug fix).
+
+**Mutation check 1 — skip the not-in-the-set refusal:**
+```
+$ cp dispatch_sandbox_manage.rs /tmp/manage_backup.rs
+(mutant: the not-found arm returns "not one this daemon created" without
+naming list_sandboxes)
+$ timeout 300 cargo test --lib stop_and_remove_refuse_what_the_daemon_did_not_make
+test result: FAILED. 0 passed; 1 failed
+$ cp /tmp/manage_backup.rs ... && cmp — identical, restored
+```
+
+**Mutation check 2 — route `remove_sandbox` through a stop-only path
+(the kept-sandbox bug `forget_and_teardown` has):**
+```
+(mutant: remove_approved stops and returns "mutated" without rm)
+$ timeout 300 cargo test --lib remove_sandbox_removes_a_kept_sandbox_and_forgets_it
+test result: FAILED. 0 passed; 1 failed
+$ cp /tmp/manage_backup.rs ... && cmp — identical, restored
+```
+
+**DoD gates after restore:** `cargo fmt --all -- --check` clean; `cargo build`
+zero warnings; `cargo clippy --all-targets --all-features -- -D warnings`
+clean; full `cargo test` all suites `ok.`, 0 failed lines.

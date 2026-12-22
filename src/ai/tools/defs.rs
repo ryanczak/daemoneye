@@ -43,6 +43,8 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "publish_port",
     "run_sandbox",
     "run_terminal_command",
+    "stop_sandbox",
+    "remove_sandbox",
     "save_template",
     "unpublish_port",
     "schedule_command",
@@ -950,6 +952,36 @@ pub static TOOLS: &[ToolDef] = &[
         params: &[],
         deferred_group: None,
         category: Category::Read,
+    },
+    ToolDef {
+        name: "stop_sandbox",
+        description: "Stop one of the sandboxes this daemon created (see list_sandboxes). \
+                      Every live shell in it ends; the sandbox and its tracking stay — sbx \
+                      starts it again on its next exec. The user is asked every time — \
+                      never covered by a session grant. Refused to Ghost Shells.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Sandbox name to stop, as listed by list_sandboxes.",
+        }],
+        deferred_group: None,
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "remove_sandbox",
+        description: "Remove one of the sandboxes this daemon created (see list_sandboxes) \
+                      and delete its files for good. Every live shell in it ends. A removed \
+                      sandbox cannot be started again. The user is asked every time — never \
+                      covered by a session grant. Refused to Ghost Shells.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Sandbox name to remove, as listed by list_sandboxes.",
+        }],
+        deferred_group: None,
+        category: Category::Write,
     },
     ToolDef {
         name: "publish_port",

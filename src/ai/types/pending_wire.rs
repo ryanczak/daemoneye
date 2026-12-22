@@ -411,6 +411,9 @@ impl PendingCall {
             }),
             CallKind::InspectSandbox { shell } => json!({ "shell": shell }),
             CallKind::ListSandboxes { .. } => json!({}),
+            CallKind::StopSandbox { name } | CallKind::RemoveSandbox { name } => {
+                json!({ "name": name })
+            }
             CallKind::PublishPort { shell, spec } | CallKind::UnpublishPort { shell, spec } => {
                 json!({
                     "shell": shell,

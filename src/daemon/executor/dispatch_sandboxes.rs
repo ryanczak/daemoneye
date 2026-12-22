@@ -449,6 +449,10 @@ pub(crate) async fn save_template_with<C: super::client::ToolClient>(
 mod dispatch_sandbox_list;
 pub(crate) use dispatch_sandbox_list::dispatch_list;
 
+/// The `stop_sandbox` / `remove_sandbox` seam's child module (M52 07b2).
+mod dispatch_sandbox_manage;
+pub(crate) use dispatch_sandbox_manage::{dispatch_manage_remove, dispatch_manage_stop};
+
 pub(super) async fn dispatch(
     call: &PendingCall,
     ctx: SessionCtx<'_>,

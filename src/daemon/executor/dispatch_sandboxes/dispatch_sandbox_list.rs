@@ -9,14 +9,14 @@
 use super::{SessionCtx, ToolCallOutcome};
 use crate::ai::filter::mask_sensitive;
 use crate::ai::types::{CallKind, PendingCall};
-use crate::shell::{SbxRunner, ShellRegistry};
+use crate::shell::{SbxRunner, ShellRegistry, sbx};
 
 /// The daemon-created kind a name prefix stands for (`sbx_names.rs` holds the
 /// prefixes; `de-shell-keep-*` is the kept-shell case).
-fn kind_word(name: &str) -> &'static str {
+pub(super) fn kind_word(name: &str) -> &'static str {
     if name.starts_with("de-shell-keep-") {
         "kept shell"
-    } else if crate::shell::sbx::is_shell_sandbox(name) {
+    } else if sbx::is_shell_sandbox(name) {
         "shell"
     } else if name.starts_with("de-ghost-") {
         "ghost"
@@ -24,9 +24,9 @@ fn kind_word(name: &str) -> &'static str {
         "chat"
     } else if name.starts_with("de-run-") {
         "run"
-    } else if crate::shell::sbx::is_fit_sandbox(name) {
+    } else if sbx::is_fit_sandbox(name) {
         "fit"
-    } else if crate::shell::sbx::is_cloud_sandbox(name) {
+    } else if sbx::is_cloud_sandbox(name) {
         "cloud"
     } else {
         "sandbox"
@@ -45,32 +45,24 @@ fn sandbox_line(name: &str, status: &str, shells: &[String]) -> String {
     format!("{} ({}, {}): {shell_note}", name, kind_word(name), status)
 }
 
-/// The listing, through the injected runner: the enabled check, the ghost
-/// refusal, the preflight, the local listing, the cloud listing when the
-/// ledger names a sandbox, then the masked lines.
-pub(crate) async fn list_sandboxes_with(
-    reg: &ShellRegistry,
+/// The daemon-created sandbox set `list_sandboxes` shows: the local
+/// `sbx ls --json` entries passing `is_daemon_sandbox`, plus the cloud
+/// ledger's names (a missing one as `gone`). Shared with `stop_sandbox` /
+/// `remove_sandbox` (M52 07b2), which may act only on this set. The second
+/// element is a failed cloud listing's note, when the ledger was non-empty
+/// but its listing could not be read.
+pub(crate) async fn daemon_sandbox_set(
     run: &SbxRunner,
-    enabled: bool,
-    is_ghost: bool,
-) -> String {
-    if is_ghost {
-        return "Error: list_sandboxes is not available to a Ghost Shell.".to_string();
-    }
-    if !enabled {
-        return "The sandbox is off ([sandbox] enabled = false), so there are no sandboxes \
-                to list."
-            .to_string();
-    }
-    if let Err(reason) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
-        return crate::shell::sbx::describe_unavailable(&reason);
-    }
+) -> Result<(Vec<(String, String)>, Option<String>), String> {
     let listed = run(crate::shell::sbx::ls_args()).await;
     if listed.code != Some(0) {
-        return format!("Error: sbx ls failed: {}", super::first_error_line(&listed));
+        return Err(format!(
+            "sbx ls failed: {}",
+            super::first_error_line(&listed)
+        ));
     }
     let Some(entries) = crate::shell::sbx::parse_ls_json(&listed.stdout) else {
-        return "Error: sbx ls answered with output this daemon cannot read.".to_string();
+        return Err("sbx ls answered with output this daemon cannot read".to_string());
     };
     let mut rows: Vec<(String, String)> = entries
         .into_iter()
@@ -107,6 +99,39 @@ pub(crate) async fn list_sandboxes_with(
             }
         }
     }
+    Ok((rows, cloud_failure))
+}
+
+/// The listing, through the injected runner: the enabled check, the ghost
+/// refusal, the preflight, the local listing, the cloud listing when the
+/// ledger names a sandbox, then the masked lines.
+pub(crate) async fn list_sandboxes_with(
+    reg: &ShellRegistry,
+    run: &SbxRunner,
+    enabled: bool,
+    is_ghost: bool,
+) -> String {
+    if is_ghost {
+        return "Error: list_sandboxes is not available to a Ghost Shell.".to_string();
+    }
+    if !enabled {
+        return "The sandbox is off ([sandbox] enabled = false), so there are no sandboxes \
+                to list."
+            .to_string();
+    }
+    if let Err(reason) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
+        return crate::shell::sbx::describe_unavailable(&reason);
+    }
+    let (mut rows, cloud_failure) = match daemon_sandbox_set(run).await {
+        Ok((rows, failure)) => (rows, failure),
+        Err(reason) if reason.starts_with("sbx ls failed") => {
+            return format!("Error: {reason}");
+        }
+        Err(reason) if reason.starts_with("sbx ls answered") => {
+            return format!("Error: {reason}.");
+        }
+        Err(_) => unreachable!("daemon_sandbox_set's only error shapes are the ls failures"),
+    };
     if rows.is_empty() {
         return "No sandboxes: this daemon has created none.".to_string();
     }

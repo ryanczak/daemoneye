@@ -273,6 +273,16 @@ pub(super) struct PublishPortArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct StopSandboxArgs {
+    name: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RemoveSandboxArgs {
+    name: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct UnpublishPortArgs {
     shell: String,
     spec: String,
@@ -788,6 +798,8 @@ impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, sc
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols, sandbox, agent });
 impl_tool_args!(InspectSandboxArgs => InspectSandbox { shell });
 impl_tool_args!(PublishPortArgs => PublishPort { shell, spec });
+impl_tool_args!(StopSandboxArgs => StopSandbox { name });
+impl_tool_args!(RemoveSandboxArgs => RemoveSandbox { name });
 impl_tool_args!(UnpublishPortArgs => UnpublishPort { shell, spec });
 impl_tool_args!(SaveTemplateArgs => SaveTemplate { shell, tag });
 impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });

@@ -262,6 +262,12 @@ where
         CallKind::ListSandboxes { .. } => {
             dispatch_sandboxes::dispatch_list(call, ctx, is_ghost).await
         }
+        CallKind::StopSandbox { .. } => {
+            dispatch_sandboxes::dispatch_manage_stop(call, client, ctx, is_ghost).await
+        }
+        CallKind::RemoveSandbox { .. } => {
+            dispatch_sandboxes::dispatch_manage_remove(call, client, ctx, is_ghost).await
+        }
         CallKind::PublishPort { .. } | CallKind::UnpublishPort { .. } => {
             dispatch_sandboxes::dispatch_port(call, client, ctx, is_ghost).await
         }

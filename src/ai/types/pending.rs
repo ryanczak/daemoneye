@@ -473,6 +473,17 @@ pub enum CallKind {
     /// List the sandboxes this daemon created (M52 07b1). Read-only; no
     /// approval, no mutation.
     ListSandboxes {},
+    /// Stop one of the sandboxes this daemon created (M52 07b2). Always
+    /// asked; no session grant. The sandbox and its tracking stay: sbx
+    /// starts a stopped sandbox again on its next exec.
+    StopSandbox {
+        name: String,
+    },
+    /// Remove one of the sandboxes this daemon created (M52 07b2). Always
+    /// asked; no session grant. The sandbox and its files are gone for good.
+    RemoveSandbox {
+        name: String,
+    },
     /// Publish a port out of a live sandbox shell's sandbox (M50 09c).
     /// Always asked; no session grant.
     PublishPort {
@@ -574,6 +585,8 @@ impl PendingCall {
             CallKind::OpenShell { .. } => "open_shell",
             CallKind::InspectSandbox { .. } => "inspect_sandbox",
             CallKind::ListSandboxes { .. } => "list_sandboxes",
+            CallKind::StopSandbox { .. } => "stop_sandbox",
+            CallKind::RemoveSandbox { .. } => "remove_sandbox",
             CallKind::PublishPort { .. } => "publish_port",
             CallKind::UnpublishPort { .. } => "unpublish_port",
             CallKind::SaveTemplate { .. } => "save_template",

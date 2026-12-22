@@ -52,6 +52,8 @@ fn minimal_args_for(name: &str) -> serde_json::Value {
         "publish_port" => json!({"shell": "s3", "spec": "8080"}),
         "unpublish_port" => json!({"shell": "s3", "spec": "8080"}),
         "save_template" => json!({"shell": "s3", "tag": "my-env:v1"}),
+        "stop_sandbox" => json!({"name": "de-shell-s3"}),
+        "remove_sandbox" => json!({"name": "de-shell-s3"}),
         "run_sandbox" => json!({"profile": "default", "command": "echo hi"}),
         "close_shell" => json!({"shell": "s3"}),
         "watch_shell" => json!({"shell": "s3", "timeout_secs": 5, "pattern": "x"}),
