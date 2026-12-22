@@ -85,6 +85,7 @@ const NOTHING_TO_NAME: &[&str] = &[
     "list_kits",
     "list_agents",
     "list_skills",
+    "list_sandboxes",
     "get_shell_context",
     "list_shell_logs",
     "open_shell",
