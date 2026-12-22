@@ -856,10 +856,10 @@ async fn the_seeded_template_round_trips_through_set_config() {
 }
 
 // ── 08c2: `edit_file` refuses the daemon's config.toml like any other
-// `~/.daemoneye/` path. The config group is the only way in.
+// `~/.daemoneye/` path. The config tools are the only way in.
 
 const CONFIG_REFUSAL: &str = "Error: edit_file cannot change the daemon's config — use \
-     set_config / unset_config (load_tools(groups=[\"config\"])).";
+     set_config / unset_config (always available).";
 
 /// Drive `run_edit_file` on `~/.daemoneye/etc/config.toml` and assert the
 /// refusal: the exact text, no frame sent, and the file byte-identical.

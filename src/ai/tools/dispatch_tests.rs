@@ -14,12 +14,12 @@ fn tool_table_counts_are_current() {
     assert_eq!(TOOLS.len(), 67, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
-        34,
+        44,
         "core tools"
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        33,
+        23,
         "deferred tools"
     );
 }
@@ -179,7 +179,7 @@ fn e2e_shell_context_tool_surface() {
         "get_terminal_context must be absent from TOOLS"
     );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
-    assert_eq!(core, 34, "the skill writers are all deferred");
+    assert_eq!(core, 44, "the skill writers are all deferred");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
     let blob = serde_json::to_string(&rendered).expect("render must serialize");
     assert!(
@@ -751,12 +751,6 @@ fn deferred_group_split_is_total() {
         ("get_turn", "runs"),
         ("list_shell_logs", "history"),
         ("read_shell_log", "history"),
-        ("find_config_keys", "config"),
-        ("explain_config_key", "config"),
-        ("set_config", "config"),
-        ("unset_config", "config"),
-        ("set_config_secret", "config"),
-        ("restart_daemon", "config"),
         ("list_skills", "skills"),
         ("install_skill", "skills"),
         ("update_skill", "skills"),
@@ -764,10 +758,6 @@ fn deferred_group_split_is_total() {
         ("write_skill", "skills"),
         ("trial_sandbox", "fit"),
         ("apply_sandbox_fit", "fit"),
-        ("inspect_sandbox", "sandboxes"),
-        ("publish_port", "sandboxes"),
-        ("unpublish_port", "sandboxes"),
-        ("save_template", "sandboxes"),
     ];
     for (name, group) in expected {
         let t = TOOLS

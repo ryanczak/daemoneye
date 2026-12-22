@@ -69,7 +69,7 @@ fn validate_edit_file_request(
     }
     if super::is_daemoneye_config(path) {
         return Err("Error: edit_file cannot change the daemon's config — use \
-             set_config / unset_config (load_tools(groups=[\"config\"]))."
+             set_config / unset_config (always available)."
             .to_string());
     }
     if super::in_daemoneye_dir(path) {

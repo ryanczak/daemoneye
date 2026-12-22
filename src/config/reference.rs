@@ -35,8 +35,8 @@ This file is generated from the config schema by `config_reference()` in
 `src/config/reference.rs` — do not edit it by hand. Edit the schema's source
 (the doc comments on the `Config` structs) and the test regenerates it.
 
-**How a change lands.** Config changes go through the `config` group's
-`set_config` / `unset_config` tools: the change is planned and validated
+**How a change lands.** Config changes go through the `set_config` /
+`unset_config` tools (always available): the change is planned and validated
 first — an invalid one is refused with the reason and the file is unchanged —
 then always asked (never session-approved) with secrets masked, and after the
 approval the value is written atomically and the daemon reloads the config,

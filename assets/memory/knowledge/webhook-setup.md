@@ -9,7 +9,7 @@
 
 ## Enabling
 
-Change the settings with the `config` tool group (`load_tools(groups=["config"])`), never by editing `config.toml`:
+Change the settings with the `config` tools (`set_config` / `unset_config`, always available), never by editing `config.toml`:
 
 1. See the current state: `explain_config_key("webhook.enabled")`, and the same for `webhook.port`, `webhook.bind_addr` and `webhook.auto_analyze`. Each shows its current value.
 2. `set_config` each key that needs changing, for example `webhook.enabled` = `true`. The user approves each change.
