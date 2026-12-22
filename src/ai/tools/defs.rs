@@ -1867,7 +1867,13 @@ pub static TOOLS: &[ToolDef] = &[
                       only the credential is unproven. That verdict is applied like `fit: \
                       works` — apply_sandbox_fit accepts it — and the first run after the \
                       apply proves the credential. Tell the user to run the target once \
-                      after applying, and read that run's result.",
+                      after applying, and read that run's result. Grant exact hosts. Never \
+                      mount ~/.daemoneye, $HOME, / or sbx's own state: a target that needs \
+                      one is answered `host`, with the reason, not fitted. A need the \
+                      sandbox cannot grant (the `needs (refused in the trial):` line) means \
+                      the runbook needs `profile: host` or a change, not a wider draft. A \
+                      secret's value is never yours to handle: tell the user to store it \
+                      with `sbx secret set <service>`.",
         params: &[
             ParamDef {
                 name: "target",

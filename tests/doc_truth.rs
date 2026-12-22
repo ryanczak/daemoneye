@@ -566,7 +566,7 @@ fn approval_gated_tools_all_exist() {
 
 /// One line naming each gate this phase adds, asserted to match the pinned
 /// values, so the tail of a `--nocapture` run is itself the evidence.
-const PASTE_MATCH_SENTINEL: &str = "tool=watch_shell retired_in_prompts=0 headings_live=12";
+const PASTE_MATCH_SENTINEL: &str = "tool=watch_shell retired_in_prompts=0 headings_live=7";
 
 /// The repo root the tests walk, so the same tree is gated on any host.
 const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/");
@@ -836,8 +836,8 @@ fn e2e_prompt_asset_tool_hygiene() {
     );
     assert_eq!(
         headings.len(),
-        12,
-        "expected 12 `###` tool headings in assets/prompts/base.md"
+        7,
+        "expected 7 `###` tool headings in assets/prompts/base.md"
     );
 
     let printed = format!(
