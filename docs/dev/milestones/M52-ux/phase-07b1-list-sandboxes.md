@@ -115,3 +115,67 @@ Work has begun. Task breakdown, in edit order:
 6. `route.rs`: the dispatch arm.
 7. `assets/prompts/base.md` bullet, `capabilities.rs` tool list, CLAUDE.md table row + counts, README Core table + numbers.
 8. Mutation checks, DoD commands, end-to-end evidence entry.
+
+### Update — 2026-12-22 07:55 (end-to-end verification)
+
+**Acceptance criteria** (each run once from `bash -c '…'`):
+
+1. The three named tests exist:
+   ```
+   $ for t in list_sandboxes_shows_only_the_daemons_sandboxes list_sandboxes_says_when_the_sandbox_is_off_or_unavailable list_sandboxes_is_core_and_not_gated; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done
+   (no output; exit 0)
+   ```
+2. The tool def landed:
+   ```
+   $ grep -c 'name: "list_sandboxes"' src/ai/tools/defs.rs
+   1
+   ```
+   `grep -n` pins it to `src/ai/tools/defs.rs:945`.
+3. Preservation — no failing test result line anywhere in the suite:
+   ```
+   $ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+   0
+   ```
+
+**Mutation checks** (each run once under `timeout 300`; file copied first,
+restored from the copy, `cmp` confirmed identical):
+
+1. Dropped the `.filter(|s| is_daemon_sandbox(&s.name))` line —
+   `list_sandboxes_shows_only_the_daemons_sandboxes` **FAILED**:
+   ```
+   assertion `left == right` failed
+     left: "de-chat-a (chat, running): shells: s3\nde-shell-keep-dev (kept shell, stopped): no shells\nsomeone-else (cloud, running): no shells"
+    right: "de-chat-a (chat, running): shells: s3\nde-shell-keep-dev (kept shell, stopped): no shells"
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4964 filtered out
+   ```
+2. Skipped the `if !enabled` check —
+   `list_sandboxes_says_when_the_sandbox_is_off_or_unavailable` **FAILED**:
+   ```
+   the off sentence: "sandbox unavailable: sandbox unavailable: unrecognised `sbx version` output () — check the installed sbx version"
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4964 filtered out
+   ```
+   (the call ran sbx instead of answering the off sentence — the failure is
+   the positive control: the check gate is live.)
+
+**Command output tails** (§4 sequence, after `cargo fmt --all`):
+
+```
+$ cargo fmt --all -- --check && echo FMT_OK
+FMT_OK
+$ cargo build 2>&1 | tail -2
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+$ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -2
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.37s
+$ cargo test 2>&1 | grep 'test result' | sort | uniq -c
+      1 test result: ok. 4955 passed; 0 failed; 10 ignored; 0 measured; … (lib)
+      (…16 more binaries, all `ok.`, 0 failed)
+```
+
+**doc_truth** cross-checks the docs (`14 passed`, includes
+`claude_md_tools_table_matches_the_code` and `readme_tools_tables_match_the_code`,
+both updated to 68 tools / 45 core).
+
+**Live prompt eval** is left to the architect per the phase doc ("At review the
+architect will re-run the live prompt eval against the 2.23.0 baseline — the
+`sandbox-list` case"); the fixture already accepts `list_sandboxes` and was
+left untouched as the spec required.
