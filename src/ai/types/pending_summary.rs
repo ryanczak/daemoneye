@@ -267,6 +267,7 @@ impl PendingCall {
             } => format!("{host:?} rows={r} cols={c}"),
             CallKind::OpenShell { host, .. } => host.clone().unwrap_or_default(),
             CallKind::InspectSandbox { shell } => shell.clone(),
+            CallKind::ListSandboxes { .. } => String::new(),
             CallKind::PublishPort { shell, spec } | CallKind::UnpublishPort { shell, spec } => {
                 format!("{shell} {spec}")
             }
