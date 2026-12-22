@@ -62,7 +62,7 @@ pub(crate) async fn daemon_sandbox_set(
         ));
     }
     let Some(entries) = crate::shell::sbx::parse_ls_json(&listed.stdout) else {
-        return Err("sbx ls answered with output this daemon cannot read".to_string());
+        return Err("sbx ls answered with output this daemon cannot read.".to_string());
     };
     let mut rows: Vec<(String, String)> = entries
         .into_iter()
@@ -123,14 +123,8 @@ pub(crate) async fn list_sandboxes_with(
         return crate::shell::sbx::describe_unavailable(&reason);
     }
     let (mut rows, cloud_failure) = match daemon_sandbox_set(run).await {
-        Ok((rows, failure)) => (rows, failure),
-        Err(reason) if reason.starts_with("sbx ls failed") => {
-            return format!("Error: {reason}");
-        }
-        Err(reason) if reason.starts_with("sbx ls answered") => {
-            return format!("Error: {reason}.");
-        }
-        Err(_) => unreachable!("daemon_sandbox_set's only error shapes are the ls failures"),
+        Ok(found) => found,
+        Err(reason) => return format!("Error: {reason}"),
     };
     if rows.is_empty() {
         return "No sandboxes: this daemon has created none.".to_string();

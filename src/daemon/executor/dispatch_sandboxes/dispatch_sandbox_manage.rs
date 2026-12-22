@@ -5,7 +5,7 @@
 //! flight are each refused before anything is asked; only then does the
 //! prompt ride, and only an approval reaches `sbx`.
 
-use super::{ToolCallOutcome, call_owner, first_error_line, stamp_shells_ended_by_stop};
+use super::{ToolCallOutcome, first_error_line, stamp_shells_ended_by_stop};
 use crate::ai::types::{CallKind, PendingCall};
 use crate::daemon::approval::gate::Gate;
 use crate::daemon::executor::client::ToolClient;
@@ -93,12 +93,14 @@ pub(crate) async fn manage_sandbox_with<C: ToolClient>(
     if let Err(reason) = sbx_lifecycle::preflight(run).await {
         return Ok(ToolCallOutcome::Result(sbx::describe_unavailable(&reason)));
     }
-    let Ok((rows, _)) = super::dispatch_sandbox_list::daemon_sandbox_set(run).await else {
-        return Ok(ToolCallOutcome::Result(
-            "Error: sbx ls failed, so this daemon cannot tell which sandboxes are \
-             its own; nothing was changed."
-                .to_string(),
-        ));
+    let rows = match super::dispatch_sandbox_list::daemon_sandbox_set(run).await {
+        Ok((rows, _)) => rows,
+        Err(reason) => {
+            return Ok(ToolCallOutcome::Result(format!(
+                "Error: {reason} This daemon cannot tell which sandboxes are its own, \
+                 so nothing was changed."
+            )));
+        }
     };
     let Some((_, status)) = rows.iter().find(|(n, _)| n == name).cloned() else {
         return Ok(ToolCallOutcome::Result(format!(
@@ -154,7 +156,7 @@ pub(crate) async fn manage_sandbox_with<C: ToolClient>(
         return Ok(outcome);
     }
     if remove {
-        Ok(remove_approved(reg, sandboxes, run, name, kind, &status, &shells).await)
+        Ok(remove_approved(reg, sandboxes, run, name, kind, &shells).await)
     } else {
         let stop_run = run(stop_args(std::slice::from_ref(&name.to_string()))).await;
         if stop_run.code != Some(0) {
@@ -184,7 +186,6 @@ async fn remove_approved(
     run: &SbxRunner,
     name: &str,
     kind: &'static str,
-    status: &str,
     shells: &[String],
 ) -> ToolCallOutcome {
     let chat = name.starts_with("de-chat-");
@@ -220,11 +221,14 @@ async fn remove_approved(
         Teardown::Failed { error } => {
             return ToolCallOutcome::Result(format!("Error: sbx rm failed: {error}"));
         }
-        Teardown::Kept => {
-            unreachable!("teardown_sandbox never answers Kept; only forget_and_teardown does")
-        }
+        // teardown_sandbox answers Kept for no name today (only
+        // forget_and_teardown stops a kept sandbox), but say so plainly if it
+        // ever does.
+        Teardown::Kept => format!(
+            "stopped sandbox {name} ({kind}); sbx kept it rather than removing it\n{}",
+            ended_clause(shells)
+        ),
     };
-    let _ = status;
     ToolCallOutcome::Result(crate::ai::mask_sensitive(&result))
 }
 
@@ -272,8 +276,6 @@ async fn manage_dispatch<C: ToolClient>(
             )));
         }
     };
-    let caller = call_owner(is_ghost, ctx.session_id);
-    let _ = caller;
     let run = ctx.sandboxes.sbx_runner();
     let who = Asker {
         id: &call.id,
@@ -569,10 +571,11 @@ mod tests {
             );
             assert!(frames.is_empty(), "{tool}: no prompt frame: {frames:?}");
             assert!(
-                !calls.lock().unwrap().iter().any(|argv| {
-                    argv.first()
-                        .is_some_and(|a| a.contains("stop") || a.contains(" rm"))
-                }),
+                !calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|argv| { argv.iter().any(|a| a == "stop" || a == "rm") }),
                 "{tool}: no stop or rm call"
             );
 
@@ -627,10 +630,11 @@ mod tests {
             );
             assert!(frames.is_empty(), "{tool}: no prompt frame: {frames:?}");
             assert!(
-                !calls.lock().unwrap().iter().any(|argv| {
-                    argv.first()
-                        .is_some_and(|a| a.contains("stop") || a.contains(" rm"))
-                }),
+                !calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|argv| { argv.iter().any(|a| a == "stop" || a == "rm") }),
                 "{tool}: no stop or rm call"
             );
             ghost_sandbox_forget(ghost_name.as_str());
