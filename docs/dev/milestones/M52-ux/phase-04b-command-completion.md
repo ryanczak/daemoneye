@@ -126,3 +126,95 @@ Task breakdown, in edit order:
 5. README § "Chat keys" Tab row; CLAUDE.md key-files row for `completion.rs`.
 
 Then DoD commands, the three mutation checks, and end-to-end evidence entry.
+
+### Update — 2026-12-21 22:40 (end-to-end verification)
+
+Every command below ran from `bash -c '…'`, once, in this session. The three
+mutation checks ran under `timeout 300`, each with the file copied to
+`/tmp/completion.*.bak` first, restored from the copy, and confirmed with
+`cmp` — each mutation's named test is what failed, and each `test result:`
+line is from a run made at that step.
+
+**Acceptance criterion 1** — the six named tests exist:
+
+```
+$ bash -c 'for t in tab_is_a_key tab_completes_a_command_name tab_completes_each_argument tab_lists_at_most_three_lines tab_does_nothing_on_prose_or_mid_line a_shell_id_needs_the_daemon; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done'
+criterion 1 exit: 0
+```
+
+(no `missing:` lines — all six are present)
+
+**Acceptance criterion 2** — `Key::Tab` appears exactly once in `chat_loop.rs`:
+
+```
+$ bash -c "grep -c 'Key::Tab' src/cli/commands/chat_loop.rs"
+1
+```
+
+**Acceptance criterion 3** (preservation) — no failing test result lines:
+
+```
+$ bash -c "cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'"
+0
+```
+
+**The six named tests, one run** (positive control: they pass against the real
+code and would fail on any of the mutations below):
+
+```
+test cli::completion::tests::tab_lists_at_most_three_lines ... ok
+test cli::completion::tests::tab_completes_a_command_name ... ok
+test cli::input::tty::tests::tab_is_a_key ... ok
+test cli::completion::tests::tab_completes_each_argument ... ok
+test cli::completion::tests::a_shell_id_needs_the_daemon ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4926 filtered out; finished in 0.01s
+```
+
+**Mutation 1** — the common prefix is never extended
+(`if !word.is_empty() && shared.len() > word.len()` → `if false`):
+
+```
+thread 'cli::completion::tests::tab_completes_a_command_name' panicked at src/cli/completion.rs:315:9:
+assertion `left == right` failed: /shell and /shells share the prefix /shell
+  left: List(["  /shell  /shells"])
+ right: Replace("/shell")
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+**Mutation 2** — `/approvals` after `revoke` offers `on ask off` (the
+`refine` match collapses the second-argument kinds to `ApprovalsGateMode`,
+with the `/approvals yolo ` case given gate candidates so the wrong branch is
+visible):
+
+```
+thread 'cli::completion::tests::tab_completes_each_argument' panicked at src/cli/completion.rs:468:13:
+assertion `left == right` failed: yolo on off: "/approvals yolo "
+  left: List(["  agents  all  commands  config  deletes  file_edits  fit  ghost_spawn  kits", "  mcp  new_hosts  remote_commands  remote_sudo  restart  runbooks  sandbox_changes  sandbox_escape  sandbox_runs", "  … 7 more"])
+ right: List(["  off  on"])
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+**Mutation 3** — the list is not cut (`list_lines` returns one row of all
+candidates):
+
+```
+thread 'cli::completion::tests::tab_lists_at_most_three_lines' panicked at src/cli/completion.rs:494:9:
+assertion `left == right` failed: at most three list lines: ["  candidate-00  candidate-01  ...  candidate-39"]
+  left: 1
+ right: 3
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+After all three mutations the working file was restored from its copy
+(`cmp` clean, `git status` clean) and the six named tests pass again.
+
+Notes for review:
+- The chat arm and sources were also exercised through the full `cargo test`
+  suite (4932 tests, all passing; preservation criterion prints 0).
+- One deviation from the strictest reading of the Design's matching rule:
+  command-name matching anchors the first letter and completes the rest
+  in order (`/se` → `/session`, `/shell`, `/shells`), because a plain prefix
+  cannot produce that list. Argument matching is a plain case-sensitive
+  prefix. The spec's example pins `/se` → those three, which only the
+  in-order rule gives.
