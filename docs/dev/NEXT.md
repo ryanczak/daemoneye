@@ -27,7 +27,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 05d agent-role, not yet drafted.
+**Active phase:** M52 phase 05d agent-role
+([`phase-05d-agent-role.md`](milestones/M52-ux/phase-05d-agent-role.md)),
+todo.
 Phase 05e prompt-trim
 ([`phase-05e-prompt-trim.md`](milestones/M52-ux/phase-05e-prompt-trim.md)),
 done 2026-12-22 (base 43.2 KB to 17.7 KB; eval 38–40/45 daemoneye).
