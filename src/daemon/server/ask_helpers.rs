@@ -703,3 +703,45 @@ mod off_runtime_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod role_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_turn_sends_role_then_base() {
+        let (_home, _dir) = crate::test_home();
+        let sessions = SessionStore::new();
+        let config = Config::default();
+        let mut req = AskRequest {
+            effective_query: "hello".to_string(),
+            session_id: Some("roles".to_string()),
+            prompt_override: Some("sre".to_string()),
+            chat_width: None,
+            skill: None,
+            auto: false,
+            unattended: false,
+        };
+        let shells = crate::shell::ShellRegistry::default();
+        let assembled =
+            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 2, 3);
+        let sre_role = crate::config::roles::builtin_role_of("sre").unwrap_or_default();
+        assert!(
+            assembled.sys_prompt.starts_with(sre_role.trim_end()),
+            "the sre role's text comes first"
+        );
+        assert!(
+            assembled.sys_prompt.ends_with(crate::config::BASE_PROMPT),
+            "the base follows the role"
+        );
+
+        req.prompt_override = None;
+        let assembled =
+            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 2, 3);
+        let daemoneye_role = crate::config::roles::builtin_role_of("daemoneye").unwrap_or_default();
+        assert!(
+            assembled.sys_prompt.starts_with(daemoneye_role.trim_end()),
+            "no override and the default config starts with the daemoneye role"
+        );
+    }
+}
