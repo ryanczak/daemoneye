@@ -189,7 +189,7 @@ The AI doesn't just suggest — it acts. Every tool that can change something pa
 **The panel.** It is titled with the gate and where the call runs (`user@host:s3` for a command). It shows what the call will do, then `[Y]es / [A]pprove for <scope> / [N]o`:
 
 - **`[Y]es`** — run this one call.
-- **`[A]pprove for <scope>`** — offered where a session grant makes sense, and named by what it covers: a script or runbook by name, a schedule by operation, a ghost spawn by runbook, an MCP tool as `server/tool`, a remote command by host. Gates whose calls are each different never offer it: `user_shell`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config` and the floor gates.
+- **`[A]pprove for <scope>`** — offered where a session grant makes sense, and named by what it covers: a script or runbook by name, a schedule by operation, a ghost spawn by runbook, an MCP tool as `server/tool`, a remote command by host. Gates whose calls are each different never offer it: `user_shell`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config`, `prompts` and the floor gates.
 - **`[N]o`** — refuse. Type a message instead to redirect the AI mid-stream.
 
 A call that edits shows its diff in the panel: green `+`, red `-`, cyan `@@` hunk headers, and a `+A -R` summary. A long diff is clipped at 80 rows, and `ctrl+o` opens all of it in the transcript viewer. A floor gate's panel says it is always asked. A command the safe classifier would not pass says why.
@@ -206,7 +206,7 @@ A call that edits shows its diff in the panel: green `+`, red `-`, cyan `@@` hun
 
 A command that hides `sudo` from a naive word scan therefore gets the `sudo` gate, not `commands`.
 
-**The gates.** There are 24, one per kind of action. Each one is a key in `[approvals]`:
+**The gates.** There are 25, one per kind of action. Each one is a key in `[approvals]`:
 
 | Gate | What it covers |
 |---|---|
@@ -222,6 +222,7 @@ A command that hides `sudo` from a naive word scan therefore gets the `sudo` gat
 | `mcp` | MCP tool calls |
 | `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit` | Sandbox shells, `run_sandbox`, ports and templates, and sandbox fitting |
 | `skills`, `kits`, `config` | The skill, kit and config writers |
+| `prompts` | The role prompts: `write_role` and `delete_role` |
 | `restart` | `restart_daemon` (floor) |
 
 Each gate takes one mode:
@@ -787,7 +788,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **70 tools**. The 47 **core** tools are sent with every request; the 23 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time. The `config` and sandbox tools are core (always available); the `load_tools` catalog says when to load each remaining group.
+The model has **73 tools**. The 47 **core** tools are sent with every request; the 26 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time. The `config` and sandbox tools are core (always available); the `load_tools` catalog says when to load each remaining group.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -803,7 +804,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `delete_runbook` **⚠** | Delete a runbook |
 | `write_kit` **⚠** | Create or replace an sbx kit in `~/.daemoneye/kits/`; sbx validates it before you are asked, and every write is asked |
 | `delete_kit` **⚠** | Delete an sbx kit; always asked |
-| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; credential paths are otherwise refused outright: well-known private keys, `.env`, `~/.ssh`, and the daemon's own `etc/prompts/sre.toml` (a legacy prompt file kept until phase 08a) — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
+| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; "everything under the daemon's own `etc/prompts/` (the role prompts the `roles` group writes) is readable; other credential paths are refused outright: well-known private keys, `.env`, and `~/.ssh` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
 | `search_repository` | Search runbooks, scripts, skills, memory, or the event log |
 | `get_shell_context` | The open PTY shells and which one commands land in by default, on demand |
 | `list_shells` | List the PTY shells the daemon is running — id (`s3`), owner, age, flags (`dedicated` / `exited`), program status when a program in the shell reported one over OSC 7501 (shown before the screen-scraped foreground, masked), and what held the shell when last observed (`running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`); `scope` selects this session's shells (default) or all; exited shells are omitted |
@@ -856,6 +857,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `history` | `list_shell_logs`, `read_shell_log` |
 | `skills` | `list_skills`, `install_skill` **⚠**, `update_skill` **⚠**, `remove_skill` **⚠**, `write_skill` **⚠** |
 | `fit` | `trial_sandbox` **⚠**, `apply_sandbox_fit` **⚠** |
+| `roles` | `list_roles`, `write_role` **⚠**, `delete_role` **⚠** |
 
 * `run_log_tail` reads the last N records of one run's turn log (`~/.daemoneye/var/log/runs/<run_id>.jsonl`); limit clamped inside the reader at 200, default 50 — the header says when a request was clamped.
 * `run_log_search` searches one run's turn log for records containing a substring, case-insensitively, under the same clamp.
@@ -1209,7 +1211,7 @@ The default analyze route runs the runbook analysis for webhook alerts at `warni
 
 ### `[approvals]` section
 
-One key per approval gate, 24 in all. § **Collaborative Execution & Safety** lists every gate, its default, the floor and the order in which a call is decided; `daemoneye config explain approvals.<gate>` explains one. A change applies on `daemoneye reload`, with no restart. Session grants, `/approvals` overrides and YOLO live in the daemon for the session and are never written here.
+One key per approval gate, 25 in all. § **Collaborative Execution & Safety** lists every gate, its default, the floor and the order in which a call is decided; `daemoneye config explain approvals.<gate>` explains one. A change applies on `daemoneye reload`, with no restart. Session grants, `/approvals` overrides and YOLO live in the daemon for the session and are never written here.
 
 | Key | Type | Default | Description |
 |---|---|---|---|

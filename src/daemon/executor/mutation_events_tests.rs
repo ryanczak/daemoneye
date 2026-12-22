@@ -50,6 +50,11 @@ const TABLE: &[Row] = &[
         exemption: None,
     },
     Row {
+        tools: &["write_role", "delete_role"],
+        events: Some(&["role_write"]),
+        exemption: None,
+    },
+    Row {
         tools: &["add_memory", "update_memory", "delete_memory"],
         events: Some(&["memory_write"]),
         exemption: None,

@@ -71,7 +71,8 @@ impl PendingCall {
             CallKind::Artifact(ArtifactCall::CreateAgent(call)) => call.name.clone(),
             CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => name.clone(),
-            CallKind::Artifact(ArtifactCall::ListAgents { .. }) => String::new(),
+            CallKind::Artifact(ArtifactCall::ListAgents { .. })
+            | CallKind::Artifact(ArtifactCall::ListRoles { .. }) => String::new(),
             CallKind::Memory(MemoryCall::AwaitAgentResult { job_id, .. }) => job_id.clone(),
             CallKind::LoadTools { groups, .. } => {
                 format!("load_tools: {}", groups.join(", "))
