@@ -10,7 +10,7 @@ use std::process;
 use anyhow::Result;
 use clap::Subcommand;
 
-use crate::config::roles::role_text;
+use crate::config::roles::builtin_role_of;
 use crate::config::{SeedState, prompts_dir, role_seed_path, seed_state};
 
 /// The `daemoneye prompts` subcommands.
@@ -32,15 +32,13 @@ pub enum PromptsCommands {
     },
 }
 
-fn builtin_role_or_exit(role: Option<&str>) -> String {
+/// The compiled-in text of the built-in role `role` (`daemoneye` when
+/// omitted), never the file on disk; the error names a role that does not
+/// ship, for the exit 2.
+pub fn builtin_role(role: Option<&str>) -> Result<&'static str, String> {
     let name = role.unwrap_or("daemoneye");
-    match role_text(name) {
-        Some(text) if crate::config::roles::BUILTIN_ROLES.contains(&name) => text,
-        _ => {
-            eprintln!("✗ '{name}' is not a built-in role (run `daemoneye prompts list`)");
-            process::exit(2);
-        }
-    }
+    builtin_role_of(name)
+        .ok_or_else(|| format!("✗ '{name}' is not a built-in role (run `daemoneye prompts list`)"))
 }
 
 /// The unified diff from the user's copy to the built-in, or `None` when
@@ -62,25 +60,22 @@ pub fn prompt_diff(old: &str, new: &str, name: &str) -> Option<String> {
 /// `Ok(())` is the matching case; `Err((text, code))` carries the diff and
 /// the exit 1.
 pub fn prompts_diff_report(name: &str) -> Result<(), (String, i32)> {
+    // The built-in check comes first: it refuses an unknown role, and any
+    // name that is not a built-in, before a path is joined from it.
+    let builtin = builtin_role(Some(name)).map_err(|e| (format!("{e}\n"), 2))?;
     let path = prompts_dir().join(format!("{name}.md"));
     let on_disk = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => {
             return Err((
-                format!("no {} — nothing seeded to compare", path.display()),
+                format!("no {} — nothing seeded to compare\n", path.display()),
                 1,
             ));
         }
     };
-    let builtin = match crate::config::roles::builtin_role_of(name) {
-        Some(text) => text.to_string(),
-        None => {
-            return Err((format!("no built-in role '{name}'"), 2));
-        }
-    };
-    if let Some(diff) = prompt_diff(&on_disk, &builtin, name) {
+    if let Some(diff) = prompt_diff(&on_disk, builtin, name) {
         let record = std::fs::read_to_string(role_seed_path(name)).ok();
-        let state = seed_state(Some(&on_disk), record.as_deref(), &builtin);
+        let state = seed_state(Some(&on_disk), record.as_deref(), builtin);
         let mut text = diff;
         match state {
             SeedState::Stale => text.push_str(
@@ -113,7 +108,8 @@ pub fn overwrite_notice(
 ) -> Option<String> {
     match seed_state(Some(on_disk), record, builtin) {
         SeedState::Modified | SeedState::Unrecorded => {
-            let diff = prompt_diff(on_disk, builtin, "sre")?;
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("role");
+            let diff = prompt_diff(on_disk, builtin, name)?;
             Some(format!("Replacing your edited {}:\n{diff}", path.display()))
         }
         SeedState::Missing | SeedState::Current | SeedState::Stale => None,
@@ -127,7 +123,13 @@ pub fn run_prompts_cmd(cmd: Option<PromptsCommands>) -> Result<()> {
         None | Some(PromptsCommands::List) => crate::cli::local_cmds::run_prompts(),
         Some(PromptsCommands::Export { role }) => {
             use std::io::Write;
-            let builtin = builtin_role_or_exit(role.as_deref());
+            let builtin = match builtin_role(role.as_deref()) {
+                Ok(text) => text,
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(2);
+                }
+            };
             std::io::stdout()
                 .write_all(builtin.as_bytes())
                 .map_err(|e| anyhow::anyhow!("writing the built-in prompt: {e}"))
@@ -210,7 +212,48 @@ mod tests {
     }
 
     fn builtin_sre() -> String {
-        role_text("sre").expect("the built-in sre role has text")
+        builtin_role_of("sre")
+            .expect("the built-in sre role has text")
+            .to_string()
+    }
+
+    #[test]
+    fn prompts_export_is_the_builtin_not_the_file() {
+        let (_guard, _dir) = crate::test_home();
+        std::fs::write(sre(), "MY EDITED SRE\n").unwrap_or_else(|e| panic!("write the edit: {e}"));
+        assert_eq!(builtin_role(Some("sre")), Ok(builtin_sre().as_str()));
+        assert_eq!(
+            builtin_role(None),
+            Ok(builtin_role_of("daemoneye").expect("daemoneye ships"))
+        );
+        std::fs::write(crate::config::prompts_dir().join("mine.md"), "mine\n")
+            .unwrap_or_else(|e| panic!("write mine.md: {e}"));
+        assert!(
+            builtin_role(Some("mine")).is_err(),
+            "a user role is not a built-in"
+        );
+    }
+
+    #[test]
+    fn prompts_diff_refuses_an_unknown_role() {
+        let (_guard, _dir) = crate::test_home();
+        for name in ["nope", "../../x"] {
+            let (text, code) = prompts_diff_report(name).expect_err("an unknown role is refused");
+            assert_eq!(code, 2, "{name}: {text}");
+            assert!(text.contains("not a built-in role"), "{text}");
+        }
+        std::fs::write(crate::config::prompts_dir().join("mine.md"), "mine\n")
+            .unwrap_or_else(|e| panic!("write mine.md: {e}"));
+        let (_, code) = prompts_diff_report("mine").expect_err("a user role has no built-in");
+        assert_eq!(code, 2);
+    }
+
+    #[test]
+    fn overwrite_notice_names_the_role_file() {
+        let path = crate::config::prompts_dir().join("daemoneye.md");
+        let builtin = builtin_role_of("daemoneye").expect("daemoneye ships");
+        let notice = overwrite_notice(&path, "an edit\n", builtin, None).expect("unrecorded");
+        assert!(notice.contains("--- daemoneye.md (yours)"), "{notice}");
     }
 
     #[test]

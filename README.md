@@ -636,7 +636,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye setup` | Initialise `~/.daemoneye/`, install the binary, write the systemd service, print an optional tmux key binding |
 | `daemoneye setup --overwrite-bin` | Re-copy the current binary to `~/.daemoneye/bin/daemoneye` |
 | `daemoneye setup --overwrite-memory` | Refresh the built-in knowledge memory files from the current binary |
-| `daemoneye setup --overwrite-all` | Refresh binary, memories, and the built-in SRE prompt (your `config.toml` is never touched) |
+| `daemoneye setup --overwrite-all` | Refresh binary, memories, and the built-in role files `daemoneye.md` and `sre.md` (your `config.toml` is never touched) |
 | `daemoneye prompts` | List available prompts in `~/.daemoneye/etc/prompts/` |
 | `daemoneye prompts diff [role]` | Compare your `etc/prompts/<role>.md` with the built-in role (`daemoneye` by default); prints a unified diff and the seed state, exits 1 when they differ |
 | `daemoneye prompts export [role]` | Print the built-in role's text to stdout, byte for byte (`daemoneye` by default; `sre` also ships) |

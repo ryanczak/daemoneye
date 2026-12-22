@@ -85,6 +85,16 @@ pub fn role_names() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_builtin_role_has_text() {
+        for name in super::BUILTIN_ROLES {
+            assert!(
+                super::builtin_role_of(name).is_some(),
+                "the built-in role '{name}' has no compiled-in text"
+            );
+        }
+    }
+
     use super::*;
     use crate::config::prompts_dir;
 

@@ -40,7 +40,7 @@ pub fn run_prompts() -> Result<()> {
 
     if entries.is_empty() {
         println!("No prompts found in {}", dir.display());
-        println!("Create a prompt file: {}/my-prompt.toml", dir.display());
+        println!("Create a role file: {}/my-role.md", dir.display());
         return Ok(());
     }
 

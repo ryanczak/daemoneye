@@ -266,16 +266,21 @@ pub fn role_seed_path(name: &str) -> PathBuf {
 /// built-in text (not the file — they are the same by every caller's
 /// invariant).
 fn write_role_seed_record(name: &str, path: &Path) -> Result<()> {
-    let builtin = crate::config::roles::builtin_role_of(name)
-        .unwrap_or_else(|| panic!("built-in role '{name}' has text"));
+    let builtin = builtin_text(name)?;
     let record = crate::config::prompt_seed::sha256_hex(builtin.as_bytes());
     std::fs::write(role_seed_path(name), record)
         .with_context(|| format!("writing the seed record for {}", path.display()))
 }
 
+/// The compiled-in text of a role in `BUILTIN_ROLES`; an error, never a
+/// panic, for a name that has none (`every_builtin_role_has_text` pins it).
+fn builtin_text(name: &str) -> Result<&'static str> {
+    crate::config::roles::builtin_role_of(name)
+        .ok_or_else(|| anyhow::anyhow!("the built-in role '{name}' has no text"))
+}
+
 fn overwrite_role(name: &str) -> Result<()> {
-    let builtin = crate::config::roles::builtin_role_of(name)
-        .unwrap_or_else(|| panic!("built-in role '{name}' has text"));
+    let builtin = builtin_text(name)?;
     let path = role_path(name);
     std::fs::write(&path, builtin)
         .with_context(|| format!("overwriting the '{name}' role at {}", path.display()))?;
@@ -286,7 +291,7 @@ fn overwrite_role(name: &str) -> Result<()> {
 /// package manager treats a config file: a missing copy is written with its
 /// seed record, an identical copy is adopted (its record written if
 /// missing), an unmodified stale copy is upgraded, and a modified or
-/// unrecorded copy is left alone (flagged by the workspace check).
+/// unrecorded copy is left alone (`daemoneye prompts diff` names it).
 fn sync_role_prompts() -> Result<()> {
     for name in crate::config::roles::BUILTIN_ROLES {
         sync_role(name)?;
@@ -295,8 +300,7 @@ fn sync_role_prompts() -> Result<()> {
 }
 
 fn sync_role(name: &str) -> Result<()> {
-    let builtin = crate::config::roles::builtin_role_of(name)
-        .unwrap_or_else(|| panic!("built-in role '{name}' has text"));
+    let builtin = builtin_text(name)?;
     let path = role_path(name);
     let on_disk = std::fs::read_to_string(&path).ok();
     let record = std::fs::read_to_string(role_seed_path(name)).ok();

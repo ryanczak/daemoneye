@@ -226,6 +226,7 @@ fn skill_diagnostics(
         ));
     }
 }
+
 /// `[ai] prompt` must name a role with text; one without falls back to the
 /// `daemoneye` role (see `config::roles::system_prompt`).
 fn prompt_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
@@ -242,6 +243,10 @@ fn prompt_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
         ));
     }
 }
+
+/// With the sandbox enabled, a profile named `host` is always a `Warning`:
+/// `host` means an unsandboxed ghost on the daemon host, never a configured
+/// profile. Any other profile is usable by `open_shell(sandbox)`,
 /// `run_sandbox` and `/sandbox` even when nothing else names it, so it is
 /// not reported.
 fn host_profile_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
