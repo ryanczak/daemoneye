@@ -163,7 +163,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 05e | prompt-trim: the base cut to at most two-thirds of 2.23.0's `sre.toml` (aim: half). Deferred groups' details live in their tool descriptions, and text that repeats a schema goes. Drafted by the architect, approved by the PE beside the eval. The loop stops here; lands before 05d | done |
 | 05d | agent-role ([phase-05d-agent-role.md](phase-05d-agent-role.md)): a named agent's `prompt` as its ghost's role | done |
 | 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | done |
-| 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | todo |
+| 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | in-progress |
 | 08b2 | prompt-slash: the chat's `/prompt` list, show, create, edit, delete and diff, with completion | todo |
 | 09a | shell-state: issues #40, #41 and #42 | todo |
 | 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |

@@ -1,7 +1,7 @@
 # Phase 08b1: prompts-cli
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-08a (done)
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -88,3 +88,16 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 13:34 (started)
+
+**Task list** (edit order):
+1. Shared rules into `src/config/roles.rs`: `check_role_name` moved from `knowledge/roles.rs` plus the nine reserved words; `MAX_ROLE_BYTES` and `check_role_content`; `RoleRow` + `role_rows(configured)`; the atomic write; `DeletePlan` + `delete_plan(name, configured)`. `knowledge/roles.rs` calls them; its tests stay green. Commit.
+2. `src/cli/commands/skill.rs`: make `confirm` and `stdin_is_terminal` shareable (`pub(crate)`), reuse from prompts. Commit (with 1 if convenient).
+3. `daemoneye prompts show` — `prompts_show` core + dispatch; test `prompts_show_prints_the_file_or_the_built_in`. Commit.
+4. `daemoneye prompts create` — `prompts_create` core (`--from` file/`-` stdin/editor), dispatch; test `prompts_create_writes_a_new_role_and_refuses_an_existing_one`. Commit.
+5. `daemoneye prompts edit` — `prompts_edit` core (`.edit` copy, rename, cleanup on every path), dispatch; tests `prompts_edit_writes_back_what_the_editor_saved`, `prompts_edit_leaves_the_file_alone_when_the_editor_changes_nothing`. Commit.
+6. `daemoneye prompts delete` — `prompts_delete` core over `delete_plan` with `y/N` / off-terminal refusal, dispatch; tests `prompts_delete_removes_a_custom_role_and_restores_a_built_in`, `prompts_delete_refuses_the_configured_role`. Commit.
+7. `list` over `role_rows` in `local_cmds::run_prompts`; shared-rule tests `check_role_name_refuses_the_subcommand_words`, `role_rows_mark_built_in_custom_and_configured`. Commit.
+8. Docs: README `prompts` usage rows, CLAUDE.md `config/` row. Commit.
+9. DoD: fmt/build/clippy/test; the two mutation checks; end-to-end evidence entry.
