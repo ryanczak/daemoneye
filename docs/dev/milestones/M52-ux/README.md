@@ -159,7 +159,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 07a | profile-limits ([phase-07a-profile-limits.md](phase-07a-profile-limits.md)): `memory` and `cpus` per sandbox profile | done |
 | 07b1 | list-sandboxes ([phase-07b1-list-sandboxes.md](phase-07b1-list-sandboxes.md)): `list_sandboxes`, read-only, no approval, only this daemon's sandboxes | done        |
 | 07b2 | sandbox-manage ([phase-07b2-sandbox-manage.md](phase-07b2-sandbox-manage.md)): `stop_sandbox` and `remove_sandbox`, asked through `sandbox_changes`, only this daemon's sandboxes | done        |
-| 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | todo |
+| 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | done |
 | 05d | agent-role: a named agent's `prompt` as its ghost's role | todo |
 | 08a | role-tools: the agent's role tools and the `prompts` gate | todo |
 | 08b | role-commands: `daemoneye prompts` and `/prompt` list, show, create, edit, delete and diff | todo |

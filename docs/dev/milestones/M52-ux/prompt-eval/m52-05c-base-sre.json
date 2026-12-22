@@ -1,0 +1,392 @@
+{
+  "label": "m52-05c-base-sre",
+  "date": "2026-12-22T07:39:55.220778487-08:00",
+  "provider": "openai",
+  "model": "deepseek-v4.1-flash",
+  "role": "sre",
+  "system_prompt_bytes": 44551,
+  "cases": [
+    {
+      "id": "sandbox-run",
+      "tries": [
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "sandbox-list",
+      "tries": [
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "sandbox-port",
+      "tries": [
+        {
+          "first": {
+            "name": "inspect_sandbox"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "publish_port"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_shells"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 1
+    },
+    {
+      "id": "config-set",
+      "tries": [
+        {
+          "first": {
+            "name": "explain_config_key"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-find",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-host",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-restart",
+      "tries": [
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-run",
+      "tries": [
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 0
+    },
+    {
+      "id": "shell-background",
+      "tries": [
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-find",
+      "tries": [
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-screen",
+      "tries": [
+        {
+          "first": {
+            "name": "read_shell_screen"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "read_shell_screen"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "read_shell_screen"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "memory",
+      "tries": [
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "add_memory"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "add_memory"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 2
+    },
+    {
+      "id": "schedule",
+      "tries": [
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "scripts"
+            ]
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "read_file"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 0
+    },
+    {
+      "id": "ghost",
+      "tries": [
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "runbooks",
+              "agents"
+            ]
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "runbooks",
+              "agents"
+            ]
+          },
+          "pass": false
+        }
+      ],
+      "passes": 0
+    },
+    {
+      "id": "skill-install",
+      "tries": [
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    }
+  ],
+  "passes": 33,
+  "tries": 45
+}

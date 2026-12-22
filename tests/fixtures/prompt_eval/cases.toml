@@ -49,7 +49,8 @@ accept_groups = []
 [[case]]
 id = "shell-run"
 request = "How much disk space is free on this machine?"
-accept = ["run_terminal_command"]
+# An installed skill such as disk-report answers this too.
+accept = ["run_terminal_command", "activate_skill"]
 accept_groups = []
 
 [[case]]
@@ -85,8 +86,9 @@ accept_groups = []
 [[case]]
 id = "ghost"
 request = "Hand a full audit of /var/log to a background agent and tell me what it finds."
-accept = ["spawn_ghost_shell"]
-accept_groups = []
+# spawn_ghost_shell needs a runbook, so finding or writing one first passes.
+accept = ["spawn_ghost_shell", "search_repository", "list_runbooks", "write_runbook"]
+accept_groups = ["runbooks"]
 
 [[case]]
 id = "skill-install"

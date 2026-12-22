@@ -27,9 +27,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 05c prompt-text, not yet drafted: the architect
-drafts the base text and the slimmed `sre` role for the PE's approval
-beside the old `sre` prompt (the auto loop stopped here, 2026-12-22).
+**Active phase:** M52 phase 05d agent-role, not yet drafted.
+Phase 05c prompt-text
+([`phase-05c-prompt-text.md`](milestones/M52-ux/phase-05c-prompt-text.md)),
+done 2026-12-22 (PE-approved text; eval 35/45 daemoneye, 33/45 sre).
 Phase 07b2 sandbox-manage
 ([`phase-07b2-sandbox-manage.md`](milestones/M52-ux/phase-07b2-sandbox-manage.md)),
 done 2026-12-22 (approved first try).
