@@ -116,3 +116,96 @@ Status flipped to `in-progress`; milestone README row updated.
 7. Mutation checks 1 and 2; then the four gates, the acceptance criteria,
    and the end-to-end evidence entry.
 
+### Update — 2026-12-22 07:15 (end-to-end verification)
+
+**Acceptance criteria**, each run once from `bash -c '…'` on the final tree:
+
+**Criterion 1** (the three named tests exist):
+
+```
+$ bash -c 'for t in a_profile_limit_overrides_the_global_one profile_limits_are_checked profile_limits_load_from_toml; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done'
+(no output, exit 0)
+```
+
+**Criterion 2** (`src/config/sandbox_limits.rs` exists):
+
+```
+$ bash -c 'test -f src/config/sandbox_limits.rs && echo present'
+present
+```
+
+**Criterion 3** (preservation — every `test result:` line is ok):
+
+```
+$ bash -c 'cargo test 2>&1 | grep "test result" | grep -vc "ok\."'
+0
+```
+
+**Mutation check 1** — `from_profile` ignores the profile's `memory`
+(`memory: memory.sbx_form()` restored in place of the profile lookup):
+`shell::sbx::tests::a_profile_limit_overrides_the_global_one` FAILED —
+
+```
+assertion `left == right` failed: the profile's memory wins: ["create",
+"--name", "de-shell-n", "--no-progress", "--pull", "missing", "--memory",
+"1g", "--cpus", "4", "--static-mcp", "none", "--kit", "daemoneye",
+"--deny-network", "**", "shell"]
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+File restored from the copy (`cmp` clean); the test passes again
+(`test result: ok. 1 passed; 0 failed`).
+
+**Mutation check 2** — the cloud-profile check removed
+(`if cloud && false`): `config::sandbox_limits::tests::profile_limits_are_checked`
+FAILED —
+
+```
+assertion `left == right` failed: memory on a cloud profile is an Error
+naming cloud.size
+  left: []
+  right: [("memory", "[sandbox] profile.build memory: a cloud sandbox's
+  size comes from cloud.size (--type), not from memory", Error)]
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+File restored from the copy (`cmp` clean); the test passes again
+(`test result: ok. 1 passed; 0 failed`).
+
+**Live artifact checks** (the two the review pass re-runs):
+
+`daemoneye config check` in a throwaway HOME with
+`[sandbox.profile.cloudy] cloud = { ttl = "1h" } memory = "4GiB"` reports
+the Error at its key path:
+
+```
+/tmp/tmp.zEc83yAyQU/.daemoneye/etc/config.toml:11:1: error:
+sandbox.profile.cloudy.memory: [sandbox] profile.cloudy memory: a cloud
+sandbox's size comes from cloud.size (--type), not from memory
+/tmp/tmp.zEc83yAyQU/.daemoneye/etc/config.toml: 1 error(s), 1 warning(s)
+```
+
+`daemoneye config explain sandbox.profile.build.memory` describes the key:
+
+```
+sandbox.profile.build.memory
+  type: `ByteSize`
+  default: none
+  takes effect: live (applies on `daemoneye reload`)
+  The sandbox's memory, such as `"4GiB"`, sent as `sbx create
+  --memory`. Unset falls back to `[sandbox.limits] memory`. Applies at
+  the next sandbox create. A cloud sandbox takes none (its size comes
+  from `cloud.size`). In TOML:
+  `[sandbox.profile.<name>] memory = "4GiB"`. Default: absent.
+```
+
+The generated reference carries both rows
+(`grep -c 'sandbox.profile.<name>.memory\|sandbox.profile.<name>.cpus'
+assets/memory/knowledge/config-reference.md` → `2`), blessed via
+`DAEMONEYE_BLESS_REFERENCE=1` and confirmed by
+`config::reference::config_reference_is_generated` (`5 passed; 0 failed`).
+
+**Gates on the final tree:** `cargo fmt --all -- --check` clean;
+`cargo build` 0 warnings; `cargo clippy --all-targets --all-features
+-- -D warnings` clean; full `cargo test` — every `test result:` line ok
+(criterion 3 printed `0`).
