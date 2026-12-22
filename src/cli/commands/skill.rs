@@ -152,9 +152,8 @@ pub(crate) fn stdin_is_terminal() -> bool {
 
 /// The off-terminal refusal: a message and the exit code the caller
 /// returns, without `process::exit` — the caller's `Ok`/`Err` return lets
-/// the `Prepared` (and the quarantine) drop normally. Shared with
-/// `daemoneye prompts delete`.
-pub(crate) fn off_terminal_refusal(verb: &str) -> anyhow::Result<i32> {
+/// the `Prepared` (and the quarantine) drop normally.
+fn off_terminal_refusal(verb: &str) -> anyhow::Result<i32> {
     eprintln!("refusing to {verb} off a terminal without --yes; pass --yes to skip the question");
     Ok(1)
 }

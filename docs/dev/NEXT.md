@@ -29,7 +29,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M52 phase 08b1 prompts-cli
 ([`phase-08b1-prompts-cli.md`](milestones/M52-ux/phase-08b1-prompts-cli.md)),
-todo.
+done 2026-12-22 (bounced once, then the last test fix taken over).
 Phase 08a role-tools
 ([`phase-08a-role-tools.md`](milestones/M52-ux/phase-08a-role-tools.md)),
 done 2026-12-22 (escalated: list_roles ghost refusal taken over).

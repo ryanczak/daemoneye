@@ -1,7 +1,7 @@
 # Phase 08b1: prompts-cli
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-08a (done)
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -411,3 +411,21 @@ kill: (-436861): No such process
 **Commit:** 7749df0ed813bb0f3e0fbaeb3108674f385c4a09
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 23:36 (architect takeover of the second review)
+
+The Opus re-review confirmed bug-08b1-1's fixes (shared `role_rows` / `delete_plan`, cores that return text, no `unreachable!`, `role_text` back on `validate_path_name`) and bounced on one test: `prompts_edit_with_no_change_says_so_and_keeps_the_file` took its inode snapshot after the edit, so it compared the file with itself. Fixed directly:
+- The test snapshots the inode and the modified time before the edit (with a 20 ms pause) and asserts both after. Mutation: write the unchanged copy back before "no change" → `test result: FAILED. 0 passed; 1 failed`; restored and checked byte for byte.
+- `prompts show` reads through `role_text`, so a hand-made `Upper.md` shows; new test `prompts_show_reads_a_hand_made_role_with_capitals` (and `../x` exits 2).
+- `emit` ends every message with a newline (the delete messages had none).
+- The garbled `prompts_show` doc comment, and `skill.rs`'s `off_terminal_refusal` back to private with its stale "shared" note gone.
+
+Gates: fmt, build, clippy and test exit 0 (lib 4991 passed).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** escalated
+- **Bounces:** 2 (bug-08b1-1, re-dispatched; then the inode test, taken over by the architect)
+- **Executor:** GLM-5.3-Flash, final fixes by Claude Code (direct)
+- **Scope deviations:** none beyond the bug's own list.
+- **Calibration:** a "the file is unchanged" check needs its snapshot named as taken before the call; the executor took it after and called it "strictly stronger". Spec mutation 2 offered two variants joined by "or", which let the weaker one count; name one.

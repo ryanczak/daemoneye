@@ -210,15 +210,19 @@ fn run_editor(editor: &str, path: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// `daemoneye prompts show <role>`: the role's text — its file, or the
-/// built-in when there is no file. An unknown name exits 2 and names
-/// `daemoneye prompts list`. Returns the text to print (stdout text, or
-/// the stderr refusal prefixed for the caller's channel is distinguished
-/// by the pair) — the core returns `(text, exit)` and never prints.
+/// `daemoneye prompts show <role>`: the role's text through `role_text` —
+/// its file, or the built-in when there is no file — so any role the
+/// daemon can read is shown, a hand-made `Upper.md` included. An unknown
+/// name exits 2 and names `daemoneye prompts list`. Returns
+/// `(text, exit, is_stderr)` and never prints.
 pub fn prompts_show(role: &str) -> Result<(String, i32, bool)> {
-    match editable_text(role, "run `daemoneye prompts list`") {
-        Ok(text) => Ok((text, 0, false)),
-        Err((text, code)) => Ok((text, code, true)),
+    match crate::config::role_text(role) {
+        Some(text) => Ok((text, 0, false)),
+        None => Ok((
+            format!("✗ no such role '{role}' — run `daemoneye prompts list`\n"),
+            2,
+            true,
+        )),
     }
 }
 
@@ -382,10 +386,15 @@ pub fn prompts_delete(name: &str, yes: bool, configured: &str) -> Result<(String
 /// place the `prompts` verbs print and exit; the cores return
 /// `(text, exit, is_stderr)`.
 fn emit(text: &str, code: i32, stderr: bool) -> ! {
-    if stderr {
-        eprint!("{text}");
+    let newline = if text.is_empty() || text.ends_with('\n') {
+        ""
     } else {
-        print!("{text}");
+        "\n"
+    };
+    if stderr {
+        eprint!("{text}{newline}");
+    } else {
+        print!("{text}{newline}");
     }
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
@@ -762,24 +771,47 @@ mod tests {
         std::fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
 
+        // Taken before the edit, so a rewrite (a rename gives a new inode, an
+        // in-place write a new modified time) shows. The pause keeps a write
+        // during the edit from landing in the same timestamp tick.
+        use std::os::unix::fs::MetadataExt as _;
+        let before = std::fs::metadata(&path).unwrap_or_else(|e| panic!("stat the role file: {e}"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
         let (text, code, _) = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
         assert_eq!(code, 0, "{text}");
         assert!(
             text.contains("no change"),
             "the text says no change: {text}"
         );
-        let meta = std::fs::metadata(&path).unwrap_or_else(|e| panic!("stat the role file: {e}"));
-        use std::os::unix::fs::MetadataExt as _;
+        let after = std::fs::metadata(&path).unwrap_or_else(|e| panic!("stat the role file: {e}"));
         assert_eq!(
-            std::fs::metadata(&path).unwrap().ino(),
-            meta.ino(),
+            after.ino(),
+            before.ino(),
             "the role file was not rewritten: its inode is unchanged"
+        );
+        assert_eq!(
+            after.modified().unwrap(),
+            before.modified().unwrap(),
+            "the role file was not rewritten: its modified time is unchanged"
         );
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "the old text\n",
             "the role file's text is unchanged"
         );
+    }
+
+    #[test]
+    fn prompts_show_reads_a_hand_made_role_with_capitals() {
+        let (_guard, _home) = crate::test_home();
+        std::fs::create_dir_all(prompts_dir()).unwrap();
+        std::fs::write(prompts_dir().join("Upper.md"), "a hand-made role\n").unwrap();
+        let (text, code, stderr) = prompts_show("Upper").expect("show is Ok");
+        assert_eq!((code, stderr), (0, false), "{text}");
+        assert_eq!(text, "a hand-made role\n");
+        let (text, code, _) = prompts_show("../x").expect("show is Ok");
+        assert_eq!(code, 2, "a path is not a role: {text}");
     }
 
     #[test]
