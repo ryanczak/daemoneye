@@ -1,7 +1,7 @@
 # Phase 05b1: prompt-loader
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bug-05b1-1)
+**Status:** done
 **Depends on:** phase-05a (done)
 **Estimated diff:** ~450 lines of code and tests, plus three text assets already in the tree
 **Tags:** language=rust, kind=refactor, size=m
@@ -334,3 +334,34 @@ kill: (-3195284): No such process
 **Commit:** 13370ca1bcb9d2ca9d2639edab980213845549fd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### 2026-12-21 — architect takeover of bug-05b1-1 (Claude Code, direct)
+
+The executor's run (333 turns, `complete`) met every acceptance criterion and the five named tests are real, but review found two Design rules broken with no test (bug-05b1-1): `prompts export <role>` printed the user's edited file (`role_text` is file-first), and `prompts diff <unknown>` exited 1, joining an unvalidated name into a path first. Also `overwrite_notice` headed every diff `sre.md (yours)`, three production `panic!`s sat in the seeding start path, and a doc comment in `workspace_check.rs` was cut. The executor's mutation-2 evidence was a compile error, not a failing test; the reviewer re-ran it properly and `a_role_file_wins_over_the_builtin` fails (`test result: FAILED. 0 passed; 1 failed`).
+
+Fixed directly:
+- `prompts.rs`: `builtin_role(role)` reads `builtin_role_of` only; `prompts_diff_report` checks the built-in first (unknown or traversing name → exit 2); `overwrite_notice` names the file it replaces.
+- `seeds.rs`: `builtin_text(name) -> Result`, no panic; `every_builtin_role_has_text` (roles.rs) pins the table.
+- `workspace_check.rs` doc comment restored; stale text in `seeds.rs`, `local_cmds.rs` (`my-role.md`) and README (`--overwrite-all`).
+- New tests: `prompts_export_is_the_builtin_not_the_file`, `prompts_diff_refuses_an_unknown_role`, `overwrite_notice_names_the_role_file`, `every_builtin_role_has_text`.
+
+Mutations (each restored and `cmp`-checked; each named test FAILED):
+- export via file-first `role_text` → `prompts_export_is_the_builtin_not_the_file`: `test result: FAILED. 0 passed; 1 failed`
+- diff reads the file before the built-in check → `prompts_diff_refuses_an_unknown_role`: `test result: FAILED. 0 passed; 1 failed`
+- notice hard-coded to `sre` → `overwrite_notice_names_the_role_file`: `test result: FAILED. 0 passed; 1 failed`
+
+Gates: fmt, build, clippy exit 0; `cargo test` exit 0, lib `test result: ok. 4929 passed; 0 failed; 10 ignored`, every other `test result:` ok.
+
+End to end (throwaway HOME, the 2.23.0 `sre.toml` in `etc/prompts/`, `[ai] prompt = "sre"`, a recording fake model on 127.0.0.1): at start `daemoneye.md`, `sre.md` and both `.seed` records were written and `sre.toml` was kept (44618 bytes). `daemoneye ask` sent a system prompt starting "You are a principal site reliability engineer…" and containing the base (`## Context Reference`). With the `prompt` line removed and `daemoneye reload`, the next ask's system prompt started "You are DaemonEye, a conductor…" with the base. The prompt eval was not re-run here: the texts are the architect's mechanical split, and 05c measures them.
+
+Notes for later phases:
+- An edited `sre.toml` is now silently ignored; 05b2 should say so (a workspace-check warning while the file exists).
+- The split moved "Before acting on a task involving a named service…" after the SRE Operating Principles; 05c rewrites the text anyway.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05b1-1, taken over)
+- **Executor:** GLM-5.3-Flash (rexyMCP), then Claude Code (direct)
+- **Scope deviations:** README.md, two `assets/memory/knowledge/` files (doc truth, generated), justified
+- **Calibration:** a mutation that does not compile is not evidence; the spec said so and the executor pasted it anyway
