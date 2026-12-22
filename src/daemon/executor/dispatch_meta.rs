@@ -578,5 +578,9 @@ mod core_group_tests {
             text.contains("Unknown group(s): nope"),
             "an unknown group is still refused: {text}"
         );
+        assert!(
+            text.contains("valid groups:") && text.contains("runs") && text.contains("skills"),
+            "the refusal lists the valid groups: {text}"
+        );
     }
 }

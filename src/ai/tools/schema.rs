@@ -229,7 +229,7 @@ pub fn select_tools(loaded: &[String]) -> Vec<&'static ToolDef> {
 /// `load_tools` catalog so the model knows a group exists before paying for it.
 /// A group in `TOOLS` with no entry here, or an entry here with no group, fails
 /// `every_deferred_group_says_when_to_use_it`.
-const GROUP_USE_WHEN: &[(&str, &str)] = &[
+pub(crate) const GROUP_USE_WHEN: &[(&str, &str)] = &[
     (
         "agents",
         "use when asked to create, list or delegate to a named agent profile",

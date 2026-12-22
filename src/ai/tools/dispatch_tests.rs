@@ -1,7 +1,7 @@
 use super::super::defs::{APPROVAL_GATED_TOOLS, TOOLS};
 use super::super::dynamic::ToolSelection;
 use super::super::schema::{
-    Category, ParamTy, ToolDef, category_of, deferred_catalog_text, enum_values,
+    Category, GROUP_USE_WHEN, ParamTy, ToolDef, category_of, deferred_catalog_text, enum_values,
     get_tool_definition, render_anthropic, render_gemini, select_tools, tools_in_group,
 };
 use super::*;
@@ -2119,34 +2119,12 @@ fn every_deferred_group_says_when_to_use_it() {
             "load_tools' description must name group {group}"
         );
     }
-    // Every line in the table names a group that exists: parse the catalog's
-    // group tokens back out and compare with TOOLS.
-    for line in catalog_lines() {
-        let token = line.trim_start_matches("  - ").split(':').next().unwrap();
+    // Every line in the table names a group that exists. The catalog is built
+    // from TOOLS, so a stale entry never renders: check the table itself.
+    for (group, _) in GROUP_USE_WHEN {
         assert!(
-            groups.contains(token),
-            "catalog line names group {token:?}, which no tool carries"
+            groups.contains(group),
+            "GROUP_USE_WHEN has a line for {group:?}, which no deferred tool carries"
         );
     }
-}
-
-fn catalog_lines() -> Vec<String> {
-    deferred_catalog_text()
-        .lines()
-        .filter(|l| l.starts_with("  - "))
-        .map(str::to_string)
-        .collect()
-}
-
-/// Phase-06a end-to-end capture: the rendered `load_tools` description with
-/// its "use when" catalog, printed for the Update Log.
-#[test]
-fn e2e_load_tools_catalog_text() {
-    let rendered = get_tool_definition(&ToolSelection::default());
-    let arr = rendered.as_array().unwrap();
-    let load_tools = arr.iter().find(|e| e["name"] == "load_tools").unwrap();
-    println!(
-        "PASTE MATCH >>>\n{}\n<<<",
-        load_tools["description"].as_str().unwrap()
-    );
 }

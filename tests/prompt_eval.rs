@@ -458,6 +458,16 @@ fn load_tools_passes_only_for_an_accepted_group() {
     assert!(!passes(case, &first_call(vec![run_command()])));
     assert!(passes(case, &FirstCall::named("set_config")));
     assert!(!passes(case, &FirstCall::named("none")));
+
+    // A still-deferred group: loading it is a pass.
+    let case = file
+        .cases
+        .iter()
+        .find(|c| c.id == "skill-install")
+        .expect("skill-install");
+    assert!(passes(case, &loads(&["skills"])));
+    assert!(passes(case, &loads(&["runs", "skills"])));
+    assert!(!passes(case, &loads(&["runs"])));
 }
 
 #[test]
