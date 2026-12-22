@@ -1,7 +1,7 @@
 # Phase 05d: agent-role
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-05b1 (done), phase-05e (done)
 **Estimated diff:** ~200 lines, most of them tests
 **Tags:** language=rust, kind=feature, size=s
@@ -73,3 +73,13 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-22 18:50 (started)
+
+**Task list (edit order):**
+1. `src/config/roles.rs`: add `system_prompt_for_text`, route `system_prompt` through it, add `system_prompt_for_text_puts_the_text_before_the_base`.
+2. `src/config/mod.rs`: re-export `system_prompt_for_text`.
+3. `src/daemon/ghost/prompt.rs`: agent lookup in `build_ghost_prompt` (non-empty prompt → agent role; empty → configured role; unloadable → configured role + `log::warn!` naming session id, agent, error).
+4. Ghost tests in `src/daemon/ghost/prompt.rs`: `a_ghost_runs_in_its_agents_prompt`, `a_ghost_with_no_agent_prompt_keeps_the_configured_role`, `a_ghost_whose_agent_is_gone_keeps_the_configured_role`.
+5. `src/agents/mod.rs` doc comment on `AgentConfig.prompt` only.
+6. `src/ai/tools/defs.rs`: `create_agent`'s `prompt` parameter description.
+7. Gates + the two mutation checks + end-to-end evidence.

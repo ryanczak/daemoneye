@@ -56,6 +56,7 @@ pub use prompt_seed::{SeedState, seed_state};
 pub use reference::config_reference;
 pub use roles::{
     BASE_PROMPT, BUILTIN_ROLES, builtin_role_of, role_names, role_text, system_prompt,
+    system_prompt_for_text,
 };
 pub use runtime_tree::*;
 pub use sandbox::*;

@@ -58,6 +58,13 @@ pub fn system_prompt(role: &str) -> String {
             ROLE_DAEMONEYE.to_string()
         }
     };
+    system_prompt_for_text(&text)
+}
+
+/// The system prompt for a role's text in hand: the text, one blank line,
+/// then the base — the same shape [`system_prompt`] builds. An agent's
+/// `prompt` takes this path in place of the configured role's text.
+pub fn system_prompt_for_text(text: &str) -> String {
     format!("{}\n\n{}", text.trim_end(), BASE_PROMPT)
 }
 
@@ -146,6 +153,27 @@ mod tests {
         assert!(
             unknown.starts_with(ROLE_DAEMONEYE.trim_end()),
             "an unknown role starts with the daemoneye role's text"
+        );
+    }
+
+    #[test]
+    fn system_prompt_for_text_puts_the_text_before_the_base() {
+        let (_guard, _home) = crate::test_home();
+
+        let text = "You are a custom agent.\n";
+        let prompt = system_prompt_for_text(text);
+        assert!(
+            prompt.starts_with("You are a custom agent."),
+            "the given text comes first: {prompt}"
+        );
+        assert!(
+            prompt.ends_with(BASE_PROMPT),
+            "the prompt ends with the base: {prompt}"
+        );
+        assert_eq!(
+            system_prompt("sre"),
+            system_prompt_for_text(&role_text("sre").unwrap_or_default()),
+            "system_prompt is the new function applied to the sre role's text"
         );
     }
 
