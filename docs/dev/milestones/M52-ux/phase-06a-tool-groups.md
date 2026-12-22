@@ -1,7 +1,7 @@
 # Phase 06a: tool-groups
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-05b2 (done)
 **Estimated diff:** ~250 lines, most of it docs and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -79,3 +79,17 @@ At review the architect will:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 04:26 (started)
+
+Task list, in edit order:
+
+1. `src/ai/tools/defs.rs` — set the six `config` and four `sandboxes` `deferred_group`s to `None`.
+2. `src/ai/tools/schema.rs` — the "use when" table beside `TOOLS`; render it in `deferred_catalog_text`; `load_tools`' description loses "rarely-used".
+3. `src/daemon/executor/dispatch_meta.rs` — `run_load_tools` accepts `config`/`sandboxes` as already-loaded with a note, still refuses unknown groups.
+4. `src/daemon/executor/file_ops/write.rs` — the `edit_file` refusal text for `~/.daemoneye/` (drop "load the config group").
+5. `src/config/reference.rs` — the "How a change lands" paragraph; regenerate `assets/memory/knowledge/config-reference.md` via the test.
+6. `assets/prompts/base.md` — the two named sentences only.
+7. `CLAUDE.md` + `README.md` — tool tables, counts, `edit_file` rows.
+8. `tests/doc_truth.rs` — only pins this phase moves.
+9. The three named tests + Fact-2 test updates; then fmt/build/clippy/test, mutation checks, evidence.

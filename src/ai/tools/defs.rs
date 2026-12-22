@@ -938,7 +938,7 @@ pub static TOOLS: &[ToolDef] = &[
             description: "Sandbox shell id to inspect (e.g. \"s3\"). Get ids from \
                           list_shells; a shell that is not a sandbox shell is refused.",
         }],
-        deferred_group: Some("sandboxes"),
+        deferred_group: None,
         category: Category::Read,
     },
     ToolDef {
@@ -966,7 +966,7 @@ pub static TOOLS: &[ToolDef] = &[
                               Only loopback is published.",
             },
         ],
-        deferred_group: Some("sandboxes"),
+        deferred_group: None,
         category: Category::Write,
     },
     ToolDef {
@@ -990,7 +990,7 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "The port spec to remove, e.g. \"8080\" or \"18081:9090\".",
             },
         ],
-        deferred_group: Some("sandboxes"),
+        deferred_group: None,
         category: Category::Write,
     },
     ToolDef {
@@ -1018,7 +1018,7 @@ pub static TOOLS: &[ToolDef] = &[
                               same tag again overwrites it.",
             },
         ],
-        deferred_group: Some("sandboxes"),
+        deferred_group: None,
         category: Category::Write,
     },
     ToolDef {
@@ -1516,8 +1516,9 @@ pub static TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "load_tools",
         description: "Load an additional group of tools into your available tool set for the rest \
-                      of this session. Some rarely-used tools are not loaded by default to save \
-                      context; call this to enable a group, then call the tools it contains. \
+                      of this session. Some tools are not loaded by default to save context; call \
+                      this to enable a group, then call the tools it contains. The groups below \
+                      say when to load each. The config and sandbox tools are always available. \
                       Pass `groups` as an array of group names.",
         params: &[ParamDef {
             name: "groups",
@@ -1674,7 +1675,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "find_config_keys",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Search,
         description: "Find the daemon's config keys (config.toml) by what they do: the words of \
                       `query` are matched against every key's dotted path and description. \
@@ -1689,7 +1690,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "explain_config_key",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Read,
         description: "Explain one config key: its type, default, whether a change takes effect \
                       on reload or at the next daemon start, what it depends on, its \
@@ -1704,7 +1705,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "set_config",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Write,
         description: "Set one key in the daemon's config.toml, keeping its comments and order. \
                       The new file is checked first: a value or key that would make it invalid \
@@ -1736,7 +1737,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "set_config_secret",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Write,
         description: "Set a secret config key (a model's api_key, webhook.secret, an MCP \
                       server's bearer_token or header) without the value passing through you: \
@@ -1769,7 +1770,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "unset_config",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Write,
         description: "Remove one key, table or array element from the daemon's config.toml, so \
                       it falls back to its default. Checked first, then approved by the user as \
@@ -1784,7 +1785,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "restart_daemon",
-        deferred_group: Some("config"),
+        deferred_group: None,
         category: Category::Write,
         description: "Restart the daemon to apply the config keys set_config reported as waiting \
                       for a restart (named in the approval panel). The user is always asked — yes \

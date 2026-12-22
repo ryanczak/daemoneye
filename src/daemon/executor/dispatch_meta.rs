@@ -94,7 +94,11 @@ where
                         .map(str::to_string)
                         .collect::<Vec<_>>()
                 };
-                if members.is_empty() {
+                if members.is_empty() && (g == "config" || g == "sandboxes") {
+                    result_parts.push(format!(
+                        "The {g} tools are always available; no need to load them."
+                    ));
+                } else if members.is_empty() {
                     unknown.push(g.clone());
                 } else {
                     result_parts.push(format!("Loaded group(s): {} → {}", g, members.join(", ")));

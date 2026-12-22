@@ -225,8 +225,51 @@ pub fn select_tools(loaded: &[String]) -> Vec<&'static ToolDef> {
         .collect()
 }
 
-/// Lines describing each deferred group and its members, e.g.
-/// "  - agents: create_agent, read_agent, list_agents, delete_agent".
+/// When to load each deferred group, one line per group. Rendered into the
+/// `load_tools` catalog so the model knows a group exists before paying for it.
+/// A group in `TOOLS` with no entry here, or an entry here with no group, fails
+/// `every_deferred_group_says_when_to_use_it`.
+const GROUP_USE_WHEN: &[(&str, &str)] = &[
+    (
+        "agents",
+        "use when asked to create, list or delegate to a named agent profile",
+    ),
+    (
+        "fit",
+        "use when asked to trial or apply a sandbox profile fit for a workload",
+    ),
+    (
+        "history",
+        "use when asked to read the recorded command log of a past shell",
+    ),
+    (
+        "kits",
+        "use when asked what a kit contains or to read kit files",
+    ),
+    (
+        "memory",
+        "use when asked to delete a memory entry (search is core)",
+    ),
+    (
+        "runbooks",
+        "use when asked to read or list the runbooks a ghost can follow",
+    ),
+    (
+        "runs",
+        "use when asked what a ghost or scheduled run did, turn by turn",
+    ),
+    (
+        "scripts",
+        "use when asked to read or list the scripts a runbook can run",
+    ),
+    (
+        "skills",
+        "use when asked to install, update, remove or write a skill",
+    ),
+];
+
+/// Lines describing each deferred group, when to load it, and its members, e.g.
+/// "  - agents: use when asked to … (create_agent, read_agent, list_agents, delete_agent)".
 pub fn deferred_catalog_text() -> String {
     let mut groups: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
     for t in TOOLS.iter() {
@@ -238,9 +281,16 @@ pub fn deferred_catalog_text() -> String {
             }
         }
     }
+    let when = |g: &str| {
+        GROUP_USE_WHEN
+            .iter()
+            .find(|(grp, _)| *grp == g)
+            .map(|(_, line)| *line)
+            .unwrap_or("")
+    };
     groups
         .iter()
-        .map(|(g, names)| format!("  - {}: {}", g, names.join(", ")))
+        .map(|(g, names)| format!("  - {}: {} ({})", g, when(g), names.join(", ")))
         .collect::<Vec<_>>()
         .join("\n")
 }
