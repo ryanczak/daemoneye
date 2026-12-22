@@ -1,7 +1,7 @@
 # Phase 07a: profile-limits
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-06b (done)
 **Estimated diff:** ~200 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -346,3 +346,24 @@ kill: (-3602082): No such process
 **Commit:** cc1cf2aca43bd691f0cfdd2578db57c9430e3865
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-21
+
+The Opus review re-ran all four gates (exit 0) and all three criteria (pass). It accepted the executor's mutation evidence, which names both mutations and pastes `test result: FAILED. 0 passed; 1 failed` for each. It checked the behaviour end to end in a throwaway HOME. `"1000B"` in place of the spec's `"1000"` is right: `ByteSize` refuses a bare number at parse, so `"1000"` would never reach the check. That was a spec slip.
+
+Architect tidy at close, not a bounce. The limit problems were classified by a second block in `diagnostics()` that hard-coded `Severity::Error`; they now chain into `template_warnings_matching`. That keeps each problem's own severity, removes about 30 lines and lowers `sandbox.rs`' allowlist entry from 1015 to 981. The `sbx.rs` allowlist comment had the wrong reason (test lines are not counted) and now names the doc-comment growth. Gates after the tidy: all four exit 0.
+
+`daemoneye config check` in a throwaway HOME, with a bad local profile, a good one and a cloud one setting `memory`, reported 3 errors:
+- `sandbox.profile.badlocal.memory` (not a whole MiB);
+- `sandbox.profile.badlocal.cpus` (0);
+- `sandbox.profile.cloudy.memory` (cloud size comes from `cloud.size`).
+
+The good profile had none. Real-HOME check: nothing newer than marker07a.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** the `sbx.rs` allowlist +2 (one doc-comment line and a blank line); flagged by the executor.
+- **Calibration:** a spec's example values must parse (a `ByteSize` needs a unit).
