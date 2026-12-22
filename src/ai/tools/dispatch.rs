@@ -85,6 +85,11 @@ pub fn dispatch_tool_event(
         "find_in_shells" => dispatch::<FindInShellsArgs>(id, args, ts),
         "open_shell" => dispatch::<OpenShellArgs>(id, args, ts),
         "inspect_sandbox" => dispatch::<InspectSandboxArgs>(id, args, ts),
+        "list_sandboxes" => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::ListSandboxes {},
+        })),
         "publish_port" => dispatch::<PublishPortArgs>(id, args, ts),
         "unpublish_port" => dispatch::<UnpublishPortArgs>(id, args, ts),
         "save_template" => dispatch::<SaveTemplateArgs>(id, args, ts),

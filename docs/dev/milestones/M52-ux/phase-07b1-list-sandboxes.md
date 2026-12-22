@@ -1,7 +1,7 @@
 # Phase 07b1: list-sandboxes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-07a (done)
 **Estimated diff:** ~350 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -102,3 +102,16 @@ At review the architect will re-run the live prompt eval against the 2.23.0 base
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 07:26 (started)
+
+Work has begun. Task breakdown, in edit order:
+
+1. Add `CallKind::ListSandboxes` variant and let the compiler name each exhaustive match; add pending/wire/summary arms.
+2. `defs.rs`: the `list_sandboxes` tool def (core, `Category::Read`, no params, no approval).
+3. `dispatch.rs`: route `ListSandboxes` to the sandbox dispatch seam.
+4. `dispatch_sandboxes.rs`: `mod dispatch_sandbox_list;` line only.
+5. New `src/daemon/executor/dispatch_sandbox_list.rs`: the seam, listing logic, masking, and the three named tests.
+6. `route.rs`: the dispatch arm.
+7. `assets/prompts/base.md` bullet, `capabilities.rs` tool list, CLAUDE.md table row + counts, README Core table + numbers.
+8. Mutation checks, DoD commands, end-to-end evidence entry.

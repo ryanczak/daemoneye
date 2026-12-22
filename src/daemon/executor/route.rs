@@ -259,6 +259,7 @@ where
             dispatch_open_shell::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
         CallKind::InspectSandbox { .. } => dispatch_sandboxes::dispatch(call, ctx, is_ghost).await,
+        CallKind::ListSandboxes { .. } => dispatch_sandboxes::dispatch(call, ctx, is_ghost).await,
         CallKind::PublishPort { .. } | CallKind::UnpublishPort { .. } => {
             dispatch_sandboxes::dispatch_port(call, client, ctx, is_ghost).await
         }

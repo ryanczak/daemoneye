@@ -470,6 +470,9 @@ pub enum CallKind {
     InspectSandbox {
         shell: String,
     },
+    /// List the sandboxes this daemon created (M52 07b1). Read-only; no
+    /// approval, no mutation.
+    ListSandboxes {},
     /// Publish a port out of a live sandbox shell's sandbox (M50 09c).
     /// Always asked; no session grant.
     PublishPort {
@@ -570,6 +573,7 @@ impl PendingCall {
             CallKind::Shell(ShellCall::ListShells { .. }) => "list_shells",
             CallKind::OpenShell { .. } => "open_shell",
             CallKind::InspectSandbox { .. } => "inspect_sandbox",
+            CallKind::ListSandboxes { .. } => "list_sandboxes",
             CallKind::PublishPort { .. } => "publish_port",
             CallKind::UnpublishPort { .. } => "unpublish_port",
             CallKind::SaveTemplate { .. } => "save_template",

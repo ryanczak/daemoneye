@@ -942,6 +942,16 @@ pub static TOOLS: &[ToolDef] = &[
         category: Category::Read,
     },
     ToolDef {
+        name: "list_sandboxes",
+        description: "List the sandboxes this daemon created, with each one's kind (ghost, \
+                      chat, shell, run, fit, cloud), sbx's status word, and the live shells \
+                      running in it. Sandboxes made outside DaemonEye never appear. \
+                      Read-only; use it to answer \"which sandboxes are running?\".",
+        params: &[],
+        deferred_group: None,
+        category: Category::Read,
+    },
+    ToolDef {
         name: "publish_port",
         description: "Publish a port out of a sandbox shell's live sandbox so the user can \
                       reach it from this machine (127.0.0.1 only). `spec` is \
