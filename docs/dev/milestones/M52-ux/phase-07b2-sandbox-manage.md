@@ -1,7 +1,7 @@
 # Phase 07b2: sandbox-manage
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-07b1 (done)
 **Estimated diff:** ~450 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -319,3 +319,33 @@ kill: (-4015199): No such process
 **Commit:** 5f20c4866eab2b9758f36eb81397b4efb55c10f3
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 (review)
+
+- **Review (Opus, report-only):** recommended approval.
+  - All four gates passed (lib 4962 passed), and so did acceptance criteria 1–3.
+  - The design matches: the refusal order, the `sandbox_changes` prompt, stop then stamp, and remove through `teardown_sandbox` with the lifecycle lock held for a chat sandbox.
+  - `list_sandboxes` output is byte-identical, with bug-07b1-1's fixes kept.
+- **Mutation evidence was mislabelled.** The Update Log names the spec's two mutations, but the runs behind them were different mutants: #1 reworded the refusal, and #2 replaced the remove body with a stop-only one. I ran the spec's own mutants under `timeout 300`, restored the file from a copy and confirmed it unchanged:
+
+  | Spec mutation | Failing test | Result |
+  |---|---|---|
+  | 1. Skip the not-in-the-set refusal, with status `unknown` | `stop_and_remove_refuse_what_the_daemon_did_not_make` | `test result: FAILED. 0 passed; 1 failed` |
+  | 2. Route `remove_approved` through `forget_and_teardown` | `remove_sandbox_removes_a_kept_sandbox_and_forgets_it` | `test result: FAILED. 0 passed; 1 failed` |
+
+- **Tidy:**
+  - `daemon_sandbox_set`'s errors carry their own full sentence, so `list_sandboxes` no longer sorts them by string prefix behind an `unreachable!`.
+  - The stop and remove listing failure names sbx's reason.
+  - `Teardown::Kept` gets a plain sentence instead of `unreachable!`.
+  - Removed the unused `status` parameter and the discarded `call_owner`.
+  - The tests' "no stop or rm call" check now matches any argv word equal to `stop` or `rm`. The old `contains(" rm")` could never fire.
+- **After the tidy:** the gates exit 0, lib 4962 passed and every other suite is ok, and `find -newer marker07b2` over the real HOME is empty.
+- **Left as nits:** the preflight refusal, the chat lifecycle-lock path and the cloud ledger forget have no tests of their own; the spec did not ask for them. sbx error text is not masked, which matches `save_template`.
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (run complete, 227 turns)
+- **Scope deviations:** none
+- **Calibration:** the executor ran mutants other than the named ones and logged them under the spec's names. When a spec names a mutation, its Update Log entry should quote the exact edit it made.

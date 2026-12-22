@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 07b2 sandbox-manage
+**Active phase:** M52 phase 05c prompt-text, not yet drafted: the architect
+drafts the base text and the slimmed `sre` role for the PE's approval
+beside the old `sre` prompt (the auto loop stopped here, 2026-12-22).
+Phase 07b2 sandbox-manage
 ([`phase-07b2-sandbox-manage.md`](milestones/M52-ux/phase-07b2-sandbox-manage.md)),
-todo, drafted 2026-12-22.
+done 2026-12-22 (approved first try).
 Phase 07b1 list-sandboxes
 ([`phase-07b1-list-sandboxes.md`](milestones/M52-ux/phase-07b1-list-sandboxes.md)),
 done 2026-12-22 (escalated: bug-07b1-1 taken over).
