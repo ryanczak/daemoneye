@@ -641,7 +641,11 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye setup --overwrite-bin` | Re-copy the current binary to `~/.daemoneye/bin/daemoneye` |
 | `daemoneye setup --overwrite-memory` | Refresh the built-in knowledge memory files from the current binary |
 | `daemoneye setup --overwrite-all` | Refresh binary, memories, and the built-in role files `daemoneye.md` and `sre.md` (your `config.toml` is never touched) |
-| `daemoneye prompts` | List available prompts in `~/.daemoneye/etc/prompts/` |
+| `daemoneye prompts` | List the roles in `~/.daemoneye/etc/prompts/`: one line per role, built-in or custom, `shipped`/`modified` for a built-in, the configured role marked |
+| `daemoneye prompts show <role>` | Print the role's text — its file, or the built-in when there is no file; an unknown name exits 2 |
+| `daemoneye prompts create <name> [--from <file>]` | Create a new role. `--from` takes the text from a file (`-` = stdin); without it your `$VISUAL`/`$EDITOR` opens on an empty file. An existing role (or a built-in name) is refused |
+| `daemoneye prompts edit <name>` | Edit the role in your `$VISUAL`/`$EDITOR` (a built-in with no file starts from the shipped text); the result is written only when it changed and passes the checks |
+| `daemoneye prompts delete <name> [--yes]` | Remove a custom role's file, or restore a modified built-in to its shipped text. Asks y/N on a terminal unless `--yes`; the configured `[ai] role` is refused |
 | `daemoneye prompts diff [role]` | Compare your `etc/prompts/<role>.md` with the built-in role (`daemoneye` by default); prints a unified diff and the seed state, exits 1 when they differ |
 | `daemoneye prompts export [role]` | Print the built-in role's text to stdout, byte for byte (`daemoneye` by default; `sre` also ships) |
 | `daemoneye scripts` | List scripts in `~/.daemoneye/scripts/` |
