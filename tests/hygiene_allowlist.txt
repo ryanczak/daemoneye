@@ -82,7 +82,8 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 166
 # dispatch_meta::dispatch, one more argument.
 # M51 phase-05d2 — the config arm passes the turn's human signal to
 # dispatch_config::dispatch, one more argument.
-fn src/daemon/executor/route.rs route 219
+# M52 phase-07b1 — the list_sandboxes arm adds one CallKind arm.
+fn src/daemon/executor/route.rs route 222
 # M50 phase-03b — the two new `open_shell` arguments (`sandbox`, `agent`)
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`
