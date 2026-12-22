@@ -59,35 +59,37 @@ const RETIRED_TOOL_NAMES: &[&str] = &[
 
 /// The prompt assets, read with `include_str!` so the gate sees the same bytes
 /// that get seeded, not a file located at runtime.
-const SRE_PROMPT_ASSET: &str = include_str!("../assets/prompts/sre.toml");
+const BASE_PROMPT_ASSET: &str = include_str!("../assets/prompts/base.md");
+const DAEMONEYE_ROLE_ASSET: &str = include_str!("../assets/prompts/roles/daemoneye.md");
+const SRE_ROLE_ASSET: &str = include_str!("../assets/prompts/roles/sre.md");
 const GHOST_SHELL_ASSET: &str = include_str!("../assets/prompts/ghost-shell.txt");
+const PROMPT_ASSETS: &[(&str, &str)] = &[
+    ("assets/prompts/base.md", BASE_PROMPT_ASSET),
+    ("assets/prompts/roles/daemoneye.md", DAEMONEYE_ROLE_ASSET),
+    ("assets/prompts/roles/sre.md", SRE_ROLE_ASSET),
+    ("assets/prompts/ghost-shell.txt", GHOST_SHELL_ASSET),
+];
 
 #[test]
 fn prompt_assets_name_no_retired_tools() {
     use daemoneye::ai::tools::TOOLS;
 
-    for asset in [SRE_PROMPT_ASSET, GHOST_SHELL_ASSET] {
+    for (asset_name, asset) in PROMPT_ASSETS {
         for name in RETIRED_TOOL_NAMES {
-            if asset.contains(name) {
-                let asset_name = if std::ptr::eq(asset, SRE_PROMPT_ASSET) {
-                    "assets/prompts/sre.toml"
-                } else {
-                    "assets/prompts/ghost-shell.txt"
-                };
-                panic!(
-                    "{asset_name} names retired tool `{name}` — it was removed \
-                     from `TOOLS`, so a model following that instruction makes a \
-                     call that dispatches to nothing. Reword the prose to the \
-                     surviving surface instead of restoring the name."
-                );
-            }
+            assert!(
+                !asset.contains(name),
+                "{asset_name} names retired tool `{name}` — it was removed \
+                 from `TOOLS`, so a model following that instruction makes a \
+                 call that dispatches to nothing. Reword the prose to the \
+                 surviving surface instead of restoring the name."
+            );
         }
     }
 
-    // `### \`<name>\`` headings in sre.toml may name two tools separated by
+    // `### \`<name>\`` headings in the base may name two tools separated by
     // ` / `; every named tool must still be live.
     let mut problems = Vec::new();
-    for heading in SRE_PROMPT_ASSET
+    for heading in BASE_PROMPT_ASSET
         .lines()
         .filter_map(|l| l.strip_prefix("### `"))
     {
@@ -103,7 +105,7 @@ fn prompt_assets_name_no_retired_tools() {
     }
     assert!(
         problems.is_empty(),
-        "sre.toml documents tools that are not in TOOLS: {}",
+        "assets/prompts/base.md documents tools that are not in TOOLS: {}",
         problems.join(", ")
     );
 }
@@ -762,7 +764,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          seeded_assets_name_no_retired_tools for the file-by-file list"
     );
     assert_eq!(
-        scanned, 16,
+        scanned, 18,
         "the asset walk saw a different file count than pinned; if this is a new \
          asset, update the assertion deliberately — do not let a silently-skipped \
          directory change it"
@@ -782,7 +784,7 @@ fn e2e_seeded_asset_tool_hygiene() {
     );
     assert_eq!(
         printed,
-        "retired_in_assets=0 asset_files_scanned=16 toolkit_memory_gone=true sysadmin_watch_pane=0",
+        "retired_in_assets=0 asset_files_scanned=18 toolkit_memory_gone=true sysadmin_watch_pane=0",
         "capture drifted from the pinned line"
     );
 }
@@ -794,14 +796,16 @@ fn e2e_prompt_asset_tool_hygiene() {
     let retired_hits = RETIRED_TOOL_NAMES
         .iter()
         .map(|name| {
-            let in_sre = SRE_PROMPT_ASSET.matches(name).count();
-            let in_ghost = GHOST_SHELL_ASSET.matches(name).count();
-            (name, in_sre + in_ghost)
+            let in_prompts = PROMPT_ASSETS
+                .iter()
+                .map(|(_, asset)| asset.matches(name).count())
+                .sum::<usize>();
+            (name, in_prompts)
         })
         .collect::<Vec<_>>();
     let retired_in_prompts: usize = retired_hits.iter().map(|(_, n)| n).sum();
 
-    let headings: Vec<&str> = SRE_PROMPT_ASSET
+    let headings: Vec<&str> = BASE_PROMPT_ASSET
         .lines()
         .filter_map(|l| l.strip_prefix("### `"))
         .collect();
@@ -828,12 +832,12 @@ fn e2e_prompt_asset_tool_hygiene() {
     );
     assert!(
         dead_heads.is_empty(),
-        "sre.toml headings naming tools that are not in TOOLS: {dead_heads:#?}"
+        "assets/prompts/base.md headings naming tools that are not in TOOLS: {dead_heads:#?}"
     );
     assert_eq!(
         headings.len(),
         12,
-        "expected 12 `###` tool headings in sre.toml"
+        "expected 12 `###` tool headings in assets/prompts/base.md"
     );
 
     let printed = format!(

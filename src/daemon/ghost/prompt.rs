@@ -18,7 +18,7 @@ pub(super) fn build_ghost_prompt(
     config: &Config,
 ) -> GhostPrompt {
     let prompt_name = config.ai.prompt.clone();
-    let system_base = load_named_prompt(&prompt_name).system;
+    let system_base = crate::config::system_prompt(&prompt_name);
     let sys_context = get_or_init_sys_context();
 
     let daemon_ceiling = config.ghost.max_ghost_turns;

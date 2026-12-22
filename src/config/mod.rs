@@ -21,6 +21,7 @@ mod models;
 pub mod path_audit;
 pub mod prompt_seed;
 pub mod reference;
+pub mod roles;
 mod runtime_tree;
 mod sandbox;
 pub mod sandbox_env;
@@ -52,6 +53,9 @@ pub use mcp::*;
 pub use models::*;
 pub use prompt_seed::{SeedState, seed_state};
 pub use reference::config_reference;
+pub use roles::{
+    BASE_PROMPT, BUILTIN_ROLES, builtin_role_of, role_names, role_text, system_prompt,
+};
 pub use runtime_tree::*;
 pub use sandbox::*;
 pub use sandbox_mount::*;

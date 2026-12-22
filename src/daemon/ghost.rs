@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::ai::{AiEvent, Message, PendingCall, ToolResult, make_client};
-use crate::config::{Config, PricingSource, load_named_prompt};
+use crate::config::{Config, PricingSource};
 use crate::daemon::run::{
     Briefing, Budget, BudgetDimension, RunId, RunKind, RunLogGuard, RunMetrics, RunRegistry,
     RunState, TurnLogEvent, TurnLogRecord, append_turn_event, emit_turn_started,

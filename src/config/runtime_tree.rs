@@ -107,16 +107,20 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
                     blank_before: false,
                     children: &[
                         TreeNode {
-                            name: "sre.toml",
-                            note: Some(
-                                "built-in SRE system prompt (overwritten on --overwrite-prompt)",
-                            ),
+                            name: "daemoneye.md",
+                            note: Some("built-in conductor role (overwritten on --overwrite-all)"),
                             blank_before: false,
                             children: &[],
                         },
                         TreeNode {
-                            name: "<name>.toml",
-                            note: Some("additional prompt profiles"),
+                            name: "sre.md",
+                            note: Some("built-in SRE role (overwritten on --overwrite-all)"),
+                            blank_before: false,
+                            children: &[],
+                        },
+                        TreeNode {
+                            name: "<name>.md",
+                            note: Some("additional prompt roles"),
                             blank_before: false,
                             children: &[],
                         },

@@ -19,31 +19,23 @@ pub enum SchedCommands {
     },
 }
 
-/// List all available prompts from ~/.daemoneye/prompts/.
+/// List all available roles from ~/.daemoneye/etc/prompts/.
 pub fn run_prompts() -> Result<()> {
-    use crate::config::{load_named_prompt, prompts_dir};
+    use crate::config::{prompts_dir, role_names, role_text};
 
     let dir = prompts_dir();
     let mut entries: Vec<(String, String)> = Vec::new();
 
-    if dir.is_dir() {
-        let mut paths: Vec<_> = std::fs::read_dir(&dir)?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
+    for name in role_names() {
+        let preview: String = role_text(&name)
+            .unwrap_or_default()
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default()
+            .chars()
+            .take(60)
             .collect();
-        paths.sort_by_key(|e| e.file_name());
-
-        for entry in paths {
-            let name = entry
-                .path()
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            let def = load_named_prompt(&name);
-            let preview: String = def.system.chars().take(60).collect();
-            entries.push((name, preview));
-        }
+        entries.push((name, preview));
     }
 
     if entries.is_empty() {

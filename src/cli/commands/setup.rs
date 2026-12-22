@@ -210,8 +210,9 @@ WantedBy=default.target
 ///   even if a copy already exists there.
 /// - `overwrite_memory` — overwrite the built-in knowledge and session memory files with the
 ///   versions bundled in this binary.
-/// - `overwrite_prompt` — overwrite `~/.daemoneye/etc/prompts/sre.toml` with the
-///   version bundled in this binary (implied by `--overwrite-all`).
+/// - `overwrite_prompt` — overwrite the built-in role files
+///   (`~/.daemoneye/etc/prompts/{daemoneye,sre}.md`) with the versions
+///   bundled in this binary (implied by `--overwrite-all`).
 pub fn run_setup(
     overwrite_bin: bool,
     overwrite_memory: bool,
@@ -251,19 +252,26 @@ pub fn run_setup(
     println!();
 
     if overwrite_prompt {
-        let sre_path = crate::config::prompts_dir().join("sre.toml");
-        if let Ok(user_copy) = std::fs::read_to_string(&sre_path) {
-            let record = std::fs::read_to_string(crate::config::sre_seed_path()).ok();
-            if let Some(notice) = overwrite_notice(&sre_path, &user_copy, record.as_deref()) {
-                print!("{notice}");
+        for name in crate::config::roles::BUILTIN_ROLES {
+            let path = crate::config::prompts_dir().join(format!("{name}.md"));
+            if let Ok(user_copy) = std::fs::read_to_string(&path) {
+                let record = std::fs::read_to_string(crate::config::role_seed_path(name)).ok();
+                if let Some(notice) = overwrite_notice(
+                    &path,
+                    &user_copy,
+                    crate::config::roles::builtin_role_of(name).unwrap_or_default(),
+                    record.as_deref(),
+                ) {
+                    print!("{notice}");
+                }
             }
         }
         match crate::config::overwrite_sre_prompt() {
             Ok(()) => println!(
-                "Refreshed built-in SRE prompt → {}/etc/prompts/sre.toml",
+                "Refreshed built-in roles → {}/etc/prompts/{{daemoneye,sre}}.md",
                 dir.display()
             ),
-            Err(e) => eprintln!("Warning: could not overwrite SRE prompt: {}", e),
+            Err(e) => eprintln!("Warning: could not overwrite role prompts: {}", e),
         }
         println!();
     }

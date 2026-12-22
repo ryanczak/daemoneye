@@ -1,7 +1,6 @@
 use anyhow::Result;
 use std::path::PathBuf;
 
-use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
 pub use crate::paths::{
@@ -636,30 +635,6 @@ pub fn skills_quarantine_dir() -> PathBuf {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| config_dir().join("var"));
     var.join("skills-quarantine")
-}
-
-/// Load a named prompt from ~/.daemoneye/prompts/<name>.toml.
-/// Falls back to the built-in SRE prompt for "sre", then to the minimal default.
-pub fn load_named_prompt(name: &str) -> PromptDef {
-    // An invalid name would join into a path outside etc/prompts/; fall back
-    // exactly as for a missing file.
-    if crate::util::validate_path_name("prompt name", name).is_err() {
-        return PromptDef::builtin_minimal();
-    }
-    // First try the file on disk.
-    let path = prompts_dir().join(format!("{name}.toml"));
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(def) = toml::from_str::<PromptDef>(&text)
-    {
-        return def;
-    }
-    // Fall back to the compiled-in SRE prompt.
-    if name == "sre"
-        && let Ok(def) = toml::from_str::<PromptDef>(SRE_PROMPT_TOML)
-    {
-        return def;
-    }
-    PromptDef::builtin_minimal()
 }
 
 #[cfg(test)]

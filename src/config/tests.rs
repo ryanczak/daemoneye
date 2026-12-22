@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
 fn parse_provider(word: &str) -> ModelProvider {
@@ -15,7 +14,7 @@ fn default_config_values_match_the_shipped_defaults() {
     let entry = cfg.resolve_model(None);
     assert_eq!(entry.provider.name(), "anthropic");
     assert_eq!(entry.model, "claude-sonnet-4-6");
-    assert_eq!(cfg.ai.prompt, "sre");
+    assert_eq!(cfg.ai.prompt, "daemoneye");
     assert_eq!(cfg.context.environment.as_str(), "personal");
     assert!(cfg.masking.extra_patterns.is_empty());
 }
@@ -243,24 +242,38 @@ fn context_window_knows_current_openai_families() {
     );
 }
 
-// ── Builtin prompt ───────────────────────────────────────────────────────
+// ── Built-in roles ───────────────────────────────────────────────────────
 
 #[test]
-fn builtin_prompts_are_nonempty() {
-    let sre = toml::from_str::<PromptDef>(SRE_PROMPT_TOML);
-    let sre = sre.expect("SRE_PROMPT_TOML must be valid TOML");
-    assert!(!sre.system.is_empty());
-    assert!(!PromptDef::builtin_minimal().system.is_empty());
+fn builtin_roles_have_nonempty_text_and_the_base_carries_them() {
+    for name in crate::config::BUILTIN_ROLES {
+        let text = crate::config::role_text(name);
+        assert!(
+            text.is_some_and(|t| !t.is_empty()),
+            "built-in role '{name}' has non-empty text"
+        );
+        let prompt = crate::config::system_prompt(name);
+        assert!(
+            prompt.ends_with(crate::config::BASE_PROMPT),
+            "'{name}'s system prompt carries the base"
+        );
+    }
+    assert!(!crate::config::BASE_PROMPT.is_empty());
 }
 
-// ── load_named_prompt fallback chain ─────────────────────────────────────
+// ── role_text fallback chain ─────────────────────────────────────────────
 
 #[test]
-fn load_named_prompt_falls_back_to_a_nonempty_system_prompt() {
-    let sre = load_named_prompt("sre");
-    assert!(!sre.system.is_empty());
-    let unknown = load_named_prompt("__nonexistent_prompt_xyz__");
-    assert!(!unknown.system.is_empty());
+fn role_text_falls_back_to_the_builtin_for_an_unknown_name() {
+    let (_guard, _home) = crate::test_home();
+    assert!(
+        crate::config::role_text("sre").is_some(),
+        "a built-in role has text without a file"
+    );
+    assert!(
+        crate::config::role_text("__nonexistent_prompt_xyz__").is_none(),
+        "a name with neither a file nor a built-in has no text"
+    );
 }
 
 // ── LimitsConfig ─────────────────────────────────────────────────────────
@@ -1657,36 +1670,32 @@ fn provider_key_vars_cover_every_provider() {
 }
 
 #[test]
-fn load_named_prompt_ignores_a_traversing_name() {
+fn role_text_ignores_a_traversing_name() {
     // `test_home()`, never the bare guard: the guard alone leaves HOME at
     // the real home, and this test plants a file under etc/.
     let (_guard, _home) = crate::test_home();
     let dir = prompts_dir();
     std::fs::create_dir_all(&dir).unwrap();
-    // "../../evil" from etc/prompts/ resolves to etc/evil.toml, so plant the
+    // "../../evil" from etc/prompts/ resolves to etc/evil.md, so plant the
     // file beside prompts/, not inside it.
     std::fs::write(
         dir.parent()
             .expect("prompts_dir always has a parent")
-            .join("evil.toml"),
-        "name = \"evil\"\nsystem = \"EVIL\"\n",
+            .join("evil.md"),
+        "EVIL ROLE TEXT\n",
     )
     .unwrap();
 
-    let def = load_named_prompt("../evil");
-    assert_ne!(
-        def.system, "EVIL",
-        "a traversing prompt name must not read etc/evil.toml"
+    assert_eq!(
+        crate::config::role_text("../evil"),
+        None,
+        "a traversing role name must not read etc/evil.md"
     );
 
-    std::fs::write(
-        dir.join("evil.toml"),
-        "name = \"evil\"\nsystem = \"EVIL\"\n",
-    )
-    .unwrap();
-    let ok = load_named_prompt("evil");
+    std::fs::write(dir.join("evil.md"), "EVIL ROLE TEXT\n").unwrap();
     assert_eq!(
-        ok.system, "EVIL",
+        crate::config::role_text("evil").as_deref(),
+        Some("EVIL ROLE TEXT\n"),
         "positive control: the file is readable by a valid name"
     );
 }

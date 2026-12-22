@@ -16,8 +16,9 @@ automation, configuration, and logs live under it.
   etc/
     config.toml              ← daemon configuration (models, prompt, webhook, ghost, limits)
     prompts/
-      sre.toml               ← built-in SRE system prompt (overwritten on --overwrite-prompt)
-      <name>.toml            ← additional prompt profiles
+      daemoneye.md           ← built-in conductor role (overwritten on --overwrite-all)
+      sre.md                 ← built-in SRE role (overwritten on --overwrite-all)
+      <name>.md              ← additional prompt roles
 
   agents/
     <name>/
@@ -80,7 +81,7 @@ automation, configuration, and logs live under it.
 
 ### Blocked files (read_file blocked — contain API credentials)
 - `etc/config.toml`
-- `etc/prompts/sre.toml`
+- `etc/prompts/sre.toml` (a legacy prompt file from before the roles; kept, never read)
 
 ### edit_file blocked from entire `~/.daemoneye/` tree
 Use dedicated CRUD tools for all daemoneye-managed artifacts:

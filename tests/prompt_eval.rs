@@ -300,7 +300,7 @@ async fn prompt_eval_live() {
         entry.effective_base_url(),
         entry.effective_max_tokens(),
     );
-    let system_prompt = daemoneye::config::load_named_prompt(&config.ai.prompt).system;
+    let system_prompt = daemoneye::config::system_prompt(&config.ai.prompt);
     let file = load_cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES));
 
     let mut results = Vec::new();

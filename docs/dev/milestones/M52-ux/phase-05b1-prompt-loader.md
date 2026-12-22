@@ -1,7 +1,7 @@
 # Phase 05b1: prompt-loader
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-05a (done)
 **Estimated diff:** ~450 lines of code and tests, plus three text assets already in the tree
 **Tags:** language=rust, kind=refactor, size=m
@@ -116,3 +116,21 @@ At review the architect will:
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-22 01:35 (progress)
+
+Started. Task breakdown, in edit order:
+
+1. The loader — new `src/config/roles.rs` (compiled-in base + built-in roles,
+   `role_text`, `system_prompt`, `role_names`), re-exported from `config`;
+   remove `load_named_prompt`, `PromptDef`, `SRE_PROMPT_TOML` and
+   `assets/prompts/sre.toml`; retarget `[ai] prompt`'s default to `daemoneye`.
+2. Seeding — `src/config/seeds.rs`: per-role sync in place of `sync_sre_prompt`,
+   `overwrite_sre_prompt` becomes an overwrite of the role files.
+3. Callers — `ask_helpers.rs`, `ghost/prompt.rs` via `system_prompt`;
+   `workspace_check.rs`, `setup.rs`, `prompts.rs`, `local_cmds.rs`, `slash.rs`,
+   `completion.rs`, `tests/prompt_eval.rs`, `path_audit.rs`, `doc_truth.rs`,
+   CLAUDE.md, plus the tests pinned in the phase doc.
+4. Gates — fmt, build, clippy, test; three mutation checks; end-to-end
+   verification entry.
+
+Next: create `src/config/roles.rs` with `role_text` and its test.

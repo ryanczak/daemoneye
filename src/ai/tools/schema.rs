@@ -68,7 +68,7 @@ pub struct ToolDef {
     pub name: &'static str,
     pub description: &'static str,
     pub params: &'static [ParamDef],
-    /// `None` = core (always rendered, prose-documented in sre.toml).
+    /// `None` = core (always rendered, prose-documented in the base prompt).
     /// `Some(group)` = deferred: omitted from the default render, loaded on demand
     /// via `load_tools`, and listed in that tool's generated catalog under `group`.
     pub deferred_group: Option<&'static str>,

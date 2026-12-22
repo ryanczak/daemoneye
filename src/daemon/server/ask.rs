@@ -1,6 +1,6 @@
 use crate::ai::Message;
 use crate::ai::filter::mask_sensitive;
-use crate::config::{Config, load_named_prompt};
+use crate::config::Config;
 use crate::cost::CostAttribution;
 use crate::daemon::auto_turn::{TurnDecision, count_ask_turn, refusal_message};
 use crate::daemon::prompt::PromptCtx;

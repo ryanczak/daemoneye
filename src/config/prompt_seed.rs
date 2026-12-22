@@ -1,14 +1,14 @@
-//! The seed record for the built-in SRE prompt (`~/.daemoneye/etc/prompts/
-//! sre.toml`), and the state of the on-disk copy relative to it. Handled the
-//! way a package manager handles a config file: the hash of the built-in
-//! text the copy was written from is recorded beside it in `.sre.toml.seed`,
-//! so an unmodified copy can upgrade itself when the built-in changes and a
-//! modified copy is kept, and flagged.
+//! The seed record for a built-in role (`~/.daemoneye/etc/prompts/
+//! <name>.md`), and the state of the on-disk copy relative to it. Handled
+//! the way a package manager handles a config file: the hash of the
+//! built-in text the copy was written from is recorded beside it in
+//! `.<name>.md.seed`, so an unmodified copy can upgrade itself when the
+//! built-in changes and a modified copy is kept, and flagged.
 
-/// The state of the on-disk `sre.toml` against the record and the built-in.
+/// The state of the on-disk role file against the record and the built-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeedState {
-    /// No `sre.toml` on disk.
+    /// No role file on disk.
     Missing,
     /// The file equals the built-in text.
     Current,
@@ -24,8 +24,9 @@ pub enum SeedState {
     Unrecorded,
 }
 
-/// The pure classifier. `on_disk` is the text of `sre.toml` (`None` when it
-/// is missing), `record` the text of `.sre.toml.seed` (`None` when missing).
+/// The pure classifier. `on_disk` is the text of the role file (`None` when
+/// it is missing), `record` the text of `.<name>.md.seed` (`None` when
+/// missing).
 pub fn seed_state(on_disk: Option<&str>, record: Option<&str>, builtin: &str) -> SeedState {
     let Some(text) = on_disk else {
         return SeedState::Missing;
@@ -52,10 +53,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{SRE_PROMPT_TOML, overwrite_sre_prompt};
+    use crate::config::{builtin_role_of, overwrite_sre_prompt, role_seed_path};
 
-    fn builtin_hash() -> String {
-        sha256_hex(SRE_PROMPT_TOML.as_bytes())
+    fn builtin_hash(name: &str) -> String {
+        sha256_hex(builtin_role_of(name).unwrap_or_default().as_bytes())
     }
 
     fn read(path: &std::path::Path) -> String {
@@ -72,7 +73,7 @@ mod tests {
         assert_eq!(
             seed_state(None, None, builtin),
             SeedState::Missing,
-            "no sre.toml at all"
+            "no role file at all"
         );
         assert_eq!(
             seed_state(Some(builtin), None, builtin),
@@ -96,118 +97,132 @@ mod tests {
         );
     }
 
-    /// `ensure_dirs` seeds a missing `sre.toml` and writes its seed record.
+    /// `ensure_dirs` seeds both built-in role files with their records.
     #[test]
-    fn ensure_dirs_records_the_seed() {
+    fn the_builtin_roles_are_seeded_and_upgraded() {
         let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
-        std::fs::remove_file(&sre).expect("test_home's ensure_dirs seeded the prompt");
-        std::fs::remove_file(&record).ok();
+        let prompts = home.path().join(".daemoneye/etc/prompts");
 
-        crate::config::Config::ensure_dirs().expect("ensure_dirs seeds the prompt");
-
+        // A missing role file: written from the built-in, with a record.
+        let daemoneye = prompts.join("daemoneye.md");
+        let daemoneye_record = prompts.join(".daemoneye.md.seed");
         assert_eq!(
-            read(&sre),
-            SRE_PROMPT_TOML,
-            "a missing prompt is written from the built-in"
+            read(&daemoneye),
+            builtin_role_of("daemoneye").unwrap_or_default(),
+            "a missing role file is written from the built-in"
         );
         assert_eq!(
-            read(&record),
-            builtin_hash(),
+            read(&daemoneye_record),
+            builtin_hash("daemoneye"),
             "the record is the built-in's hash"
         );
-    }
 
-    /// An unmodified copy of an older built-in upgrades itself, and its
-    /// record is rewritten to the new built-in's hash.
-    #[test]
-    fn ensure_dirs_upgrades_an_unmodified_copy() {
-        let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
+        // An unmodified stale role file: upgraded, its record rewritten.
+        let sre = prompts.join("sre.md");
+        let sre_record = prompts.join(".sre.md.seed");
         let old = "old built-in\n";
-        std::fs::write(&sre, old).expect("write the old copy");
-        std::fs::write(&record, sha256_hex(old.as_bytes())).expect("write the old record");
+        std::fs::write(&sre, old).unwrap();
+        std::fs::write(&sre_record, sha256_hex(old.as_bytes())).unwrap();
+        crate::config::Config::ensure_dirs().unwrap();
+        assert_eq!(
+            read(&sre),
+            builtin_role_of("sre").unwrap_or_default(),
+            "the stale copy is upgraded"
+        );
+        assert_eq!(read(&sre_record), builtin_hash("sre"), "the record follows");
 
-        crate::config::Config::ensure_dirs().expect("ensure_dirs upgrades");
-
-        assert_eq!(read(&sre), SRE_PROMPT_TOML, "the stale copy is upgraded");
-        assert_eq!(read(&record), builtin_hash(), "the record follows");
-    }
-
-    /// A modified copy (record present, file differs from both the record
-    /// and the built-in) is kept byte-for-byte, record included.
-    #[test]
-    fn ensure_dirs_keeps_a_modified_copy() {
-        let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
+        // A user-edited role file: left alone, byte for byte.
         let edited = "the user's edits\n";
-        std::fs::write(&sre, edited).expect("write the edited copy");
-        let record_text = builtin_hash();
-        std::fs::write(&record, &record_text).expect("write the record");
-
-        crate::config::Config::ensure_dirs().expect("ensure_dirs runs");
-
+        std::fs::write(&sre, edited).unwrap();
+        std::fs::write(&sre_record, builtin_hash("sre")).unwrap();
+        crate::config::Config::ensure_dirs().unwrap();
         assert_eq!(
             read(&sre),
             edited,
             "a modified copy must never be overwritten"
         );
-        assert_eq!(read(&record), record_text, "the record is untouched");
-    }
+        assert_eq!(
+            read(&sre_record),
+            builtin_hash("sre"),
+            "the record is untouched"
+        );
 
-    /// A copy from before the seed record existed is never overwritten:
-    /// nothing proves it was unedited.
-    #[test]
-    fn ensure_dirs_keeps_an_unrecorded_copy() {
-        let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
+        // A copy from before the seed record existed is never overwritten.
         let old = "a pre-seed-record copy\n";
-        std::fs::write(&sre, old).expect("write the old copy");
-        std::fs::remove_file(&record).ok();
-
-        crate::config::Config::ensure_dirs().expect("ensure_dirs runs");
-
+        std::fs::write(&sre, old).unwrap();
+        std::fs::remove_file(&sre_record).unwrap();
+        crate::config::Config::ensure_dirs().unwrap();
         assert_eq!(read(&sre), old, "an unrecorded copy is left alone");
         assert!(
-            !record.exists(),
+            !sre_record.exists(),
             "no record is invented for a copy that may be edited"
+        );
+
+        // An `sre.toml` from before the roles is untouched by the same sync.
+        let sre_toml = prompts.join("sre.toml");
+        std::fs::write(&sre_toml, "the old sre.toml\n").unwrap();
+        crate::config::Config::ensure_dirs().unwrap();
+        assert_eq!(
+            read(&sre_toml),
+            "the old sre.toml\n",
+            "sre.toml is never seeded, synced or deleted by the role sync"
         );
     }
 
     /// An identical copy with no record (e.g. the record was deleted) is
-    /// adopted: the record is written, the prompt itself untouched.
+    /// adopted: the record is written, the role file itself untouched.
     #[test]
     fn ensure_dirs_adopts_an_identical_copy() {
         let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
-        std::fs::remove_file(&record).expect("test_home's ensure_dirs wrote the record");
+        let sre = home.path().join(".daemoneye/etc/prompts/sre.md");
+        let record = home.path().join(".daemoneye/etc/prompts/.sre.md.seed");
+        std::fs::remove_file(&record).unwrap();
         let before = read(&sre);
-        assert_eq!(before, SRE_PROMPT_TOML, "the copy is the built-in");
 
-        crate::config::Config::ensure_dirs().expect("ensure_dirs runs");
+        crate::config::Config::ensure_dirs().unwrap();
 
-        assert_eq!(read(&record), builtin_hash(), "the record is written");
-        assert_eq!(read(&sre), before, "the prompt itself is untouched");
+        assert_eq!(read(&record), builtin_hash("sre"), "the record is written");
+        assert_eq!(read(&sre), before, "the role file itself is untouched");
     }
 
-    /// `overwrite_sre_prompt` (`setup --overwrite-all`) rewrites the prompt
-    /// from the built-in and points the record at it.
+    /// `overwrite_sre_prompt` (`setup --overwrite-all`) rewrites both role
+    /// files from the built-ins and points their records at them.
     #[test]
-    fn overwrite_sre_prompt_rewrites_the_prompt_and_the_record() {
+    fn overwrite_sre_prompt_rewrites_the_roles_and_the_records() {
         let (_guard, home) = crate::test_home();
-        let sre = home.path().join(".daemoneye/etc/prompts/sre.toml");
-        let record = home.path().join(".daemoneye/etc/prompts/.sre.toml.seed");
-        std::fs::write(&sre, "edited\n").expect("an edited copy to overwrite");
-        std::fs::write(&record, "not-a-hash").expect("a stale record");
+        let prompts = home.path().join(".daemoneye/etc/prompts");
+        let sre = prompts.join("sre.md");
+        let sre_record = prompts.join(".sre.md.seed");
+        let daemoneye = prompts.join("daemoneye.md");
+        let daemoneye_record = prompts.join(".daemoneye.md.seed");
+        std::fs::write(&sre, "edited\n").unwrap();
+        std::fs::write(&sre_record, "not-a-hash").unwrap();
+        std::fs::write(&daemoneye, "also edited\n").unwrap();
+        std::fs::remove_file(&daemoneye_record).unwrap();
 
-        overwrite_sre_prompt().expect("overwrite_sre_prompt runs");
+        overwrite_sre_prompt().unwrap();
 
-        assert_eq!(read(&sre), SRE_PROMPT_TOML);
-        assert_eq!(read(&record), builtin_hash());
+        for (path, record, name) in [
+            (&sre, &sre_record, "sre"),
+            (&daemoneye, &daemoneye_record, "daemoneye"),
+        ] {
+            assert_eq!(
+                read(path),
+                builtin_role_of(name).unwrap_or_default(),
+                "{name}'s file is rewritten from the built-in"
+            );
+            assert_eq!(read(record), builtin_hash(name), "{name}'s record follows");
+        }
+    }
+
+    /// The seed records live beside the files they describe, with the
+    /// `.<name>.md.seed` name the sync reads back.
+    #[test]
+    fn role_seed_paths_sit_beside_their_files() {
+        let (_guard, home) = crate::test_home();
+        assert_eq!(
+            role_seed_path("sre"),
+            home.path().join(".daemoneye/etc/prompts/.sre.md.seed"),
+        );
     }
 }

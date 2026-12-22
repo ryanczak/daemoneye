@@ -93,9 +93,9 @@ enum Commands {
         /// with the versions bundled in this binary.  User-created memories are not affected.
         #[arg(long)]
         overwrite_memory: bool,
-        /// Overwrite all seeded files: binary, knowledge memories, and the built-in SRE prompt.
-        /// Equivalent to passing both --overwrite-bin and --overwrite-memory, and additionally
-        /// refreshes etc/prompts/sre.toml.  User configuration (config.toml) is never touched.
+        /// Overwrite all seeded files: binary, knowledge memories, and the built-in
+        /// role files (etc/prompts/{daemoneye,sre}.md).  User configuration
+        /// (config.toml) is never touched.
         #[arg(long)]
         overwrite_all: bool,
     },

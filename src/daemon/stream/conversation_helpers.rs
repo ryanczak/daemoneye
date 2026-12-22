@@ -160,7 +160,7 @@ pub(super) fn collect_terminal_tool_call(
     if routes_to_background(wait, interactive) {
         // `wait: false` stays on the daemon host; a named host
         // on a background command is row 08b's surface, so the
-        // value is dropped here (sre.toml promises this).
+        // value is dropped here (the base prompt promises this).
         let _ = host;
         PendingCall {
             id,

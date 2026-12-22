@@ -61,7 +61,17 @@ pub static INVENTORY: &[InventoryEntry] = &[
     InventoryEntry {
         path: "etc/prompts/sre.toml",
         status: PathStatus::Current,
-        source: "config::seeds (seeded from assets/prompts/sre.toml)",
+        source: "a legacy prompt file from before the roles; kept, never read",
+    },
+    InventoryEntry {
+        path: "etc/prompts/daemoneye.md",
+        status: PathStatus::Current,
+        source: "config::seeds (the built-in role, seeded from assets/prompts/roles/daemoneye.md)",
+    },
+    InventoryEntry {
+        path: "etc/prompts/sre.md",
+        status: PathStatus::Current,
+        source: "config::seeds (the built-in role, seeded from assets/prompts/roles/sre.md)",
     },
     InventoryEntry {
         path: "var/run",
@@ -514,8 +524,9 @@ mod tests {
     use crate::config::seeds::{
         AGENT_RUNTIME_LAYOUT_MEMORY, CONFIG_REFERENCE_MEMORY, GHOST_SHELL_GUIDE_MEMORY,
         RUNBOOK_FORMAT_MEMORY, RUNBOOK_GHOST_TEMPLATE_MEMORY, SCHEDULING_GUIDE_MEMORY,
-        SCRIPTS_AND_SUDOERS_MEMORY, SRE_PROMPT_TOML, WEBHOOK_SETUP_MEMORY,
+        SCRIPTS_AND_SUDOERS_MEMORY, WEBHOOK_SETUP_MEMORY,
     };
+    use crate::config::{BASE_PROMPT, builtin_role_of};
     use std::path::PathBuf;
 
     // ── Extraction: positive cases ──────────────────────────────────────────
@@ -732,7 +743,9 @@ mod tests {
     #[test]
     fn all_assets_audit_clean_with_empty_quarantine() {
         let assets: &[(&str, &str)] = &[
-            ("SRE_PROMPT_TOML", SRE_PROMPT_TOML),
+            ("base prompt", BASE_PROMPT),
+            ("daemoneye role", builtin_role_of("daemoneye").unwrap_or("")),
+            ("sre role", builtin_role_of("sre").unwrap_or("")),
             ("webhook-setup", WEBHOOK_SETUP_MEMORY),
             ("runbook-format", RUNBOOK_FORMAT_MEMORY),
             ("runbook-ghost-template", RUNBOOK_GHOST_TEMPLATE_MEMORY),
@@ -1076,13 +1089,26 @@ https://example.com/var/x
             }
         }
 
-        // Also check etc/prompts/sre.toml
-        let sre_path = crate::config::config_dir().join("etc/prompts/sre.toml");
-        if let Ok(text) = std::fs::read_to_string(&sre_path) {
-            let results = classify_text(&text);
-            for (literal, classification) in &results {
-                if matches!(classification, PathClassification::Unknown) {
-                    unknowns.push(format!("sre.toml: '{}' -> Unknown", literal));
+        // Also check etc/prompts/*.md and any legacy sre.toml
+        let prompts_dir = crate::config::config_dir().join("etc/prompts");
+        if let Ok(entries) = std::fs::read_dir(&prompts_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("md")
+                    && path.file_name().and_then(|n| n.to_str()) != Some("sre.toml")
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let results = classify_text(&text);
+                for (literal, classification) in &results {
+                    if matches!(classification, PathClassification::Unknown) {
+                        unknowns.push(format!(
+                            "{}: '{}' -> Unknown",
+                            path.file_name().unwrap().to_string_lossy(),
+                            literal
+                        ));
+                    }
                 }
             }
         }

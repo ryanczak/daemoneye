@@ -638,8 +638,8 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye setup --overwrite-memory` | Refresh the built-in knowledge memory files from the current binary |
 | `daemoneye setup --overwrite-all` | Refresh binary, memories, and the built-in SRE prompt (your `config.toml` is never touched) |
 | `daemoneye prompts` | List available prompts in `~/.daemoneye/etc/prompts/` |
-| `daemoneye prompts diff` | Compare your `etc/prompts/sre.toml` with the built-in prompt; prints a unified diff and the seed state, exits 1 when they differ |
-| `daemoneye prompts export` | Print the built-in SRE prompt to stdout, byte for byte |
+| `daemoneye prompts diff [role]` | Compare your `etc/prompts/<role>.md` with the built-in role (`daemoneye` by default); prints a unified diff and the seed state, exits 1 when they differ |
+| `daemoneye prompts export [role]` | Print the built-in role's text to stdout, byte for byte (`daemoneye` by default; `sre` also ships) |
 | `daemoneye scripts` | List scripts in `~/.daemoneye/scripts/` |
 | `daemoneye agent list` | List all named agents |
 | `daemoneye agent show <name>` | Show the full config for a named agent |
@@ -800,7 +800,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `delete_runbook` **⚠** | Delete a runbook |
 | `write_kit` **⚠** | Create or replace an sbx kit in `~/.daemoneye/kits/`; sbx validates it before you are asked, and every write is asked |
 | `delete_kit` **⚠** | Delete an sbx kit; always asked |
-| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; credential paths are otherwise refused outright: well-known private keys, `.env`, `~/.ssh`, and the daemon's own `etc/prompts/sre.toml` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
+| `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; credential paths are otherwise refused outright: well-known private keys, `.env`, `~/.ssh`, and the daemon's own `etc/prompts/sre.toml` (a legacy prompt file kept until phase 08a) — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
 | `search_repository` | Search runbooks, scripts, skills, memory, or the event log |
 | `get_shell_context` | The open PTY shells and which one commands land in by default, on demand |
 | `list_shells` | List the PTY shells the daemon is running — id (`s3`), owner, age, flags (`dedicated` / `exited`), program status when a program in the shell reported one over OSC 7501 (shown before the screen-scraped foreground, masked), and what held the shell when last observed (`running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`); `scope` selects this session's shells (default) or all; exited shells are omitted |
@@ -861,7 +861,7 @@ Run it once after building. It initialises the full `~/.daemoneye/` tree, copies
 |---|---|
 | `--overwrite-bin` | Copy the current binary to `~/.daemoneye/bin/daemoneye`, replacing the installed copy. |
 | `--overwrite-memory` | Overwrite the built-in knowledge memory files in `~/.daemoneye/memory/knowledge/` with the versions bundled in the new binary. User-created memories are not affected. |
-| `--overwrite-all` | Combines both, and also refreshes `~/.daemoneye/etc/prompts/sre.toml`. Your `config.toml` is never overwritten. |
+| `--overwrite-all` | Combines both, and also refreshes the built-in role files `~/.daemoneye/etc/prompts/{daemoneye,sre}.md`. Your `config.toml` is never overwritten. |
 
 On first run all seeded files (binary, memories, prompt) are written automatically regardless of flags. Directories and files that already exist are never overwritten, so re-running `setup` after an upgrade is safe.
 
@@ -876,7 +876,8 @@ On first run all seeded files (binary, memories, prompt) are written automatical
   etc/
     config.toml           ← main configuration (created once; your edits are preserved)
     prompts/
-      sre.toml            ← built-in SRE system prompt (recreated only if missing)
+      daemoneye.md        ← built-in conductor role (recreated only if missing)
+      sre.md              ← built-in SRE role (recreated only if missing)
   lib/                    ← shared SDK modules or Python helpers (on first use)
   agents/                 ← named agent profiles
     <name>/

@@ -456,8 +456,10 @@ pub(super) fn default_models() -> std::collections::HashMap<String, ModelEntry> 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
-    /// Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`).
-    /// Defaults to `"sre"`.
+    /// Name of a role in `~/.daemoneye/etc/prompts/` (without `.md`): the
+    /// role's text, then the built-in base, make the system prompt. A name
+    /// with neither a file nor a built-in falls back to the `daemoneye`
+    /// role. Defaults to `"daemoneye"`.
     #[serde(default = "default_prompt")]
     pub prompt: String,
     /// Max wait for the first real token of a response. Covers slow
@@ -487,7 +489,7 @@ impl AiConfig {
 }
 
 fn default_prompt() -> String {
-    "sre".to_string()
+    "daemoneye".to_string()
 }
 
 fn default_first_token_timeout() -> super::units::ConfigDuration {
@@ -570,28 +572,6 @@ impl Config {
             }
         }
         problems
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Prompt definitions
-// ---------------------------------------------------------------------------
-
-/// A loaded prompt definition (system message).
-/// Loaded from `~/.daemoneye/prompts/<name>.toml` or falling back to built-ins.
-#[derive(Debug, Deserialize, Clone)]
-pub struct PromptDef {
-    pub system: String,
-}
-
-impl PromptDef {
-    /// Fallback used when no prompt file can be found.
-    pub fn builtin_minimal() -> Self {
-        PromptDef {
-            system: "You are a helpful terminal assistant. \
-                     When suggesting commands put each on its own line."
-                .to_string(),
-        }
     }
 }
 

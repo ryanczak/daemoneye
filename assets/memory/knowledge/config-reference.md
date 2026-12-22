@@ -42,7 +42,7 @@ Provider and model configuration has moved to `[models.<name>]` entries.
 |---|---|---|---|---|
 | `ai.connect_timeout` | `ConfigDuration` | `30s` | reload | TCP/TLS connect budget. Defaults to `"30s"`. |
 | `ai.first_token_timeout` | `ConfigDuration` | `10m` | reload | Max wait for the first real token of a response. Covers slow prefill on long prompts. Defaults to `"10m"`. |
-| `ai.prompt` | string | `sre` | reload | Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`). Defaults to `"sre"`. |
+| `ai.prompt` | string | `daemoneye` | reload | Name of a role in `~/.daemoneye/etc/prompts/` (without `.md`): the role's text, then the built-in base, make the system prompt. A name with neither a file nor a built-in falls back to the `daemoneye` role. Defaults to `"daemoneye"`. |
 | `ai.stream_idle_timeout` | `ConfigDuration` | `4m` | reload | Max gap between chunks once the stream has produced a token. Defaults to `"4m"`. |
 
 ## `[approvals]`

@@ -7,7 +7,7 @@
 
 use crate::cli::render::terminal_width;
 use crate::cli::render_ratatui::RatatuiRendererStdout;
-use crate::config::{Config, ModelEntry, prompts_dir};
+use crate::config::{Config, ModelEntry};
 use crate::ipc::{Request, Response};
 use crate::slash_commands::{Command, row};
 
@@ -479,34 +479,18 @@ pub(super) fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
         let active = ctx.current_prompt.as_deref().unwrap_or("(daemon default)");
         body.push(format!("active: {active}"));
         body.push(String::new());
-        match std::fs::read_dir(prompts_dir()) {
-            Ok(entries) => {
-                let mut names: Vec<String> = entries
-                    .filter_map(|e| e.ok())
-                    .filter_map(|e| {
-                        let p = e.path();
-                        if p.extension().and_then(|s| s.to_str()) == Some("toml") {
-                            p.file_stem().and_then(|s| s.to_str()).map(String::from)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                names.sort();
-                if names.is_empty() {
-                    body.push("no prompt files found".to_string());
+        let names = crate::config::role_names();
+        if names.is_empty() {
+            body.push("no roles found".to_string());
+        } else {
+            for n in names {
+                let marker = if ctx.current_prompt.as_deref() == Some(n.as_str()) {
+                    "●"
                 } else {
-                    for n in names {
-                        let marker = if ctx.current_prompt.as_deref() == Some(n.as_str()) {
-                            "●"
-                        } else {
-                            " "
-                        };
-                        body.push(format!("{marker} {n}"));
-                    }
-                }
+                    " "
+                };
+                body.push(format!("{marker} {n}"));
             }
-            Err(e) => body.push(format!("(cannot read prompts dir: {e})")),
         }
         body.push(String::new());
         body.push("switch with: /prompt <name>  ·  reset: /prompt default".to_string());
@@ -516,23 +500,22 @@ pub(super) fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
 
     if rest == "default" || rest == "none" {
         *ctx.current_prompt = None;
-        note(ctx.renderer, "✓ using the daemon default prompt");
+        note(ctx.renderer, "✓ using the daemon default role");
         return;
     }
 
-    let path = prompts_dir().join(format!("{rest}.toml"));
-    if !path.exists() {
+    if crate::config::role_text(rest).is_none() {
         note(
             ctx.renderer,
-            &format!(
-                "✗ no prompt '{rest}' in {} (run /prompt to list)",
-                prompts_dir().display()
-            ),
+            &format!("✗ no role '{rest}' with text (run /prompt to list)"),
         );
         return;
     }
     *ctx.current_prompt = Some(rest.to_string());
-    note(ctx.renderer, &format!("✓ system prompt set to '{rest}'"));
+    note(
+        ctx.renderer,
+        &format!("✓ system prompt set to role '{rest}'"),
+    );
 }
 
 // ── /limits ──────────────────────────────────────────────────────────────────

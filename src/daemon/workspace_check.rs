@@ -8,7 +8,7 @@
 //! start, carried in the reload reply and shown by `doctor`; it gates
 //! nothing.
 
-use crate::config::{Config, Diagnostic, KeyPath, SRE_PROMPT_TOML, SandboxNetwork, Severity};
+use crate::config::{Config, Diagnostic, KeyPath, SandboxNetwork, Severity};
 use crate::daemon::executor::sbx_lifecycle::profile_for;
 use crate::daemon::scheduled::{ScriptPlacement, script_job_placement};
 use crate::scheduler::{ActionOn, JobStatus};
@@ -21,7 +21,6 @@ pub fn check_workspace(cfg: &Config) -> Vec<Diagnostic> {
     let agents = agent_diagnostics(cfg, &mut out);
     runbook_diagnostics(cfg, &agents, &mut out);
     prompt_diagnostics(cfg, &mut out);
-    prompt_seed_diagnostics(cfg, &mut out);
     host_profile_diagnostics(cfg, &mut out);
     no_network_job_diagnostics(cfg, &mut out);
     out
@@ -227,72 +226,22 @@ fn skill_diagnostics(
         ));
     }
 }
-
-/// `[ai] prompt` must name a readable prompt file; a missing one falls back
-/// to the built-in minimal prompt.
+/// `[ai] prompt` must name a role with text; one without falls back to the
+/// `daemoneye` role (see `config::roles::system_prompt`).
 fn prompt_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
     let name = &cfg.ai.prompt;
-    let path = crate::config::prompts_dir().join(format!("{name}.toml"));
-    let parses = std::fs::read_to_string(&path)
-        .ok()
-        .is_some_and(|text| toml::from_str::<crate::config::PromptDef>(&text).is_ok());
-    if !parses {
+    if crate::config::role_text(name).is_none() {
         out.push(warning(
             "config.toml",
             KeyPath::new().key("ai").key("prompt"),
             format!(
-                "[ai] prompt names {name}, but {} is missing or not a prompt \
-                 file; the daemon falls back to the built-in minimal prompt",
-                path.display()
+                "[ai] prompt names '{name}', which has no role text (no \
+                 etc/prompts/{name}.md and no built-in); the daemon falls \
+                 back to the daemoneye role"
             ),
         ));
     }
 }
-
-/// With the configured prompt a `sre.toml` copy that parses, a copy that
-/// differs from the built-in without a matching seed record — user-edited,
-/// or from before the seed record existed — is a `Warning`: it does not
-/// receive the built-in's updates. A file that does not parse is
-/// [`prompt_diagnostics`]' warning already.
-fn prompt_seed_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
-    if cfg.ai.prompt != "sre" {
-        return;
-    }
-    let path = crate::config::prompts_dir().join("sre.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    if toml::from_str::<crate::config::PromptDef>(&text).is_err() {
-        return;
-    }
-    let record = std::fs::read_to_string(crate::config::sre_seed_path()).ok();
-    let state = crate::config::seed_state(Some(&text), record.as_deref(), SRE_PROMPT_TOML);
-    if !matches!(
-        state,
-        crate::config::SeedState::Modified | crate::config::SeedState::Unrecorded
-    ) {
-        return;
-    }
-    out.push(
-        warning(
-            &path.display().to_string(),
-            KeyPath::new().key("ai").key("prompt"),
-            format!(
-                "{} differs from the built-in prompt, so it does not receive \
-                 the built-in's updates",
-                path.display()
-            ),
-        )
-        .hint(
-            "compare it with `daemoneye prompts diff`, or replace it with the \
-             built-in via `daemoneye setup --overwrite-all`",
-        ),
-    );
-}
-
-/// With the sandbox enabled, a profile named `host` is always a `Warning`:
-/// `host` means an unsandboxed ghost on the daemon host, never a configured
-/// profile. Any other profile is usable by `open_shell(sandbox)`,
 /// `run_sandbox` and `/sandbox` even when nothing else names it, so it is
 /// not reported.
 fn host_profile_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
@@ -886,29 +835,19 @@ mod tests {
     }
 
     #[test]
-    fn workspace_warns_on_a_modified_prompt() {
+    fn workspace_stays_quiet_for_a_modified_prompt() {
         let (_home, _dir) = crate::test_home();
         no_agents();
-        let path = crate::config::prompts_dir().join("sre.toml");
-        std::fs::write(&path, "name = \"sre\"\nsystem = \"the user's edits\"\n")
-            .expect("write an edited copy");
-        let cfg = config(BASE);
-        assert_eq!(cfg.ai.prompt, "sre");
+        let path = crate::config::prompts_dir().join("sre.md");
+        std::fs::write(&path, "the user's edits\n").expect("write an edited copy");
+        let cfg = config(&format!("{BASE}[ai]\nprompt = \"sre\"\n"));
 
         let diags = check_workspace(&cfg);
         let warns = of(&diags, Severity::Warning);
-        assert_eq!(warns.len(), 1, "{diags:#?}");
-        assert!(
-            warns[0].message.contains("sre.toml") && warns[0].message.contains("built-in"),
-            "{diags:#?}"
-        );
-        assert!(
-            warns[0]
-                .hint
-                .as_deref()
-                .unwrap_or("")
-                .contains("prompts diff"),
-            "{diags:#?}"
+        assert_eq!(
+            warns.len(),
+            0,
+            "the sre.toml seed warning is gone; a modified role file is kept silently: {diags:#?}"
         );
     }
 
@@ -917,26 +856,23 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         no_agents();
         let cfg = config(BASE);
-        assert_eq!(cfg.ai.prompt, "sre");
+        assert_eq!(cfg.ai.prompt, "daemoneye");
         assert!(
             check_workspace(&cfg).is_empty(),
-            "the seeded copy is the built-in: no warning"
+            "the default role has text: no warning"
         );
 
-        // A stale copy with a matching record also stays quiet: it upgrades
-        // itself at the next start.
-        let path = crate::config::prompts_dir().join("sre.toml");
-        let old = "name = \"sre\"\nsystem = \"an old built-in\"\n";
-        std::fs::write(&path, old).expect("write a stale copy");
-        let record = crate::config::sre_seed_path();
-        std::fs::write(
-            &record,
-            crate::config::prompt_seed::sha256_hex(old.as_bytes()),
-        )
-        .expect("write a matching record");
+        // A name with neither a file nor a built-in warns that the daemon
+        // falls back to the daemoneye role.
+        let cfg = config(&format!("{BASE}[ai]\nprompt = \"no-such-role\"\n"));
+        let diags = check_workspace(&cfg);
         assert!(
-            check_workspace(&cfg).is_empty(),
-            "a stale-but-recorded copy is not user-edited"
+            diags.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.message.contains("no-such-role")
+                    && d.message.contains("daemoneye")
+            }),
+            "an unknown role warns with the fallback: {diags:#?}"
         );
     }
 }

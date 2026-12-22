@@ -125,3 +125,9 @@ file src/daemon/executor/sbx_lifecycle.rs 818
 # evaluate entry) pushes doctor.rs past its cap; the check itself lives in
 # doctor_approvals.rs. A later split of doctor.rs's checks removes the line.
 file src/cli/doctor.rs 807
+
+# M52 05b1 — /prompt lists and switches roles: the rewrite of cmd_prompt plus
+# the role-listing panel keeps slash.rs's production lines over the cap
+# (1001 total, ~600 test lines under #[cfg(test)]; the production half was
+# already near the cap).
+file src/cli/commands/slash.rs 600

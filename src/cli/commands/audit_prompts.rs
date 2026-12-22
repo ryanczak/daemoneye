@@ -18,9 +18,11 @@ struct AssetResult {
 fn collect_assets() -> Vec<AssetResult> {
     let mut assets = Vec::new();
 
-    // 1. SRE prompt
-    let prompt_path = prompts_dir().join("sre.toml");
-    assets.push(audit_file("SRE prompt", prompt_path));
+    // 1. Built-in role files
+    for name in crate::config::roles::BUILTIN_ROLES {
+        let prompt_path = prompts_dir().join(format!("{name}.md"));
+        assets.push(audit_file(&format!("{name} role"), prompt_path));
+    }
 
     // 2. Knowledge memories
     let knowledge_dir = config_dir().join("memory").join("knowledge");
@@ -228,8 +230,8 @@ mod tests {
         assert_eq!(non_current, 0, "expected all paths current");
 
         // Verify prompt was found
-        let prompt = assets.iter().find(|a| a.name == "SRE prompt");
-        assert!(prompt.is_some(), "SRE prompt should exist after seeding");
+        let prompt = assets.iter().find(|a| a.name == "sre role");
+        assert!(prompt.is_some(), "sre role should exist after seeding");
         assert!(!prompt.unwrap().missing);
         drop(_lock);
     }
@@ -240,7 +242,7 @@ mod tests {
         crate::config::Config::ensure_dirs().unwrap();
 
         // Inject a superseded path into the installed prompt
-        let prompt_path = prompts_dir().join("sre.toml");
+        let prompt_path = prompts_dir().join("sre.md");
         let original = fs::read_to_string(&prompt_path).unwrap();
         let modified = format!(
             "{}\n# test injection: see `var/log/events.jsonl` for events\n",
@@ -291,9 +293,9 @@ mod tests {
         let _ = print_report(&assets);
 
         // Prompt should be reported as missing
-        let prompt = assets.iter().find(|a| a.name == "SRE prompt");
-        assert!(prompt.is_some(), "SRE prompt entry should exist");
-        assert!(prompt.unwrap().missing, "SRE prompt should be missing");
+        let prompt = assets.iter().find(|a| a.name == "sre role");
+        assert!(prompt.is_some(), "sre role entry should exist");
+        assert!(prompt.unwrap().missing, "sre role should be missing");
         drop(_lock);
     }
 

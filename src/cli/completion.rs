@@ -276,20 +276,7 @@ fn command_names() -> Vec<String> {
 }
 
 fn prompt_names() -> Vec<String> {
-    let mut names: Vec<String> = match std::fs::read_dir(crate::config::prompts_dir()) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let p = e.path();
-                if p.extension().and_then(|s| s.to_str()) == Some("toml") {
-                    p.file_stem().and_then(|s| s.to_str()).map(String::from)
-                } else {
-                    None
-                }
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    };
+    let mut names = crate::config::role_names();
     names.push("default".to_string());
     names.sort();
     names
