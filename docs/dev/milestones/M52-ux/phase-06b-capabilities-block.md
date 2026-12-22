@@ -1,7 +1,7 @@
 # Phase 06b: capabilities-block
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** done
 **Depends on:** phase-06a (done)
 **Estimated diff:** ~300 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -97,3 +97,57 @@ At review the architect will:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 06:00 (started)
+
+Task breakdown, in edit order:
+
+1. `src/daemon/executor/tool_hint.rs` (new): `tool_hint(cmd)` pure function, tests `a_hand_run_sbx_gets_a_tool_hint` and `a_hand_edit_of_the_config_gets_a_tool_hint`.
+2. `src/daemon/executor/dispatch_foreground.rs`: append the hint in `finish_run` beside `with_subshell_note`.
+3. `src/daemon/capabilities.rs` (new): `capabilities_block(config, mcp_servers)` pure function, tests `capabilities_name_the_sandbox_profiles`, `capabilities_say_when_the_sandbox_is_off`, `capabilities_list_the_mcp_servers`.
+4. `src/daemon/prompt.rs`: `PromptCtx` gains `&[McpServerStatus]`; both builders render `{capabilities_block}`; test `prompts_carry_the_capabilities_block`.
+5. `src/daemon/server/ask_helpers.rs`, `src/daemon/server/ask.rs`: thread `state.mcp.snapshot()` through `assemble_ask_prompts_off_runtime`.
+6. `src/daemon/mod.rs`, `src/daemon/executor/mod.rs`: `mod` lines. `CLAUDE.md`: Key files rows.
+7. Mutation checks, gates, end-to-end verification entry, commit.
+
+### Escalation — 2026-12-21 (hard fail, architect takeover)
+
+The executor stopped at turn 163 on `NoProgressStall` (100 read-only turns). It left a sound partial tree: `tool_hint.rs` with both tests passing, the `finish_run` hook, and `capabilities.rs` with its three tests. That tree did not compile:
+- `crate::mcp::supervisor` is private; the types are re-exported from `crate::mcp`.
+- It used a `profile_chat` field that does not exist.
+
+The second is a **spec bug**. The Design said the block names "the profile `wait: false` chat commands use (`[sandbox] profile`)". There is no such key: `[sandbox] profile` is the table of profiles, and a chat sandbox uses `profile_for(cfg, None)`, the default profile. The block now names only `script_profile`, and the test checks that.
+
+The takeover:
+- fixed the imports;
+- gave the block one `- ` line per item;
+- added `mcp_servers` to `PromptCtx` and rendered the block in both builders;
+- passed `state.mcp.snapshot()` from `handle_ask` through `assemble_ask_prompts_off_runtime` (the tests and `tests/prompt_eval.rs` / `tests/integration.rs` pass `&[]`);
+- added `prompts_carry_the_capabilities_block` and the two CLAUDE.md Key files rows.
+
+Mutations, each restored by `mutLib`:
+- `sbx` matched as a substring of the line: `a_hand_run_sbx_gets_a_tool_hint` FAILED (`test result: FAILED. 0 passed; 1 failed`);
+- every profile shown as `local`: `capabilities_name_the_sandbox_profiles` FAILED;
+- `{capabilities_block}` dropped from the subsequent-turn `format!`: `prompts_carry_the_capabilities_block` FAILED.
+
+Gates: fmt, build and clippy exit 0; `cargo test` exit 0, lib `4946 passed; 0 failed; 10 ignored`, every other `test result:` ok.
+
+End to end: the daemon ran in a throwaway HOME against a recording fake model, with a `PATH` shim `sbx` that fails, so no real sbx was touched. The config had `[sandbox] enabled = true`, `script_profile = "devbox"`, an empty `[sandbox.profile.devbox]`, and `[mcp.servers.broken] stdio = { command = "/bin/false" }`. The first request's user message carried:
+
+```
+[CAPABILITIES]
+- Sandbox: on; profiles: devbox (local); scheduled scripts use `devbox`; use `open_shell` with `sandbox`, `run_sandbox` and `inspect_sandbox` — not `sbx` in a shell
+- MCP servers: broken (failed/backoff)
+```
+
+The tool-result note was not exercised live: the fake model answers 400 and never calls a tool. Its unit tests and the `finish_run` wiring cover it.
+
+Real-HOME check: `find … -newer marker06b` printed nothing.
+
+### Review verdict — 2026-12-21
+
+- **Verdict:** escalated
+- **Bounces:** none (hard fail, taken over)
+- **Executor:** GLM-5.3-Flash (partial), then Claude Code (direct)
+- **Scope deviations:** `tests/prompt_eval.rs` and `tests/integration.rs` each gained `mcp_servers: &[]` (a struct-literal site the closed list missed).
+- **Calibration:** a spec that names a config key must check that the key exists (`[sandbox] profile` is the profile table). The closed list missed the `PromptCtx` literals in `tests/`.
