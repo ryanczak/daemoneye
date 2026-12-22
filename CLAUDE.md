@@ -357,8 +357,8 @@ in 2.17.0: a config holding one refuses to load.
   - The sandbox tools `inspect_sandbox`, `publish_port`,
     `unpublish_port` and `save_template` are core (always available).
   - Further profile keys: `env`, `env_file`, `workdir`, `user`,
-    `template`, `pull`, `publish`. They are checked by
-    `config/sandbox_template.rs`.
+    `template`, `pull`, `publish`, `memory`, `cpus`. They are checked by
+    `config/sandbox_template.rs` and `config/sandbox_limits.rs`.
 - **Chat `wait: false`** runs in a per-session sandbox `de-chat-<id>`; the
   dedicated shell closes after its completion message, and the hourly
   reaper removes a sandbox no shell uses once it has idled 600 s.

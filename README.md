@@ -318,7 +318,10 @@ With it:
   - the working directory and user its commands run with (`workdir`,
     `user`);
   - a base image (`template`, `pull`);
-  - ports to publish to `127.0.0.1` (`publish`). A ghost's sandbox uses the profile its agent names with
+  - ports to publish to `127.0.0.1` (`publish`);
+  - its own memory and CPU count (`memory`, `cpus`), falling back to
+    `[sandbox.limits]` for either it leaves unset — applied at the next
+    sandbox create, no restart. A ghost's sandbox uses the profile its agent names with
   `sandbox = "<profile>"` (none = the default profile; a profile that
   is not configured refuses the run); a
   scheduled script uses `[sandbox] script_profile`; chat uses the

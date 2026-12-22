@@ -120,9 +120,10 @@ file src/daemon/executor/shell_exec.rs 849
 # M50 12b — the cloud.platform and cloud.volumes keys, their doc comments,
 # the key-path split and the new config-error test push sandbox.rs past its
 # cap. M50 13a — CLOUD_SHAPES removed, the Included size added (970 -> 963).
-# M52 07a — the two profile keys (memory, cpus) and their doc comments push
+# M52 07a — the two profile keys (memory, cpus) and their doc comments, the
+# limit wiring in warnings() and the diagnostics classification push
 # sandbox.rs past its cap; the checks live in config/sandbox_limits.rs.
-file src/config/sandbox.rs 978
+file src/config/sandbox.rs 1015
 file src/daemon/executor/sbx_lifecycle.rs 818
 
 # M51 08a — the `approvals` row's wiring (the field, the gather arm and the

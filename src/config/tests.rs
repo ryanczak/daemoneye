@@ -1939,3 +1939,25 @@ fn an_old_prompt_key_warns_and_loads() {
         "the other key keeps its value"
     );
 }
+
+#[test]
+fn profile_limits_load_from_toml() {
+    let toml_src = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "sk-ant-test"
+            model    = "claude-sonnet-4-6"
+
+            [sandbox.profile.build]
+            memory = "8GiB"
+            cpus   = 6
+        "#;
+    let cfg: Config = toml::from_str(toml_src).unwrap();
+    let prof = cfg.sandbox.profile.get("build").expect("profile present");
+    assert_eq!(
+        prof.memory,
+        Some(crate::config::ByteSize::from_bytes(8 * 1024 * 1024 * 1024)),
+        "memory = \"8GiB\" loads as 8 GiB"
+    );
+    assert_eq!(prof.cpus, Some(6.0), "cpus = 6 loads as 6.0");
+}
