@@ -38,7 +38,7 @@ test src/cli/status_bar_tests.rs 2008
 # CloudPlan platform / volumes fields, their copy in cloud_plan and the
 # --platform / -v flags in the cloud create arm. M50 13a — the cloud size
 # goes to sbx as --type and CLOUD_SHAPES is gone (950 -> 937). M52 07a —
-# the profile-limit override tests push sbx.rs past its cap.
+# from_profile's doc comment names the profile override (+2).
 file src/shell/sbx.rs 939
 # M49 phase-01 — the six v0.56.0 fixture-backed parser tests grew the file
 # past its cap; production is untouched. M49 phase-07a adds the two naming /
@@ -120,10 +120,10 @@ file src/daemon/executor/shell_exec.rs 849
 # M50 12b — the cloud.platform and cloud.volumes keys, their doc comments,
 # the key-path split and the new config-error test push sandbox.rs past its
 # cap. M50 13a — CLOUD_SHAPES removed, the Included size added (970 -> 963).
-# M52 07a — the two profile keys (memory, cpus) and their doc comments, the
-# limit wiring in warnings() and the diagnostics classification push
-# sandbox.rs past its cap; the checks live in config/sandbox_limits.rs.
-file src/config/sandbox.rs 1015
+# M52 07a — the two profile keys (memory, cpus) and their doc comments
+# (963 -> 981); the checks live in config/sandbox_limits.rs and ride the
+# template path in template_warnings_matching.
+file src/config/sandbox.rs 981
 file src/daemon/executor/sbx_lifecycle.rs 818
 
 # M51 08a — the `approvals` row's wiring (the field, the gather arm and the

@@ -610,22 +610,6 @@ impl SandboxConfig {
         let publish_problems = self.publish_warnings();
         let env_problems = self.env_warnings();
         let template_problems = self.template_warnings();
-        let limit_problems: Vec<(String, String, String, Severity)> = {
-            let mut out = Vec::new();
-            let mut names: Vec<&String> = self.profile.keys().collect();
-            names.sort();
-            for name in names {
-                out.extend(
-                    crate::config::sandbox_limits::profile_limit_problems(
-                        name,
-                        &self.profile[name.as_str()],
-                    )
-                    .into_iter()
-                    .map(|(key, message, severity)| (name.clone(), key, message, severity)),
-                );
-            }
-            out
-        };
         self.warnings()
             .into_iter()
             .map(|message| {
@@ -694,22 +678,6 @@ impl SandboxConfig {
                         path = path.key(segment);
                     }
                     return Diagnostic::new(*severity, path, file, message);
-                }
-                // Limit problems, the same way: always an Error at
-                // sandbox.profile.<name>.memory or .cpus.
-                if let Some((profile, key, _, _)) =
-                    limit_problems.iter().find(|(_, _, m, _)| *m == message)
-                {
-                    return Diagnostic::new(
-                        Severity::Error,
-                        KeyPath::new()
-                            .key("sandbox")
-                            .key("profile")
-                            .key(profile)
-                            .key(key),
-                        file,
-                        message,
-                    );
                 }
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
@@ -875,7 +843,7 @@ impl SandboxConfig {
         out
     }
 
-    /// One profile's template problems, as
+    /// One profile's template and limit problems, as
     /// `(profile name, key, message, severity)` tuples.
     fn template_warnings_matching(
         &self,
@@ -884,6 +852,9 @@ impl SandboxConfig {
     ) -> Vec<(String, String, String, super::diagnostic::Severity)> {
         crate::config::sandbox_template::profile_template_problems(name, profile)
             .into_iter()
+            .chain(crate::config::sandbox_limits::profile_limit_problems(
+                name, profile,
+            ))
             .map(|(key, message, severity)| (name.to_string(), key, message, severity))
             .collect()
     }
@@ -951,11 +922,6 @@ impl SandboxConfig {
                 self.template_warnings_matching(name, profile)
                     .into_iter()
                     .map(|(_, _, message, _)| message),
-            );
-            out.extend(
-                crate::config::sandbox_limits::profile_limit_problems(name, profile)
-                    .into_iter()
-                    .map(|(_, message, _)| message),
             );
             if let Some(cloud) = &profile.cloud
                 && cloud.ttl.get().is_zero()
