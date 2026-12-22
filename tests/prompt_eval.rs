@@ -443,14 +443,16 @@ fn the_first_call_decides() {
 #[test]
 fn load_tools_passes_only_for_an_accepted_group() {
     let file = load_cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES));
+    // The config tools are core (06a), so a config-set pass is the model
+    // calling the tool, not loading the group first.
     let case = file
         .cases
         .iter()
         .find(|c| c.id == "config-set")
         .expect("config-set");
     let loads = |groups: &[&str]| first_call(vec![load_tools(groups)]);
-    assert!(passes(case, &loads(&["config"])));
-    assert!(passes(case, &loads(&["runs", "config"])));
+    assert!(!passes(case, &loads(&["config"])));
+    assert!(!passes(case, &loads(&["runs", "config"])));
     assert!(!passes(case, &loads(&["runs"])));
     assert!(!passes(case, &loads(&[])));
     assert!(!passes(case, &first_call(vec![run_command()])));
