@@ -83,3 +83,75 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 5. `src/agents/mod.rs` doc comment on `AgentConfig.prompt` only.
 6. `src/ai/tools/defs.rs`: `create_agent`'s `prompt` parameter description.
 7. Gates + the two mutation checks + end-to-end evidence.
+### Update — 2026-12-22 19:20 (end-to-end verification)
+
+**Acceptance criterion 1** — the four named tests exist:
+
+```
+$ for t in system_prompt_for_text_puts_the_text_before_the_base a_ghost_runs_in_its_agents_prompt a_ghost_with_no_agent_prompt_keeps_the_configured_role a_ghost_whose_agent_is_gone_keeps_the_configured_role; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done; echo "criterion-1-exit: $?"
+criterion-1-exit: 0
+```
+
+(no `missing:` lines; nothing printed)
+
+**Acceptance criterion 2** — the old description text is gone:
+
+```
+$ grep -c "default SRE prompt" src/ai/tools/defs.rs src/agents/mod.rs
+src/ai/tools/defs.rs:0
+src/agents/mod.rs:0
+```
+
+(grep exits 1 = no match anywhere, i.e. `0` in both files)
+
+**Acceptance criterion 3** — each named test run once:
+
+```
+$ timeout 300 cargo test --lib -- system_prompt_for_text_puts_the_text_before_the_base
+test config::roles::tests::system_prompt_for_text_puts_the_text_before_the_base ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.01s
+
+$ timeout 300 cargo test --lib -- a_ghost_runs_in_its_agents_prompt
+test daemon::ghost::ghost_prompt_agent_role_tests::a_ghost_runs_in_its_agents_prompt ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.04s
+
+$ timeout 300 cargo test --lib -- a_ghost_with_no_agent_prompt_keeps_the_configured_role
+test daemon::ghost::ghost_prompt_agent_role_tests::a_ghost_with_no_agent_prompt_keeps_the_configured_role ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.05s
+
+$ timeout 300 cargo test --lib -- a_ghost_whose_agent_is_gone_keeps_the_configured_role
+test daemon::ghost::ghost_prompt_agent_role_tests::a_ghost_whose_agent_is_gone_keeps_the_configured_role ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.04s
+```
+
+**Gates:**
+
+```
+$ cargo fmt --all -- --check && echo "fmt: exit 0"
+fmt: exit 0
+$ cargo build   → Finished `dev` profile
+$ cargo clippy --all-targets --all-features -- -D warnings   → Finished `dev` profile
+$ cargo test → 17 suites, all "test result: ok … 0 failed"; failing suites: 0
+```
+
+**Mutation check 1** — `system_base_for` always uses the configured role
+(early return past the agent lookup; file copied first, restored from the
+copy, confirmed with `cmp`):
+
+```
+failures:
+    daemon::ghost::ghost_prompt_agent_role_tests::a_ghost_runs_in_its_agents_prompt
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.03s
+```
+
+**Mutation check 2** — the agent's prompt used even when it is empty
+(`Ok(agent) => Some(agent.prompt)`; file copied first, restored from the
+copy, confirmed with `cmp`):
+
+```
+failures:
+    daemon::ghost::ghost_prompt_agent_role_tests::a_ghost_with_no_agent_prompt_keeps_the_configured_role
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4975 filtered out; finished in 0.03s
+```

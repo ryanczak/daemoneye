@@ -12,12 +12,11 @@ pub(super) struct GhostPrompt {
     pub steps: Vec<String>,
 }
 
-pub(super) fn build_ghost_prompt(
-    session_id: &str,
-    sessions: &SessionStore,
-    config: &Config,
-) -> GhostPrompt {
-    let prompt_name = config.ai.role.clone();
+/// The system prompt's base for one ghost start: the ghost's agent's
+/// non-empty prompt in place of the configured role's text, with the
+/// configured role kept when there is no agent, the prompt is empty, or
+/// the agent cannot be loaded.
+fn system_base_for(session_id: &str, sessions: &SessionStore, prompt_name: &str) -> String {
     let agent_prompt = with_sessions(sessions, |store| {
         store
             .get(session_id)
@@ -40,12 +39,20 @@ pub(super) fn build_ghost_prompt(
             None
         }
     });
-    let system_base = match agent_prompt {
+    match agent_prompt {
         Some(prompt) => crate::config::system_prompt_for_text(&prompt),
-        None => crate::config::system_prompt(&prompt_name),
-    };
-    let sys_context = get_or_init_sys_context();
+        None => crate::config::system_prompt(prompt_name),
+    }
+}
 
+pub(super) fn build_ghost_prompt(
+    session_id: &str,
+    sessions: &SessionStore,
+    config: &Config,
+) -> GhostPrompt {
+    let prompt_name = config.ai.role.clone();
+    let system_base = system_base_for(session_id, sessions, &prompt_name);
+    let sys_context = get_or_init_sys_context();
     let daemon_ceiling = config.ghost.max_ghost_turns;
     let (approved_scripts, run_with_sudo, max_ghost_turns, ssh_target, auto_approve_commands) =
         with_sessions(sessions, |store| {
