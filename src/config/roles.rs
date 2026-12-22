@@ -30,10 +30,13 @@ pub fn builtin_role_of(name: &str) -> Option<&'static str> {
 
 /// The role's text: the file `etc/prompts/<name>.md` when it exists, else
 /// the built-in for a role that ships. `None` for a name that fails
-/// `check_role_name`, or that has neither a file nor a built-in.
+/// `validate_path_name`, or that has neither a file nor a built-in.
 pub fn role_text(name: &str) -> Option<String> {
-    // An invalid name would join into a path outside etc/prompts/.
-    check_role_name(name).ok()?;
+    // An invalid name would join into a path outside etc/prompts/. The
+    // read path accepts every name `validate_path_name` takes — a
+    // hand-made `Upper.md` has text; the write paths and the CLI's
+    // create, edit and delete keep the stricter `check_role_name`.
+    crate::util::validate_path_name("role name", name).ok()?;
     match std::fs::read_to_string(prompts_dir_role_file(name)) {
         Ok(text) => Some(text),
         Err(_) => builtin_role_text(name).map(str::to_string),
@@ -98,7 +101,7 @@ pub const MAX_ROLE_BYTES: usize = 16 * 1024;
 /// [`MAX_ROLE_BYTES`].
 pub fn check_role_content(content: &str) -> Result<(), String> {
     if content.trim().is_empty() {
-        return Err("the content is empty".to_string());
+        return Err("the content is empty.".to_string());
     }
     if content.len() > MAX_ROLE_BYTES {
         return Err(format!(
@@ -328,6 +331,19 @@ mod tests {
 
         assert_eq!(role_text("nope"), None, "no file, no built-in");
         assert_eq!(role_text("../x"), None, "a traversing name has no text");
+    }
+
+    #[test]
+    fn role_text_reads_a_hand_made_role_with_capitals() {
+        let (_guard, _home) = crate::test_home();
+        std::fs::create_dir_all(prompts_dir()).unwrap();
+        std::fs::write(prompts_dir().join("Upper.md"), "hand-made role\n").unwrap();
+
+        assert_eq!(
+            role_text("Upper"),
+            Some("hand-made role\n".to_string()),
+            "a name validate_path_name takes has text, whatever its case"
+        );
     }
 
     #[test]

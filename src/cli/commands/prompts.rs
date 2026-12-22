@@ -212,17 +212,13 @@ fn run_editor(editor: &str, path: &std::path::Path) -> Result<(), String> {
 
 /// `daemoneye prompts show <role>`: the role's text — its file, or the
 /// built-in when there is no file. An unknown name exits 2 and names
-/// `daemoneye prompts list`.
-pub fn prompts_show(role: &str) -> Result<i32> {
+/// `daemoneye prompts list`. Returns the text to print (stdout text, or
+/// the stderr refusal prefixed for the caller's channel is distinguished
+/// by the pair) — the core returns `(text, exit)` and never prints.
+pub fn prompts_show(role: &str) -> Result<(String, i32, bool)> {
     match editable_text(role, "run `daemoneye prompts list`") {
-        Ok(text) => {
-            print!("{text}");
-            Ok(0)
-        }
-        Err((text, code)) => {
-            eprint!("{text}");
-            Ok(code)
-        }
+        Ok(text) => Ok((text, 0, false)),
+        Err((text, code)) => Ok((text, code, true)),
     }
 }
 
@@ -243,15 +239,22 @@ fn from_source(from: &str) -> Result<String> {
 /// `daemoneye prompts create <name> [--from <file>]`: write a new role.
 /// The name and content checks run first; an existing role (a file, or a
 /// built-in name) is refused with a pointer to `edit`; an empty result
-/// writes nothing. All refusals exit 1.
-pub fn prompts_create(name: &str, from: Option<&str>, editor: &str) -> Result<i32> {
+/// writes nothing. All refusals exit 1. The core returns
+/// `(text, exit, is_stderr)` and never prints.
+pub fn prompts_create(name: &str, from: Option<&str>, editor: &str) -> Result<(String, i32, bool)> {
     if let Err(e) = check_role_name(name) {
-        eprintln!("✗ '{name}' is not a valid role name: {e}");
-        return Ok(1);
+        return Ok((
+            format!("✗ '{name}' is not a valid role name: {e}\n"),
+            1,
+            true,
+        ));
     }
     if role_text(name).is_some() {
-        eprintln!("✗ '{name}' already exists — edit it with `daemoneye prompts edit {name}`");
-        return Ok(1);
+        return Ok((
+            format!("✗ '{name}' already exists — edit it with `daemoneye prompts edit {name}`\n"),
+            1,
+            true,
+        ));
     }
     let content = match from {
         Some(source) => from_source(source)?,
@@ -262,8 +265,7 @@ pub fn prompts_create(name: &str, from: Option<&str>, editor: &str) -> Result<i3
                 .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
             if let Err(e) = run_editor(editor, &path) {
                 let _ = std::fs::remove_file(&path);
-                eprintln!("✗ {e}");
-                return Ok(1);
+                return Ok((format!("✗ {e}\n"), 1, true));
             }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             let _ = std::fs::remove_file(&path);
@@ -271,56 +273,48 @@ pub fn prompts_create(name: &str, from: Option<&str>, editor: &str) -> Result<i3
         }
     };
     if let Err(e) = check_role_content(&content) {
-        eprintln!("✗ '{name}' was not written: {e}");
-        return Ok(1);
+        return Ok((format!("✗ '{name}' was not written: {e}\n"), 1, true));
     }
     let path = role_file(name);
     atomic_write(&path, &content)
         .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
-    println!("✓ wrote {}", path.display());
-    Ok(0)
+    Ok((format!("✓ wrote {}\n", path.display()), 0, false))
 }
 
 /// `daemoneye prompts edit <name>`: the editor opens on a copy of the
 /// role's text in `etc/prompts/.<name>.md.edit`; when it changed and
 /// passes the content check, it is renamed onto the role file. The `.edit`
 /// copy is removed on every path. "No change" exits 0; an empty or too
-/// large result exits 1; an unknown name exits 2 and names `create`.
-pub fn prompts_edit(name: &str, editor: &str) -> Result<i32> {
+/// large result exits 1; an unknown name exits 2 and names `create`. The
+/// core returns `(text, exit, is_stderr)` and never prints.
+pub fn prompts_edit(name: &str, editor: &str) -> Result<(String, i32, bool)> {
     let unknown_hint = "create it with `daemoneye prompts create`";
     let original = match editable_text(name, unknown_hint) {
         Ok(text) => text,
-        Err((text, code)) => {
-            eprint!("{text}");
-            return Ok(code);
-        }
+        Err((text, code)) => return Ok((text, code, true)),
     };
     let edit_path = prompts_dir().join(format!(".{name}.md.edit"));
     let cleanup = |p: &std::path::Path| {
         let _ = std::fs::remove_file(p);
     };
-    let result: Result<i32> = (|| {
+    let result: Result<(String, i32, bool)> = (|| {
         std::fs::write(&edit_path, &original)
             .map_err(|e| anyhow::anyhow!("writing {}: {e}", edit_path.display()))?;
         if let Err(e) = run_editor(editor, &edit_path) {
-            eprintln!("✗ {e}");
-            return Ok(1);
+            return Ok((format!("✗ {e}\n"), 1, true));
         }
         let edited = std::fs::read_to_string(&edit_path)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", edit_path.display()))?;
         if edited == original {
-            println!("no change");
-            return Ok(0);
+            return Ok(("no change\n".to_string(), 0, false));
         }
         if let Err(e) = check_role_content(&edited) {
-            eprintln!("✗ '{name}' was not written: {e}");
-            return Ok(1);
+            return Ok((format!("✗ '{name}' was not written: {e}\n"), 1, true));
         }
         let path = role_file(name);
         atomic_write(&path, &edited)
             .map_err(|e| anyhow::anyhow!("writing {}: {e}", path.display()))?;
-        println!("✓ wrote {}", path.display());
-        Ok(0)
+        Ok((format!("✓ wrote {}\n", path.display()), 0, false))
     })();
     cleanup(&edit_path);
     result
@@ -331,50 +325,71 @@ pub fn prompts_edit(name: &str, editor: &str) -> Result<i32> {
 /// (exit 0), or refused. A remove or restore asks `y/N` on a terminal;
 /// off a terminal without `--yes` it refuses, as `daemoneye skill remove`
 /// does.
-pub fn prompts_delete(name: &str, yes: bool, configured: &str) -> Result<i32> {
+pub fn prompts_delete(name: &str, yes: bool, configured: &str) -> Result<(String, i32, bool)> {
+    let refuse_off_terminal = |verb: &str| {
+        if !crate::cli::commands::skill::stdin_is_terminal() {
+            Some(Ok((
+                format!(
+                    "refusing to {verb} off a terminal without --yes; pass --yes to skip the \
+                     question"
+                ),
+                1,
+                true,
+            )))
+        } else {
+            None
+        }
+    };
     match delete_plan(name, configured) {
-        DeletePlan::Nothing { message } => {
-            println!("{message}");
-            Ok(0)
-        }
-        DeletePlan::Refused { message } => {
-            eprintln!("{message}");
-            Ok(1)
-        }
-        plan @ (DeletePlan::Remove { .. } | DeletePlan::Restore { .. }) => {
+        DeletePlan::Nothing { message } => Ok((message, 0, false)),
+        DeletePlan::Refused { message } => Ok((message, 1, true)),
+        DeletePlan::Remove { path } => {
             if !yes {
-                if !crate::cli::commands::skill::stdin_is_terminal() {
-                    return crate::cli::commands::skill::off_terminal_refusal("delete a role");
+                if let Some(refusal) = refuse_off_terminal("delete a role") {
+                    return refusal;
                 }
-                let question = match &plan {
-                    DeletePlan::Restore { name } => {
-                        format!("Restore the built-in role '{name}' to its shipped text? [y/N]")
-                    }
-                    DeletePlan::Remove { path } => {
-                        format!("Delete {}? [y/N]", path.display())
-                    }
-                    _ => unreachable!("matched above"),
-                };
+                let question = format!("Delete {}? [y/N]", path.display());
                 if !crate::cli::commands::skill::confirm(&question) {
-                    println!("Cancelled.");
-                    return Ok(1);
+                    return Ok(("Cancelled.".to_string(), 1, false));
                 }
             }
-            match plan {
-                DeletePlan::Remove { path } => {
-                    std::fs::remove_file(&path)
-                        .map_err(|e| anyhow::anyhow!("removing {}: {e}", path.display()))?;
-                    println!("✓ deleted {}", path.display());
+            std::fs::remove_file(&path)
+                .map_err(|e| anyhow::anyhow!("removing {}: {e}", path.display()))?;
+            Ok((format!("✓ deleted {}", path.display()), 0, false))
+        }
+        DeletePlan::Restore { name: builtin } => {
+            if !yes {
+                if let Some(refusal) = refuse_off_terminal("restore a built-in role") {
+                    return refusal;
                 }
-                DeletePlan::Restore { name } => {
-                    crate::config::restore_builtin_role(&name)?;
-                    println!("✓ restored the built-in role '{name}' to its shipped text");
+                let question =
+                    format!("Restore the built-in role '{builtin}' to its shipped text? [y/N]");
+                if !crate::cli::commands::skill::confirm(&question) {
+                    return Ok(("Cancelled.".to_string(), 1, false));
                 }
-                _ => unreachable!("matched above"),
             }
-            Ok(0)
+            crate::config::restore_builtin_role(&builtin)?;
+            Ok((
+                format!("✓ restored the built-in role '{builtin}' to its shipped text"),
+                0,
+                false,
+            ))
         }
     }
+}
+
+/// Print the core's text on its channel and exit with its code. The only
+/// place the `prompts` verbs print and exit; the cores return
+/// `(text, exit, is_stderr)`.
+fn emit(text: &str, code: i32, stderr: bool) -> ! {
+    if stderr {
+        eprint!("{text}");
+    } else {
+        print!("{text}");
+    }
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    process::exit(code)
 }
 
 /// `daemoneye prompts …` — dispatch the group's subcommands. The only place
@@ -383,33 +398,21 @@ pub fn run_prompts_cmd(cmd: Option<PromptsCommands>) -> Result<()> {
     match cmd {
         None | Some(PromptsCommands::List) => crate::cli::local_cmds::run_prompts(),
         Some(PromptsCommands::Show { role }) => {
-            let code = prompts_show(&role)?;
-            if code != 0 {
-                process::exit(code);
-            }
-            Ok(())
+            let (text, code, stderr) = prompts_show(&role)?;
+            emit(&text, code, stderr);
         }
         Some(PromptsCommands::Create { name, from }) => {
-            let code = prompts_create(&name, from.as_deref(), &editor_command())?;
-            if code != 0 {
-                process::exit(code);
-            }
-            Ok(())
+            let (text, code, stderr) = prompts_create(&name, from.as_deref(), &editor_command())?;
+            emit(&text, code, stderr);
         }
         Some(PromptsCommands::Edit { name }) => {
-            let code = prompts_edit(&name, &editor_command())?;
-            if code != 0 {
-                process::exit(code);
-            }
-            Ok(())
+            let (text, code, stderr) = prompts_edit(&name, &editor_command())?;
+            emit(&text, code, stderr);
         }
         Some(PromptsCommands::Delete { name, yes }) => {
             let configured = crate::config::current().ai.role.clone();
-            let code = prompts_delete(&name, yes, &configured)?;
-            if code != 0 {
-                process::exit(code);
-            }
-            Ok(())
+            let (text, code, stderr) = prompts_delete(&name, yes, &configured)?;
+            emit(&text, code, stderr);
         }
         Some(PromptsCommands::Export { role }) => {
             use std::io::Write;
@@ -592,19 +595,55 @@ mod tests {
         std::fs::create_dir_all(prompts_dir()).unwrap();
         std::fs::write(role_file("sre"), "an edited sre role\n").unwrap();
 
-        let code = prompts_show("sre").expect("show of an edited role is Ok");
+        let (text, code, stderr) = prompts_show("sre").expect("show of an edited role is Ok");
         assert_eq!(code, 0);
-        assert_eq!(
-            std::fs::read_to_string(role_file("sre")).unwrap(),
-            "an edited sre role\n"
-        );
+        assert!(!stderr);
+        assert_eq!(text, "an edited sre role\n", "the file's text is shown");
         std::fs::remove_file(role_file("sre")).unwrap();
 
-        let code = prompts_show("sre").expect("show of a built-in is Ok");
+        let (text, code, stderr) = prompts_show("sre").expect("show of a built-in is Ok");
         assert_eq!(code, 0);
+        assert!(!stderr);
+        assert_eq!(
+            text,
+            builtin_role_of("sre").unwrap_or_default(),
+            "without a file, the built-in text is shown"
+        );
 
-        let code = prompts_show("nosuchrole").expect("show of an unknown role returns Ok");
-        assert_eq!(code, 2, "an unknown name exits 2");
+        let (text, code, stderr) = prompts_show("nosuchrole").expect("show returns Ok");
+        assert_eq!(code, 2, "an unknown name exits 2: {text}");
+        assert!(stderr, "the refusal goes to stderr");
+        assert!(
+            text.contains("prompts list"),
+            "the refusal names `daemoneye prompts list`: {text}"
+        );
+    }
+
+    #[test]
+    fn prompts_show_returns_the_file_text_not_the_built_in() {
+        let (_guard, _home) = crate::test_home();
+        std::fs::create_dir_all(prompts_dir()).unwrap();
+        std::fs::write(role_file("sre"), "the user's sre role\n").unwrap();
+
+        let (text, code, _) = prompts_show("sre").expect("show is Ok");
+        assert_eq!(code, 0);
+        assert!(
+            text.contains("the user's sre role"),
+            "the edited file's text is in the result: {text}"
+        );
+        assert!(
+            !text.contains(&builtin_first_line("sre")),
+            "the built-in's first line is not in the result: {text}"
+        );
+    }
+
+    fn builtin_first_line(name: &str) -> String {
+        builtin_role_of(name)
+            .unwrap_or_default()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
     }
 
     #[test]
@@ -614,18 +653,27 @@ mod tests {
         let src = home.path().join("src.md");
         std::fs::write(&src, "You are the on-call engineer.\n").unwrap();
 
-        let code = prompts_create("oncall", Some(src.to_str().unwrap()), "false")
+        let (text, code, _) = prompts_create("oncall", Some(src.to_str().unwrap()), "false")
             .expect("create --from is Ok");
         assert_eq!(code, 0);
+        assert!(
+            text.contains("oncall.md"),
+            "the result names the file: {text}"
+        );
         assert_eq!(
             std::fs::read_to_string(role_file("oncall")).unwrap(),
             "You are the on-call engineer.\n"
         );
 
         // A second create of the same name is refused and changes nothing.
-        let code = prompts_create("oncall", Some(src.to_str().unwrap()), "false")
+        let (text, code, stderr) = prompts_create("oncall", Some(src.to_str().unwrap()), "false")
             .expect("the refused create still returns Ok");
         assert_eq!(code, 1);
+        assert!(stderr);
+        assert!(
+            text.contains("already exists") && text.contains("edit"),
+            "the refusal points to edit: {text}"
+        );
         assert_eq!(
             std::fs::read_to_string(role_file("oncall")).unwrap(),
             "You are the on-call engineer.\n",
@@ -634,8 +682,14 @@ mod tests {
 
         // A create of a built-in name is refused too. The seeding wrote
         // sre.md; the refusal must leave it at the shipped text.
-        let code = prompts_create("sre", Some(src.to_str().unwrap()), "false").expect("Ok");
+        let (text, code, stderr) =
+            prompts_create("sre", Some(src.to_str().unwrap()), "false").expect("Ok");
         assert_eq!(code, 1);
+        assert!(stderr);
+        assert!(
+            text.contains("already exists"),
+            "a built-in name is refused like any existing role: {text}"
+        );
         assert_eq!(
             std::fs::read_to_string(role_file("sre")).unwrap(),
             builtin_role_of("sre").unwrap_or_default(),
@@ -653,8 +707,12 @@ mod tests {
         std::fs::write(&editor, "#!/bin/sh\nprintf 'the new text\\n' > \"$1\"\n").unwrap();
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let code = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
+        let (text, code, _) = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
         assert_eq!(code, 0);
+        assert!(
+            text.contains("oncall.md"),
+            "the result names the file: {text}"
+        );
         assert_eq!(
             std::fs::read_to_string(role_file("oncall")).unwrap(),
             "the new text\n",
@@ -676,8 +734,12 @@ mod tests {
         std::fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let code = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
+        let (text, code, _) = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
         assert_eq!(code, 0);
+        assert!(
+            text.contains("no change"),
+            "the result says no change: {text}"
+        );
         assert_eq!(
             std::fs::read_to_string(role_file("oncall")).unwrap(),
             "the old text\n",
@@ -690,6 +752,37 @@ mod tests {
     }
 
     #[test]
+    fn prompts_edit_with_no_change_says_so_and_keeps_the_file() {
+        let (_guard, home) = crate::test_home();
+        std::fs::create_dir_all(prompts_dir()).unwrap();
+        let path = role_file("oncall");
+        std::fs::write(&path, "the old text\n").unwrap();
+
+        let editor = home.path().join("noop.sh");
+        std::fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (text, code, _) = prompts_edit("oncall", editor.to_str().unwrap()).expect("edit is Ok");
+        assert_eq!(code, 0, "{text}");
+        assert!(
+            text.contains("no change"),
+            "the text says no change: {text}"
+        );
+        let meta = std::fs::metadata(&path).unwrap_or_else(|e| panic!("stat the role file: {e}"));
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().ino(),
+            meta.ino(),
+            "the role file was not rewritten: its inode is unchanged"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "the old text\n",
+            "the role file's text is unchanged"
+        );
+    }
+
+    #[test]
     fn prompts_delete_removes_a_custom_role_and_restores_a_built_in() {
         let (_guard, _home) = crate::test_home();
         std::fs::create_dir_all(prompts_dir()).unwrap();
@@ -698,12 +791,14 @@ mod tests {
         let shipped = builtin_role_of("sre").unwrap_or_default();
         std::fs::write(role_file("sre"), "an edited sre role\n").unwrap();
 
-        let code = prompts_delete("oncall", true, "").expect("the delete is Ok");
+        let (text, code, _) = prompts_delete("oncall", true, "").expect("the delete is Ok");
         assert_eq!(code, 0);
+        assert!(text.contains("deleted"), "{text}");
         assert!(!custom.exists(), "the custom role's file is gone");
 
-        let code = prompts_delete("sre", true, "").expect("the restore is Ok");
+        let (text, code, _) = prompts_delete("sre", true, "").expect("the restore is Ok");
         assert_eq!(code, 0);
+        assert!(text.contains("restored"), "{text}");
         assert_eq!(
             std::fs::read_to_string(role_file("sre")).unwrap(),
             shipped,
@@ -718,8 +813,14 @@ mod tests {
         let custom = role_file("oncall");
         std::fs::write(&custom, "You are the on-call engineer.\n").unwrap();
 
-        let code = prompts_delete("oncall", true, "oncall").expect("the refusal still returns Ok");
+        let (text, code, stderr) =
+            prompts_delete("oncall", true, "oncall").expect("the refusal still returns Ok");
         assert_eq!(code, 1);
+        assert!(stderr);
+        assert!(
+            text.contains("configured"),
+            "the refusal names the config: {text}"
+        );
         assert!(custom.exists(), "the configured role's file stays");
     }
 }
