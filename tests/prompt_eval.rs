@@ -97,6 +97,8 @@ struct Report {
     date: String,
     provider: String,
     model: String,
+    #[serde(default)]
+    role: String,
     system_prompt_bytes: usize,
     cases: Vec<CaseResult>,
     passes: usize,
@@ -301,7 +303,8 @@ async fn prompt_eval_live() {
         entry.effective_base_url(),
         entry.effective_max_tokens(),
     );
-    let system_prompt = daemoneye::config::system_prompt(&config.ai.role);
+    let role = var("DAEMONEYE_PROMPT_EVAL_ROLE", &config.ai.role);
+    let system_prompt = daemoneye::config::system_prompt(&role);
     let file = load_cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES));
 
     let mut results = Vec::new();
@@ -325,14 +328,20 @@ async fn prompt_eval_live() {
         date: chrono::Local::now().to_rfc3339(),
         provider: entry.provider.name().to_string(),
         model: entry.model.clone(),
+        role: role.clone(),
         system_prompt_bytes: system_prompt.len(),
         passes: results.iter().map(|c| c.passes).sum(),
         tries: results.iter().map(|c| c.tries.len()).sum(),
         cases: results,
     };
     println!(
-        "total {}/{}  model {}/{}  system prompt {} bytes",
-        report.passes, report.tries, report.provider, report.model, report.system_prompt_bytes
+        "total {}/{}  model {}/{}  role {}  system prompt {} bytes",
+        report.passes,
+        report.tries,
+        report.provider,
+        report.model,
+        report.role,
+        report.system_prompt_bytes
     );
     std::fs::create_dir_all(report_dir()).expect("report dir");
     let path = report_dir().join(format!("{label}.json"));
@@ -488,6 +497,7 @@ fn the_report_compares_with_a_baseline() {
         date: "2026-12-21".to_string(),
         provider: "openai".to_string(),
         model: "m".to_string(),
+        role: "daemoneye".to_string(),
         system_prompt_bytes: 1,
         passes: cases.iter().map(|c| c.passes).sum(),
         tries: cases.iter().map(|c| c.tries.len()).sum(),
