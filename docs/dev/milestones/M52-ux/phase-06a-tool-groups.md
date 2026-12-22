@@ -93,3 +93,77 @@ Task list, in edit order:
 7. `CLAUDE.md` + `README.md` — tool tables, counts, `edit_file` rows.
 8. `tests/doc_truth.rs` — only pins this phase moves.
 9. The three named tests + Fact-2 test updates; then fmt/build/clippy/test, mutation checks, evidence.
+
+### Update — 2026-12-22 04:26 (end-to-end verification)
+
+Every acceptance criterion was run once against the real artifacts, from
+`bash -c '…'`, in one session, after the final `cargo fmt --all` /
+`cargo build` / `cargo clippy --all-targets --all-features -- -D warnings` /
+`cargo test` sequence (all four clean; the full `cargo test` run is 17
+`test result:` lines, all `ok.`).
+
+**AC1 — the three named tests exist and run** (command printed nothing = pass):
+
+```
+$ for t in config_and_sandbox_tools_are_core every_deferred_group_says_when_to_use_it loading_a_core_group_is_not_an_error; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done
+$ # no output
+$ cargo test --lib config_and_sandbox_tools_are_core
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4950 filtered out; finished in 0.00s
+$ cargo test --lib every_deferred_group
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4950 filtered out; finished in 0.01s
+$ cargo test --lib loading_a_core_group
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4950 filtered out; finished in 0.02s
+```
+
+**AC2 — no `ToolDef` carries the `config` or `sandboxes` group:**
+
+```
+$ grep -cE 'deferred_group: Some\("(config|sandboxes)"\)' src/ai/tools/defs.rs
+0
+```
+
+**AC3 — preservation: no failing `test result:` line in the full suite:**
+
+```
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0
+$ cargo test 2>&1 | grep -c 'test result'
+17
+```
+
+(The transcript above is `.rexymcp/output/e2e-06a-acceptance.txt`, captured
+mechanically in one run.)
+
+**The rendered catalog the model now sees** (captured by
+`e2e_load_tools_catalog_text`, the same text `render_anthropic` / `render_openai`
+/ `render_gemini` put in `load_tools`' description):
+
+```
+Load an additional group of tools into your available tool set for the rest of this session. Some tools are not loaded by default to save context; call this to enable a group, then call the tools it contains. The groups below say when to load each. The config and sandbox tools are always available. Pass `groups` as an array of group names.
+
+Available groups:
+  - scripts: use when asked to read or list the scripts a runbook can run (list_scripts, read_script)
+  - runbooks: use when asked to read or list the runbooks a ghost can follow (read_runbook, list_runbooks)
+  - kits: use when asked what a kit contains or to read kit files (read_kit, list_kits)
+  - runs: use when asked what a ghost or scheduled run did, turn by turn (run_log_tail, run_log_search, get_turn)
+  - memory: use when asked to delete a memory entry (search is core) (delete_memory)
+  - history: use when asked to read the recorded command log of a past shell (list_shell_logs, read_shell_log)
+  - agents: use when asked to create, list or delegate to a named agent profile (create_agent, read_agent, list_agents, delete_agent)
+  - fit: use when asked to trial or apply a sandbox profile fit for a workload (trial_sandbox, apply_sandbox_fit)
+  - skills: use when asked to install, update, remove or write a skill (list_skills, install_skill, update_skill, remove_skill, write_skill)
+```
+
+**Mutation checks** (each run once under `timeout 300`; file copied first,
+restored from the copy, `cmp` confirmed identical):
+
+1. Dropped the `runs` "use when" entry from `GROUP_USE_WHEN`
+   (`src/ai/tools/schema.rs`) →
+   `ai::tools::dispatch::tests::every_deferred_group_says_when_to_use_it` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4949 filtered out; finished in 0.00s`.
+2. `run_load_tools` treated `config` as unknown again
+   (`src/daemon/executor/dispatch_meta.rs`, the core-group branch disabled) →
+   `daemon::executor::dispatch_meta::core_group_tests::loading_a_core_group_is_not_an_error` FAILED:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4949 filtered out; finished in 0.01s`.
+
+Both restored files verified byte-identical with `cmp`, and both tests green
+again afterwards.
