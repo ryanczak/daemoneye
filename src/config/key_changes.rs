@@ -170,6 +170,17 @@ pub(super) fn removed_key_diagnostics(
                 .to_string(),
         ));
     }
+    if table.get("ai").and_then(|a| a.get("prompt")).is_some() {
+        out.push(Diagnostic::new(
+            Severity::Warning,
+            KeyPath::new().key("ai").key("prompt"),
+            &file,
+            "[ai] prompt was removed in 2.24.0. Roles replaced prompts: set \
+             role = \"daemoneye\" (or another role in etc/prompts/). The daemon \
+             removes the line itself at its next start."
+                .to_string(),
+        ));
+    }
     out.extend(model_base_url_diagnostics(table, &file));
     out.extend(renamed_key_diagnostics(table, &file));
     out
