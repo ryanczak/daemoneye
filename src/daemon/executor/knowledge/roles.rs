@@ -8,50 +8,16 @@ use super::super::ToolCallOutcome;
 use super::ArtifactCtx;
 use super::artifact_gate::{self, Asker};
 use crate::config::prompt_seed::{SeedState, seed_state};
-use crate::config::roles::{BUILTIN_ROLES, builtin_role_of, role_names, role_text};
+use crate::config::roles::{
+    BUILTIN_ROLES, atomic_write, builtin_role_of, check_role_content, check_role_name, role_file,
+    role_names, role_text,
+};
 use crate::daemon::approval::gate::Gate;
 use crate::daemon::session::SessionStore;
 use crate::daemon::utils::log_event;
-use std::path::PathBuf;
 
 fn result(text: String) -> anyhow::Result<ToolCallOutcome> {
     Ok(ToolCallOutcome::Result(text))
-}
-
-/// The role file's path under `etc/prompts/`. Only reached with a name the
-/// role-name check has already passed.
-fn role_file(name: &str) -> PathBuf {
-    crate::config::prompts_dir().join(format!("{name}.md"))
-}
-
-/// The role-name check (08a): lowercase letters, digits, `-` and `_`,
-/// starting with a letter or digit, at most 64 characters. The same shapes
-/// a kit name takes, tightened to refuse anything that would leave
-/// `etc/prompts/` or hide as a dotfile.
-pub fn check_role_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err("the name is empty".to_string());
-    }
-    if name.len() > 64 {
-        return Err(format!(
-            "the name is {} characters; at most 64",
-            name.chars().count()
-        ));
-    }
-    let ok_first = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    if !ok_first(name.chars().next().unwrap_or_default()) {
-        return Err(format!(
-            "the name must start with a letter or digit, not '{:.1}'",
-            name
-        ));
-    }
-    if let Some(bad) = name
-        .chars()
-        .find(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-' || *c == '_'))
-    {
-        return Err(format!("'{}' is not allowed in the name", bad));
-    }
-    Ok(())
 }
 
 /// The seed state of a built-in role's file on disk, for the listing:
@@ -149,14 +115,8 @@ where
             "Error: cannot write roles in a Ghost Shell (requires user approval).".to_string(),
         );
     }
-    if content.trim().is_empty() {
-        return result("Role '{name}' not written: the content is empty.".replace("{name}", name));
-    }
-    if content.len() > 16 * 1024 {
-        return result(format!(
-            "Role '{name}' not written: the content is {} bytes; at most 16384",
-            content.len()
-        ));
+    if let Err(e) = check_role_content(content) {
+        return result(format!("Role '{name}' not written: {e}"));
     }
     let path = role_file(name);
     let existing = std::fs::read_to_string(&path).ok();
@@ -217,29 +177,11 @@ where
     }
 }
 
-/// Temp file + rename in the same directory, so a reader never sees a
-/// partial role file.
-fn atomic_write(path: &std::path::Path, content: &str) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        ".{}.de_tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("role")
-    ));
-    std::fs::write(&tmp, content)?;
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
-}
-
 /// `delete_role`. A custom role: refused when configured, otherwise removed
 /// after the gate. A built-in: never removed — a modified file is restored
 /// to its shipped text after the gate; the shipped text answers without a
-/// prompt. An unknown name is refused with the role list.
+/// prompt. An unknown name is refused with the role list. The decision is
+/// `config::roles::delete_plan`, shared with `daemoneye prompts delete`.
 pub async fn delete_role<C>(
     id: &str,
     name: &str,

@@ -30,10 +30,10 @@ pub fn builtin_role_of(name: &str) -> Option<&'static str> {
 
 /// The role's text: the file `etc/prompts/<name>.md` when it exists, else
 /// the built-in for a role that ships. `None` for a name that fails
-/// `validate_path_name`, or that has neither a file nor a built-in.
+/// `check_role_name`, or that has neither a file nor a built-in.
 pub fn role_text(name: &str) -> Option<String> {
     // An invalid name would join into a path outside etc/prompts/.
-    crate::util::validate_path_name("role name", name).ok()?;
+    check_role_name(name).ok()?;
     match std::fs::read_to_string(prompts_dir_role_file(name)) {
         Ok(text) => Some(text),
         Err(_) => builtin_role_text(name).map(str::to_string),
@@ -42,6 +42,207 @@ pub fn role_text(name: &str) -> Option<String> {
 
 fn prompts_dir_role_file(name: &str) -> std::path::PathBuf {
     crate::config::prompts_dir().join(format!("{name}.md"))
+}
+
+/// The role file's path under `etc/prompts/`. Only reached with a name
+/// `check_role_name` has already passed.
+pub fn role_file(name: &str) -> std::path::PathBuf {
+    prompts_dir_role_file(name)
+}
+
+/// The words refused as role names: they are the subcommands of
+/// `daemoneye prompts` and of the chat's `/prompt`.
+const RESERVED_ROLE_WORDS: &[&str] = &[
+    "list", "show", "create", "edit", "delete", "diff", "export", "default", "none",
+];
+
+/// The role-name check: lowercase letters, digits, `-` and `_`, starting
+/// with a letter or digit, at most 64 characters, and never one of the
+/// reserved subcommand words. Tightened to refuse anything that would leave
+/// `etc/prompts/` or hide as a dotfile.
+pub fn check_role_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("the name is empty".to_string());
+    }
+    if name.len() > 64 {
+        return Err(format!(
+            "the name is {} characters; at most 64",
+            name.chars().count()
+        ));
+    }
+    let ok_first = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if !ok_first(name.chars().next().unwrap_or_default()) {
+        return Err(format!(
+            "the name must start with a letter or digit, not '{:.1}'",
+            name
+        ));
+    }
+    if let Some(bad) = name
+        .chars()
+        .find(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-' || *c == '_'))
+    {
+        return Err(format!("'{}' is not allowed in the name", bad));
+    }
+    if RESERVED_ROLE_WORDS.contains(&name) {
+        return Err(format!(
+            "'{name}' is a reserved word (a prompts subcommand)"
+        ));
+    }
+    Ok(())
+}
+
+/// The largest role text, in bytes.
+pub const MAX_ROLE_BYTES: usize = 16 * 1024;
+
+/// The role-content check: not empty after trimming, at most
+/// [`MAX_ROLE_BYTES`].
+pub fn check_role_content(content: &str) -> Result<(), String> {
+    if content.trim().is_empty() {
+        return Err("the content is empty".to_string());
+    }
+    if content.len() > MAX_ROLE_BYTES {
+        return Err(format!(
+            "the content is {} bytes; at most {}",
+            content.len(),
+            MAX_ROLE_BYTES
+        ));
+    }
+    Ok(())
+}
+
+/// One listing row: a role's name, whether it is built-in, the state for a
+/// built-in only (`shipped` / `modified`), whether it is the configured
+/// role, and its file path.
+pub struct RoleRow {
+    pub name: String,
+    pub built_in: bool,
+    /// `Some("shipped")` / `Some("modified")` for a built-in; `None` for a
+    /// custom role, which has no shipped text to compare with.
+    pub state: Option<&'static str>,
+    pub configured: bool,
+    pub path: std::path::PathBuf,
+}
+
+/// The seed state of a built-in role's file on disk, for the listing:
+/// `modified` for a built-in whose file was edited, otherwise `shipped`
+/// (a missing file included).
+fn listed_state(name: &str, on_disk: Option<&str>) -> Option<&'static str> {
+    if !BUILTIN_ROLES.contains(&name) {
+        return None;
+    }
+    let record = std::fs::read_to_string(crate::config::role_seed_path(name))
+        .ok()
+        .map(|r| r.trim().to_string());
+    let builtin = builtin_role_of(name).unwrap_or_default();
+    Some(
+        match crate::config::seed_state(on_disk, record.as_deref(), builtin) {
+            crate::config::SeedState::Modified | crate::config::SeedState::Unrecorded => "modified",
+            _ => "shipped",
+        },
+    )
+}
+
+/// The listing rows, sorted by name: every role `role_names` finds, with
+/// its kind, state, configured mark and path.
+pub fn role_rows(configured: &str) -> Vec<RoleRow> {
+    role_names()
+        .into_iter()
+        .map(|name| {
+            let path = role_file(&name);
+            let on_disk = std::fs::read_to_string(&path).ok();
+            let state = listed_state(&name, on_disk.as_deref());
+            RoleRow {
+                configured: configured == name,
+                built_in: BUILTIN_ROLES.contains(&name.as_str()),
+                state,
+                path,
+                name,
+            }
+        })
+        .collect()
+}
+
+/// Temp file + rename in the same directory, so a reader never sees a
+/// partial role file.
+pub fn atomic_write(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(
+        ".{}.de_tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("role")
+    ));
+    std::fs::write(&tmp, content)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// What `delete_role` / `daemoneye prompts delete` do with one role.
+pub enum DeletePlan {
+    /// Remove the custom role's file.
+    Remove { path: std::path::PathBuf },
+    /// Restore a modified built-in to its shipped text.
+    Restore { name: String },
+    /// Nothing to do: a built-in already has the shipped text, or has no
+    /// file. The message says so.
+    Nothing { message: String },
+    /// Refused: an unknown name (the message lists the roles) or the
+    /// configured custom role.
+    Refused { message: String },
+}
+
+/// The delete decision, shared by the agent's `delete_role` and
+/// `daemoneye prompts delete`. `configured` is the `[ai] role` the current
+/// config names.
+pub fn delete_plan(name: &str, configured: &str) -> DeletePlan {
+    if let Err(e) = check_role_name(name) {
+        return DeletePlan::Refused {
+            message: format!("Role '{name}' not deleted: {e}"),
+        };
+    }
+    let path = role_file(name);
+    if BUILTIN_ROLES.contains(&name) {
+        let shipped = builtin_role_of(name).unwrap_or_default();
+        let on_disk = std::fs::read_to_string(&path).ok();
+        if on_disk.is_none() {
+            return DeletePlan::Nothing {
+                message: format!(
+                    "Nothing to delete: '{name}' is a built-in role with no file on disk, so it \
+                     already uses the shipped text."
+                ),
+            };
+        }
+        if on_disk.as_deref() == Some(shipped) {
+            return DeletePlan::Nothing {
+                message: format!(
+                    "Nothing to delete: '{name}' is a built-in role and its file already holds \
+                     the shipped text."
+                ),
+            };
+        }
+        return DeletePlan::Restore {
+            name: name.to_string(),
+        };
+    }
+    if role_text(name).is_none() {
+        let names = role_names().join(", ");
+        return DeletePlan::Refused {
+            message: format!("Role '{name}' not deleted: no such role. The roles are: {names}."),
+        };
+    }
+    if configured == name {
+        return DeletePlan::Refused {
+            message: format!(
+                "Role '{name}' not deleted: it is the configured [ai] role. Set another role \
+                 first with set_config ai.role <name>."
+            ),
+        };
+    }
+    DeletePlan::Remove { path }
 }
 
 /// The system prompt for `role`: the role's text, one blank line, then the

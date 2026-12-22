@@ -55,8 +55,9 @@ pub use models::*;
 pub use prompt_seed::{SeedState, seed_state};
 pub use reference::config_reference;
 pub use roles::{
-    BASE_PROMPT, BUILTIN_ROLES, builtin_role_of, role_names, role_text, system_prompt,
-    system_prompt_for_text,
+    BASE_PROMPT, BUILTIN_ROLES, DeletePlan, MAX_ROLE_BYTES, RoleRow, atomic_write, builtin_role_of,
+    check_role_content, check_role_name, delete_plan, role_file, role_names, role_rows, role_text,
+    system_prompt, system_prompt_for_text,
 };
 pub use runtime_tree::*;
 pub use sandbox::*;
