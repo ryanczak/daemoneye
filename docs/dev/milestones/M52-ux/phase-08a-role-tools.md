@@ -1,0 +1,94 @@
+# Phase 08a: role-tools
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase-05d (done)
+**Estimated diff:** ~500 lines, about half of them tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+Roles are files in `~/.daemoneye/etc/prompts/<name>.md` (`src/config/roles.rs`), but the agent cannot see, write or remove them: `read_file` refuses the legacy `etc/prompts/sre.toml`, and no tool writes a role. This phase gives the agent a deferred `roles` tool group — `list_roles`, `write_role`, `delete_role` — behind a new approval gate, `[approvals] prompts` (milestone README, decision 4 and the architect proposals "Role writes get their own gate" and "`read_file` may read `etc/prompts/`"). `read_file` may read every file under `etc/prompts/`.
+
+## Design
+
+**The gate.** Add `Gate::Prompts`, config key `prompts`, to `src/daemon/approval/gate.rs` and `[approvals] prompts` to `src/config/approvals.rs` (`GATE_NAMES` grows by one). Default `ask`. Not a floor gate. Not grantable: add it to the `grantable` exclusions, so `[A]` is never offered and no session grant covers a role write. `allow`, `deny` and YOLO behave as for any other non-floor gate.
+
+**`list_roles`** (group `roles`, `Category::Read`, no approval). One line per role `role_names()` returns, sorted by name: the name, `built-in` or `custom`, for a built-in whether its file is `shipped` or `modified` (`config::prompt_seed::seed_state` against the role's seed record), `(configured)` on the role `[ai] role` names, and the file's path. A last line says the text is read with `read_file` and that `set_config ai.role` or the user's `/prompt <name>` switches the role. Refused to ghosts.
+
+**`write_role(name, content)`** (group `roles`, `Category::Write`). Creates or replaces `etc/prompts/<name>.md`. Checked before any prompt, each refusal with no prompt:
+- the name: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. `../x`, `a/b`, `x.md`, `.hidden`, `Sre` and an empty name are refused;
+- the content: not empty after trimming, at most 16 KiB;
+- a content equal to the file's: "nothing changed", no prompt;
+- a ghost.
+
+Then the `prompts` gate through `artifact_gate::gate_call` / `ask`, scope = the role name, the panel showing the diff from the file's text (or nothing) to the new text, as `create_agent` and `write_kit` do. On approval, an atomic write (temp file + rename in the same directory). Writing a built-in role's file leaves its seed record alone, so the role reads as `modified` and the seed sync keeps it. One `role_write` event (session, role, `op`: `create` / `update`), never the text. The result names the file and says the role applies from the next turn of any chat using it.
+
+**`delete_role(name)`** (group `roles`, `Category::Write`). Same name check and ghost refusal.
+- A custom role: refused with no prompt when it is the configured `[ai] role`; otherwise the gate, the panel showing the file's text going, then the file is removed.
+- A built-in role (`daemoneye`, `sre`): it is never removed. When its file is modified, `delete_role` restores the shipped text after the gate (the panel shows the diff to the shipped text) and renews its seed record, through a new `pub fn restore_builtin_role(name)` in `src/config/seeds.rs` that reuses the seeding path. When the file already holds the shipped text: "already the shipped text", no prompt.
+- An unknown name: refused with no prompt, listing the roles.
+
+**Wiring.** Three `ArtifactCall` variants (`ListRoles {}`, `WriteRole { name, content }`, `DeleteRole { name }`) and every step of CLAUDE.md's "Adding a new AI tool" checklist: `pending.rs`, `pending_wire.rs`, `pending_summary.rs`, `defs.rs` (`deferred_group: Some("roles")`), `dispatch.rs`, `dispatch_artifacts.rs`, `APPROVAL_GATED_TOOLS` for `write_role` and `delete_role`, a `GROUP_USE_WHEN` line for `roles` in `src/ai/tools/schema.rs` ("to see, write or reset the role prompts"). The three executor arms go in a new `src/daemon/executor/knowledge/roles.rs`, its tests in a new `roles_tests.rs` beside it.
+
+**`read_file`.** Remove the `etc/prompts/sre.toml` refusal from `src/daemon/executor/file_ops/read.rs` and its mention in `file_ops/mod.rs`'s doc comment. The `etc/secrets/` refusal stays. `edit_file` stays blocked from all of `~/.daemoneye/`. The preservation test in `read_tests.rs` that pins the old refusal is replaced by `read_file_reads_a_role_file`.
+
+**Docs.**
+- `assets/prompts/base.md`: the `edit_file` bullet that says `etc/prompts/sre.toml` is blocked from both now says `read_file` reads `etc/prompts/` and the `roles` tools write it. Add no `### ` heading (`tests/doc_truth.rs` pins seven).
+- `CLAUDE.md`: three rows in the Current AI tools table (`roles`), the count line, the `read_file` row (no `sre.toml` block), and "the 24 `Gate`s" in the approval-gate key-files row.
+- `README.md`: the AI tools tables and numbers (`write_role`, `delete_role` marked ⚠), and the approvals section's gate list and table (`prompts` with the gates that never offer `[A]`).
+- `tests/doc_truth.rs` names what is missing; follow it.
+
+## Facts
+
+1. Tests that touch role files need a temporary HOME: take `crate::test_home()` once per test (it is not re-entrant). Never write under the real `~/.daemoneye`.
+2. Drive the executor arms in tests the way `kit_writes_tests.rs` and the `create_agent` tests drive theirs (a test client answering the approval frame).
+3. `src/ai/types/pending.rs` is long; `tests/hygiene.rs` measures production lines. A file or function that goes over its cap gets an allowlist line with a reason (`tests/hygiene_allowlist.txt`); do not squeeze code to fit.
+4. A config with `[approvals] prompts` must load and round-trip; if the generated config reference or schema tests report a new key, regenerate them the way their failure message says.
+5. Never run the `daemoneye` binary (`cargo run` included) without `HOME` set to a temporary directory **on the same command line**.
+
+**Closed file list:** `src/daemon/approval/gate.rs`, `src/daemon/approval/gate_tests.rs`, `src/config/approvals.rs`, `src/config/seeds.rs` (`restore_builtin_role`), `src/config/roles.rs` (a name check, if you put it there), the tool-wiring files named above, `src/daemon/executor/knowledge/{mod.rs,roles.rs,roles_tests.rs}`, `src/daemon/executor/file_ops/{read.rs,mod.rs,read_tests.rs}`, `assets/prompts/base.md`, `CLAUDE.md`, `README.md`, `tests/hygiene_allowlist.txt`, generated config docs a test asks you to regenerate, this phase doc. Widen only if a gate demands it, and log why.
+
+You have 1200 turns (max_turns). Use them efficiently. **Make your first edit within your first 15 turns**: `Gate::Prompts` and `[approvals] prompts`. Edit order: the gate with its test, `read_file` with its test, the tool wiring, `roles.rs` with its tests, the docs. Commit after each step that builds.
+
+## Tests (names are fixed)
+
+- `the_prompts_gate_defaults_to_ask_and_is_never_granted`: a default config's `prompts` mode is `ask`, the gate is not a floor gate, and `grantable()` is false.
+- `read_file_reads_a_role_file`: `read_file` on `etc/prompts/sre.md` and on `etc/prompts/sre.toml` under a temp HOME returns the text, not a refusal.
+- `list_roles_marks_built_in_custom_and_configured`: with a modified `sre.md`, a custom role and `[ai] role` naming the custom one, the result marks each as `built-in`/`custom`, `shipped`/`modified` and `(configured)` correctly.
+- `write_role_creates_a_role_after_the_prompts_gate`: an approved call writes the file with the given text; a refused call writes nothing.
+- `write_role_refuses_a_bad_name_with_no_prompt`: each of `../x`, `a/b`, `x.md`, `.hidden`, `Sre` and `""` is refused, no approval frame is sent, nothing is written.
+- `write_role_is_refused_to_a_ghost`.
+- `delete_role_removes_a_custom_role`: approved, the file is gone; a custom role the config names is refused with no prompt.
+- `delete_role_restores_a_modified_built_in`: a modified `sre.md` holds the shipped text after an approved call, and a second call answers with no prompt.
+
+## Mutation checks (run each once under `timeout 300`; copy the file first, restore from the copy, and confirm with `cmp`; the named test must FAIL, and a mutation that does not compile is not evidence)
+
+1. Remove `Gate::Prompts` from the `grantable` exclusions → `the_prompts_gate_defaults_to_ask_and_is_never_granted`.
+2. Skip the role-name check in `write_role` → `write_role_refuses_a_bad_name_with_no_prompt`.
+
+**Paste a failure only from a run you made at that step.**
+
+## Spec
+
+1. **Break down** — write your task list into the Update Log, following the edit order.
+2. **Implement** — the Design and the eight named tests.
+3. **DoD** — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass. Run the two mutation checks.
+4. **Capture the end-to-end evidence** — run each acceptance criterion once and paste its output into a new Update Log entry titled "(end-to-end verification)", with each mutation's failed test name and its `test result:` line.
+
+## Acceptance criteria (1–3 fail today; run each from `bash -c '…'`, once)
+
+1. `for t in the_prompts_gate_defaults_to_ask_and_is_never_granted read_file_reads_a_role_file list_roles_marks_built_in_custom_and_configured write_role_creates_a_role_after_the_prompts_gate write_role_refuses_a_bad_name_with_no_prompt write_role_is_refused_to_a_ghost delete_role_removes_a_custom_role delete_role_restores_a_modified_built_in; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done` prints nothing.
+2. `for n in list_roles write_role delete_role; do grep 'name: "' src/ai/tools/defs.rs | grep -qw "$n" || echo "missing: $n"; done` prints nothing.
+3. `grep -c "sre.toml" src/daemon/executor/file_ops/read.rs` prints `0`.
+4. The four gates exit 0.
+
+## Out of scope
+
+- `daemoneye prompts` and the chat's `/prompt` list, show, create, edit, delete and diff (08b).
+- Editing the base prompt: it is compiled in and has no file.
+- A role naming tools or a model: a role is text only.
+
+## Update Log
+
+<!-- entries appended below this line -->
