@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 07b1 list-sandboxes
+**Active phase:** M52 phase 07b2 sandbox-manage
+([`phase-07b2-sandbox-manage.md`](milestones/M52-ux/phase-07b2-sandbox-manage.md)),
+todo, drafted 2026-12-22.
+Phase 07b1 list-sandboxes
 ([`phase-07b1-list-sandboxes.md`](milestones/M52-ux/phase-07b1-list-sandboxes.md)),
-todo, drafted 2026-12-21.
+done 2026-12-22 (escalated: bug-07b1-1 taken over).
 Phase 07a profile-limits
 ([`phase-07a-profile-limits.md`](milestones/M52-ux/phase-07a-profile-limits.md)),
 done 2026-12-21 (approved first try).

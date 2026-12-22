@@ -1,7 +1,7 @@
 # Phase 07b1: list-sandboxes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: bug-07b1-1)
+**Status:** done
 **Depends on:** phase-07a (done)
 **Estimated diff:** ~350 lines, about half tests and docs
 **Tags:** language=rust, kind=feature, size=m
@@ -325,3 +325,43 @@ kill: (-3744809): No such process
 **Commit:** d3b55ec842d98d91bbcadee45818a391e56f7ca7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 (review, bounce and takeover)
+
+- **Review (Opus, report-only):** all four gates and acceptance criteria 1–3 passed. It found four defects, filed as bug-07b1-1 and fixed directly as a takeover:
+  1. The preflight answer doubled `sandbox unavailable:`.
+  2. Three tests read the real ledger without `test_home()`.
+  3. A failed or unreadable `sbx ls` read as "no sandboxes", and a failed cloud listing showed every ledger name as `gone`.
+  4. No test covered an exited shell.
+- **Fix (c883be15):**
+  - The seam returns `describe_unavailable` as it is.
+  - A failed or unreadable local listing is an error naming sbx's reason. A failed cloud listing lists the ledger names as `unknown`, plus one line saying why.
+  - `kind_word` checks `is_cloud_sandbox` explicitly.
+  - The dead `_caller` is gone.
+  - The three tests take `test_home()`. The unavailable test asserts that the prefix appears once.
+  - New tests: `list_sandboxes_reports_a_failed_listing` and `list_sandboxes_leaves_out_exited_shells`. The CLAUDE.md row names the failure answers.
+- **Mutations** (each run under `timeout 300`, restored and confirmed with `cmp`):
+
+  | Mutation | Failing test | Result |
+  |---|---|---|
+  | re-wrap the prefix | `list_sandboxes_says_when_the_sandbox_is_off_or_unavailable` | `test result: FAILED. 0 passed; 1 failed` |
+  | drop `exited_unix.is_none()` | `list_sandboxes_leaves_out_exited_shells` | `FAILED. 0 passed; 1 failed` |
+  | fold a failed local ls into "No sandboxes" | `list_sandboxes_reports_a_failed_listing` | `FAILED. 0 passed; 1 failed` |
+  | mark ledger names `gone` on a cloud failure | `list_sandboxes_reports_a_failed_listing` | `FAILED. 0 passed; 1 failed` |
+
+- **Gates:** fmt, build and clippy exit 0. In `cargo test`, the lib has 4957 passed and 0 failed, and every other suite passes.
+- **Acceptance criteria:** 1 and 4 print nothing; 2 prints `1`; 5 prints `0`; 3 prints `0`.
+- **Live prompt eval** (`prompt-eval/m52-07b1.json`, model `openai/deepseek-v4.1-flash`):
+  - The total is 24/45. The 06a run scored 21/45, and the baseline re-scored under the 06a fixture is 11/45.
+  - `sandbox-list` went from 0/3 to 3/3; all three tries called `list_sandboxes` first.
+  - `sandbox-port` and `config-restart` are still 0/3, with `list_shells` and `explain_config_key` called first. They go to 05c, as noted at 06a.
+- **Real HOME:** `find -newer marker07b1` over `etc`, `skills`, `kits` and `memory` is empty.
+- **Left as nits:** preflight's `sbx ls` runs before the listing's own, so `sbx ls` runs twice per call.
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07b1-1, taken over)
+- **Executor:** GLM-5.3-Flash (run complete, 205 turns); fix by Claude Code (direct)
+- **Scope deviations:** none. The file sits at `dispatch_sandboxes/dispatch_sandbox_list.rs`, which is the right path for a child module; the doc named `executor/`.
+- **Calibration:** a seam that wraps a whole-sentence helper must not re-prefix it. Tests that reach the cloud ledger take `test_home()`. A `code == Some(0)` plus `unwrap_or_default()` listing turns failure into "nothing".
