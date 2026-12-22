@@ -24,6 +24,8 @@ pub mod notice_sinks;
 pub mod policy;
 pub mod program_notices;
 pub mod prompt;
+mod prompt_key_removal;
+pub use prompt_key_removal::remove_old_prompt_key;
 pub mod ready;
 pub mod restart;
 pub mod restart_notice;

@@ -518,6 +518,7 @@ async fn run_daemon_after_lock(
     started_at: std::time::Instant,
     log_file: Option<PathBuf>,
 ) -> Result<()> {
+    super::remove_old_prompt_key();
     let startup_config = load_startup_config()?;
     let config_handle = Arc::new(crate::config::ConfigHandle::new(startup_config.clone()));
     crate::config::install(Arc::clone(&config_handle));

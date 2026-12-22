@@ -462,6 +462,12 @@ pub struct AiConfig {
     /// Defaults to `"daemoneye"`.
     #[serde(default = "default_role")]
     pub role: String,
+    /// Removed in 2.24.0, replaced by `role`: accepted so an old config
+    /// still loads, and never read. `key_changes` warns at `ai.prompt`, and
+    /// the daemon removes the line at start.
+    #[serde(default, rename = "prompt", skip_serializing)]
+    #[schemars(skip)]
+    pub(crate) _removed_prompt: Option<serde::de::IgnoredAny>,
     /// Max wait for the first real token of a response. Covers slow
     /// prefill on long prompts. Defaults to `"10m"`.
     #[serde(default = "default_first_token_timeout")]
@@ -508,6 +514,7 @@ impl Default for AiConfig {
     fn default() -> Self {
         AiConfig {
             role: default_role(),
+            _removed_prompt: None,
             first_token_timeout: default_first_token_timeout(),
             stream_idle_timeout: default_stream_idle_timeout(),
             connect_timeout: default_connect_timeout(),

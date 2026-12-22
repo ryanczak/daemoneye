@@ -744,4 +744,66 @@ mod role_prompt_tests {
             "no override and the default config starts with the daemoneye role"
         );
     }
+
+    /// A role switch inside one session changes the next turn's system
+    /// prompt and the session's earlier messages stay in what is sent.
+    #[test]
+    fn a_role_switch_keeps_the_conversation() {
+        let (_home, _dir) = crate::test_home();
+        let sessions = SessionStore::new();
+        let id = "role-switch".to_string();
+        let earlier = Message {
+            role: "user".to_string(),
+            content: "earlier question".to_string(),
+            tool_calls: None,
+            tool_results: None,
+            turn: Some(1),
+        };
+        with_sessions(&sessions, |store| {
+            let mut entry = SessionEntry::new_interactive();
+            entry.history.messages = vec![earlier.clone()];
+            store.insert(id.clone(), entry);
+        });
+        let config = Config::default();
+        let shells = crate::shell::ShellRegistry::default();
+        let base_req = AskRequest {
+            effective_query: "next question".to_string(),
+            session_id: Some(id),
+            prompt_override: None,
+            chat_width: None,
+            skill: None,
+            auto: false,
+            unattended: false,
+        };
+
+        let mut req = base_req;
+        req.prompt_override = Some("sre".to_string());
+        let sre_turn =
+            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 1, 2);
+
+        req.prompt_override = Some("daemoneye".to_string());
+        let daemoneye_turn =
+            assemble_ask_prompts(&req, &sessions, &config, &shells, false, false, 1000, 1, 2);
+
+        let sre_role = crate::config::roles::builtin_role_of("sre").unwrap_or_default();
+        let daemoneye_role = crate::config::roles::builtin_role_of("daemoneye").unwrap_or_default();
+        assert!(
+            sre_turn.sys_prompt.starts_with(sre_role.trim_end()),
+            "the override names the sre role for its turn"
+        );
+        assert!(
+            daemoneye_turn
+                .sys_prompt
+                .starts_with(daemoneye_role.trim_end()),
+            "the second turn's system prompt starts with the daemoneye role"
+        );
+        // The override reaches only the system prompt: the session's
+        // history, which the next turn sends, is the earlier message still.
+        let kept = with_sessions(&sessions, |store| {
+            store.get("role-switch").map(|e| e.history.messages.clone())
+        })
+        .unwrap_or_default();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].content, "earlier question");
+    }
 }

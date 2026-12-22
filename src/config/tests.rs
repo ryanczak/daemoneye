@@ -1893,3 +1893,49 @@ fn mcp_secret_bearer_token_env_is_removed() {
         "the removed key is the typed error: {err:#}"
     );
 }
+
+// ── [ai] role and the removed [ai] prompt (M52 05b2) ─────────────────────
+
+#[test]
+fn the_ai_role_key_names_the_role() {
+    let cfg: Config = toml::from_str("[ai]\nrole = \"sre\"\n").expect("role parses");
+    assert_eq!(cfg.ai.role, "sre");
+    let cfg: Config = toml::from_str("").expect("an empty config parses");
+    assert_eq!(cfg.ai.role, "daemoneye");
+}
+
+#[test]
+fn an_old_prompt_key_warns_and_loads() {
+    let text = "[ai]\nprompt = \"sre\"\nfirst_token_timeout = \"5m\"\n";
+    let check = super::check_config_text(std::path::Path::new("config.toml"), text);
+    let at_prompt: Vec<_> = check
+        .diagnostics
+        .iter()
+        .filter(|d| d.path.to_string() == "ai.prompt")
+        .collect();
+    assert_eq!(
+        at_prompt.len(),
+        1,
+        "one report at the removed key: {:#?}",
+        check.diagnostics
+    );
+    assert!(
+        check
+            .diagnostics
+            .iter()
+            .all(|d| d.severity == super::Severity::Warning),
+        "nothing refuses the load: {:#?}",
+        check.diagnostics
+    );
+    let d = at_prompt[0];
+    assert_eq!(d.severity, super::Severity::Warning, "{d}");
+    assert_eq!(d.path.to_string(), "ai.prompt");
+    assert!(d.message.contains("was removed in"), "{d}");
+    let cfg: Config = toml::from_str(text).expect("the old key still loads");
+    assert_eq!(cfg.ai.role, "daemoneye", "its value is ignored");
+    assert_eq!(
+        cfg.ai.first_token_timeout.get(),
+        std::time::Duration::from_secs(300),
+        "the other key keeps its value"
+    );
+}
