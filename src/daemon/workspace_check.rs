@@ -1,6 +1,6 @@
 //! The workspace check (M46 05b): the files outside `config.toml` that name
 //! its entities — agents (`model`, `sandbox`), runbook frontmatter (`agent:`,
-//! `hosts:`) and the prompt `[ai] prompt` names — checked against the loaded
+//! `hosts:`) and the role `[ai] role` names — checked against the loaded
 //! config. A dangling reference the run time refuses (an agent's sandbox
 //! profile, a runbook host) is an `Error`; one it silently falls back from
 //! (a model, a runbook's agent, the prompt) is a `Warning` naming the
@@ -227,16 +227,16 @@ fn skill_diagnostics(
     }
 }
 
-/// `[ai] prompt` must name a role with text; one without falls back to the
+/// `[ai] role` must name a role with text; one without falls back to the
 /// `daemoneye` role (see `config::roles::system_prompt`).
 fn prompt_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
-    let name = &cfg.ai.prompt;
+    let name = &cfg.ai.role;
     if crate::config::role_text(name).is_none() {
         out.push(warning(
             "config.toml",
-            KeyPath::new().key("ai").key("prompt"),
+            KeyPath::new().key("ai").key("role"),
             format!(
-                "[ai] prompt names '{name}', which has no role text (no \
+                "[ai] role names '{name}', which has no role text (no \
                  etc/prompts/{name}.md and no built-in); the daemon falls \
                  back to the daemoneye role"
             ),
@@ -485,14 +485,14 @@ mod tests {
     fn workspace_check_missing_prompt() {
         let (_home, _dir) = crate::test_home();
         no_agents();
-        let diags = check_workspace(&config(&format!("{BASE}[ai]\nprompt = \"nope\"\n")));
+        let diags = check_workspace(&config(&format!("{BASE}[ai]\nrole = \"nope\"\n")));
         assert_eq!(diags.len(), 1, "{diags:#?}");
         assert_eq!(
             diags[0].severity,
             Severity::Warning,
             "the prompt falls back"
         );
-        assert_eq!(diags[0].path.to_string(), "ai.prompt");
+        assert_eq!(diags[0].path.to_string(), "ai.role");
         assert!(diags[0].message.contains("nope") && diags[0].message.contains("built-in"));
 
         // The seeded `sre` prompt resolves.
@@ -845,7 +845,7 @@ mod tests {
         no_agents();
         let path = crate::config::prompts_dir().join("sre.md");
         std::fs::write(&path, "the user's edits\n").expect("write an edited copy");
-        let cfg = config(&format!("{BASE}[ai]\nprompt = \"sre\"\n"));
+        let cfg = config(&format!("{BASE}[ai]\nrole = \"sre\"\n"));
 
         let diags = check_workspace(&cfg);
         let warns = of(&diags, Severity::Warning);
@@ -861,7 +861,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         no_agents();
         let cfg = config(BASE);
-        assert_eq!(cfg.ai.prompt, "daemoneye");
+        assert_eq!(cfg.ai.role, "daemoneye");
         assert!(
             check_workspace(&cfg).is_empty(),
             "the default role has text: no warning"
@@ -869,7 +869,7 @@ mod tests {
 
         // A name with neither a file nor a built-in warns that the daemon
         // falls back to the daemoneye role.
-        let cfg = config(&format!("{BASE}[ai]\nprompt = \"no-such-role\"\n"));
+        let cfg = config(&format!("{BASE}[ai]\nrole = \"no-such-role\"\n"));
         let diags = check_workspace(&cfg);
         assert!(
             diags.iter().any(|d| {

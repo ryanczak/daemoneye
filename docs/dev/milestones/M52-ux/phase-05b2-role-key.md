@@ -1,7 +1,7 @@
 # Phase 05b2: role-key
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-05b1 (done)
 **Estimated diff:** ~300 lines of code and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -82,3 +82,14 @@ At review the architect will start a daemon in a throwaway HOME whose `config.to
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 03:40 (started)
+
+Work has begun on phase 05b2 (role-key). Task breakdown, in edit order:
+
+1. `src/config/models.rs` + readers: `AiConfig.prompt` → `AiConfig.role`, default `daemoneye`; compiler-driven rename in every reader (`schema.rs`, `reference.rs`, `tests.rs`, `ask_helpers.rs`, `workspace_check.rs`, `ghost/prompt.rs`, `local_cmds.rs`, `tests/prompt_eval.rs`).
+2. `src/config/key_changes.rs` (+ `load.rs`/`unknown_key.rs` as needed): `[ai] prompt` becomes a removed key with a `Warning` diagnostic at `ai.prompt` — the config still loads, no unknown-key error beside it.
+3. `src/daemon/startup.rs` (or a new module under `src/daemon/`): after the instance lock, if `config.toml` holds `[ai] prompt`, remove it through the edit core (`plan_edit` with `Edit::Unset`, `write_config_atomically`), log one `info` line and the `config_edit` event; failures log at `warn` and the start continues.
+4. Generated docs (`config-reference.md` via bless), README `[ai] prompt` mentions → `[ai] role`, CLAUDE.md `workspace_check.rs` row.
+
+Tests to add: `the_ai_role_key_names_the_role`, `an_old_prompt_key_warns_and_loads`, `the_daemon_removes_the_old_prompt_key`, `a_role_switch_keeps_the_conversation`.

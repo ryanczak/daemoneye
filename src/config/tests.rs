@@ -14,7 +14,7 @@ fn default_config_values_match_the_shipped_defaults() {
     let entry = cfg.resolve_model(None);
     assert_eq!(entry.provider.name(), "anthropic");
     assert_eq!(entry.model, "claude-sonnet-4-6");
-    assert_eq!(cfg.ai.prompt, "daemoneye");
+    assert_eq!(cfg.ai.role, "daemoneye");
     assert_eq!(cfg.context.environment.as_str(), "personal");
     assert!(cfg.masking.extra_patterns.is_empty());
 }
@@ -33,7 +33,7 @@ fn parse_models_section() {
             model    = "claude-opus-4-6"
 
             [ai]
-            prompt = "custom"
+            role = "custom"
         "#;
     let cfg: Config = toml::from_str(toml).unwrap();
     let def = cfg.resolve_model(None);
@@ -41,7 +41,7 @@ fn parse_models_section() {
     assert_eq!(def.model, "gpt-4o");
     let big = cfg.resolve_model(Some("big"));
     assert_eq!(big.model, "claude-opus-4-6");
-    assert_eq!(cfg.ai.prompt, "custom");
+    assert_eq!(cfg.ai.role, "custom");
 }
 
 #[test]

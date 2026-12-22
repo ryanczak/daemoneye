@@ -456,12 +456,12 @@ pub(super) fn default_models() -> std::collections::HashMap<String, ModelEntry> 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
-    /// Name of a role in `~/.daemoneye/etc/prompts/` (without `.md`): the
-    /// role's text, then the built-in base, make the system prompt. A name
-    /// with neither a file nor a built-in falls back to the `daemoneye`
-    /// role. Defaults to `"daemoneye"`.
-    #[serde(default = "default_prompt")]
-    pub prompt: String,
+    /// Name of a role in `etc/prompts/` (without `.md`) or a built-in
+    /// (`daemoneye`, `sre`): the role's text, then the built-in base, make
+    /// the system prompt. A role with no text falls back to `daemoneye`.
+    /// Defaults to `"daemoneye"`.
+    #[serde(default = "default_role")]
+    pub role: String,
     /// Max wait for the first real token of a response. Covers slow
     /// prefill on long prompts. Defaults to `"10m"`.
     #[serde(default = "default_first_token_timeout")]
@@ -488,7 +488,7 @@ impl AiConfig {
     }
 }
 
-fn default_prompt() -> String {
+fn default_role() -> String {
     "daemoneye".to_string()
 }
 
@@ -507,7 +507,7 @@ fn default_connect_timeout() -> super::units::ConfigDuration {
 impl Default for AiConfig {
     fn default() -> Self {
         AiConfig {
-            prompt: default_prompt(),
+            role: default_role(),
             first_token_timeout: default_first_token_timeout(),
             stream_idle_timeout: default_stream_idle_timeout(),
             connect_timeout: default_connect_timeout(),

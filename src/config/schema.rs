@@ -705,7 +705,7 @@ secret = { env = "DE_SCHEMA_W" }
             "sandbox.profile",
             "sandbox.profile.ci.network",
             "sandbox.script_profile",
-            "ai.prompt",
+            "ai.role",
             "models.default.api_key",
             "limits.total_tool_calls_per_turn",
             "mcp.servers.a.stdio.command",

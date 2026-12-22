@@ -979,7 +979,7 @@ model    = "claude-sonnet-4-6"
 # model    = "gpt-4o"
 
 # [ai]
-# prompt                   = "sre"  # prompt file in ~/.daemoneye/etc/prompts/ (without .toml)
+# role                     = "sre"  # role in etc/prompts/ (without .md) or a built-in (daemoneye, sre)
 # first_token_timeout = "10m"        # max wait for the first token (retried, bounded)
 # stream_idle_timeout = "4m"         # max gap between chunks mid-stream (never retried)
 # connect_timeout     = "30s"        # TCP/TLS connect budget; there is no total request timeout
@@ -1082,7 +1082,7 @@ For `lmstudio`, start the local server from the LM Studio app and load a model.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `prompt` | string | `"sre"` | Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`). |
+| `role` | string | `"daemoneye"` | Name of a role in `etc/prompts/` (without `.md`) or a built-in (`daemoneye`, `sre`); the role's text, then the built-in base, make the system prompt. A role with no text falls back to `daemoneye`. |
 | `first_token_timeout` | duration | `"10m"` | Max wait for the **first** token of a response. Covers slow prefill on long prompts and cold local models. A stall here is retried a bounded number of times, because no output has reached you yet. |
 | `stream_idle_timeout` | duration | `"4m"` | Max gap between chunks **once the stream has produced a token**. A stall here is never retried — tokens already reached you, and a re-issue would duplicate output. |
 | `connect_timeout` | duration | `"30s"` | TCP/TLS connect budget. This is the **only** timeout on the shared HTTP client: there is deliberately no total request timeout, so a long generation is never killed for taking a long time. |

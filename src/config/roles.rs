@@ -52,7 +52,7 @@ pub fn system_prompt(role: &str) -> String {
         Some(text) => text,
         None => {
             log::warn!(
-                "[ai] prompt names '{role}', which has no role text; falling \
+                "[ai] role names '{role}', which has no role text; falling \
                  back to the daemoneye role"
             );
             ROLE_DAEMONEYE.to_string()

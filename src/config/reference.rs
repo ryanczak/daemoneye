@@ -545,7 +545,7 @@ mod tests {
         for key in [
             "| `webhook.secret`",
             "| `sandbox.profile.<name>.network`",
-            "| `ai.prompt`",
+            "| `ai.role`",
         ] {
             assert_eq!(row(&reference, key)[3], "reload", "{key}");
         }

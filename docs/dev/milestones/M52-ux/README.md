@@ -153,7 +153,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | done (escalated: bounced once, taken over) |
 | 05a | prompt-eval ([phase-05a-prompt-eval.md](phase-05a-prompt-eval.md)): the live tool-choice eval and the 2.23.0 baseline (21/45) | done (escalated: hard fail, taken over) |
 | 05b1 | prompt-loader ([phase-05b1-prompt-loader.md](phase-05b1-prompt-loader.md)): every system prompt is a role on top of one built-in base; `daemoneye` and `sre` ship | done (escalated: bounce taken over)      |
-| 05b2 | role-key ([phase-05b2-role-key.md](phase-05b2-role-key.md)): `[ai] role` in place of `[ai] prompt` (the daemon removes the old key), and a mid-chat switch that keeps the conversation | todo |
+| 05b2 | role-key ([phase-05b2-role-key.md](phase-05b2-role-key.md)): `[ai] role` in place of `[ai] prompt` (the daemon removes the old key), and a mid-chat switch that keeps the conversation | in-progress |
 | 06a | tool-groups: `config` and `sandboxes` become core; "use when" lines for the rest | todo |
 | 06b | capabilities-block: live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | todo |
 | 07a | profile-limits: `memory` and `cpus` per sandbox profile | todo |

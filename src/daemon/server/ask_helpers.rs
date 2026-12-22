@@ -485,7 +485,7 @@ pub(super) fn assemble_ask_prompts(
     } else {
         crate::daemon::prompt::build_subsequent_turn_prompt_in(&prompt_ctx, shells)
     };
-    let prompt_name = req.prompt_override.as_deref().unwrap_or(&config.ai.prompt);
+    let prompt_name = req.prompt_override.as_deref().unwrap_or(&config.ai.role);
     let sys_prompt = crate::config::system_prompt(prompt_name);
 
     AssembledAskPrompts {

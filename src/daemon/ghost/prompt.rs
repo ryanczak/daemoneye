@@ -17,7 +17,7 @@ pub(super) fn build_ghost_prompt(
     sessions: &SessionStore,
     config: &Config,
 ) -> GhostPrompt {
-    let prompt_name = config.ai.prompt.clone();
+    let prompt_name = config.ai.role.clone();
     let system_base = crate::config::system_prompt(&prompt_name);
     let sys_context = get_or_init_sys_context();
 
