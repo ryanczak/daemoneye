@@ -327,6 +327,19 @@ pub enum ArtifactCall {
     DeleteAgent {
         name: String,
     },
+    /// List every role: the built-ins and the files in `etc/prompts/` (08a).
+    ListRoles {},
+    /// Create or replace `etc/prompts/<name>.md`; asked through the
+    /// `prompts` gate, which is never grantable.
+    WriteRole {
+        name: String,
+        content: String,
+    },
+    /// Delete `etc/prompts/<name>.md` (a modified built-in is restored to
+    /// its shipped text instead); asked through the `prompts` gate.
+    DeleteRole {
+        name: String,
+    },
 }
 
 /// The skills tools: `list_skills` (07a); `install_skill`, `update_skill`
@@ -572,6 +585,9 @@ impl PendingCall {
             CallKind::Artifact(ArtifactCall::ListKits { .. }) => "list_kits",
             CallKind::Artifact(ArtifactCall::WriteKit { .. }) => "write_kit",
             CallKind::Artifact(ArtifactCall::DeleteKit { .. }) => "delete_kit",
+            CallKind::Artifact(ArtifactCall::ListRoles { .. }) => "list_roles",
+            CallKind::Artifact(ArtifactCall::WriteRole { .. }) => "write_role",
+            CallKind::Artifact(ArtifactCall::DeleteRole { .. }) => "delete_role",
             CallKind::Memory(MemoryCall::AddMemory { .. }) => "add_memory",
             CallKind::Memory(MemoryCall::UpdateMemory { .. }) => "update_memory",
             CallKind::Memory(MemoryCall::DeleteMemory { .. }) => "delete_memory",

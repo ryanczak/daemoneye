@@ -125,7 +125,9 @@ impl PendingCall {
                 | ArtifactCall::ReadRunbook { .. }
                 | ArtifactCall::WriteKit { .. }
                 | ArtifactCall::DeleteKit { .. }
-                | ArtifactCall::ReadKit { .. },
+                | ArtifactCall::ReadKit { .. }
+                | ArtifactCall::WriteRole { .. }
+                | ArtifactCall::DeleteRole { .. },
             ) => self.artifact_name(),
             CallKind::Memory(MemoryCall::RecallContext { .. }) => self.recall_summary(),
             _ => String::new(),
@@ -186,6 +188,12 @@ impl PendingCall {
                 name: script_name, ..
             })
             | CallKind::Artifact(ArtifactCall::ReadKit {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::WriteRole {
+                name: script_name, ..
+            })
+            | CallKind::Artifact(ArtifactCall::DeleteRole {
                 name: script_name, ..
             }) => script_name.clone(),
             _ => String::new(),

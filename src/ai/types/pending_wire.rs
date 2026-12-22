@@ -69,6 +69,7 @@ impl PendingCall {
             | CallKind::Artifact(ArtifactCall::ListRunbooks { .. })
             | CallKind::Artifact(ArtifactCall::ListKits { .. })
             | CallKind::Artifact(ArtifactCall::ListAgents { .. })
+            | CallKind::Artifact(ArtifactCall::ListRoles { .. })
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
             CallKind::ActivateSkill { name, arguments } => match arguments {
@@ -173,7 +174,8 @@ impl PendingCall {
                 "sudo": sudo,
             }),
             CallKind::Artifact(ArtifactCall::WriteRunbook { name, content, .. })
-            | CallKind::Artifact(ArtifactCall::WriteKit { name, content, .. }) => {
+            | CallKind::Artifact(ArtifactCall::WriteKit { name, content, .. })
+            | CallKind::Artifact(ArtifactCall::WriteRole { name, content, .. }) => {
                 json!({ "name": name, "content": content })
             }
             CallKind::Artifact(ArtifactCall::DeleteRunbook { name, .. })
@@ -181,7 +183,8 @@ impl PendingCall {
             | CallKind::Artifact(ArtifactCall::ReadKit { name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteKit { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
-            | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => {
+            | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteRole { name, .. }) => {
                 json!({ "name": name })
             }
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => {

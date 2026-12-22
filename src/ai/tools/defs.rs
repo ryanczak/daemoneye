@@ -61,6 +61,8 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "write_runbook",
     "write_script",
     "write_skill",
+    "write_role",
+    "delete_role",
 ];
 
 pub static TOOLS: &[ToolDef] = &[
@@ -612,6 +614,60 @@ pub static TOOLS: &[ToolDef] = &[
         }],
         deferred_group: None,
         category: Category::Write,
+    },
+    ToolDef {
+        name: "list_roles",
+        deferred_group: Some("roles"),
+        category: Category::Read,
+        description: "List every role prompt: the built-ins (`daemoneye`, `sre`) and the \
+                      files under ~/.daemoneye/etc/prompts/. Each line names the role, \
+                      whether it is built-in or custom, whether a built-in's file is the \
+                      shipped text or modified, which one the config uses, and the file's \
+                      path. Read a role's text with read_file on that path.",
+        params: &[],
+    },
+    ToolDef {
+        name: "write_role",
+        deferred_group: Some("roles"),
+        category: Category::Write,
+        description: "Create or replace a role prompt at \
+                      ~/.daemoneye/etc/prompts/<name>.md. A role is text only — the system \
+                      prompt's identity and priorities on top of the built-in base; it does \
+                      not name tools or a model. Shown to the user as a diff and approved \
+                      one write at a time, never for the session. Writing a built-in's file \
+                      leaves it a modified copy the seed sync keeps.",
+        params: &[
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Role name: lowercase letters, digits, `-` and `_`, starting \
+                              with a letter or digit, at most 64 characters. It is the \
+                              file's stem.",
+            },
+            ParamDef {
+                name: "content",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The role's full text (markdown), at most 16 KiB, not empty.",
+            },
+        ],
+    },
+    ToolDef {
+        name: "delete_role",
+        deferred_group: Some("roles"),
+        category: Category::Write,
+        description: "Delete a custom role's file from ~/.daemoneye/etc/prompts/, or reset \
+                      a built-in role (`daemoneye`, `sre`) whose file was modified back to \
+                      its shipped text — a built-in is never removed. Approved one delete \
+                      at a time, never for the session. The configured [ai] role cannot be \
+                      deleted.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Name of the role to delete or reset, as list_roles prints it.",
+        }],
     },
     ToolDef {
         name: "run_log_tail",

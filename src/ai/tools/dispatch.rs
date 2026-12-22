@@ -111,6 +111,13 @@ pub fn dispatch_tool_event(
         "read_kit" => dispatch::<ReadKitArgs>(id, args, ts),
         "write_kit" => dispatch::<WriteKitArgs>(id, args, ts),
         "delete_kit" => dispatch::<DeleteKitArgs>(id, args, ts),
+        "list_roles" => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Artifact(ArtifactCall::ListRoles {}),
+        })),
+        "write_role" => dispatch::<WriteRoleArgs>(id, args, ts),
+        "delete_role" => dispatch::<DeleteRoleArgs>(id, args, ts),
         "find_config_keys" => dispatch::<FindConfigKeysArgs>(id, args, ts),
         "explain_config_key" => dispatch::<ExplainConfigKeyArgs>(id, args, ts),
         "set_config" => dispatch::<SetConfigArgs>(id, args, ts),

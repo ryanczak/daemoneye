@@ -60,7 +60,7 @@ The `history` group (`load_tools(groups=["history"])`): past shell recordings, f
 ### `read_file` / `edit_file`
 
 - `read_file` reads with an optional regex and pages long files; `edit_file` edits, creates, deletes or copies after a diff approval. Both take `host` for a configured host; `edit_file` with `sudo: true` edits a root-owned file there (always asked).
-- `edit_file` is blocked everywhere under `~/.daemoneye/`, and `etc/prompts/sre.toml` is blocked from both: use the dedicated tools (`write_script`, `write_runbook`, `add_memory`, …). `read_file` reads `etc/config.toml` with secrets masked; change it with the config tools.
+- `edit_file` is blocked everywhere under `~/.daemoneye/`: use the dedicated tools (`write_script`, `write_runbook`, `add_memory`, …). `read_file` reads `etc/config.toml` with secrets masked, and reads everything under `etc/prompts/` (the role files) — the `roles` tools write those.
 - The knowledge tools (scripts, runbooks, memory) always act on the daemon host, even when you are working on a remote.
 
 ### Sandboxes

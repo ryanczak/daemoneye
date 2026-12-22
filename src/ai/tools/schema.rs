@@ -251,6 +251,10 @@ pub(crate) const GROUP_USE_WHEN: &[(&str, &str)] = &[
         "use when asked to delete a memory entry (search is core)",
     ),
     (
+        "roles",
+        "use when asked to see, write or reset the role prompts",
+    ),
+    (
         "runbooks",
         "use when asked to read or list the runbooks a ghost can follow",
     ),

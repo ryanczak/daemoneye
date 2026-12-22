@@ -381,6 +381,17 @@ pub(super) struct WriteKitArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct WriteRoleArgs {
+    name: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeleteRoleArgs {
+    name: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct FindConfigKeysArgs {
     query: String,
 }
@@ -821,6 +832,8 @@ impl_tool_args!(ReadRunbookArgs => Artifact(ArtifactCall::ReadRunbook) { name })
 impl_tool_args!(ReadKitArgs => Artifact(ArtifactCall::ReadKit) { name });
 impl_tool_args!(WriteKitArgs => Artifact(ArtifactCall::WriteKit) { name, content });
 impl_tool_args!(DeleteKitArgs => Artifact(ArtifactCall::DeleteKit) { name });
+impl_tool_args!(WriteRoleArgs => Artifact(ArtifactCall::WriteRole) { name, content });
+impl_tool_args!(DeleteRoleArgs => Artifact(ArtifactCall::DeleteRole) { name });
 impl_tool_args!(FindConfigKeysArgs => Config(ConfigCall::FindConfigKeys) { query });
 impl_tool_args!(ExplainConfigKeyArgs => Config(ConfigCall::ExplainConfigKey) { key });
 impl_tool_args!(SetConfigArgs => Config(ConfigCall::SetConfig) { key, value });

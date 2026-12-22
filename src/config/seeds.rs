@@ -287,6 +287,13 @@ fn overwrite_role(name: &str) -> Result<()> {
     write_role_seed_record(name, &path)
 }
 
+/// Put a built-in role's file back to its shipped text and renew its seed
+/// record, through the same path the seeding uses (`delete_role` on a
+/// modified built-in). An error for a name that is not a built-in.
+pub fn restore_builtin_role(name: &str) -> Result<()> {
+    overwrite_role(name)
+}
+
 /// Bring the on-disk role files in line with the built-ins, the way a
 /// package manager treats a config file: a missing copy is written with its
 /// seed record, an identical copy is adopted (its record written if

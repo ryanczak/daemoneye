@@ -1,4 +1,4 @@
-//! `execute_tool_call`'s arms for the script, runbook, kit and agent tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `ReadKit`, `ListKits`, `WriteKit`, `DeleteKit`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`.
+//! `execute_tool_call`'s arms for the script, runbook, kit, agent and role tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `ReadKit`, `ListKits`, `WriteKit`, `DeleteKit`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`, `ListRoles`, `WriteRole`, `DeleteRole`.
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
@@ -149,6 +149,17 @@ where
 
         ArtifactCall::DeleteAgent { name } => {
             knowledge::delete_agent(id, name, is_ghost, session_id, sessions, human, client).await
+        }
+
+        ArtifactCall::ListRoles {} => knowledge::roles::list_roles().await,
+
+        ArtifactCall::WriteRole { name, content } => {
+            knowledge::roles::write_role(id, name, content, artifact_ctx, sessions, human, client)
+                .await
+        }
+
+        ArtifactCall::DeleteRole { name } => {
+            knowledge::roles::delete_role(id, name, artifact_ctx, sessions, human, client).await
         }
     }
 }

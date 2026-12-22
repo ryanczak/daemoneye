@@ -6,6 +6,7 @@ mod artifacts;
 mod ghost;
 mod kit_writes;
 mod memory;
+pub(super) mod roles;
 mod shell;
 
 pub(super) use agents::{
