@@ -1,7 +1,7 @@
 # Phase 05b1: prompt-loader
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bug-05b1-1)
 **Depends on:** phase-05a (done)
 **Estimated diff:** ~450 lines of code and tests, plus three text assets already in the tree
 **Tags:** language=rust, kind=refactor, size=m
