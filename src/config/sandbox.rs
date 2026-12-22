@@ -220,6 +220,19 @@ pub struct SandboxProfile {
     /// repository at create. A cloud profile takes none. Default: absent.
     #[serde(default)]
     pub clone: Option<String>,
+    /// The sandbox's memory, such as `"4GiB"`, sent as `sbx create
+    /// --memory`. Unset falls back to `[sandbox.limits] memory`. Applies at
+    /// the next sandbox create. A cloud sandbox takes none (its size comes
+    /// from `cloud.size`). In TOML:
+    /// `[sandbox.profile.<name>] memory = "4GiB"`. Default: absent.
+    #[serde(default)]
+    pub memory: Option<crate::config::ByteSize>,
+    /// The sandbox's CPU count, sent as `sbx create --cpus`. Unset falls
+    /// back to `[sandbox.limits] cpus`. Applies at the next sandbox create.
+    /// A cloud sandbox takes none (its size comes from `cloud.size`). In
+    /// TOML: `[sandbox.profile.<name>] cpus = 4`. Default: absent.
+    #[serde(default)]
+    pub cpus: Option<f64>,
 }
 
 /// The cloud-only keys (`[sandbox.profile.<name>.cloud]`). A present table
@@ -320,6 +333,8 @@ impl Default for SandboxProfile {
             cloud: None,
             keep: false,
             clone: None,
+            memory: None,
+            cpus: None,
         }
     }
 }

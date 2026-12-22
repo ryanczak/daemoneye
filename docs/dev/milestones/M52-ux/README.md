@@ -156,7 +156,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 05b2 | role-key ([phase-05b2-role-key.md](phase-05b2-role-key.md)): `[ai] role` in place of `[ai] prompt` (the daemon removes the old key), and a mid-chat switch that keeps the conversation | done (escalated: hard fail, taken over) |
 | 06a | tool-groups ([phase-06a-tool-groups.md](phase-06a-tool-groups.md)): `config` and `sandboxes` become core; "use when" lines for the rest | done (escalated: bug-06a-1 taken over) |
 | 06b | capabilities-block ([phase-06b-capabilities-block.md](phase-06b-capabilities-block.md)): live sandbox, profile, host and MCP state in the context; a result note when a command runs `sbx` or edits the config by hand | done (escalated: hard fail, taken over) |
-| 07a | profile-limits ([phase-07a-profile-limits.md](phase-07a-profile-limits.md)): `memory` and `cpus` per sandbox profile | todo |
+| 07a | profile-limits ([phase-07a-profile-limits.md](phase-07a-profile-limits.md)): `memory` and `cpus` per sandbox profile | in-progress |
 | 07b | sandbox-manage: `list_sandboxes` (read-only, no approval), plus gated tools to stop and remove DaemonEye's sandboxes | todo |
 | 05c | prompt-text: the base, the `daemoneye` role and the slimmed `sre` role, drafted by the architect, approved by the PE beside the old `sre` prompt, and measured with 05a. The loop stops here | todo |
 | 05d | agent-role: a named agent's `prompt` as its ghost's role | todo |

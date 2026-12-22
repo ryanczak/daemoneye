@@ -129,10 +129,11 @@ pub enum CreateShape {
 
 impl CreateShape {
     /// The shape from the config limits and a profile: a cloud plan when the
-    /// profile has a `cloud = { … }` table, the local limits otherwise. `Err`
-    /// names the bad profile key — the same reason `cloud_plan` returns.
-    /// The local memory renders in sbx's syntax: whole GiB → `"<n>g"`,
-    /// otherwise whole MiB → `"<n>m"`.
+    /// profile has a `cloud = { … }` table, the local limits otherwise — the
+    /// profile's own `memory`/`cpus` where set, the config limits where not.
+    /// `Err` names the bad profile key — the same reason `cloud_plan`
+    /// returns. The local memory renders in sbx's syntax: whole GiB →
+    /// `"<n>g"`, otherwise whole MiB → `"<n>m"`.
     pub fn from_profile(
         memory: &crate::config::ByteSize,
         cpus: f64,
@@ -141,8 +142,8 @@ impl CreateShape {
         match cloud_plan(profile)? {
             Some(plan) => Ok(CreateShape::Cloud(plan)),
             None => Ok(CreateShape::Local {
-                memory: memory.sbx_form(),
-                cpus,
+                memory: profile.memory.as_ref().unwrap_or(memory).sbx_form(),
+                cpus: profile.cpus.unwrap_or(cpus),
             }),
         }
     }
@@ -933,5 +934,85 @@ pub fn describe_unavailable(reason: &SbxUnavailable) -> String {
         SbxUnavailable::ListFailed { detail } => format!(
             "sandbox unavailable: `sbx ls` failed ({detail}) — run `sbx diagnose` and try again"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile_with(memory: Option<&str>, cpus: Option<f64>) -> crate::config::SandboxProfile {
+        crate::config::SandboxProfile {
+            memory: memory.map(|m| m.parse().expect("test size parses")),
+            cpus,
+            ..Default::default()
+        }
+    }
+
+    fn memory_flag(argv: &[String]) -> Option<&str> {
+        argv.iter()
+            .position(|a| a == "--memory")
+            .and_then(|i| argv.get(i + 1))
+            .map(String::as_str)
+    }
+
+    fn cpus_flag(argv: &[String]) -> Option<&str> {
+        argv.iter()
+            .position(|a| a == "--cpus")
+            .and_then(|i| argv.get(i + 1))
+            .map(String::as_str)
+    }
+
+    #[test]
+    fn a_profile_limit_overrides_the_global_one() {
+        let global_memory = crate::config::ByteSize::from_bytes(1024 * 1024 * 1024);
+        let shape =
+            CreateShape::from_profile(&global_memory, 2.0, &profile_with(Some("4GiB"), Some(4.0)))
+                .expect("a local profile builds a shape");
+        let argv = create_args(
+            "de-shell-n",
+            &NetworkPlan::None,
+            &shape,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
+        assert_eq!(
+            memory_flag(&argv),
+            Some("4g"),
+            "the profile's memory wins: {argv:?}"
+        );
+        assert_eq!(cpus_flag(&argv), Some("4"), "the profile's cpus wins");
+
+        let only_cpus =
+            CreateShape::from_profile(&global_memory, 2.0, &profile_with(None, Some(4.0)))
+                .expect("a local profile builds a shape");
+        let argv = create_args(
+            "de-shell-n",
+            &NetworkPlan::None,
+            &only_cpus,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
+        assert_eq!(
+            memory_flag(&argv),
+            Some("1g"),
+            "an unset profile memory keeps the global one: {argv:?}"
+        );
+        assert_eq!(cpus_flag(&argv), Some("4"));
+
+        let neither = CreateShape::from_profile(&global_memory, 2.0, &profile_with(None, None))
+            .expect("a local profile builds a shape");
+        let argv = create_args(
+            "de-shell-n",
+            &NetworkPlan::None,
+            &neither,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
+        assert_eq!(memory_flag(&argv), Some("1g"), "the global pair");
+        assert_eq!(cpus_flag(&argv), Some("2"));
     }
 }

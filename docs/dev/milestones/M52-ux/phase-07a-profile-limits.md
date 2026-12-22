@@ -1,7 +1,7 @@
 # Phase 07a: profile-limits
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-06b (done)
 **Estimated diff:** ~200 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -92,3 +92,27 @@ At review the architect will:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 06:40 (started)
+
+Status flipped to `in-progress`; milestone README row updated.
+
+**Task breakdown (edit order):**
+
+1. Add the two `SandboxProfile` fields (`memory: Option<ByteSize>`,
+   `cpus: Option<f64>`) with doc comments and `Default` entries; fix every
+   struct-literal test the compiler names (Fact 3).
+2. `CreateShape::from_profile` takes the profile's value where set
+   (`src/shell/sbx.rs`); test `a_profile_limit_overrides_the_global_one`.
+3. New `src/config/sandbox_limits.rs` — `profile_limit_problems` following
+   `profile_template_problems`; `mod` line in `config/mod.rs`; wired into
+   `SandboxConfig::warnings` and `diagnostics` like `template_warnings`;
+   test `profile_limits_are_checked`.
+4. Test `profile_limits_load_from_toml` in `src/config/tests.rs`.
+5. Docs: README one sentence, CLAUDE.md one line, bless the generated
+   `config-reference.md`.
+6. `tests/hygiene_allowlist.txt`: raise `src/config/sandbox.rs`'s count to
+   the new value with a comment naming this phase.
+7. Mutation checks 1 and 2; then the four gates, the acceptance criteria,
+   and the end-to-end evidence entry.
+
