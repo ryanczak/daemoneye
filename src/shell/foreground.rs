@@ -348,6 +348,7 @@ mod tests {
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,
+            last_launch: None,
         };
         let reply = status(ShellState::Running, Some(true), Some(false), None);
         let tui_row = Some("claude> thinking");
@@ -456,6 +457,7 @@ mod tests {
             }),
             last_programs: Vec::new(),
             sudo_ok_unix: None,
+            last_launch: None,
         };
         let sandboxed = ShellRecord {
             host: HostId::Local,
@@ -464,6 +466,7 @@ mod tests {
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,
+            last_launch: None,
             id: named_host.id.clone(),
             owner: named_host.owner.clone(),
             started_unix: named_host.started_unix,
@@ -478,6 +481,7 @@ mod tests {
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,
+            last_launch: None,
             id: named_host.id.clone(),
             owner: named_host.owner.clone(),
             started_unix: named_host.started_unix,

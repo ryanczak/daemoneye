@@ -2204,6 +2204,7 @@ async fn program_status_surface_list_shells_survives_a_host_that_does_not_answer
                     msg: None,
                 }],
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
     });

@@ -171,6 +171,13 @@ pub struct ShellRecord {
     /// credential per tty, and every PTY shell is its own tty, so this marks the shell
     /// whose sudo session may still be live (see `[shells] sudo_window`).
     pub sudo_ok_unix: Option<u64>,
+    /// The last command launched interactively on this shell
+    /// (`run_terminal_command(interactive: true)`), masked, with the unix
+    /// second the launch happened. A launch is typed input, not a
+    /// marker-wrapped command, so the recording's index never lists it; this
+    /// field is how the shell list can still show a last command for the
+    /// shell (issue #41). `None` until a launch happens on the shell.
+    pub last_launch: Option<(String, u64)>,
 }
 
 /// A wrapped command the daemon has outstanding on a shell: what it is and
@@ -443,6 +450,7 @@ where
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
         Ok(id)
@@ -633,6 +641,7 @@ pub fn adopt_at_startup(reg: &ShellRegistry, dir: &Path, logs: &Path) -> Vec<She
                     in_flight: None,
                     last_programs: Vec::new(),
                     sudo_ok_unix: None,
+                    last_launch: None,
                 },
             );
         }
@@ -843,9 +852,10 @@ pub(crate) fn reap_exited_with(
 // re-exported here so `registry`'s callers and tests see one surface. The
 // M52 09a stamp pass (`stamp_dead_hosts*`) lives there too, keeping
 // `registry.rs` inside its hygiene allowlist line.
-pub use super::registry_sweep::{
-    reap_and_sweep, stamp_dead_hosts, stamp_dead_hosts_with, sweep_orphaned, sweep_stale,
-};
+pub use super::registry_sweep::{reap_and_sweep, stamp_dead_hosts, sweep_orphaned, sweep_stale};
+
+#[cfg(test)]
+pub use super::registry_sweep::stamp_dead_hosts_with;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

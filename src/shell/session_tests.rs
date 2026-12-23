@@ -177,6 +177,7 @@ async fn a_remote_shell_is_never_reused_for_a_local_command() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
     });
@@ -233,6 +234,7 @@ async fn session_replaces_a_shell_whose_host_is_dead() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
     });
@@ -289,6 +291,7 @@ async fn session_honours_the_per_owner_cap() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
         store.insert(
@@ -306,6 +309,7 @@ async fn session_honours_the_per_owner_cap() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
     });
@@ -380,6 +384,7 @@ async fn session_dedicated_shell_is_never_reused_by_shell_for_owner() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: None,
+                last_launch: None,
             },
         );
     });
@@ -605,6 +610,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         in_flight: None,
         last_programs: Vec::new(),
         sudo_ok_unix: None,
+        last_launch: None,
     };
     let plain = ShellRecord {
         id: ShellId::from_index(10),
@@ -619,6 +625,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         in_flight: None,
         last_programs: Vec::new(),
         sudo_ok_unix: None,
+        last_launch: None,
     };
     with_fish_shell(|| {
         assert_eq!(
@@ -1384,6 +1391,7 @@ async fn live_sudo_shell_prefers_the_shell_holding_sudo() {
                     in_flight: None,
                     last_programs: Vec::new(),
                     sudo_ok_unix: if index == 1 { Some(now_unix()) } else { None },
+                    last_launch: None,
                 },
             );
         });
@@ -1444,6 +1452,7 @@ async fn live_sudo_shell_prefers_the_most_recent_sudo() {
                     in_flight: None,
                     last_programs: Vec::new(),
                     sudo_ok_unix: Some(now - age),
+                    last_launch: None,
                 },
             );
         });
@@ -1487,6 +1496,7 @@ async fn live_sudo_shell_ignores_an_expired_record() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: Some(now_unix() - 1801),
+                last_launch: None,
             },
         );
     });
@@ -1526,6 +1536,7 @@ async fn live_sudo_shell_skips_another_owners_shell() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: Some(now_unix()),
+                last_launch: None,
             },
         );
     });
@@ -1564,6 +1575,7 @@ async fn live_sudo_shell_skips_a_dedicated_shell() {
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: Some(now_unix()),
+                last_launch: None,
             },
         );
     });
@@ -1612,6 +1624,7 @@ fn seed_sudo_shell(reg: &ShellRegistry, owner: &Owner, index: u32, age: u64) -> 
                 in_flight: None,
                 last_programs: Vec::new(),
                 sudo_ok_unix: Some(now_unix() - age),
+                last_launch: None,
             },
         );
     });

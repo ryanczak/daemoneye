@@ -35,6 +35,7 @@ fn record(index: u32, owner: Owner) -> ShellRecord {
         in_flight: None,
         last_programs: Vec::new(),
         sudo_ok_unix: None,
+        last_launch: None,
     }
 }
 

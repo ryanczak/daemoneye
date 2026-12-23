@@ -658,6 +658,17 @@ async fn launch_interactive(
 ) -> anyhow::Result<ShellRunResult> {
     let bytes: &[u8] = &[cmd.as_bytes(), b"\r"].concat();
     crate::shell::send_input(sock, bytes, Duration::from_secs(5)).await?;
+    // A launch is typed input, not a marker-wrapped command, so nothing in
+    // the recording's index will ever list it; record it on the shell itself
+    // (issue #41), masked like the recording's last command, so `/shells`
+    // and `list_shells` show what holds the shell.
+    let masked = mask_sensitive(cmd);
+    let launched_at = now_unix();
+    with_shells(reg, |store| {
+        if let Some(record) = store.get_mut(id.as_str()) {
+            record.last_launch = Some((masked, launched_at));
+        }
+    });
     // The echo of the command is on the screen within ~100 ms, so a read now
     // is the pre-draw baseline: anything the program draws later differs from
     // it. If the read fails (a host that went away) skip the change wait and

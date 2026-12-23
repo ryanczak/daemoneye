@@ -290,6 +290,7 @@ mod tests {
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,
+            last_launch: None,
         }
     }
 
@@ -632,6 +633,7 @@ mod tests {
     #[test]
     fn the_counters_tick_leaves_out_a_shell_whose_host_died() {
         let sid = "m52-dead-host";
+        let (_home, _dir) = crate::test_home();
         let state = crate::daemon::state::DaemonState::new_for_test(Config::default());
         let reg = registry_with(vec![
             record(1, Owner::Chat(sid.to_string()), false, false),
@@ -639,10 +641,16 @@ mod tests {
         ]);
         // Hold s1's lock like a live host; s2's lock nobody holds, so the
         // real probe reads s2's host dead.
-        let s1_lock = crate::shell::socket_path("s1")
+        let shells_dir = crate::shell::socket_path("s1")
             .parent()
-            .unwrap()
-            .join("s1.lock");
+            .expect("a socket path has a directory")
+            .to_path_buf();
+        assert!(
+            shells_dir.starts_with(&_dir),
+            "the locks live under the test HOME: {shells_dir:?}"
+        );
+        std::fs::create_dir_all(&shells_dir).unwrap();
+        let s1_lock = shells_dir.join("s1.lock");
         let _held = crate::instance::InstanceLock::acquire(&s1_lock).unwrap();
 
         type PushLog = Mutex<Vec<u32>>;
@@ -674,9 +682,8 @@ mod tests {
             Some(1),
             "the tick's pushed shells count leaves the dead host's shell out"
         );
-        assert_eq!(
+        assert!(
             with_shells(&reg, |store| store["s2"].exited_unix.is_some()),
-            true,
             "the dead host's record is stamped by the tick"
         );
     }

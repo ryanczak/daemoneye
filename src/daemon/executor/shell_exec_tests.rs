@@ -1090,6 +1090,17 @@ async fn launch_interactive_returns_the_settled_screen() {
         result.exit_code, 0,
         "the launch's exit code is the stats placeholder, not sleep's"
     );
+    let launch = with_shells(&reg, |store| {
+        store
+            .get(id.as_str())
+            .and_then(|r| r.last_launch.clone())
+            .map(|(cmd, _)| cmd)
+    });
+    assert_eq!(
+        launch.as_deref(),
+        Some("sleep 30"),
+        "the launch is recorded on the shell, for the shell list (#41)"
+    );
     let fg = with_shells(&reg, |store| {
         store
             .get(id.as_str())

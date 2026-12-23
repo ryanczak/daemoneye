@@ -581,9 +581,10 @@ fn last_command_and_line_loads_the_index_once() {
     super::META_LOADS.with(|c| c.set(0));
     let (last_command, last_line) = super::last_command_and_line("s5", 42);
     assert_eq!(
-        last_command.as_deref(),
-        Some("printf hello world"),
-        "the recorded command is the first of the pair"
+        last_command,
+        Some(("printf hello world".to_string(), 43)),
+        "the recorded command is the first of the pair, with the second it \
+         started: the recording's start plus the command's offset"
     );
     assert_eq!(
         last_line.as_deref(),
@@ -1667,4 +1668,33 @@ async fn shell_tail_ends_on_an_oversized_client_line() {
         "at most 2 MiB is accepted before the daemon stops reading: {accepted}"
     );
     close_tail_shell(&reg, id.as_str(), &owner).await;
+}
+
+/// Issue #41: an interactive launch is the shell's last command when it is
+/// newer than the recording's last command, and reads `<cmd> (interactive)`;
+/// a recorded command started after the launch shows instead.
+#[test]
+fn an_interactive_launch_is_the_shells_last_command() {
+    let launch = || Some(("vim notes.md".to_string(), 200));
+    assert_eq!(
+        super::newer_last_command(None, launch()).as_deref(),
+        Some("vim notes.md (interactive)"),
+        "a launch with nothing recorded"
+    );
+    assert_eq!(
+        super::newer_last_command(Some(("make".to_string(), 100)), launch()).as_deref(),
+        Some("vim notes.md (interactive)"),
+        "a launch after the recorded command"
+    );
+    assert_eq!(
+        super::newer_last_command(Some(("make".to_string(), 300)), launch()).as_deref(),
+        Some("make"),
+        "a recorded command after the launch"
+    );
+    assert_eq!(
+        super::newer_last_command(Some(("make".to_string(), 100)), None).as_deref(),
+        Some("make"),
+        "no launch"
+    );
+    assert_eq!(super::newer_last_command(None, None), None, "neither");
 }

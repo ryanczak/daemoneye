@@ -32,56 +32,94 @@ where
 
     // Collected under the lock — no I/O in the closure, only field copies —
     // then the per-shell log reads happen outside it.
-    let mut infos: Vec<ShellInfo> = with_shells(reg, |store| {
+    let mut infos: Vec<(ShellInfo, Option<(String, u64)>)> = with_shells(reg, |store| {
         store
             .values()
-            .map(|record| ShellInfo {
-                id: record.id.as_str().to_string(),
-                host: record.host.as_str().to_string(),
-                owner: record.owner.key(),
-                started_unix: record.started_unix,
-                dedicated: record.dedicated,
-                exited_unix: record.exited_unix,
-                last_command: None,
-                foreground: shell_foreground(
-                    record.last_foreground.as_ref(),
-                    record.in_flight.as_ref(),
-                ),
-                last_line: None,
-                programs: record
-                    .last_programs
-                    .iter()
-                    .map(crate::daemon::executor::knowledge::program_line)
-                    .collect(),
-                sandbox: record.sandbox.clone(),
-                profile: record.profile.clone(),
+            .map(|record| {
+                let info = ShellInfo {
+                    id: record.id.as_str().to_string(),
+                    host: record.host.as_str().to_string(),
+                    owner: record.owner.key(),
+                    started_unix: record.started_unix,
+                    dedicated: record.dedicated,
+                    exited_unix: record.exited_unix,
+                    last_command: record
+                        .last_launch
+                        .as_ref()
+                        .map(|(cmd, _)| interactive_label(cmd)),
+                    foreground: shell_foreground(
+                        record.last_foreground.as_ref(),
+                        record.in_flight.as_ref(),
+                    ),
+                    last_line: None,
+                    programs: record
+                        .last_programs
+                        .iter()
+                        .map(crate::daemon::executor::knowledge::program_line)
+                        .collect(),
+                    sandbox: record.sandbox.clone(),
+                    profile: record.profile.clone(),
+                };
+                (info, record.last_launch.clone())
             })
             .collect()
     });
-    infos.sort_by_key(|info| shell_index(&info.id));
+    infos.sort_by_key(|(info, _)| shell_index(&info.id));
     // The log reads are blocking IO; a dropped join keeps the rows, without
-    // their log fields, rather than failing the list.
+    // their log fields (a launch still shows), rather than failing the list.
     let rows = infos.clone();
     let join = tokio::task::spawn_blocking(move || fill_last_command_and_line(rows));
     let shells = match join.await {
         Ok(shells) => shells,
         Err(e) => {
             log::warn!("shell list: log fields unavailable: {e}");
-            infos
+            infos.into_iter().map(|(info, _)| info).collect()
         }
     };
     send_response_split(tx, Response::ShellList { shells }).await?;
     Ok(())
 }
 
-/// Fills each row's `last_command` and `last_line` from its recording.
-fn fill_last_command_and_line(mut rows: Vec<ShellInfo>) -> Vec<ShellInfo> {
-    for info in &mut rows {
-        let (cmd, line) = last_command_and_line(&info.id, info.started_unix);
-        info.last_command = cmd;
-        info.last_line = line;
+/// Fills each row's `last_command` and `last_line` from its recording and
+/// the shell's last interactive launch, whichever is newer
+/// (`newer_last_command`). A launch is typed input the recording's index
+/// never lists (issue #41). When the launch is newer, the row has no
+/// `last_line`: the recording's last output belongs to an older command.
+fn fill_last_command_and_line(rows: Vec<(ShellInfo, Option<(String, u64)>)>) -> Vec<ShellInfo> {
+    rows.into_iter()
+        .map(|(mut info, launch)| {
+            let (recorded, line) = last_command_and_line(&info.id, info.started_unix);
+            let recorded_wins = match (&recorded, &launch) {
+                (Some((_, at)), Some((_, launched))) => at > launched,
+                (_, None) => true,
+                (None, Some(_)) => false,
+            };
+            info.last_command = newer_last_command(recorded, launch);
+            info.last_line = if recorded_wins { line } else { None };
+            info
+        })
+        .collect()
+}
+
+/// The shell's last command for the list: the recording's last command
+/// (with the unix second it started) or the last interactive launch (with
+/// the second it was typed), whichever is newer. A launch reads
+/// `<cmd> (interactive)`. At the same second the launch wins: it is typed
+/// at a prompt, so it came after the command that second started. Pure.
+pub(super) fn newer_last_command(
+    recorded: Option<(String, u64)>,
+    launch: Option<(String, u64)>,
+) -> Option<String> {
+    match (recorded, launch) {
+        (Some((cmd, at)), Some((_, launched))) if at > launched => Some(cmd),
+        (_, Some((cmd, _))) => Some(interactive_label(&cmd)),
+        (recorded, None) => recorded.map(|(cmd, _)| cmd),
     }
-    rows
+}
+
+/// How the list names an interactive launch.
+fn interactive_label(cmd: &str) -> String {
+    format!("{cmd} (interactive)")
 }
 
 pub(super) async fn handle_shell_input<W>(
@@ -331,7 +369,7 @@ fn shell_index(id: &str) -> u32 {
 /// readable line of its output. Loads the index once for the pair; a record
 /// that is absent or unreadable gives `(None, None)` — the listing still
 /// answers when one shell's log is unreadable.
-fn last_command_and_line(id: &str, started_unix: u64) -> (Option<String>, Option<String>) {
+fn last_command_and_line(id: &str, started_unix: u64) -> (Option<(String, u64)>, Option<String>) {
     #[cfg(test)]
     bump_meta_loads();
     let cast = crate::shell::cast_path(id, started_unix);
@@ -340,7 +378,9 @@ fn last_command_and_line(id: &str, started_unix: u64) -> (Option<String>, Option
         .ok()
         .map_or((None, None), |meta| {
             let last = meta.commands.last();
-            let last_command = last.map(|c| c.command.clone());
+            // A record's `started` is seconds into the recording.
+            let last_command =
+                last.map(|c| (c.command.clone(), started_unix + c.started.max(0.0) as u64));
             let last_line = last.and_then(|record| {
                 crate::shell::read_command_output(&cast, &meta, record.index)
                     .ok()
