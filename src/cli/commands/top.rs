@@ -762,6 +762,11 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
 mod detail;
 pub use detail::*;
 
+/// The alert, job and chat detail texts (M52 09d2): pure builders over the
+/// snapshot, a child of `top` like `top_screen`.
+#[path = "top_item_detail.rs"]
+pub(crate) mod item_detail;
+
 #[cfg(test)]
 #[path = "top_detail_tests.rs"]
 mod detail_tests;
