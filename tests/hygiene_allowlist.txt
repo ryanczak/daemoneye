@@ -143,3 +143,9 @@ fn src/daemon/executor/dispatch_artifacts.rs dispatch 158
 # shell_exec.rs 10 lines over its cap, and the launch test's new assertion
 # adds 11 test lines to shell_exec_tests.rs.
 file src/daemon/executor/shell_exec.rs 810
+
+# M52 09e — `Commands::Status` gains `--all`: the variant's field, the route
+# arm's destructure and the two parse tests grow main.rs 5 lines past its
+# cap. The parse tests are test lines; the growth the cap counts is the
+# variant and the arm. A later split of main.rs's command table removes it.
+file src/main.rs 801

@@ -60,7 +60,8 @@ fn header_cost(cost: f64, g: &GlyphSet) -> Vec<TwoFormPart> {
 
 /// The header row: `daemoneye` and the daemon's glyph, then `up <age>`, the
 /// model, today's cost, `N chats` and `N ghosts`. The lead drops last.
-fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) -> Line<'static> {
+/// `status`'s page draws this same row as its row 0.
+pub(crate) fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) -> Line<'static> {
     let lead_glyph = if snapshot.daemon.is_some() {
         g.idle
     } else {
