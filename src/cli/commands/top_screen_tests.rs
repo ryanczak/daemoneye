@@ -45,6 +45,60 @@ fn failure(id: &str, subject: &str, outcome: &str) -> FailureRow {
 }
 
 #[test]
+fn needs_you_lines_carry_their_tone() {
+    let now_unix = 1_800_000_000;
+    let alerts = AlertsPanel::Rows(vec![
+        alert("critical", "ScrappyHighMemory", "fp-1"),
+        alert("warning", "HighCPU", "fp-2"),
+    ]);
+    let failures = vec![failure("r1", "job:weather", "hard-fail")];
+    let items = needs_you(&alerts, &failures, glyphs("emoji"), now_unix, 120);
+    assert_eq!(items.len(), 3, "two alerts then a failure: {items:?}");
+    assert_eq!(
+        items[0].tone,
+        Tone::Bad,
+        "a critical alert reads bad: {items:?}"
+    );
+    assert_eq!(
+        items[1].tone,
+        Tone::Warn,
+        "a warning alert reads warn: {items:?}"
+    );
+    assert_eq!(items[2].tone, Tone::Bad, "a failure reads bad: {items:?}");
+    let down = needs_you(
+        &AlertsPanel::DaemonDown,
+        &[],
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
+    assert_eq!(
+        down[0].tone,
+        Tone::Bad,
+        "the daemon-down line reads bad: {down:?}"
+    );
+}
+
+#[test]
+fn an_overdue_job_reads_overdue_and_warns() {
+    let now: DateTime<Utc> = "2026-12-23T12:00:00Z".parse().expect("fixed now");
+    let job = JobRow {
+        name: "weather-digest".to_string(),
+        next_run: Some(now - chrono::Duration::seconds(90)),
+        last_error: None,
+        history: vec![JobOutcome::Ok],
+    };
+    let items = jobs(std::slice::from_ref(&job), &SYMBOLS, now, 120);
+    let line = text_of(&items[0].line);
+    assert!(
+        line.contains("overdue 1m"),
+        "the overdue age replaces next: {line:?}"
+    );
+    assert!(!line.contains("next 0s"), "no next line remains: {line:?}");
+    assert_eq!(items[0].tone, Tone::Warn, "overdue reads warn: {items:?}");
+}
+
+#[test]
 fn needs_you_lists_alerts_then_failures() {
     let now_unix = 1_800_000_000;
     let alerts = AlertsPanel::Rows(vec![alert("critical", "ScrappyHighMemory", "fp-1")]);

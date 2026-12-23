@@ -74,6 +74,22 @@ pub struct ScreenItem {
     pub line: Line<'static>,
     /// Where Enter opens the row; `None` for a row that opens nothing.
     pub target: Option<Target>,
+    /// How the row reads at a glance: `Bad` and `Warn` colour the line.
+    pub tone: Tone,
+}
+
+/// A row's severity at a glance. `Bad` draws the palette's red, `Warn` its
+/// yellow, `Dim` gray; `Plain` leaves the line as the builder styled it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Routine rows.
+    Plain,
+    /// A critical alert, a failure, a dead run, the daemon down.
+    Bad,
+    /// A warning alert, a stale run, a failed or dead job's newest mark.
+    Warn,
+    /// A row history has moved past.
+    Dim,
 }
 
 /// The screen's sections, in the order the milestone sketch shows them.
@@ -133,10 +149,16 @@ pub fn needs_you(
                 )]],
                 width,
                 None,
+                Tone::Bad,
             ));
         }
         AlertsPanel::Rows(rows) => {
             for alert in rows {
+                let tone = match crate::daemon::webhook::active_severity_rank(&alert.severity) {
+                    3 => Tone::Bad,
+                    2 => Tone::Warn,
+                    _ => Tone::Plain,
+                };
                 items.push(item(
                     Section::NeedsYou,
                     vec![
@@ -161,6 +183,7 @@ pub fn needs_you(
                     ],
                     width,
                     Some(Target::Alert(alert.fingerprint.clone())),
+                    tone,
                 ));
             }
         }
@@ -187,6 +210,7 @@ pub fn needs_you(
             slots,
             width,
             Some(Target::Run(failure.id.clone())),
+            Tone::Bad,
         ));
     }
     items
@@ -212,6 +236,7 @@ pub fn chats(
                 section: Section::Chats,
                 line: crate::cli::status_bar::status_bar_line(&model, now, palette, width),
                 target: Some(Target::Chat(row.session.clone())),
+                tone: Tone::Plain,
             }
         })
         .collect()
@@ -239,6 +264,11 @@ pub fn working(
         } else {
             age
         };
+        let tone = if run.liveness == Liveness::Stale {
+            Tone::Warn
+        } else {
+            Tone::Plain
+        };
         items.push(item(
             Section::Working,
             vec![
@@ -248,6 +278,7 @@ pub fn working(
             ],
             width,
             Some(Target::Run(run.id.clone())),
+            tone,
         ));
     }
     let ShellsPanel::Rows(rows) = shells else {
@@ -273,6 +304,7 @@ pub fn working(
             ],
             width,
             Some(Target::Shell(shell.id.clone())),
+            Tone::Plain,
         ));
     }
     items
@@ -318,14 +350,25 @@ pub fn jobs(jobs: &[JobRow], g: &GlyphSet, now: DateTime<Utc>, width: u16) -> Ve
             ];
             match job.next_run {
                 Some(next) => {
-                    let secs = next.signed_duration_since(now).num_seconds().max(0) as u64;
-                    slots.push(vec![one_form(
-                        vec![Span::styled(
-                            format!("next {}", age_str(secs)),
-                            Style::default(),
-                        )],
-                        rank::NEXT,
-                    )]);
+                    if next < now {
+                        let secs = now.signed_duration_since(next).num_seconds() as u64;
+                        slots.push(vec![one_form(
+                            vec![Span::styled(
+                                format!("overdue {}", age_str(secs)),
+                                Style::default(),
+                            )],
+                            rank::NEXT,
+                        )]);
+                    } else {
+                        let secs = next.signed_duration_since(now).num_seconds() as u64;
+                        slots.push(vec![one_form(
+                            vec![Span::styled(
+                                format!("next {}", age_str(secs)),
+                                Style::default(),
+                            )],
+                            rank::NEXT,
+                        )]);
+                    }
                 }
                 None => {
                     if let Some(error) = &job.last_error {
@@ -339,11 +382,21 @@ pub fn jobs(jobs: &[JobRow], g: &GlyphSet, now: DateTime<Utc>, width: u16) -> Ve
                     }
                 }
             }
+            let overdue = job.next_run.is_some_and(|next| next < now);
+            let tone = if overdue {
+                Tone::Warn
+            } else {
+                match job.history.last() {
+                    Some(JobOutcome::Failed) | Some(JobOutcome::Dead) => Tone::Warn,
+                    _ => Tone::Plain,
+                }
+            };
             item(
                 Section::Jobs,
                 slots,
                 width,
                 Some(Target::Job(job.name.clone())),
+                tone,
             )
         })
         .collect()
@@ -391,7 +444,7 @@ pub fn spend(
             rank::SUMMARY,
         )]);
     }
-    vec![item(Section::Spend, slots, width, None)]
+    vec![item(Section::Spend, slots, width, None, Tone::Plain)]
 }
 
 /// The `Recent` section: the activity rows `collapse_activity` gives,
@@ -410,22 +463,25 @@ pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
                 ],
                 width,
                 None,
+                Tone::Plain,
             )
         })
         .collect()
 }
 
-/// Fit the slots into one `ScreenItem`.
+/// Fit the slots into one `ScreenItem`, carrying its tone.
 fn item(
     section: Section,
     slots: Vec<Vec<TwoFormPart>>,
     width: u16,
     target: Option<Target>,
+    tone: Tone,
 ) -> ScreenItem {
     ScreenItem {
         section,
         line: fit_slots(slots, width),
         target,
+        tone,
     }
 }
 

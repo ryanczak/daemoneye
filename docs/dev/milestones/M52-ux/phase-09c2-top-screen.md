@@ -1,7 +1,7 @@
 # Phase 09c2: top-screen
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09c1
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -97,3 +97,12 @@ Check that each pasted failure is the named test failing on the named mutation.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 13:35 (started)
+
+**Steps, from the Design and the edit order:**
+1. `top_screen.rs`: add `Tone` (`Plain`/`Bad`/`Warn`/`Dim`) to `ScreenItem`; the builders set it (critical alert, failure, dead run, daemon-down → `Bad`; warning alert, stale run, job whose newest history mark is `Failed`/`Dead` → `Warn`); an overdue job reads `overdue <age>` with `Warn`. Test `needs_you_lines_carry_their_tone`.
+2. New `src/cli/commands/top_page.rs`: `PageRow`, `page()` — header row 0 as slots via `fit_slots` (lead at the highest rank: `daemoneye` + idle/daemon-down glyph, `up <age>`, model, cost by the `$`-glyph rule, `N chats`, `N ghosts`), then the sections in `Section` order with bold headings, items indented two spaces and built at `width - 2`, tone colour via `Line::patch_style`, `Recent` as `filter_activity` + `collapse_activity` feed it.
+3. Folding: pass 1 gives every shown section heading + one item while rows remain; pass 2 grows sections in order while rows remain, `Recent` keeping its newest; a truncated section shows `… N more` (Dim) in place of its last visible item; a section whose heading does not fit is left out. `height: None` folds nothing except `Recent`, which keeps its newest 10.
+4. `--once`: `run_top` prints `page(..., height: None)` joined per row through `escape_controls`; width = terminal when stdout is a terminal, else 100; glyphs resolved `config.chat.glyph_set()` → `glyph_set_for_locale`/`locale_is_utf8`. `render_once` removed from `top_text.rs` with its callers; the old `once_frame_has_an_alerts_section_between_shells_and_activity` test replaced by the page tests; `top_tui_once_tests.rs` moves to the page's `--once` text and still proves no raw ESC/BEL.
+5. `glyph_sample` also shows the five history marks and the sparkline cells. `mod.rs` re-exports, `CLAUDE.md` row, hygiene check after each step.
