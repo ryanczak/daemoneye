@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 09b1 top-chats
+**Active phase:** M52 phase 09b2 top-runs
+([`phase-09b2-top-runs.md`](milestones/M52-ux/phase-09b2-top-runs.md)),
+todo. Then 09b3, 09c–09e.
+Phase 09b1 top-chats
 ([`phase-09b1-top-chats.md`](milestones/M52-ux/phase-09b1-top-chats.md)),
-todo. Then 09b2, 09b3, 09c–09e.
+done 2026-12-23 (one bounce on the bar's time anchor, taken over).
 Phase 09a shell-state
 ([`phase-09a-shell-state.md`](milestones/M52-ux/phase-09a-shell-state.md)),
 done 2026-12-23 (hard_fail on a read-only stall; #41 and a spawn race taken over).

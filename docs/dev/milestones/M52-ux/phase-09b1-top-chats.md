@@ -1,7 +1,7 @@
 # Phase 09b1: top-chats
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09a
 **Estimated diff:** ~400 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -243,3 +243,27 @@ kill: (-1224188): No such process
 **Commit:** 460d08c32a5cc4fbbbcfd85545d2c22b2bed05e5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-23 (review bounce, taken over by the architect)
+
+The Opus review bounced the run's work on one major finding. `from_chat_row` set `session_start_unix` from the row but `session_started_at` to the moment the model was built, and the bar reads both. As a result, a model built per snapshot never showed a cost per hour (the session read as about 0 h old). A model kept across ticks would read `$42/h` for a $0.42 session after 36 s, and the bar's wall clock read the session's start. The spec had named a `now_unix` parameter, and the run dropped it without logging the change. The architect took the fix over rather than re-dispatching:
+- `from_chat_row(row, glyphs, now, now_unix)` places the monotonic start as far before `now` as the row's start is before `now_unix`. It uses `checked_sub` and falls back to `now`, never subtracting directly. New test: `a_row_started_an_hour_ago_draws_its_burn_rate`, which passes an hour-ahead `now`, so the hour always fits on the monotonic clock.
+- `build_top_state` takes one `in_flight()` snapshot for both `busy` and `in_flight_runs`, so 09b2's dead-run check never sees the two disagree. It also resolves each row's model once.
+- Nits: the turn assertion no longer passes on the session id (the id is now letters only), and the test helper `interactive` lost its unused parameter. The CLAUDE.md row now shows the new signature.
+
+Mutation, run by the architect (copy, mutate, `timeout 300`, restore, `cmp`): `session_started_at: now`.
+
+```
+thread 'cli::status_from_row::tests::a_row_started_an_hour_ago_draws_its_burn_rate' (1245116) panicked at src/cli/status_from_row.rs:199:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5020 filtered out; finished in 0.00s
+```
+
+Gates: fmt, build and clippy clean; `cargo test` exits 0 (lib 5011 passed). Nothing was written under the real `~/.daemoneye` since dispatch.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** 1 (the bar's time anchor; taken over by the architect)
+- **Executor:** GLM-5.3-Flash (239 turns; the wire, the daemon handler, the client snapshot and `from_chat_row` are its work)
+- **Scope deviations:** `build_top_state` takes the registries as separate parameters, so the `spawn_blocking` closure owns clones. `top_tui_tests.rs` was refactored to stay under its cap: 49 tests before and after, with the same names.
+- **Calibration:** when a spec names a parameter (`now_unix`), list it in the acceptance criteria. The executor swapped it for an `Instant` without logging the change, and no test caught it.

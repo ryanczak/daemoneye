@@ -80,8 +80,11 @@ pub fn build_top_state(
     facts.sort_by_key(|f| std::cmp::Reverse(f.started_unix));
 
     let ghost_count = stats::get_ghosts_active() as u32;
-    let busy_sessions: Vec<String> = runs
-        .in_flight()
+    // One snapshot of the runs in flight serves both the rows' `busy` and
+    // `in_flight_runs`, so the two never disagree about a run that ends
+    // between two reads.
+    let in_flight = runs.in_flight();
+    let busy_sessions: Vec<String> = in_flight
         .iter()
         .filter_map(|run| run.session.clone())
         .collect();
@@ -90,20 +93,16 @@ pub fn build_top_state(
         .into_iter()
         .map(|f| {
             let counters = counters_for_session(shells, &f.session, ghost_count);
+            let entry = config.resolve_model(f.model_override.as_deref());
             ChatRow {
                 busy: busy_sessions.contains(&f.session),
                 attached: presence.count(&f.session) > 0,
                 session: f.session,
                 name: f.name,
-                model: config
-                    .resolve_model(f.model_override.as_deref())
-                    .model
-                    .clone(),
+                model: entry.model.clone(),
                 turn: f.turn,
                 prompt_tokens: f.prompt_tokens,
-                context_window: config
-                    .resolve_model(f.model_override.as_deref())
-                    .context_window(),
+                context_window: entry.context_window(),
                 cost_usd: f.cost_usd,
                 has_untracked: f.has_untracked,
                 started_unix: f.started_unix,
@@ -117,8 +116,7 @@ pub fn build_top_state(
 
     TopState {
         chats,
-        in_flight_runs: runs
-            .in_flight()
+        in_flight_runs: in_flight
             .iter()
             .map(|run| run.run_id.as_str().to_string())
             .collect(),

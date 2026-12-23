@@ -171,8 +171,8 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | done (bounced: bug-08b1-1; escalated) |
 | 08b2 | prompt-slash ([phase-08b2-prompt-slash.md](phase-08b2-prompt-slash.md)): the chat's `/prompt` list, show, create, edit, delete and diff, with completion | done |
 | 09a | shell-state ([phase-09a-shell-state.md](phase-09a-shell-state.md)): issues #40, #41 and #42 | done (hard_fail; escalated) |
-| 09b1 | top-chats ([phase-09b1-top-chats.md](phase-09b1-top-chats.md)): a per-chat row from the daemon with the status bar's facts, plus the runs in flight; `top` fetches them and turns each into a `StatusModel` | review      |
-| 09b2 | top-runs: a run cache, so a refresh does not re-read finished runs; a running run the daemon does not hold is dead | todo |
+| 09b1 | top-chats ([phase-09b1-top-chats.md](phase-09b1-top-chats.md)): a per-chat row from the daemon with the status bar's facts, plus the runs in flight; `top` fetches them and turns each into a `StatusModel` | done (bounced; escalated) |
+| 09b2 | top-runs ([phase-09b2-top-runs.md](phase-09b2-top-runs.md)): a run cache, so a refresh does not re-read finished runs; a running run the daemon does not hold is dead | todo |
 | 09b3 | top-jobs: jobs with history and next run, today's failures, and spend by hour | todo |
 | 09c | top-screen: the new layout, colour and folding, and `--once`, on the status bar's glyphs, two-form parts and drop ranks | todo |
 | 09d | top-drilldown: selection across sections and the detail views | todo |

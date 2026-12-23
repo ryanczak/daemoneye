@@ -12,12 +12,11 @@ fn state_with(config: Config) -> std::sync::Arc<DaemonState> {
     DaemonState::new_for_test(config)
 }
 
-fn interactive(id: &str) -> SessionEntry {
+fn interactive() -> SessionEntry {
     let mut entry = SessionEntry::new_interactive();
     entry.persistence.started_at =
         chrono::DateTime::from_timestamp(1000, 0).expect("a fixed timestamp");
     entry.persistence.saved_name = None;
-    let _ = id;
     entry
 }
 
@@ -26,10 +25,10 @@ fn top_state_lists_interactive_sessions_only() {
     let (_guard, _dir) = crate::test_home();
     let state = state_with(Config::default());
     with_sessions(&state.sessions, |store| {
-        let mut older = interactive("older");
+        let mut older = interactive();
         older.persistence.started_at =
             chrono::DateTime::from_timestamp(1000, 0).expect("a fixed timestamp");
-        let mut newer = interactive("newer");
+        let mut newer = interactive();
         newer.persistence.started_at =
             chrono::DateTime::from_timestamp(2000, 0).expect("a fixed timestamp");
         store.insert("older".to_string(), older);
@@ -75,12 +74,12 @@ fn top_state_row_carries_the_ledger_and_model() {
     );
     let state = state_with(config.clone());
     with_sessions(&state.sessions, |store| {
-        let mut overridden = interactive("overridden");
+        let mut overridden = interactive();
         overridden.active_model = Some("big".to_string());
         overridden.ledger.last_prompt_tokens = 12_000;
         overridden.ledger.cost_usd = 0.42;
         store.insert("overridden".to_string(), overridden);
-        let plain = interactive("plain");
+        let plain = interactive();
         store.insert("plain".to_string(), plain);
     });
 
@@ -116,9 +115,9 @@ fn top_state_marks_busy_and_attached() {
     let state = state_with(Config::default());
     let run_id = crate::daemon::run::RunId::new();
     with_sessions(&state.sessions, |store| {
-        store.insert("busy".to_string(), interactive("busy"));
-        store.insert("attached".to_string(), interactive("attached"));
-        store.insert("idle".to_string(), interactive("idle"));
+        store.insert("busy".to_string(), interactive());
+        store.insert("attached".to_string(), interactive());
+        store.insert("idle".to_string(), interactive());
     });
     let _active = state.runs.register_active("busy", &run_id);
     let _cancel = state.runs.register_run(&run_id);
@@ -209,7 +208,7 @@ async fn the_top_state_request_answers_with_a_top_state() {
     let (_guard, _dir) = crate::test_home();
     let state = state_with(Config::default());
     with_sessions(&state.sessions, |store| {
-        store.insert("s1".to_string(), interactive("s1"));
+        store.insert("s1".to_string(), interactive());
     });
 
     let mut tx: Vec<u8> = Vec::new();
