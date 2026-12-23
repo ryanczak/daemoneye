@@ -573,6 +573,20 @@ fn status_line_working_state_shows_elapsed_seconds() {
 }
 
 #[test]
+fn the_thinking_time_reads_in_minutes() {
+    let now = Instant::now();
+    let mut m = full_model();
+    m.state = ChatState::Working;
+    m.turn_started_at = Some(now - Duration::from_secs(192));
+    let text = line_at(&m, now, 160);
+    assert!(
+        text.contains("thinking 3m12s"),
+        "the elapsed time, not bare seconds: {text:?}"
+    );
+    assert!(!text.contains("192s"), "no bare seconds: {text:?}");
+}
+
+#[test]
 fn status_line_daemon_down_shows_the_down_glyph_and_text() {
     let now = Instant::now();
     let mut m = full_model();

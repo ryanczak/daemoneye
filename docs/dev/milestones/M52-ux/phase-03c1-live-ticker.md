@@ -1,7 +1,7 @@
 # Phase 03c1: live-ticker
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~250 lines, most of them removed or rewritten tests
 **Tags:** language=rust, kind=feature, size=s
@@ -70,3 +70,89 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 01:10 (started)
+
+Task list, in edit order:
+
+1. `elapsed_str(secs)` in `src/cli/status_words.rs`, next to `age_str`, plus `elapsed_str_reads_like_the_status_bar`.
+2. `RunningTool::live_line` → `<tool> <elapsed>` (`running_tool.rs`); remove `output_lines`, `first_line` if unused; rewrite the inline tests to `the_running_line_is_the_tool_and_its_elapsed_time` and `a_narrow_running_line_keeps_the_elapsed_time_whole`.
+3. `stream_ask.rs`: the `ToolOutput` arm becomes a no-op on screen; drop the `output_lines` plumbing into `draw_spinner_with_lines` (folded into `draw_spinner`) and `render_spinner_region`. `stream_ask_tests.rs`: remove the live-line tests, add `tool_output_frames_change_nothing`.
+4. `status_bar.rs` `state_part` uses `elapsed_str`; `the_thinking_time_reads_in_minutes` in `status_bar_tests.rs`.
+5. Mutation checks, gates, end-to-end evidence, commit.
+
+### Update — 2026-12-23 02:35 (end-to-end verification)
+
+Each acceptance criterion ran once, from `bash -c '…'`, output redirected to a
+file and pasted verbatim.
+
+Criterion 1 — the five named tests exist (`/tmp/e2e1.txt`):
+
+```
+criterion-1 exit: 0
+```
+
+(no `missing:` lines — every name is present)
+
+Criterion 2 — no `output_lines` left in `src/cli` (`/tmp/e2e2.txt`; grep's
+exit 1 is "no matches"):
+
+```
+criterion-2 exit: 1
+```
+
+Criterion 3 — the live-lines tests are gone from `stream_ask_tests.rs`
+(`/tmp/e2e3.txt`; the count is `0`, grep's exit 1 is "no matches"):
+
+```
+0
+criterion-3 exit: 1
+```
+
+The five named tests, each run individually (`/tmp/named1..5.txt`):
+
+```
+test cli::status_bar::words::tests::elapsed_str_reads_like_the_status_bar ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.00s
+
+test cli::commands::stream::ask::running_tool::tests::the_running_line_is_the_tool_and_its_elapsed_time ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.00s
+
+test cli::commands::stream::ask::running_tool::tests::a_narrow_running_line_keeps_the_elapsed_time_whole ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.00s
+
+test cli::commands::stream::ask::stream_ask_tests::tool_output_frames_change_nothing ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.01s
+
+test cli::status_bar::tests::the_thinking_time_reads_in_minutes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.00s
+```
+
+The four gates (`/tmp/gates.txt`): `cargo test` — every suite `test result:
+ok.` (4991 lib tests, 0 failed); `cargo fmt --all -- --check` exit 0; `cargo
+build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings`
+exit 0.
+
+Mutation check 1 — `elapsed_str`'s minute seconds unpadded (`{}` for `{:02}`),
+file restored from the copy afterwards (`/tmp/mut1.txt`):
+
+```
+thread 'cli::status_bar::words::tests::elapsed_str_reads_like_the_status_bar' (761081) panicked at src/cli/status_words.rs:298:13:
+assertion `left == right` failed: 60s
+  left: "1m0s"
+ right: "1m00s"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.00s
+RESTORED
+```
+
+Mutation check 2 — the `ToolOutput` arm commits the frame's lines as a panel,
+file restored afterwards (`/tmp/mut2.txt`):
+
+```
+thread 'cli::commands::stream::ask::stream_ask_tests::tool_output_frames_change_nothing' (761437) panicked at src/cli/commands/stream_ask_tests.rs:751:5:
+assertion `left == right` failed: ["╭─ output ───…╮", "  compiling", "  linking", "╰───╯", …, "  left: 1", " right: 0"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.01s
+RESTORED
+```
+
+

@@ -343,9 +343,9 @@ pub fn status_bar_line(
 }
 
 /// The state segment: the state glyph and the state word, one form — the
-/// word never drops. While `Working` the word is `thinking` and the seconds
-/// since the turn started follow it (`thinking 12s` reads as elapsed, so the
-/// `⏱` mark is gone); when down, `daemon down`.
+/// word never drops. While `Working` the word is `thinking` and the elapsed
+/// time since the turn started follows it (`thinking 3m12s`), read the same
+/// way as a running tool's clock; when down, `daemon down`.
 fn state_part(model: &StatusModel, now: Instant, g: &GlyphSet) -> Part {
     let (glyph, text) = match model.state {
         ChatState::Idle => (g.idle, word::IDLE.to_string()),
@@ -354,7 +354,10 @@ fn state_part(model: &StatusModel, now: Instant, g: &GlyphSet) -> Part {
                 .turn_started_at
                 .map(|t| now.saturating_duration_since(t).as_secs())
                 .unwrap_or(0);
-            (g.working, format!("{} {secs}s", word::THINKING))
+            (
+                g.working,
+                format!("{} {}", word::THINKING, elapsed_str(secs)),
+            )
         }
         ChatState::AwaitingApproval => (g.awaiting_approval, word::APPROVE.to_string()),
         ChatState::DaemonDown => (g.daemon_down, word::DAEMON_DOWN.to_string()),
@@ -721,7 +724,7 @@ use fit::{
     counters_slot, drop_loop, join_slots,
 };
 use words::{TwoFormPart as Part, turn_parts, two_form as part_two_form, word};
-use words::{age_str, clip_to_width, compact_tokens};
+use words::{age_str, clip_to_width, compact_tokens, elapsed_str};
 
 #[cfg(test)]
 #[path = "status_bar_snapshot_tests.rs"]

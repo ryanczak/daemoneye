@@ -26,8 +26,9 @@ test src/daemon/executor/shell_exec_tests.rs 2004
 # module's stream host and pushes client_tests.rs past its test cap.
 test src/shell/client_tests.rs 2039
 # M50 phase-05c — the three sandboxes tests (wide/compact, zero-absent, drop
-# rank) grew status_bar_tests.rs past the cap.
-test src/cli/status_bar_tests.rs 2008
+# rank) grew status_bar_tests.rs past the cap. M52 03c1 adds the_thinking_time_
+# reads_in_minutes (the elapsed clock reads like a running tool's).
+test src/cli/status_bar_tests.rs 2020
 
 # M45 phase-04a — the cloud argv layer (cloud names, --cloud placement on every
 # builder, CloudPlan/CreateShape, the cloud secret listing and removal) grew

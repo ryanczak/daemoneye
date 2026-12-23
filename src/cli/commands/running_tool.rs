@@ -20,9 +20,6 @@ pub(super) struct RunningTool {
     /// Body lines from the approval frame or `ToolApproved` — the command
     /// the call runs.
     pub(super) lines: Vec<String>,
-    /// The live tail the daemon streams while the call runs (`ToolOutput`);
-    /// the newest line last. Cleared by the call's `ToolResult`.
-    pub(super) output_lines: Vec<String>,
     /// Which gate allowed the call without asking (`safe`, `session`,
     /// `config`, `yolo`); `None` when a person was asked or no approval
     /// frame arrived.
@@ -44,7 +41,6 @@ impl RunningTool {
             summary,
             where_label: None,
             lines: Vec::new(),
-            output_lines: Vec::new(),
             approved_by: None,
             asked: false,
             started_at: Instant::now(),
@@ -116,37 +112,20 @@ impl RunningTool {
     }
 
     /// The live region's spinner-row text while the call runs:
-    /// `<tool> <subject> · <age>`, where the subject is the first approval
-    /// line or the summary; of a multi-line one, its first line and `…`. Cut
-    /// to `width` with `…`; the age is never the part that is cut.
+    /// `<tool> <elapsed>` — the tool's name and the time since the call's
+    /// clock started, for example `run_terminal_command 3m12s`. Cut to
+    /// `width` with `…` on the name; the elapsed time is never cut.
     pub(super) fn live_line(&self, now: Instant, width: usize) -> String {
-        let subject = first_line(self.lines.first().unwrap_or(&self.summary));
         let ran = now.saturating_duration_since(self.started_at);
-        let age = crate::shell::status::format_age(ran.as_secs());
-        let full = if subject.is_empty() {
-            format!("{} · {}", self.tool, age)
-        } else {
-            format!("{} {} · {}", self.tool, subject, age)
-        };
-        let full_width = crate::cli::render_ratatui::display_width(&full);
-        if full_width <= width {
+        let elapsed = crate::cli::status_bar::words::elapsed_str(ran.as_secs());
+        let full = format!("{} {}", self.tool, elapsed);
+        if crate::cli::render_ratatui::display_width(&full) <= width {
             return full;
         }
-        let age_width = crate::cli::render_ratatui::display_width(&age);
-        let head_width = width.saturating_sub(age_width + 4).max(1);
-        let head = crate::cli::render_ratatui::take_width(
-            &format!("{} {}", self.tool, subject),
-            head_width,
-        );
-        format!("{head}… · {age}")
-    }
-}
-
-/// The first line of `text`, marked with `…` when more follow.
-fn first_line(text: &str) -> String {
-    match text.trim().split_once('\n') {
-        Some((first, _)) => format!("{} …", first.trim_end()),
-        None => text.trim().to_string(),
+        let elapsed_width = crate::cli::render_ratatui::display_width(&elapsed);
+        let head_width = width.saturating_sub(elapsed_width + 2).max(1);
+        let head = crate::cli::render_ratatui::take_width(&self.tool, head_width);
+        format!("{head}… {elapsed}")
     }
 }
 
@@ -199,51 +178,45 @@ mod tests {
     }
 
     #[test]
-    fn live_line_names_the_tool_its_subject_and_the_age() {
-        let t = running();
-        let line = t.live_line(Instant::now(), 80);
-        assert!(line.contains("read_file"), "{line}");
-        assert!(line.contains("path=/etc/hostname"), "{line}");
-        assert!(line.ends_with(" · 0s"), "{line}");
-    }
-
-    #[test]
-    fn the_live_age_counts_from_the_start() {
-        let t = running();
-        for (secs, want) in [(0, " · 0s"), (12, " · 12s"), (75, " · 1m")] {
+    fn the_running_line_is_the_tool_and_its_elapsed_time() {
+        let mut t = RunningTool::new(
+            "tc1".to_string(),
+            "run_terminal_command".to_string(),
+            "make install".to_string(),
+        );
+        t.lines = vec!["make install".to_string(), "[sudo] password:".to_string()];
+        for (secs, want) in [
+            (12, "run_terminal_command 12s"),
+            (192, "run_terminal_command 3m12s"),
+        ] {
             let now = t.started_at + std::time::Duration::from_secs(secs);
             let line = t.live_line(now, 80);
-            assert!(line.ends_with(want), "{secs}s after the start: {line}");
+            assert_eq!(line, want, "{secs}s after the start: {line}");
+            assert!(!line.contains("make"), "{line}");
+            assert!(!line.contains('·'), "{line}");
         }
     }
 
     #[test]
-    fn live_line_uses_the_first_approval_line_as_subject() {
-        let mut t = running();
-        t.lines = vec!["df -h".to_string()];
-        let line = t.live_line(Instant::now(), 80);
-        assert!(line.contains("df -h"), "{line}");
-        assert!(!line.contains("path="), "{line}");
-    }
-
-    #[test]
-    fn live_line_with_no_summary_names_only_the_tool_and_age() {
-        let t = RunningTool::new("tc1".to_string(), "watch_shell".to_string(), String::new());
-        let line = t.live_line(Instant::now(), 80);
-        assert_eq!(line, format!("watch_shell · 0s"));
-    }
-
-    #[test]
-    fn live_line_cuts_the_head_and_keeps_the_age_whole() {
-        let mut t = running();
-        t.summary = "x".repeat(300);
-        let line = t.live_line(Instant::now(), 40);
-        let age = line.rsplit(" · ").next().unwrap().to_string();
-        assert_eq!(age, "0s", "the age survives the cut: {line}");
-        assert!(line.contains('…'), "the head is cut: {line}");
-        assert!(
-            crate::cli::render_ratatui::display_width(&line) <= 40,
-            "the line fits the row: {line}"
+    fn a_narrow_running_line_keeps_the_elapsed_time_whole() {
+        let t = RunningTool::new(
+            "tc1".to_string(),
+            "run_terminal_command".to_string(),
+            String::new(),
         );
+        for width in [8usize, 12, 20] {
+            let now = t.started_at + std::time::Duration::from_secs(3900);
+            let line = t.live_line(now, width);
+            let w = crate::cli::render_ratatui::display_width(&line);
+            assert!(w <= width, "width {width}: the line is {w} wide: {line:?}");
+            assert!(
+                line.ends_with(" 1h05m"),
+                "width {width}: it ends with the elapsed time: {line:?}"
+            );
+            assert!(
+                line.contains('…'),
+                "width {width}: the name is cut: {line:?}"
+            );
+        }
     }
 }

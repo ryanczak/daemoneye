@@ -527,7 +527,6 @@ fn render_spinner_region(
     area: Rect,
     spinner_line: Line<'static>,
     typeahead_text: &str,
-    output_lines: &[String],
     status: &StatusModel,
     palette: &crate::cli::palette::Palette,
 ) {
@@ -537,48 +536,29 @@ fn render_spinner_region(
     let spinner_para = Paragraph::new(spinner_line);
     frame.render_widget(spinner_para, spinner_rect);
 
-    // ── Bordered input box holding the kept text, or the running command's
-    // ── last live lines; without a spinner row to name it, the box ──
+    // ── Bordered input box holding the kept text ──
     let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(body);
     let content_area = chunks[0];
-    if output_lines.is_empty() || spinner_rect.height == 0 {
-        let input_para = Paragraph::new(typeahead_text.to_string()).block(input_box_block(palette));
-        frame.render_widget(input_para, content_area);
-        draw_input_box_corners(frame, content_area, history_border_style(palette));
+    let input_para = Paragraph::new(typeahead_text.to_string()).block(input_box_block(palette));
+    frame.render_widget(input_para, content_area);
+    draw_input_box_corners(frame, content_area, history_border_style(palette));
 
-        // ── Cursor at the end of the type-ahead text ───────────
-        let lines: Vec<&str> = typeahead_text.split('\n').collect();
-        let last = lines.last().copied().unwrap_or_default();
-        let cursor_cells = unicode_width::UnicodeWidthStr::width(last);
-        let x = content_area
-            .x
-            .saturating_add(1 + cursor_cells as u16)
-            .min(content_area.x + content_area.width.saturating_sub(1));
-        let y = content_area.y + 1 + (lines.len().saturating_sub(1) as u16);
-        paint_cursor(frame, x, y, palette);
-        frame.set_cursor_position((x, y));
-    } else {
-        let width = content_area.width.saturating_sub(2) as usize;
-        let shown: Vec<Line<'static>> = output_lines
-            .iter()
-            .rev()
-            .take(content_area.height as usize)
-            .rev()
-            .map(|line| {
-                let expanded = crate::cli::viewer::expand_tabs(line);
-                let cut = truncate_with_ellipsis(&expanded, width);
-                Line::styled(format!("  {cut}"), Style::default().fg(Color::Gray))
-            })
-            .collect();
-        let lines_para = Paragraph::new(shown);
-        frame.render_widget(lines_para, content_area);
-    }
+    // ── Cursor at the end of the type-ahead text ───────────
+    let lines: Vec<&str> = typeahead_text.split('\n').collect();
+    let last = lines.last().copied().unwrap_or_default();
+    let cursor_cells = unicode_width::UnicodeWidthStr::width(last);
+    let x = content_area
+        .x
+        .saturating_add(1 + cursor_cells as u16)
+        .min(content_area.x + content_area.width.saturating_sub(1));
+    let y = content_area.y + 1 + (lines.len().saturating_sub(1) as u16);
+    paint_cursor(frame, x, y, palette);
+    frame.set_cursor_position((x, y));
 
     // ── Status bar ─────────────────────────────────────────────
     render_status_bar(frame, chunks[1], status, palette);
 }
-/// column is dropped rather than splitting a wide glyph — a `…`-headed
-/// remainder is never clearer than a shorter kept prefix).
+
 /// The rows `[start, end)` a picker of `len` rows shows in `height` lines:
 /// all of them when they fit, otherwise a window that ends at `selected` once
 /// it has moved past the first `height` rows.

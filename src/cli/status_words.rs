@@ -232,6 +232,19 @@ pub(crate) fn age_str(secs: u64) -> String {
     }
 }
 
+/// Elapsed as `45s`, `3m12s`, `1h05m`: the running clock's reading, with the
+/// smaller unit always shown and padded to two digits so the text never
+/// shrinks or grows mid-run.
+pub(crate) fn elapsed_str(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
 /// The longest prefix of `s` whose display width is at most `max` columns. A
 /// grapheme wider than the remaining budget ends the string before it.
 pub(crate) fn clip_to_width(s: &str, max: usize) -> String {
@@ -260,5 +273,29 @@ pub fn compact_tokens(n: u32) -> String {
         format!("{}k", n / 1_000)
     } else {
         format!("{:.1}M", n as f64 / 1_000_000.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The running clock reads `45s`, `3m12s`, `1h05m` — like the status
+    /// bar's `thinking <elapsed>` and a running tool's live line.
+    #[test]
+    fn elapsed_str_reads_like_the_status_bar() {
+        for (secs, want) in [
+            (0, "0s"),
+            (45, "45s"),
+            (59, "59s"),
+            (60, "1m00s"),
+            (192, "3m12s"),
+            (3599, "59m59s"),
+            (3600, "1h00m"),
+            (3900, "1h05m"),
+            (90000, "25h00m"),
+        ] {
+            assert_eq!(elapsed_str(secs), want, "{secs}s");
+        }
     }
 }

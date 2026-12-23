@@ -43,12 +43,11 @@ fn draw_spinner_tick<B: ratatui::backend::Backend>(
             // The spinner and a space come first in the row.
             let prefix = crate::cli::render_ratatui::display_width(frame) + 1;
             let width = renderer.width().saturating_sub(prefix);
-            let _ = renderer.draw_spinner_with_lines(
+            let _ = renderer.draw_spinner(
                 frame,
                 &tool.live_line(std::time::Instant::now(), width),
                 0,
                 typeahead_text,
-                &tool.output_lines,
                 sb,
             );
         }
@@ -146,7 +145,6 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
                 && tool.id == tool_call_id
             {
                 tool.commit_panel(renderer, transcript, None);
-                tool.output_lines.clear();
             }
             let lines: Vec<String> = output.lines().map(|l| l.to_string()).collect();
             let total = lines.len();
@@ -169,16 +167,10 @@ fn handle_tool_feedback_frame<B: ratatui::backend::Backend>(
                 shown,
             });
         }
-        Response::ToolOutput {
-            tool_call_id,
-            lines,
-        } => {
-            if let Some(tool) = running
-                && tool.id == tool_call_id
-            {
-                tool.output_lines = lines;
-            }
-        }
+        // A live tail from the daemon (or an older one): nothing on screen,
+        // nothing in the transcript — the running tool names itself and its
+        // elapsed time, and the result commits when the call finishes.
+        Response::ToolOutput { .. } => {}
         _ => {}
     }
 }

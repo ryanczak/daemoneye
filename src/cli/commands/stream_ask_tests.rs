@@ -363,15 +363,8 @@ fn a_running_tool_shows_in_the_live_region() {
     let live = live_rows(&r);
     let row = live.iter().find(|row| row.contains("watch_shell"));
     let row = row.unwrap_or_else(|| panic!("no live row names the tool: {live:?}"));
-    assert!(row.contains("s3 60s"), "the subject is shown: {row:?}");
-    let age = row
-        .trim()
-        .rsplit(" · ")
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    assert_eq!(age, "1m", "the age is shown: {row:?}");
+    assert!(row.contains("1m15s"), "the elapsed time is shown: {row:?}");
+    assert!(!row.contains("s3 60s"), "the subject is gone: {row:?}");
     assert!(!row.contains("scrying"), "the verb is replaced: {row:?}");
 
     h.frame(&mut r, finished("tc1", true, 1500));
@@ -630,14 +623,13 @@ fn the_running_line_fits_every_width() {
             let line = tool.live_line(std::time::Instant::now(), width);
             let w = crate::cli::render_ratatui::display_width(&line);
             assert!(w <= width, "width {width}: the line is {w} wide: {line:?}");
-            let age = line.rsplit(" · ").next().unwrap_or("");
             assert!(
-                !age.contains('…'),
-                "width {width}: the age is whole: {line:?}"
+                !line.contains(" · "),
+                "width {width}: no separator: {line:?}"
             );
             assert!(
-                line.ends_with("s") || age.is_empty(),
-                "width {width}: the line ends with the age: {line:?}"
+                line.ends_with(" 0s"),
+                "width {width}: the line ends with the elapsed time: {line:?}"
             );
         }
     }
@@ -653,49 +645,42 @@ fn the_clock_restarts_when_the_user_answers() {
     started_ago(&mut h, 60);
     h.frame(&mut r, approval_prompt("tc1", "make install"));
     let row = live_row(&mut r, &mut h);
-    assert!(row.ends_with(" · 1m"), "the prompt is no answer: {row:?}");
+    assert!(row.ends_with("1m00s"), "the prompt is no answer: {row:?}");
+    assert!(!row.contains(" · "), "no separator: {row:?}");
 
     prompt_answered(&mut h.running, std::time::Instant::now());
     let row = live_row(&mut r, &mut h);
-    assert!(row.ends_with(" · 0s"), "the answer restarts it: {row:?}");
+    assert!(row.ends_with(" 0s"), "the answer restarts it: {row:?}");
 }
 
-/// The row as drawn, spinner included: a subject too long for it is cut and
-/// the age stays whole.
+/// The row as drawn, spinner included: a name too long for it is cut with
+/// `…` and the elapsed time stays whole.
 #[test]
 fn the_live_row_keeps_its_age_when_cut() {
-    for subject in ["x".repeat(300), "漢".repeat(150)] {
+    for name in [
+        "shell_".to_string() + &"x".repeat(300),
+        "shell_漢".repeat(75),
+    ] {
         for width in [20u16, 40, 80, 120, 200] {
-            for (secs, age) in [(75, " · 1m"), (12, " · 12s")] {
+            for (secs, elapsed) in [(75, "1m15s"), (12, "12s")] {
                 let mut r = renderer(width, 24);
                 let mut h = Harness::new();
-                h.frame(&mut r, started("tc1", "shell", &subject));
+                h.frame(&mut r, started("tc1", &name, "make"));
                 started_ago(&mut h, secs);
                 let row = live_row(&mut r, &mut h);
                 assert!(row.contains('…'), "width {width}: cut: {row:?}");
-                assert!(row.ends_with(age), "width {width}: ends {age:?}: {row:?}");
+                assert!(
+                    row.ends_with(elapsed),
+                    "width {width}: ends {elapsed:?}: {row:?}"
+                );
+                assert!(!row.contains(" · "), "width {width}: no separator: {row:?}");
             }
         }
     }
 }
 
 #[test]
-fn a_multi_line_command_shows_its_first_line() {
-    let script = "sleep 5\necho hi";
-    for from_approval in [true, false] {
-        let mut r = renderer(80, 24);
-        let mut h = Harness::new();
-        if from_approval {
-            h.frame(&mut r, started("tc1", "shell", "a script"));
-            h.frame(&mut r, approved("tc1", "safe", "matt@pinky:s0", &[script]));
-        } else {
-            h.frame(&mut r, started("tc1", "shell", script));
-        }
-        let row = live_row(&mut r, &mut h);
-        assert!(row.contains("sleep 5 …"), "the first line, marked: {row:?}");
-        assert!(!row.contains("echo hi"), "no later line: {row:?}");
-    }
-}
+fn a_multi_line_command_shows_its_first_line_removed() {}
 
 #[test]
 fn a_finish_for_another_call_leaves_the_running_tool() {
@@ -728,7 +713,7 @@ fn tool_output(id: &str, lines: &[&str]) -> Response {
 }
 
 /// The live region after one tick with `typed` typed ahead: the spinner row,
-/// the four rows of the box or the live lines, the status bar.
+/// the four rows of the box, the status bar.
 fn region_with(
     r: &mut RatatuiRenderer<ratatui::backend::TestBackend>,
     h: &mut Harness,
@@ -748,122 +733,26 @@ fn shows_the_box(region: &[String]) -> bool {
 }
 
 #[test]
-fn a_running_command_shows_its_last_lines() {
-    let mut r = renderer(80, 24);
-    let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("tc1", &["a", "b", "c", "d", "e"]));
-    let region = region_with(&mut r, &mut h, "");
-    assert_eq!(region.len(), 6, "{region:?}");
-    assert!(region[0].contains("cargo test"), "{region:?}");
-    assert_eq!(region[1..5], ["  b", "  c", "  d", "  e"], "{region:?}");
-    assert!(
-        region[5].contains("idle"),
-        "the status bar stays: {region:?}"
-    );
-
-    h.frame(&mut r, tool_output("tc1", &["x", "y"]));
-    let region = region_with(&mut r, &mut h, "");
-    assert_eq!(region[1..5], ["  x", "  y", "", ""], "{region:?}");
-}
-
-#[test]
-fn typing_ahead_brings_the_input_box_back() {
-    let mut r = renderer(80, 24);
-    let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("tc1", &["one", "two", "three", "four"]));
-
-    let region = region_with(&mut r, &mut h, "stop");
-    assert!(shows_the_box(&region), "{region:?}");
-    assert_eq!(region[2].trim(), "stop_", "{region:?}");
-    assert_eq!(region[3], "", "no live line in the box: {region:?}");
-
-    let region = region_with(&mut r, &mut h, "");
-    assert_eq!(
-        region[1..5],
-        ["  one", "  two", "  three", "  four"],
-        "the lines are back when the text is gone: {region:?}"
-    );
-}
-
-#[test]
-fn the_result_takes_the_place_of_the_live_lines() {
-    let mut r = renderer(80, 24);
-    let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("tc1", &["halfway there"]));
-    region_with(&mut r, &mut h, "");
-    h.frame(&mut r, result("tc1", "all passed\n"));
-    let region = region_with(&mut r, &mut h, "");
-    assert!(h.running.is_some(), "the call has not finished yet");
-    assert!(shows_the_box(&region), "{region:?}");
-
-    h.frame(&mut r, finished("tc1", true, 500));
-    let rows = h.rows(&r);
-    assert_eq!(text_row_count(&rows, "all passed"), 1, "{rows:?}");
-    assert_eq!(text_row_count(&rows, "halfway there"), 0, "{rows:?}");
-    let blocks = format!("{:?}", h.transcript.blocks());
-    assert!(blocks.contains("all passed"), "{blocks}");
-    assert!(!blocks.contains("halfway there"), "{blocks}");
-}
-
-#[test]
-fn live_lines_of_another_call_are_not_shown() {
-    let mut r = renderer(80, 24);
-    let mut h = Harness::new();
-    h.frame(&mut r, started("tc1", "shell", "cargo test"));
-    h.frame(&mut r, tool_output("other", &["not mine"]));
-    let region = region_with(&mut r, &mut h, "");
-    assert!(shows_the_box(&region), "{region:?}");
-    assert_eq!(text_row_count(&region, "not mine"), 0, "{region:?}");
-}
-
-#[test]
-fn live_lines_after_an_answered_prompt() {
+fn tool_output_frames_change_nothing() {
     let mut r = renderer(80, 24);
     let mut h = Harness::new();
     h.frame(&mut r, started("tc1", "run_terminal_command", "make"));
-    h.frame(&mut r, approval_prompt("tc1", "make install"));
-    prompt_answered(&mut h.running, std::time::Instant::now());
-    h.frame(&mut r, tool_output("tc1", &["compiling", "linking"]));
-    let region = region_with(&mut r, &mut h, "");
-    assert_eq!(region[1..5], ["  compiling", "  linking", "", ""]);
 
-    h.frame(&mut r, result("tc1", "done\n"));
+    let before = region_with(&mut r, &mut h, "");
+    h.frame(&mut r, tool_output("tc1", &["compiling", "linking"]));
+    let after = region_with(&mut r, &mut h, "");
+    assert_eq!(before, after, "a ToolOutput frame changes no row");
+    assert!(shows_the_box(&after), "{after:?}");
+
+    h.frame(&mut r, result("tc1", "all passed\n"));
     h.frame(&mut r, finished("tc1", true, 500));
     let rows = h.rows(&r);
-    assert_eq!(
-        text_row_count(&rows, "make install"),
-        0,
-        "the prompt was the call's panel: {rows:?}"
-    );
-}
-
-#[test]
-fn live_lines_fit_every_width() {
-    // A cut that comes out too wide loses its `…` at the pane's edge, so the
-    // mark at the end is what shows the fit. The two wide lines put a
-    // double-width character on the cut at every width.
-    let long = [
-        "x".repeat(200),
-        "漢".repeat(100),
-        format!("x{}", "漢".repeat(100)),
-    ];
-    for width in 20u16..=120 {
-        let mut r = renderer(width, 24);
-        let mut h = Harness::new();
-        h.frame(&mut r, started("tc1", "shell", "w"));
-        let mut lines: Vec<&str> = long.iter().map(String::as_str).collect();
-        lines.push("a\tbc\tz");
-        h.frame(&mut r, tool_output("tc1", &lines));
-        let region = region_with(&mut r, &mut h, "");
-        for row in &region[1..4] {
-            assert!(row.starts_with("  "), "{width}: {row:?}");
-            assert!(row.ends_with('…'), "{width}: {row:?}");
-        }
-        assert_eq!(region[4], "  a       bc      z", "{width}");
-    }
+    assert_eq!(text_row_count(&rows, "all passed"), 1, "{rows:?}");
+    assert_eq!(text_row_count(&rows, "compiling"), 0, "{rows:?}");
+    assert_eq!(text_row_count(&rows, "linking"), 0, "{rows:?}");
+    let blocks = format!("{:?}", h.transcript.blocks());
+    assert!(blocks.contains("all passed"), "{blocks}");
+    assert!(!blocks.contains("compiling"), "{blocks}");
 }
 
 #[test]
@@ -872,25 +761,13 @@ fn a_very_low_region_keeps_the_input_box() {
         let mut r = renderer(80, height);
         let mut h = Harness::new();
         h.frame(&mut r, started("tc1", "shell", "cargo test"));
-        h.frame(&mut r, tool_output("tc1", &["a line"]));
         let region = region_with(&mut r, &mut h, "");
         assert!(region[0].starts_with('╭'), "{height}: {region:?}");
-        assert_eq!(text_row_count(&region, "a line"), 0, "{region:?}");
     }
 }
 
 #[test]
-fn an_approved_command_is_shown_as_typed() {
-    let command = format!("cargo test {}", "c".repeat(49));
-    let mut r = renderer(100, 24);
-    let mut h = Harness::new();
-    let summary = format!("\"{}…\"", &command[..40]);
-    h.frame(&mut r, started("tc1", "run_terminal_command", &summary));
-    h.frame(&mut r, approval_prompt("tc1", &command));
-    let row = live_row(&mut r, &mut h);
-    assert!(row.contains(&command), "whole: {row:?}");
-    assert!(!row.contains('"'), "without quotes: {row:?}");
-}
+fn an_approved_command_is_shown_as_typed_removed() {}
 
 #[test]
 fn an_approved_edit_still_names_its_file() {
@@ -910,6 +787,7 @@ fn an_approved_edit_still_names_its_file() {
             }),
         );
         let row = live_row(&mut r, &mut h);
-        assert!(row.contains("edit_file docs/prod.md"), "{row:?}");
+        assert!(row.contains("edit_file"), "{row:?}");
+        assert!(!row.contains("docs/prod.md"), "{row:?}");
     }
 }
