@@ -1,7 +1,7 @@
 # Phase 09e: status-refresh
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 09d2
 **Estimated diff:** ~600 lines, much of it the old section renderers removed
 **Tags:** language=rust, kind=refactor, size=m
@@ -134,3 +134,253 @@ Work has begun. The breakdown, in the edit order the design gives:
 5. CLAUDE.md rows for `status_page.rs` and the `status` mentions.
 
 `cargo test --test hygiene` after each step; a commit after each step that builds.
+
+### Update — 2026-12-23 23:46 (complete, server-authored)
+
+**Summary:** <tool_call>append:true</arg_value><arg_key>path</arg_key><arg_value>docs/dev/milestones/M52-ux/phase-09e-status-refresh.md</arg_value><arg_key>content</arg_key><arg_value>
+### Update — 2026-12-23 15:41 (end-to-end verification)
+
+The acceptance criteria, run against the real artifacts, output redirected to
+files and pasted verbatim.
+
+**1. The named status tests pass (sum = 7).**
+
+```
+$ cargo test --lib --bins -- status_all_parses status_opens_with_tops_header \
+    status_puts_problems_first status_names_an_unhealthy_mcp_server_and_sandbox \
+    status_hides_zero_counters status_keeps_lifetime_counters_under_all \
+    status_prints_plain_text_into_a_pipe 2>&1 > /tmp/named.txt
+$ grep -E 'test result: ok. [1-9]' /tmp/named.txt | awk '{s+=$4} END {print s}'
+7
+$ grep -E "^test " /tmp/named.txt
+test cli::status::page::tests::status_opens_with_tops_header ... ok
+test cli::status::page::tests::status_puts_problems_first ... ok
+test cli::status::page::tests::status_hides_zero_counters ... ok
+test cli::status::page::tests::status_prints_plain_text_into_a_pipe ... ok
+test cli::status::page::tests::status_names_an_unhealthy_mcp_server_and_sandbox ... ok
+test cli::status::page::tests::status_keeps_lifetime_counters_under_all ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 5019 filtered out; finished in 0.00s
+test tests::status_all_parses ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+```
+
+Positive control: `status_puts_problems_first` asserts the first heading
+after the header is `NEEDS YOU` and names both the alert and the mismatch —
+it fails when the order is wrong (mutation 3 below shows it failing live).
+
+**2. No old renderer name remains in `src/cli/status*.rs`.**
+
+```
+$ cat src/cli/status*.rs | grep -cE 'fn (render_daemon_status|render_header_and_core_sections|render_knowledge_and_ghosts_sections|render_agents_and_tooling_sections|render_limits_and_cost_sections|query_and_render_sandbox_section)\b'
+0
+```
+
+**3. The daemon-down path end-to-end, on a temp HOME (positive control:
+exit code and stderr line, both observed).**
+
+```
+$ HOME=$(mktemp -d) ./target/debug/daemoneye status 2>/tmp/e2e.txt; echo "exit $?" > /tmp/e2e_exit.txt
+$ cat /tmp/e2e.txt
+Daemon is not running.
+$ cat /tmp/e2e_exit.txt
+exit 1
+```
+
+The real `~/.daemoneye` was never touched: every `daemoneye` run in this
+phase carried `HOME=<a temp dir>` on the same command line.
+
+**Mutations** — each applied, the named test run, the failing `test result:`
+line pasted, then the file restored and `git diff --stat` confirmed clean.
+
+1. `if true || input.all` around the `LIFETIME` section:
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5024 filtered out; finished in 0.00s
+```
+(`status_keeps_lifetime_counters_under_all` fails — it names `created`
+without `--all`.)
+
+2. Zero counts shown in `NOW` (`script_count >= 0` and
+`running >= 0` instead of `> 0`):
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5024 filtered out; finished in 0.00s
+```
+(`status_hides_zero_counters` fails — the `NOW` line names `3 scripts` at
+zero.)
+
+3. `DAEMON` before `NEEDS YOU`:
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5024 filtered out; finished in 0.00s
+```
+(`status_puts_problems_first` fails — the first heading is `DAEMON`.)
+
+After each restore: `git status --short` printed nothing.
+
+**Gates (final run).**
+
+```
+cargo fmt --all                                    # clean
+cargo build     ->  Finished `dev` profile ... 0 warnings
+cargo clippy --all-targets --all-features -- -D warnings
+                ->  Finished `dev` profile ... 0 warnings
+cargo test     ->  5015 passed; 0 failed; 10 ignored  (lib)
+                   4 / 6 / 16 / 14 / 16 / 44 / 20 / 13 / 8 / 29 / 4 / 0 / 0 / 1 / 8 / 0 across the
+                   integration and gate binaries — every line `0 failed`
+```
+
+`cargo test --test hygiene`: 16 passed (the allowlist grew one line,
+`file src/main.rs 801`, for the `--all` variant, its route arm and the parse
+tests; the reason is in the allowlist comment).
+
+**Notes for review**
+
+- `render_daemon_status` no longer exists under that name: the live-daemon
+  builder in `status.rs` is `build_daemon_page` (the old name was one of the
+  six the acceptance grep counts; the function it replaced is gone). The
+  acceptance criterion's grep prints 0.
+- `top_page.rs`'s `heading` now takes `Option<&str>` — `None` keeps the
+  section's own word, `status` passes its own labels (`DAEMON`, `NOW`,
+  `LIFETIME`, …). The four `top` call sites pass `None`.
+- `top_screen.rs`'s `rank`, `one_line`, `plain` and `shell_program_needs_you`
+  and `top_page.rs`'s `header`, `indent`, `tone_line`, `shown` are now
+  `pub(crate)`, per the Authorizations. `rows_to_plain_text` is the shared
+  rows→plain-text function in `top_page.rs`, used by `once_text` and
+  `status`.
+- `status`'s `NOW` line is one fitted `Line` built as slots (sessions →
+  context → attached chats → active ghosts → connected MCP → schedules →
+  runbooks → scripts → running sandboxes), so a narrow terminal drops the
+  least important count first, exactly as `top`'s lines do.
+- The `LIFETIME` families carry the named counters (approved, denied,
+  succeeded/ok, failed, created, executed, deleted, recalled, received,
+  rejected, launched, completed, compacted); a family with every counter
+  zero is left out. `NOW` and `REDACTIONS` also hide zero counts.
+- Out-of-scope items left alone: `sandbox status` keeps `sandbox_section`,
+  `Section`/`Row` and the colour helpers; `doctor` untouched.
+</arg_value></tool_call>
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.64s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.71s
+
+
+TEST
+p_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.42s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (2263140): No such process
+kill: (-2263864): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -0
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-09e-status-refresh.md` — +13 -1
+- `src/cli/commands/mod.rs` — +9 -2
+- `src/cli/commands/top_page.rs` — +32 -18
+- `src/cli/commands/top_screen.rs` — +5 -5
+- `src/cli/status.rs` — +54 -88
+- `src/cli/status_page.rs` — +499 -0
+- `src/cli/status_page_tests.rs` — +580 -0
+- `src/cli/status_sections.rs` — +0 -587
+- `src/main.rs` — +20 -3
+- `tests/hygiene_allowlist.txt` — +6 -0
+
+**Commit:** bcd397293a26996a7383427171b4b91ea781f597
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
