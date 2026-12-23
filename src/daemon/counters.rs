@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::daemon::session::PRESENCE_QUEUE;
+use crate::ipc::BackgroundRun;
 use crate::ipc::Response;
-use crate::ipc::types::BackgroundRun;
 use crate::shell::{Owner, ShellRegistry, with_shells};
 use crate::util::UnpoisonExt;
 
@@ -96,10 +96,10 @@ pub fn counters_for_session(
 }
 
 /// The in-flight command as one masked line for the bar: secrets masked, cut
-/// to the first line (with a trailing ` …` when more follow), at most 200
-/// characters cut on a character boundary.
+/// to the first non-blank line (with a trailing ` …` when more follow), at
+/// most 200 characters cut on a character boundary before that mark.
 fn one_line_command(cmd: &str) -> String {
-    let masked = crate::ai::filter::mask_sensitive(cmd);
+    let masked = crate::ai::filter::mask_sensitive(cmd.trim());
     let (first, more) = match masked.split_once('\n') {
         Some((first, rest)) => (first, !rest.trim().is_empty()),
         None => (masked.as_str(), false),

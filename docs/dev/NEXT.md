@@ -27,9 +27,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 03d1 background-runs
+**Active phase:** M52 phase 03d2 background-lines
+([`phase-03d2-background-lines.md`](milestones/M52-ux/phase-03d2-background-lines.md)),
+todo. Then 09a–09e.
+Phase 03d1 background-runs
 ([`phase-03d1-background-runs.md`](milestones/M52-ux/phase-03d1-background-runs.md)),
-todo. Then 03d2 background-lines (PE 2026-12-22), then 09a–09e.
+done 2026-12-22 (approved first try).
 Phase 03c2 tail-removal
 ([`phase-03c2-tail-removal.md`](milestones/M52-ux/phase-03c2-tail-removal.md)),
 done 2026-12-22 (approved first try).

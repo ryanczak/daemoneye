@@ -17,7 +17,7 @@ pub const CLIENT_APPROVAL_TIMEOUT: Duration =
     APPROVAL_TIMEOUT.saturating_sub(APPROVAL_CLIENT_MARGIN);
 
 #[path = "ipc_types.rs"]
-pub mod types;
+mod types;
 pub use types::*;
 
 #[path = "ipc_bounded.rs"]

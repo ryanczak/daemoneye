@@ -1,7 +1,7 @@
 # Phase 03d1: background-runs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-03c2 (done)
 **Estimated diff:** ~250 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=s
@@ -303,3 +303,18 @@ kill: (-977545): No such process
 **Commit:** 76b6f1a5932c969bf52ab7bae762c10b4d45b369
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (160 turns)
+- **Scope deviations:** `status_bar_snapshot_tests.rs` and `status_bar_tests.rs` (test files of `status_bar.rs`, as allowed), and the allowlist count for `status_bar_tests.rs` going from 2020 to 2021, with a reason.
+- **Architect cleanup (review findings, no re-dispatch):**
+  - `one_line_command` trims the command before masking, so a leading newline no longer gives a bare ` …`.
+  - The `BackgroundRun.command` doc says the ` …` comes after the 200 characters.
+  - `mod types` in `ipc.rs` is private again; `pub use types::*` already exports `BackgroundRun`.
+  - CLAUDE.md's `counters.rs` row names `running`.
+  - Results afterwards: clippy clean, the counters, wire and presence tests 20 passed, `doc_truth` 14 passed, `integration` 44 passed. The full gates had already passed on the executor's tree.
+- **Accepted:** on the chat-sandbox route, a stored-script command is rewritten to `/de/scripts/<name> …` before `set_in_flight`, so its line shows that path. It is not marker-wrapped, so the spec holds. The Update Log's claim that `in_flight.cmd` is always the model's text is wrong for this route.
+- **Calibration:** none.

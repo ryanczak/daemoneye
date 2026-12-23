@@ -487,8 +487,8 @@ pub struct AlertBadge {
 pub struct BackgroundRun {
     /// The shell id the daemon assigned, e.g. `s5`.
     pub shell: String,
-    /// The command, masked of secrets, cut to its first line, at most 200
-    /// characters.
+    /// The command, masked of secrets, cut to its first non-blank line, at
+    /// most 200 characters, then ` …` when it was cut or more lines follow.
     pub command: String,
     /// Seconds since the UNIX epoch when the command started.
     pub started_unix: u64,
