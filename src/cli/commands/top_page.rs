@@ -1,0 +1,265 @@
+//! `top`'s page (M52 09c2): the snapshot assembled into one screen — a
+//! header line, then the sections in [`Section`] order with bold headings
+//! and tone colour, folded to the height. `--once` prints it as plain
+//! text; the live screen moves onto it in 09d.
+
+use std::time::Instant;
+
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::screen::{ScreenItem, Section, Tone};
+use crate::cli::palette::Palette;
+use crate::cli::status_bar::fit_slots;
+use crate::cli::status_bar::words::TwoFormPart;
+use crate::cli::status_glyphs::GlyphSet;
+
+/// The page's `Recent` cap when nothing folds: `--once` keeps the newest
+/// 10.
+pub(crate) const RECENT_ONCE_ROWS: usize = 10;
+
+/// One row of the page: its fitted line and where Enter takes the user.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageRow {
+    /// The row's line, ready to draw.
+    pub line: Line<'static>,
+    /// Where Enter opens the row; `None` for a heading, the header and a
+    /// row that opens nothing.
+    pub target: Option<super::screen::Target>,
+}
+
+/// The rank the header's lead sits at: it drops last, after every fact.
+const HEADER_LEAD_RANK: u16 = 30;
+/// The header's facts' ranks, dropping from the right end inward.
+const HEADER_UPTIME_RANK: u16 = 20;
+const HEADER_MODEL_RANK: u16 = 19;
+const HEADER_COST_RANK: u16 = 18;
+const HEADER_CHATS_RANK: u16 = 17;
+const HEADER_GHOSTS_RANK: u16 = 16;
+
+/// One text slot in the header line.
+fn header_part(text: String, rank: u16) -> Vec<TwoFormPart> {
+    vec![TwoFormPart {
+        wide: vec![Span::styled(text.clone(), Style::default())],
+        compact: vec![Span::styled(text, Style::default())],
+        rank,
+    }]
+}
+
+/// The cost part by the bar's `$`-glyph rule: a dialect whose cost glyph is
+/// the `$` sign shows the signed value alone, never `$$0.77`.
+fn header_cost(cost: f64, g: &GlyphSet) -> Vec<TwoFormPart> {
+    let text = format!("${cost:.2}");
+    let text = if g.cost.contains('$') {
+        text
+    } else {
+        format!("{} {text}", g.cost)
+    };
+    header_part(text, HEADER_COST_RANK)
+}
+
+/// The header row: `daemoneye` and the daemon's glyph, then `up <age>`, the
+/// model, today's cost, `N chats` and `N ghosts`. The lead drops last.
+fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) -> Line<'static> {
+    let (lead_glyph, chats, ghosts) = match &snapshot.chats {
+        super::ChatsPanel::Rows(rows) => (
+            g.idle,
+            rows.len(),
+            snapshot
+                .runs
+                .iter()
+                .filter(|r| r.kind == "ghost" && r.state == "running")
+                .count(),
+        ),
+        super::ChatsPanel::DaemonDown => (g.daemon_down, 0, 0),
+    };
+    let uptime = match &snapshot.daemon {
+        Some(d) => format!("up {}", crate::cli::status::fmt_uptime(d.uptime_secs)),
+        None => "up -".to_string(),
+    };
+    let slots = vec![
+        header_part(format!("daemoneye {lead_glyph}"), HEADER_LEAD_RANK),
+        header_part(uptime, HEADER_UPTIME_RANK),
+        header_part(model_text(snapshot), HEADER_MODEL_RANK),
+        header_cost(snapshot.budget.ai_cost, g),
+        header_part(format!("{chats} chats"), HEADER_CHATS_RANK),
+        header_part(format!("{ghosts} ghosts"), HEADER_GHOSTS_RANK),
+    ];
+    fit_slots(slots, width.max(20))
+}
+
+/// The model the header names: the daemon's when it answered, `-` when it
+/// did not.
+fn model_text(snapshot: &super::TopSnapshot) -> String {
+    snapshot
+        .daemon
+        .as_ref()
+        .map(|d| format!("{}/{}", d.provider, d.model))
+        .unwrap_or_else(|| "-".to_string())
+}
+
+/// A section's heading row: its name, bold, no target.
+fn heading(section: Section) -> PageRow {
+    PageRow {
+        line: Line::styled(section_label(section), Style::default().bold()),
+        target: None,
+    }
+}
+
+/// The heading word a section shows.
+fn section_label(section: Section) -> &'static str {
+    match section {
+        Section::NeedsYou => "NEEDS YOU",
+        Section::Chats => "CHATS",
+        Section::Working => "WORKING",
+        Section::Jobs => "JOBS",
+        Section::Spend => "SPEND",
+        Section::Recent => "RECENT",
+    }
+}
+
+/// Two spaces before a row's first span, and the tone's colour: a section's
+/// shown item.
+fn shown(item: ScreenItem, palette: &Palette) -> PageRow {
+    PageRow {
+        line: tone_line(indent(item.line), item.tone, palette),
+        target: item.target,
+    }
+}
+
+/// Two spaces before a row's first span.
+fn indent(line: Line<'static>) -> Line<'static> {
+    let mut spans = vec![Span::raw("  ".to_string())];
+    spans.extend(line.spans.iter().cloned());
+    Line::from(spans)
+}
+
+/// Apply a tone to a line's foreground, leaving the bar's own styling on a
+/// chat row untouched.
+fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> Line<'static> {
+    let fg = match tone {
+        Tone::Plain => return line,
+        Tone::Bad => palette.red(),
+        Tone::Warn => palette.yellow(),
+        Tone::Dim => ratatui::style::Color::Gray,
+    };
+    line.patch_style(Style::default().fg(fg))
+}
+
+/// The page: the header, then every shown section in order — heading first,
+/// then its items. With `height: Some(h)` at most `h` rows are kept, every
+/// shown section first earning its heading and one item, then growing in
+/// section order while rows remain; a section that cannot show everything
+/// ends with `… N more`, and one whose heading does not fit is left out.
+/// With `height: None` nothing folds except `Recent`, which keeps its
+/// newest 10.
+pub fn page(
+    snapshot: &super::TopSnapshot,
+    filter: &str,
+    g: &'static GlyphSet,
+    palette: &Palette,
+    now: Instant,
+    now_unix: u64,
+    width: u16,
+    height: Option<u16>,
+) -> Vec<PageRow> {
+    let mut sections: Vec<(Section, Vec<ScreenItem>)> = Vec::new();
+    let needs_you =
+        super::screen::needs_you(&snapshot.alerts, &snapshot.failures, g, now_unix, width);
+    if !needs_you.is_empty() {
+        sections.push((Section::NeedsYou, needs_you));
+    }
+    let chats = super::screen::chats(&snapshot.chats, g, palette, now, now_unix, width);
+    if !chats.is_empty() {
+        sections.push((Section::Chats, chats));
+    }
+    let working = super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, width);
+    if !working.is_empty() {
+        sections.push((Section::Working, working));
+    }
+    let jobs = super::screen::jobs(&snapshot.jobs, g, snapshot.taken_at, width);
+    if !jobs.is_empty() {
+        sections.push((Section::Jobs, jobs));
+    }
+    let spend = super::screen::spend(&snapshot.spend, &snapshot.budget, g, width);
+    sections.push((Section::Spend, spend));
+    let activity =
+        super::collapse_activity(super::filter_activity(snapshot.activity.clone(), filter));
+    let recent = super::screen::recent(&activity, width);
+    if !recent.is_empty() {
+        sections.push((Section::Recent, recent));
+    }
+
+    let mut rows = vec![PageRow {
+        line: header(snapshot, g, width),
+        target: None,
+    }];
+    let mut budget = height.map(|h| h.saturating_sub(1) as usize);
+    for (section, items) in &mut sections {
+        let heading_row = heading(*section);
+        // The heading and one item first, then the growth pass: a section
+        // whose heading does not fit is left out entirely.
+        let Some(b) = budget else {
+            // `--once`: nothing folds except Recent, newest 10.
+            if *section == Section::Recent && items.len() > RECENT_ONCE_ROWS {
+                let start = items.len() - RECENT_ONCE_ROWS;
+                items.drain(..start);
+            }
+            rows.push(heading_row);
+            rows.extend(items.drain(..).map(|item| shown(item, palette)));
+            continue;
+        };
+        if b == 0 {
+            continue;
+        }
+        // Recent keeps its newest rows: fold the oldest away first.
+        if *section == Section::Recent && items.len() > b {
+            let keep = b.saturating_sub(1);
+            let start = items.len() - keep;
+            items.drain(..start);
+        }
+        if items.is_empty() {
+            continue;
+        }
+        rows.push(heading_row);
+        let shown_count = (items.len() - 1).min(b - 1);
+        for item in items.drain(..shown_count + 1) {
+            rows.push(shown(item, palette));
+        }
+        let hidden = items.len();
+        if hidden > 0 {
+            rows.push(more_row(hidden));
+        }
+        budget = Some(b.saturating_sub(1 + shown_count + usize::from(hidden > 0)));
+    }
+    rows
+}
+
+/// A section's `… N more` line, dim, no target.
+fn more_row(hidden: usize) -> PageRow {
+    PageRow {
+        line: Line::styled(
+            format!("  … {hidden} more"),
+            Style::default().fg(ratatui::style::Color::Gray),
+        ),
+        target: None,
+    }
+}
+
+/// The `--once` text: the page as plain text, one row per line, no ANSI.
+pub fn once_text(snapshot: &super::TopSnapshot, filter: &str, g: &'static GlyphSet) -> String {
+    let palette = crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Ansi16);
+    let now = Instant::now();
+    let now_unix = crate::shell::now_unix();
+    let rows = page(snapshot, filter, g, &palette, now, now_unix, 100, None);
+    rows.iter()
+        .map(|row| {
+            row.line
+                .spans
+                .iter()
+                .map(|s| s.content.clone())
+                .collect::<String>()
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}

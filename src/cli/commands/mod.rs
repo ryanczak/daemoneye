@@ -45,6 +45,7 @@ pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
 pub use skill::{SkillCommands, run_skill};
+pub use top::page::{PageRow, once_text, page};
 pub use top::screen::{
     ScreenItem, Section, Target, Tone, chats, jobs, needs_you, recent, spend, working,
 };

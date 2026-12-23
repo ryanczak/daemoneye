@@ -659,6 +659,11 @@ use super::{ipc_client, scorecard};
 #[path = "top_screen.rs"]
 pub(crate) mod screen;
 
+/// The page the screen assembles into (M52 09c2): header, headings, tone
+/// colour and folding to the height, and the `--once` text.
+#[path = "top_page.rs"]
+pub(crate) mod page;
+
 /// `daemoneye top [--once] [--filter <name>] [--run <id>]`.
 ///
 /// Read-only: nothing is written, the daemon is asked only to list its
@@ -715,10 +720,37 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
             .map(|c| c.budget.max_cost_per_day)
             .unwrap_or(0.0);
         let snapshot = take_snapshot(&mut RunCache::default(), cap).await;
-        println!(
-            "{}",
-            crate::cli::render::escape_controls(&render_once(&snapshot, &needle))
+        let g = crate::cli::status_bar::glyph_set_for_locale(
+            crate::config::Config::load()
+                .map(|c| c.chat.glyph_set())
+                .unwrap_or(&crate::cli::status_glyphs::EMOJI),
+            crate::cli::status_bar::locale_is_utf8(
+                std::env::var("LANG").ok().as_deref(),
+                std::env::var("LC_ALL").ok().as_deref(),
+                std::env::var("LC_CTYPE").ok().as_deref(),
+            ),
         );
+        let width = if std::io::stdout().is_terminal() {
+            (crate::cli::render::terminal_width() as u16).max(1)
+        } else {
+            100
+        };
+        let palette = crate::cli::palette::Palette::from_env();
+        let now = std::time::Instant::now();
+        let now_unix = crate::shell::now_unix();
+        let rows = self::page::page(&snapshot, &needle, g, &palette, now, now_unix, width, None);
+        let text = rows
+            .iter()
+            .map(|row| {
+                row.line
+                    .spans
+                    .iter()
+                    .map(|s| s.content.clone())
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+        println!("{}", crate::cli::render::escape_controls(&text));
         return Ok(());
     }
     if !std::io::stdout().is_terminal() {
@@ -2171,120 +2203,6 @@ mod tests {
         assert!(
             !text.contains("14:36:20"),
             "the UTC clock does not leak: {text}"
-        );
-    }
-
-    // ── alerts_text ──────────────────────────────────────────────────────────
-
-    /// One `AlertBadge` with the given identity and stamps.
-    fn badge(name: &str, severity: &str, first: u64, last: u64) -> crate::ipc::AlertBadge {
-        crate::ipc::AlertBadge {
-            fingerprint: format!("fp-{name}"),
-            name: name.to_string(),
-            severity: severity.to_string(),
-            first_seen_unix: first,
-            last_seen_unix: last,
-        }
-    }
-
-    #[test]
-    fn alerts_text_lists_each_alert_worst_first() {
-        let panel = AlertsPanel::Rows(vec![
-            badge("DiskFull", "critical", 1_788_470_000, 1_788_470_090),
-            badge("HighCPU", "warning", 1_788_469_000, 1_788_470_030),
-            badge("StaleRun", "info", 1_788_460_000, 1_788_469_000),
-        ]);
-        let text = alerts_text(&panel, 1_788_470_100);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "one line per alert, in order: {text}");
-        assert!(
-            lines[0].starts_with("critical DiskFull"),
-            "the first line is the worst alert: {lines:?}"
-        );
-        assert!(
-            lines[0].contains("firing 1m"),
-            "the firing age runs from first_seen: {lines:?}"
-        );
-        assert!(
-            lines[0].contains("seen 10s ago"),
-            "the seen age runs from last_seen: {lines:?}"
-        );
-        assert!(
-            lines[1].starts_with("warning HighCPU"),
-            "the daemon's order is kept: {lines:?}"
-        );
-        assert!(
-            lines[1].contains("firing 18m") && lines[1].contains("seen 1m ago"),
-            "both ages per row: {lines:?}"
-        );
-        assert!(
-            lines[2].starts_with("info StaleRun"),
-            "the last line is the mildest: {lines:?}"
-        );
-    }
-
-    #[test]
-    fn alerts_text_says_none_and_daemon_down() {
-        assert_eq!(
-            alerts_text(&AlertsPanel::Rows(Vec::new()), 100),
-            "none",
-            "an up daemon with no firing alerts says none"
-        );
-        assert_eq!(
-            alerts_text(&AlertsPanel::DaemonDown, 100),
-            "daemon not running",
-            "the down mark is the whole section"
-        );
-    }
-
-    #[test]
-    fn alerts_text_escapes_control_characters() {
-        let panel = AlertsPanel::Rows(vec![badge("\x1b[31mHighCPU", "critical", 100, 110)]);
-        let text = alerts_text(&panel, 120);
-        assert!(
-            !text.bytes().any(|b| b == 0x1b),
-            "no raw ESC byte in the text: {text:?}"
-        );
-        assert!(
-            text.contains("HighCPU"),
-            "the name survives, escaped: {text:?}"
-        );
-    }
-
-    #[test]
-    fn once_frame_has_an_alerts_section_between_shells_and_activity() {
-        let taken_at: DateTime<Utc> = "2026-10-22T00:00:00Z".parse().expect("a fixed time");
-        let snapshot = TopSnapshot {
-            taken_at,
-            runs: Vec::new(),
-            budget: BudgetPanel {
-                ai_cost: 0.0,
-                cap: 0.0,
-                tokens: 0,
-                refused: 0,
-                tok_per_s: 0.0,
-            },
-            activity: Vec::new(),
-            shells: ShellsPanel::DaemonDown,
-            alerts: AlertsPanel::Rows(vec![badge("HighCPU", "warning", 0, 0)]),
-            daemon: None,
-            chats: ChatsPanel::DaemonDown,
-            in_flight_runs: None,
-            jobs: Vec::new(),
-            failures: Vec::new(),
-            spend: SpendPanel::default(),
-        };
-        let frame = render_once(&snapshot, "");
-        let shells = frame.find("Shells\n").expect("a Shells section");
-        let alerts = frame.find("Alerts\n").expect("an Alerts section");
-        let activity = frame.find("Activity\n").expect("an Activity section");
-        assert!(
-            shells < alerts && alerts < activity,
-            "Alerts sits between Shells and Activity: {frame:?}"
-        );
-        assert!(
-            frame.contains("warning HighCPU"),
-            "the alert row is in the frame: {frame:?}"
         );
     }
 

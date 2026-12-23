@@ -279,23 +279,6 @@ pub fn plan_layout(
     }
 }
 
-/// One `--once` frame as plain text: the four sections, each headed by its
-/// name on its own line. Pure.
-pub fn render_once(snapshot: &TopSnapshot, filter: &str) -> String {
-    let activity = collapse_activity(filter_activity(snapshot.activity.clone(), filter));
-    format!(
-        "Runs\n{}\n\nBudget\n{}\n\nShells\n{}\n\nAlerts\n{}\n\nActivity\n{}",
-        runs_text(&snapshot.runs),
-        budget_text(&snapshot.budget),
-        shells_text(&snapshot.shells),
-        alerts_text(
-            &snapshot.alerts,
-            snapshot.taken_at.timestamp().max(0) as u64
-        ),
-        activity_text(&activity),
-    )
-}
-
 /// The Alerts panel's drawn body line count: one per alert up to the cap,
 /// plus a `+N more` line when more are firing than the cap shows. Pure,
 /// so the layout planner and the draw agree on the height.
@@ -353,35 +336,6 @@ pub fn short_owner(owner: &str) -> String {
         return format!("ghost:{inner}");
     }
     owner.to_string()
-}
-
-/// The Alerts section as text: one line per firing alert — severity, name,
-/// `firing <age>` since it was first seen and `seen <age> ago` since the
-/// last re-fire — `daemon not running` when the daemon did not answer and
-/// `none` when it is up with none firing. Pure. The name and severity come
-/// from a webhook payload, so both pass through
-/// [`crate::cli::render::escape_controls`].
-pub fn alerts_text(panel: &AlertsPanel, now_unix: u64) -> String {
-    let rows = match panel {
-        AlertsPanel::DaemonDown => return "daemon not running".to_string(),
-        AlertsPanel::Rows(rows) => rows,
-    };
-    if rows.is_empty() {
-        return "none".to_string();
-    }
-    let escape = crate::cli::render::escape_controls;
-    rows.iter()
-        .map(|a| {
-            format!(
-                "{} {} firing {} seen {} ago",
-                escape(&a.severity),
-                escape(&a.name),
-                format_age(now_unix.saturating_sub(a.first_seen_unix) as i64),
-                format_age(now_unix.saturating_sub(a.last_seen_unix) as i64),
-            )
-        })
-        .collect::<Vec<String>>()
-        .join("\n")
 }
 
 /// The Shells section as text: one row per live shell — id, owner,
