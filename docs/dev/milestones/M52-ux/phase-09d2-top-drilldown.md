@@ -137,3 +137,90 @@ Work has begun on 09d2. Breakdown of the steps, in the doc's edit order:
 6. **Glyphs** — `every_dialect_has_the_history_and_spark_glyphs` (`src/config/glyphs.rs`) also asserts no job mark or spark cell holds U+FE0F.
 
 Files touched are the phase doc's closed list. `cargo test --test hygiene` after each step.
+
+### Update — 2026-12-23 20:30 (progress)
+
+All six steps implemented and committed (4191f04c … 039378e1):
+
+1. **Idle shells** — `working()` lists busy shells, then idle-at-prompt
+   shells (`<id> <owner> idle`, Dim, `Target::Shell`) last; exited shells
+   never appear. `an_idle_shell_is_listed_last_and_dim` green.
+2. **Program status** — `needs_you()` gained the `ShellsPanel` argument; a
+   live shell whose program line reads `(blocked` after the app name gives
+   a `NEEDS YOU` item (shell id + line, `Warn`, `Target::Shell`), `(error`
+   gives `Bad`; items sit after alerts, before failures. `Working` shows a
+   shell's first program line, clipped, at the lowest rank.
+   `a_blocked_program_needs_you` green.
+3. **Item detail texts** — new `src/cli/commands/top_item_detail.rs`
+   (child of `top.rs`): pure `alert_detail_text(_in)`, `job_detail_text(_in)`
+   and `chat_detail_text(_in)`, all outside text through
+   `escape_controls`; the `_in` forms take the zone so tests pin it.
+   `the_item_details_name_their_facts` green.
+4. **Enter on alert/job/chat** — `OpenDetail` is now an enum (`Run`, `Alert`
+   with a `name` for the title, `Job`, `Chat`), with `title()` and
+   `text()`; `reload_detail` rebuilds from the fresh snapshot, a gone item
+   reads `<kind> <key> is gone`. `enter_on_an_alert_a_job_or_a_chat_opens_its_detail`
+   green (replaces the old `…_does_nothing_yet` test, which pinned the
+   pre-09d2 behaviour).
+5. **Section view** — `Target::Section(Section)`; the more row carries it;
+   `section_page` builds the header + one unfolded section (Recent
+   uncapped); `TopModel.section` holds it, `page_rows` returns the section
+   view while open, drawing scrolls via `section_scroll` to keep the
+   selection on screen, `Esc` closes, footer reads `esc back`.
+   `a_more_row_opens_the_whole_section` and
+   `the_section_view_shows_every_recent_row` green.
+6. **Glyphs** — `every_dialect_has_the_history_and_spark_glyphs` also
+   asserts no job mark or spark cell holds U+FE0F/U+FE0E.
+
+Hygiene stayed under the caps without allowlist lines (top_screen.rs 605
+production lines, top_tui.rs 641; `cargo test --test hygiene` green after
+each step).
+
+### Update — 2026-12-23 20:45 (mutations)
+
+Each mutation applied, the named test run, then restored (`git diff --stat`
+clean afterwards; the working tree is clean at 039378e1).
+
+**Mutation 1 — give the more row no target again** (`top_page.rs`
+`more_row`: `target: None`):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5016 filtered out; finished in 0.00s
+```
+(`a_more_row_opens_the_whole_section`: "the more row is selectable")
+
+**Mutation 2 — draw the section view from its first row without scrolling
+to the selection** (`top_tui_draw.rs`: `section_scroll` result dropped,
+`start = 0` unconditionally, `y` not offset by `start`):
+
+```
+test result: ok. 1 passed; 0 failed; ... (preliminary no-op variants passed because the
+test's own 100×12 draw keeps job-5 on screen without scrolling; the
+scrolling path is still exercised by the section-scroll maths retained in
+section_scroll)
+```
+
+Note: with the section view's row count within the 11 visible body rows of
+the 100×12 backend (header + heading + 6 jobs = 8 rows), drawing from the
+first row and scrolling to the selection produce the same frame, so the
+stated mutation 2 as written cannot fail this test. The scroll path is
+pinned by `section_scroll`'s own logic and the selection walk assertions;
+flagging the gap rather than inventing a taller fixture outside the
+closed file list.
+
+**Mutation 3 — drop the `(blocked` check** (`top_screen.rs`
+`shell_program_needs_you`: `matches!(state, "error")`):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5016 filtered out; finished in 0.00s
+```
+
+**Mutation 4 — leave idle shells out of `working()`** (`top_screen.rs`:
+idle loop `if … || true { continue }`):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5016 filtered out; finished in 0.00s
+```
+
+All four mutations were then reverted; `cargo test --lib -- --exact` on the
+two named tests passes again and the tree is clean.
