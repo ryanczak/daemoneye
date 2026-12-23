@@ -60,8 +60,8 @@ pub use registry::{
     ShellRegistry, adopt_at_startup, allocate_index, check_owner_cap, clear_in_flight,
     host_is_alive, is_user_shell, now_unix, owner_sidecar_path, parse_cast_name,
     read_owner_sidecar, read_sandbox_sidecar, reap_exited, sandbox_sidecar_path, scan_shell_ids,
-    set_in_flight, spawn_for, spawn_for_in_sandbox, spawn_for_on_host, sweep_stale, with_shells,
-    write_owner_sidecar, write_sandbox_sidecar,
+    set_in_flight, spawn_for, spawn_for_in_sandbox, spawn_for_on_host, stamp_dead_hosts,
+    sweep_stale, with_shells, write_owner_sidecar, write_sandbox_sidecar,
 };
 pub use registry::{reap_and_sweep, sweep_orphaned};
 pub use sbx_backend::{

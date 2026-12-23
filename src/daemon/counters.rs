@@ -228,6 +228,11 @@ pub fn counters_tick_with_state(
     session_ids: &[String],
     push: impl FnMut(&str, &Response),
 ) {
+    // The stamp pass first (issue #42): a shell whose host died on its own
+    // is stamped exited before the counters read the registry, so the
+    // values pushed in this same tick already leave it out.
+    let now = crate::shell::now_unix();
+    crate::shell::stamp_dead_hosts(reg, now);
     let mut tracker = state.counters.lock().unwrap_or_log();
     counters_tick(reg, ghosts_active, session_ids, &mut tracker, push)
 }
@@ -618,6 +623,62 @@ mod tests {
         let b_holds = b.counters.lock().unwrap_or_log().wants_push("sess", value);
         assert!(!a_holds, "state A's tracker recorded the value");
         assert!(b_holds, "state B's tracker does not hold state A's record");
+    }
+
+    /// Issue #42: the tick's stamp pass runs before the counters read the
+    /// registry, so a session whose shell's host died on its own gets a
+    /// pushed count that already leaves the dead shell out, and the record
+    /// is stamped as a side effect of the tick.
+    #[test]
+    fn the_counters_tick_leaves_out_a_shell_whose_host_died() {
+        let sid = "m52-dead-host";
+        let state = crate::daemon::state::DaemonState::new_for_test(Config::default());
+        let reg = registry_with(vec![
+            record(1, Owner::Chat(sid.to_string()), false, false),
+            record(2, Owner::Chat(sid.to_string()), false, false),
+        ]);
+        // Hold s1's lock like a live host; s2's lock nobody holds, so the
+        // real probe reads s2's host dead.
+        let s1_lock = crate::shell::socket_path("s1")
+            .parent()
+            .unwrap()
+            .join("s1.lock");
+        let _held = crate::instance::InstanceLock::acquire(&s1_lock).unwrap();
+
+        type PushLog = Mutex<Vec<u32>>;
+        let pushed: PushLog = Mutex::new(Vec::new());
+        {
+            let mut tracker = state.counters.lock().unwrap_or_log();
+            counters_tick(&reg, 0, &[sid.to_string()], &mut tracker, |_sid, frame| {
+                if let Response::SessionCounters { shells, .. } = frame {
+                    pushed.lock().unwrap().push(*shells);
+                }
+            });
+        }
+        assert_eq!(
+            pushed.lock().unwrap().last().copied(),
+            Some(2),
+            "the positive control: both shells count before any stamp"
+        );
+
+        // The tick stamps, then counts: one pushed frame, shells = 1, and
+        // the dead record carries the stamp.
+        counters_tick_with_state(&state, &reg, 0, &[sid.to_string()], |_sid, frame| {
+            if let Response::SessionCounters { shells, .. } = frame {
+                pushed.lock().unwrap().push(*shells);
+            }
+        });
+        let pushes = pushed.lock().unwrap();
+        assert_eq!(
+            pushes.last().copied(),
+            Some(1),
+            "the tick's pushed shells count leaves the dead host's shell out"
+        );
+        assert_eq!(
+            with_shells(&reg, |store| store["s2"].exited_unix.is_some()),
+            true,
+            "the dead host's record is stamped by the tick"
+        );
     }
 
     /// bug-02b-1, the production tick-and-forget pair: after an attach's
