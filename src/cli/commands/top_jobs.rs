@@ -68,7 +68,7 @@ pub struct SpendPanel {
 /// Fold today's `ai_cost` events into the Spend panel. `offset` is the
 /// viewer's local zone: the hour buckets follow it, so the fold does not
 /// depend on the machine's zone. A malformed or cost-less line counts zero.
-pub fn spend_panel_in(events: &[serde_json::Value], offset: FixedOffset) -> SpendPanel {
+pub fn spend_panel_in<Tz: chrono::TimeZone>(events: &[serde_json::Value], zone: &Tz) -> SpendPanel {
     let mut by_hour = [0.0; 24];
     let mut by_kind: Vec<(String, f64)> = Vec::new();
     for value in events {
@@ -81,7 +81,7 @@ pub fn spend_panel_in(events: &[serde_json::Value], offset: FixedOffset) -> Spen
             .and_then(|c| c.as_f64())
             .unwrap_or(0.0);
         if let Some(ts) = event_ts(value) {
-            let hour = ts.with_timezone(&offset).hour() as usize;
+            let hour = ts.with_timezone(zone).hour() as usize;
             by_hour[hour] += cost;
         }
         let kind = spend_kind(value);
@@ -98,7 +98,7 @@ pub fn spend_panel_in(events: &[serde_json::Value], offset: FixedOffset) -> Spen
 
 /// [`spend_panel_in`] in the process's local zone.
 pub fn spend_panel(events: &[serde_json::Value]) -> SpendPanel {
-    spend_panel_in(events, *Local::now().offset())
+    spend_panel_in(events, &Local)
 }
 
 /// The kind one `ai_cost` line's cost belongs to. Pure.
@@ -230,8 +230,8 @@ pub fn job_rows(runs: &[CachedRunRow], in_flight: Option<&[String]>) -> Vec<JobR
             let history = history_for(&job.name);
             JobRow {
                 next_run: next_run_of(&job),
+                last_error: last_error_of(&job),
                 name: job.name,
-                last_error: job.last_error,
                 history,
             }
         })
@@ -246,14 +246,26 @@ pub fn job_rows(runs: &[CachedRunRow], in_flight: Option<&[String]>) -> Vec<JobR
 }
 
 /// A job's next run. A one-shot that has fired (no longer pending or
-/// running) has none, though its `at` stays in the store.
+/// running) has none, though its `at` stays in the store; neither has a
+/// job failed for good (`Failed`, whose stored `next_run` is frozen).
 fn next_run_of(job: &crate::scheduler::ScheduledJob) -> Option<DateTime<Utc>> {
     use crate::scheduler::{JobStatus, ScheduleKind};
     match (&job.kind, &job.status) {
+        (_, JobStatus::Failed(_)) => None,
         (ScheduleKind::Once { .. }, JobStatus::Pending | JobStatus::Running) => job.kind.next_run(),
         (ScheduleKind::Once { .. }, _) => None,
         _ => job.kind.next_run(),
     }
+}
+
+/// A job's last error: the store's `last_error` (a recurring job's failed
+/// run), else the message a `Failed` status carries (a one-shot's failure
+/// or a terminal refusal, which leave `last_error` empty).
+fn last_error_of(job: &crate::scheduler::ScheduledJob) -> Option<String> {
+    job.last_error.clone().or_else(|| match &job.status {
+        crate::scheduler::JobStatus::Failed(message) => Some(message.clone()),
+        _ => None,
+    })
 }
 
 /// One job's last [`HISTORY_LEN`] run outcomes, oldest first. The job's
@@ -335,7 +347,7 @@ mod tests {
             serde_json::json!({"ts": "2026-12-01T10:00:00Z", "event": "ai_cost"}),
             serde_json::json!({"ts": "2026-12-01T10:00:00Z", "event": "daemon_stop"}),
         ];
-        let spend = spend_panel_in(&events, offset);
+        let spend = spend_panel_in(&events, &offset);
         assert!(
             (spend.by_hour[1] - 0.30).abs() < 1e-9,
             "09:10Z and 09:40Z are 01:xx local: {:?}",
@@ -562,6 +574,17 @@ mod tests {
             "last_error": null,
             "sandbox": "inherit",
         }, {
+            "id": "44444444-4444-4444-4444-444444444444",
+            "name": "broken",
+            "kind": {"type": "Cron", "expression": "0 7 * * *", "next_run": "2026-11-01T07:00:00Z"},
+            "action": {"type": "Alert"},
+            "runbook": null,
+            "status": {"Failed": "unknown zone"},
+            "created_at": "2026-10-30T00:00:00Z",
+            "last_run": null,
+            "last_error": null,
+            "sandbox": "inherit",
+        }, {
             "id": "33333333-3333-3333-3333-333333333333",
             "name": "done-once",
             "kind": {"type": "Once", "at": "2026-11-30T08:00:00Z"},
@@ -588,14 +611,25 @@ mod tests {
             meta_after.modified().ok(),
             "the store's mtime is untouched"
         );
-        assert_eq!(rows.len(), 2, "the cancelled job has no row: {rows:?}");
+        assert_eq!(rows.len(), 3, "the cancelled job has no row: {rows:?}");
         assert_eq!(rows[0].name, "nightly", "the cron job comes first");
         assert_eq!(rows[0].next_run, Some(next));
-        assert_eq!(rows[1].name, "done-once");
+        let names: Vec<&str> = rows[1..].iter().map(|r| r.name.as_str()).collect();
         assert_eq!(
-            rows[1].next_run, None,
+            names,
+            ["broken", "done-once"],
+            "jobs with no next run come last, by name"
+        );
+        assert_eq!(rows[1].next_run, None, "a failed job has no next run");
+        assert_eq!(
+            rows[1].last_error.as_deref(),
+            Some("unknown zone"),
+            "the Failed status's message is the last error"
+        );
+        assert_eq!(
+            rows[2].next_run, None,
             "a finished one-shot has no next run"
         );
-        assert!(rows[1].history.is_empty());
+        assert!(rows[2].history.is_empty());
     }
 }
