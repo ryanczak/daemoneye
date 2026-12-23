@@ -107,6 +107,10 @@ pub struct OpenDetail {
 }
 
 impl TopModel {
+    /// The model over `snapshot`, in the emoji glyph set and a 16-colour
+    /// palette — the test seam; the live loop resolves the real glyphs
+    /// through `top_glyph_set` and the palette through `from_env`.
+    #[cfg(test)]
     pub fn new(snapshot: crate::cli::commands::top::TopSnapshot) -> Self {
         Self::with_glyphs(
             snapshot,

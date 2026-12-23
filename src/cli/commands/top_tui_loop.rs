@@ -104,7 +104,11 @@ pub(crate) async fn run_tui(
     let mut cache = crate::cli::commands::top::RunCache::default();
     let snapshot = crate::cli::commands::top::take_snapshot(&mut cache, config_cap).await;
     let run_cache = std::sync::Arc::new(std::sync::Mutex::new(cache));
-    let mut model = TopModel::new(snapshot);
+    let mut model = TopModel::with_glyphs(
+        snapshot,
+        crate::cli::commands::top::top_glyph_set(),
+        crate::cli::palette::Palette::from_env(),
+    );
     model.filter = filter;
     // The snapshot's panels are the content the first frame sizes to, so the
     // key handling clamps against real heights from the first key.
