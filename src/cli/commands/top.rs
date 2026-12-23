@@ -738,21 +738,7 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
         } else {
             100
         };
-        let palette = crate::cli::palette::Palette::from_env();
-        let now = std::time::Instant::now();
-        let now_unix = crate::shell::now_unix();
-        let rows = self::page::page(&snapshot, &needle, g, &palette, now, now_unix, width, None);
-        let text = rows
-            .iter()
-            .map(|row| {
-                row.line
-                    .spans
-                    .iter()
-                    .map(|s| s.content.clone())
-                    .collect::<String>()
-            })
-            .collect::<Vec<String>>()
-            .join("\n");
+        let text = self::page::once_text(&snapshot, &needle, g, width);
         println!("{}", crate::cli::render::escape_controls(&text));
         return Ok(());
     }

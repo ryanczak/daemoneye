@@ -98,6 +98,50 @@ fn an_overdue_job_reads_overdue_and_warns() {
     assert_eq!(items[0].tone, Tone::Warn, "overdue reads warn: {items:?}");
 }
 
+/// The rest of the tones: an info alert is plain, a stale run warns, and a
+/// job whose newest run failed warns while one whose older run failed does
+/// not.
+#[test]
+fn stale_runs_failing_jobs_and_info_alerts_carry_their_tone() {
+    let info = needs_you(
+        &AlertsPanel::Rows(vec![alert("info", "Note", "fp-3")]),
+        &[],
+        glyphs("emoji"),
+        1_800_000_000,
+        120,
+    );
+    assert_eq!(info[0].tone, Tone::Plain, "an info alert is plain");
+    let stale = TopRunRow {
+        id: "stale".to_string(),
+        kind: "ghost".to_string(),
+        subject: "watch ← tick".to_string(),
+        state: "running".to_string(),
+        turns: 1,
+        age_s: 400,
+        liveness: Liveness::Stale,
+    };
+    let items = working(&[stale], &ShellsPanel::Rows(Vec::new()), 1_800_000_000, 120);
+    assert_eq!(items[0].tone, Tone::Warn, "a stale run warns");
+    let now: DateTime<Utc> = "2026-12-23T12:00:00Z".parse().expect("fixed now");
+    let job = |history: Vec<JobOutcome>| JobRow {
+        name: "j".to_string(),
+        next_run: Some(now + chrono::Duration::hours(1)),
+        last_error: None,
+        history,
+    };
+    let rows = jobs(
+        &[
+            job(vec![JobOutcome::Ok, JobOutcome::Failed]),
+            job(vec![JobOutcome::Failed, JobOutcome::Ok]),
+        ],
+        &SYMBOLS,
+        now,
+        120,
+    );
+    assert_eq!(rows[0].tone, Tone::Warn, "the newest run failed");
+    assert_eq!(rows[1].tone, Tone::Plain, "only an older run failed");
+}
+
 #[test]
 fn needs_you_lists_alerts_then_failures() {
     let now_unix = 1_800_000_000;

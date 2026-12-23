@@ -61,18 +61,25 @@ fn header_cost(cost: f64, g: &GlyphSet) -> Vec<TwoFormPart> {
 /// The header row: `daemoneye` and the daemon's glyph, then `up <age>`, the
 /// model, today's cost, `N chats` and `N ghosts`. The lead drops last.
 fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) -> Line<'static> {
-    let (lead_glyph, chats, ghosts) = match &snapshot.chats {
-        super::ChatsPanel::Rows(rows) => (
-            g.idle,
-            rows.len(),
-            snapshot
-                .runs
-                .iter()
-                .filter(|r| r.kind == "ghost" && r.state == "running")
-                .count(),
-        ),
-        super::ChatsPanel::DaemonDown => (g.daemon_down, 0, 0),
+    let lead_glyph = if snapshot.daemon.is_some() {
+        g.idle
+    } else {
+        g.daemon_down
     };
+    let chats = match &snapshot.chats {
+        super::ChatsPanel::Rows(rows) => rows.len(),
+        super::ChatsPanel::DaemonDown => 0,
+    };
+    // A ghost still running: live or stale, never a dead run whose state
+    // still reads running.
+    let ghosts = snapshot
+        .runs
+        .iter()
+        .filter(|r| {
+            r.kind == "ghost"
+                && matches!(r.liveness, super::Liveness::Live | super::Liveness::Stale)
+        })
+        .count();
     let uptime = match &snapshot.daemon {
         Some(d) => format!("up {}", crate::cli::status::fmt_uptime(d.uptime_secs)),
         None => "up -".to_string(),
@@ -85,7 +92,7 @@ fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) -> Line<'stat
         header_part(format!("{chats} chats"), HEADER_CHATS_RANK),
         header_part(format!("{ghosts} ghosts"), HEADER_GHOSTS_RANK),
     ];
-    fit_slots(slots, width.max(20))
+    fit_slots(slots, width)
 }
 
 /// The model the header names: the daemon's when it answered, `-` when it
@@ -147,46 +154,54 @@ fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> Line<'static
 }
 
 /// The page: the header, then every shown section in order — heading first,
-/// then its items. With `height: Some(h)` at most `h` rows are kept, every
-/// shown section first earning its heading and one item, then growing in
-/// section order while rows remain; a section that cannot show everything
-/// ends with `… N more`, and one whose heading does not fit is left out.
+/// then its items. With `height: Some(h)` at most `h` rows are kept: every
+/// shown section first earns its heading and one item, then a section with
+/// more items earns a second slot for its `… N more` row, then the
+/// sections grow in section order while rows remain. A section that cannot
+/// show everything ends with `… N more` (N = every item not shown) unless
+/// it has only its one slot, and one whose heading does not fit is left
+/// out.
 /// With `height: None` nothing folds except `Recent`, which keeps its
-/// newest 10.
-#[allow(clippy::too_many_arguments)]
+/// newest 10. The ages run from the snapshot's `taken_at`; `now` is the
+/// monotonic clock the chat rows' burn rates use.
 pub fn page(
     snapshot: &super::TopSnapshot,
     filter: &str,
     g: &'static GlyphSet,
     palette: &Palette,
     now: Instant,
-    now_unix: u64,
     width: u16,
     height: Option<u16>,
 ) -> Vec<PageRow> {
+    if height == Some(0) {
+        return Vec::new();
+    }
+    let now_unix = snapshot.taken_at.timestamp().max(0) as u64;
+    // Items are indented two columns, so they are built two narrower.
+    let item_w = width.saturating_sub(2);
     let mut sections: Vec<(Section, Vec<ScreenItem>)> = Vec::new();
     let needs_you =
-        super::screen::needs_you(&snapshot.alerts, &snapshot.failures, g, now_unix, width);
+        super::screen::needs_you(&snapshot.alerts, &snapshot.failures, g, now_unix, item_w);
     if !needs_you.is_empty() {
         sections.push((Section::NeedsYou, needs_you));
     }
-    let chats = super::screen::chats(&snapshot.chats, g, palette, now, now_unix, width);
+    let chats = super::screen::chats(&snapshot.chats, g, palette, now, now_unix, item_w);
     if !chats.is_empty() {
         sections.push((Section::Chats, chats));
     }
-    let working = super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, width);
+    let working = super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, item_w);
     if !working.is_empty() {
         sections.push((Section::Working, working));
     }
-    let jobs = super::screen::jobs(&snapshot.jobs, g, snapshot.taken_at, width);
+    let jobs = super::screen::jobs(&snapshot.jobs, g, snapshot.taken_at, item_w);
     if !jobs.is_empty() {
         sections.push((Section::Jobs, jobs));
     }
-    let spend = super::screen::spend(&snapshot.spend, &snapshot.budget, g, width);
+    let spend = super::screen::spend(&snapshot.spend, &snapshot.budget, g, item_w);
     sections.push((Section::Spend, spend));
     let activity =
         super::collapse_activity(super::filter_activity(snapshot.activity.clone(), filter));
-    let recent = super::screen::recent(&activity, width);
+    let recent = super::screen::recent(&activity, item_w);
     if !recent.is_empty() {
         sections.push((Section::Recent, recent));
     }
@@ -224,6 +239,24 @@ pub fn page(
         }
     }
 
+    // Pass 1b: a section with more items than its one slot gets a second
+    // slot for its `… N more` row, in section order, before any section
+    // grows. One that gets none keeps its single item: every shown section
+    // shows at least one.
+    if remaining.is_some() {
+        for (_section, items, visible) in &mut planned {
+            if *visible == 1 && items.len() > 1 {
+                match remaining {
+                    Some(0) | None => break,
+                    Some(b) => {
+                        remaining = Some(b - 1);
+                        *visible += 1;
+                    }
+                }
+            }
+        }
+    }
+
     // Pass 2: grow the sections, in section order, to all their items
     // while rows remain.
     if remaining.is_some() {
@@ -245,18 +278,18 @@ pub fn page(
     // `… N more` in place of its last visible item.
     for (section, items, visible) in planned {
         rows.push(heading(section));
+        // A section that cannot show every item gives its last slot to the
+        // `… N more` row, and N counts every item not shown. With a single
+        // slot it keeps its item instead.
+        let truncated = visible < items.len() && visible >= 2;
+        let shown_rows = if truncated { visible - 1 } else { visible };
+        let hidden = items.len() - shown_rows;
         // `Recent` keeps its newest rows: the oldest are folded away first.
         let start = if section == Section::Recent {
-            items.len() - visible
+            items.len() - shown_rows
         } else {
             0
         };
-        let hidden = items.len() - visible - start;
-        // The more row takes the last visible item's place — but only when
-        // the section shows more than one, so a section with a single slot
-        // keeps its item.
-        let truncated = hidden > 0 && visible >= 2;
-        let shown_rows = if truncated { visible - 1 } else { visible };
         for item in items.into_iter().skip(start).take(shown_rows) {
             rows.push(shown(item, palette));
         }
@@ -278,12 +311,17 @@ fn more_row(hidden: usize) -> PageRow {
     }
 }
 
-/// The `--once` text: the page as plain text, one row per line, no ANSI.
-pub fn once_text(snapshot: &super::TopSnapshot, filter: &str, g: &'static GlyphSet) -> String {
+/// The `--once` text: the page at `width` with nothing folded but
+/// `Recent`, as plain text, one row per line, no ANSI. The caller escapes
+/// it before printing.
+pub fn once_text(
+    snapshot: &super::TopSnapshot,
+    filter: &str,
+    g: &'static GlyphSet,
+    width: u16,
+) -> String {
     let palette = crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Ansi16);
-    let now = Instant::now();
-    let now_unix = crate::shell::now_unix();
-    let rows = page(snapshot, filter, g, &palette, now, now_unix, 100, None);
+    let rows = page(snapshot, filter, g, &palette, Instant::now(), width, None);
     rows.iter()
         .map(|row| {
             row.line

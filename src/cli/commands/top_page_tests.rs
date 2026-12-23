@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::page::{PageRow, page};
+use super::page::{PageRow, once_text, page};
 use crate::cli::commands::top::{
     ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, JobOutcome, JobRow,
     ShellsPanel, SpendPanel, TopRunRow, TopSnapshot,
@@ -55,8 +55,7 @@ fn badge(severity: &str, name: &str, fingerprint: &str) -> crate::ipc::AlertBadg
 
 /// A snapshot with one of everything, so every section is shown.
 fn full_snapshot() -> TopSnapshot {
-    let taken_at: chrono::DateTime<chrono::Utc> =
-        "2026-10-22T00:00:00Z".parse().expect("a fixed time");
+    let taken_at = chrono::DateTime::from_timestamp(NOW_UNIX as i64, 0).expect("a fixed time");
     TopSnapshot {
         taken_at,
         runs: vec![run("r1", crate::cli::commands::top::Liveness::Live)],
@@ -116,7 +115,6 @@ fn draw(snapshot: &TopSnapshot, height: Option<u16>, width: u16) -> Vec<PageRow>
         &EMOJI,
         &palette(),
         Instant::now(),
-        NOW_UNIX,
         width,
         height,
     )
@@ -208,6 +206,28 @@ fn a_short_page_folds_each_section_to_a_more_line() {
         texts.iter().any(|t| t.contains("… ") && t.contains("more")),
         "at least one section ends with a more row: {texts:?}"
     );
+    // Every more row's N is the items its section does not show.
+    let alerts_shown = texts
+        .iter()
+        .filter(|t| t.trim_start().starts_with(EMOJI.alert_critical))
+        .count();
+    if let Some(more) = texts
+        .iter()
+        .skip_while(|t| !t.contains("NEEDS YOU"))
+        .find(|t| t.contains(" more"))
+    {
+        assert!(
+            more.contains(&format!("… {} more", 5 - alerts_shown)),
+            "N counts every hidden alert ({alerts_shown} shown): {texts:?}"
+        );
+    }
+    for row in &rows {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(text_of(row).as_str()) <= 120,
+            "no row is wider than the page: {:?}",
+            text_of(row)
+        );
+    }
 }
 
 #[test]
@@ -226,19 +246,23 @@ fn recent_keeps_its_newest_rows() {
             )
         })
         .collect();
-    // Header + SPEND + RECENT heading + 3 rows, with every earlier section
-    // gone.
+    // Header + SPEND heading and line + RECENT heading + 3 rows, with every
+    // earlier section gone: two activity rows and the more row.
     let rows = draw(&snap, Some(7), 120);
     let texts: Vec<String> = rows.iter().map(text_of).collect();
     let shown: Vec<&String> = texts.iter().filter(|t| t.contains("row ")).collect();
-    assert_eq!(shown.len(), 3, "three activity rows fit: {texts:?}");
-    assert!(
-        shown.iter().any(|t| t.contains("row 19")),
-        "the newest row is shown: {texts:?}"
+    assert_eq!(
+        shown.len(),
+        2,
+        "two activity rows and a more row: {texts:?}"
     );
     assert!(
-        shown.iter().any(|t| t.contains("row 18")) && shown.iter().any(|t| t.contains("row 17")),
+        shown.iter().any(|t| t.contains("row 19")) && shown.iter().any(|t| t.contains("row 18")),
         "the newest rows win: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("… 18 more")),
+        "the folded rows are counted: {texts:?}"
     );
     assert!(
         !shown.iter().any(|t| t.contains("row 0")),
@@ -266,18 +290,7 @@ fn a_bad_line_is_drawn_red() {
 #[test]
 fn once_prints_the_page_as_plain_text() {
     let snapshot = full_snapshot();
-    let rows = draw(&snapshot, None, 100);
-    let text: String = rows
-        .iter()
-        .map(|row| {
-            row.line
-                .spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<String>()
-        })
-        .collect::<Vec<String>>()
-        .join("\n");
+    let text = once_text(&snapshot, "", &EMOJI, 100);
     let escaped = crate::cli::render::escape_controls(&text);
     assert!(
         !escaped.bytes().any(|b| b == 0x1b || b == 0x07),
@@ -291,4 +304,51 @@ fn once_prints_the_page_as_plain_text() {
         escaped.contains("NEEDS YOU") && escaped.contains("DiskFull"),
         "the heading and the alert's name are in the text: {escaped:?}"
     );
+}
+
+/// A ghost the daemon no longer holds is not counted in the header, and a
+/// missing daemon shows the daemon-down glyph.
+#[test]
+fn the_header_counts_live_ghosts_and_marks_a_missing_daemon() {
+    let mut snap = full_snapshot();
+    let mut ghost = run("g1", crate::cli::commands::top::Liveness::Live);
+    ghost.kind = "ghost".to_string();
+    let mut dead = run("g2", crate::cli::commands::top::Liveness::Dead);
+    dead.kind = "ghost".to_string();
+    snap.runs = vec![ghost, dead];
+    let rows = draw(&snap, None, 120);
+    assert!(
+        text_of(&rows[0]).contains("1 ghosts"),
+        "only the live ghost: {:?}",
+        text_of(&rows[0])
+    );
+    snap.daemon = None;
+    let rows = draw(&snap, None, 120);
+    assert!(text_of(&rows[0]).contains(EMOJI.daemon_down));
+    assert!(
+        draw(&snap, Some(0), 120).is_empty(),
+        "a zero height draws nothing"
+    );
+}
+
+/// Items are indented two columns, so they are built two narrower: no row,
+/// indent included, is wider than the page.
+#[test]
+fn no_row_is_wider_than_the_page() {
+    let mut snap = full_snapshot();
+    snap.alerts = AlertsPanel::Rows(vec![badge(
+        "critical",
+        "AnAlertNameLongEnoughToFillTheWholeLine",
+        "fp-9",
+    )]);
+    for width in [30u16, 44] {
+        for row in draw(&snap, None, width) {
+            let w = unicode_width::UnicodeWidthStr::width(text_of(&row).as_str());
+            assert!(
+                w <= width as usize,
+                "a row is {w} wide at {width}: {:?}",
+                text_of(&row)
+            );
+        }
+    }
 }
