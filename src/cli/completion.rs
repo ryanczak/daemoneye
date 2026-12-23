@@ -388,9 +388,21 @@ mod tests {
             ),
             (
                 "/prompt ",
+                Complete::PromptVerb,
+                names(&["create", "default", "sre", "show"]),
+                list(&["  create  default  show  sre"]),
+            ),
+            (
+                "/prompt edit ",
                 Complete::Prompt,
                 names(&["default", "sre"]),
                 list(&["  default  sre"]),
+            ),
+            (
+                "/prompt sre ",
+                Complete::Nothing,
+                names(&[]),
+                Answer::Nothing,
             ),
             (
                 "/skill ",

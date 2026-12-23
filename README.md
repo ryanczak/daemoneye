@@ -696,7 +696,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/clear` | Reset the session (alias: `/new`) |
 | `/refresh` | Resync host context |
 | `/model` | List or switch the active model (alias: `/models`) |
-| `/prompt` | List or switch the system prompt |
+| `/prompt` | List the roles (the active one marked `●`), or switch: `<name>` switches, `default` returns to the configured role, `show <name>` shows a role's text, `create <name>` / `edit <name>` open it in your `$VISUAL`/`$EDITOR`, `delete <name> [--yes]` removes it (without `--yes` only the plan is shown), `diff [name]` compares the on-disk copy with the built-in |
 | `/approvals` | List every approval gate with its mode, where the mode came from, and the session's grants, then YOLO; `<gate> on\|ask\|off` overrides one gate for the session, `revoke <gate>` / `revoke all` (also `reset`) forgets grants and overrides, `yolo on\|off` turns YOLO on or off (alias: `/approval`) |
 | `/limits` | Show active limits and live session counters |
 | `/session` | `save`/`load`/`list`/`delete`/`rename` (alias: `/sessions`) |

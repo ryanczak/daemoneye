@@ -193,7 +193,7 @@ pub static TABLE: [Row; 23] = [
         aliases: &[],
         args: "[name | action]",
         group: Group::Agent,
-        summary: "list, show, create, edit, delete or diff the roles, or switch",
+        summary: "list, show, edit, delete or diff the roles",
         see: None,
         forms: &[
             ("/prompt", "list the roles (● marks the active one)"),

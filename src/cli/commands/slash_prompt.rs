@@ -254,3 +254,7 @@ async fn run_role_editor(
         Err(e) => format!("✗ the editor turn failed: {e}"),
     }
 }
+
+#[cfg(test)]
+#[path = "slash_prompt_tests.rs"]
+mod tests;
