@@ -1,7 +1,7 @@
 # Phase 03c2: tail-removal
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-03c1
 **Estimated diff:** ~400 lines removed, ~40 added
 **Tags:** language=rust, kind=refactor, size=s
@@ -277,3 +277,13 @@ kill: (-857300): No such process
 **Commit:** b015b8fc3d0f69cc62bbfec972807c719df82084
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (129 turns)
+- **Scope deviations:** `src/daemon/executor/shell_exec_auth.rs`, `src/shell/client_tests.rs` and `src/shell/mod.rs` each called a removed item, so they were justified. The hygiene allowlist lost its `shell_exec.rs 849` line, as the gate required.
+- **Architect cleanup (review findings, no re-dispatch):** removed `cutter_head_tests`, the renamed `live_window` test whose one assertion could not fail. Also removed the two dead `#[allow(clippy::too_many_arguments)]` on `read_to_marker` and `run_sudo_command`, which have 7 parameters now. Corrected the doc comments of `the_reader_delivers_the_output_at_the_end` and `run_in_shell_with_prompts` (four callers, not only the foreground arm). Restored the half of `drive_run`'s select-order comment that still applies. Afterwards: clippy clean, hygiene 16 passed, `cargo test --lib -- shell:: daemon::executor::client` 619 passed. The full gates had passed on the executor's tree.
+- **Checked by the review:** password scrubbing of the result (`strip_sudo_prompts` + `scrub_answers` in `shell_exec_auth.rs`) is unchanged; `typed` and `credential_in` fed only the tail.
+- **Calibration:** none.

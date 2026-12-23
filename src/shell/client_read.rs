@@ -341,7 +341,6 @@ where
 /// connection's write half while the read loop runs — the [`PromptReply`] on
 /// each chunk comes from `on_chunk`, which sees the accumulated output
 /// lossy-decoded.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn read_to_marker<W, F, Fut>(
     reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
     nonce: &Nonce,
@@ -505,21 +504,4 @@ where
     .await
     .map_err(|_| anyhow::anyhow!("timed out writing the prompt answer into the shell"))??;
     Ok(())
-}
-
-#[cfg(test)]
-mod cutter_head_tests {
-    use super::*;
-
-    #[test]
-    fn find_head_stops_after_the_begin_marker() {
-        let nonce = Nonce::new();
-        let mut cutter = OutputCutter::new(OUTPUT_CAP, &nonce);
-        let mut buf = Vec::new();
-        cutter.absorb(&mut buf, b"$ printf ...; { echo hi\r\n", &mut 0);
-        cutter.absorb(&mut buf, &begin_marker(&nonce), &mut 0);
-        cutter.absorb(&mut buf, b"\r\nhi\r\n", &mut 0);
-        let text = String::from_utf8_lossy(&buf);
-        assert!(text.contains("hi"), "the printed line is kept: {text:?}");
-    }
 }

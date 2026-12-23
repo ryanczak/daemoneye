@@ -1253,10 +1253,8 @@ mod streaming {
     use super::*;
     use crate::shell::client::client_read::OutputCutter;
 
-    /// `the_reader_delivers_the_output_as_it_arrives`: over a socket pair,
-    /// the command's first line reaches the outcome only at the end — the
-    /// reader no longer publishes a tail while the command runs, so the
-    /// observation here is the final one.
+    /// `the_reader_delivers_the_output_at_the_end`: over a socket pair, the
+    /// command's output reaches the outcome whole when the command ends.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_reader_delivers_the_output_at_the_end() {
         let (host, tx) = spawn_stream().await;

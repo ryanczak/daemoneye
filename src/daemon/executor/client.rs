@@ -203,6 +203,8 @@ where
     // Kept across the loop's turns: a tick may come in the middle of a reply.
     let mut line = Zeroizing::new(Vec::new());
     loop {
+        // In this order: a run that is always ready cannot hold up the
+        // keepalive.
         tokio::select! {
             biased;
             Some(relayed) = from_task.recv() => match relayed {

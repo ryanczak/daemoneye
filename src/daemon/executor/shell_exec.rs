@@ -172,7 +172,8 @@ fn applied_timeout_secs(timeout_secs: Option<u64>) -> Duration {
     Duration::from_secs(secs)
 }
 
-/// The run path for a foreground `run_terminal_command`: the sudo prompt
+/// The run path for a command in a shell — a foreground `run_terminal_command`,
+/// a ghost's remote or sandbox run, a file operation's shell: the sudo prompt
 /// round-trips over the caller's transport when the command names sudo, the
 /// plain result is byte-identical to the historical no-transport run
 /// (`prompts: None`).

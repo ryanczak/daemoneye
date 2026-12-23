@@ -357,7 +357,6 @@ pub(in crate::daemon::executor) fn scrub_answers(
 /// like ssh's must not stop it, and a fingerprint reader may still be touched.
 /// It also sends one `KeepAlive` when the command begins, so that whoever
 /// serves its prompts knows the shell has read the line.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_sudo_command<'p, C>(
     socket: &Path,
     cmd: &str,
