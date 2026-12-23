@@ -241,8 +241,10 @@ fn spend_sparkline_scales_to_the_busiest_hour() {
     );
     assert_eq!(items[0].target, None, "spend opens nothing");
 
-    let mut quiet = SpendPanel::default();
-    quiet.by_kind = spend.by_kind.clone();
+    let quiet = SpendPanel {
+        by_kind: spend.by_kind.clone(),
+        ..Default::default()
+    };
     let items = super::spend(&quiet, &budget, &SYMBOLS, 120);
     let line = text_of(&items[0].line);
     for cell in SYMBOLS.spark {
