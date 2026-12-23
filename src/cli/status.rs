@@ -261,7 +261,7 @@ fn fmt_appr_denied(a: usize, d: usize) -> String {
 mod sections;
 use sections::*;
 
-pub async fn run_status() -> Result<()> {
+pub async fn run_status(_all: bool) -> Result<()> {
     match connect().await {
         Err(_) => {
             let liveness = daemon_liveness().await;

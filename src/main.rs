@@ -75,7 +75,11 @@ enum Commands {
         args: Vec<String>,
     },
     /// Show daemon status (uptime, sessions, provider, circuit breaker)
-    Status,
+    Status {
+        /// Show the lifetime counters too
+        #[arg(long)]
+        all: bool,
+    },
     /// Report whether this host can run DaemonEye (config, api key, shell, daemon, sandbox, hosts, tmux)
     Doctor,
     /// Stop the background daemon, or cancel one run by id
@@ -497,7 +501,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                 .unwrap_or_else(|| "bash".to_string());
             shell::run_host(&id, &shell, &args, rows, cols).await?;
         }
-        Commands::Status => cli::run_status().await?,
+        Commands::Status { all } => cli::run_status(all).await?,
         Commands::Doctor => cli::run_doctor().await?,
         Commands::Stop { run: Some(id) } => cli::run_stop_run(&id)?,
         Commands::Stop { run: None } => cli::run_stop().await?,
@@ -816,7 +820,20 @@ mod tests {
     #[test]
     fn status_subcommand_still_parses() {
         let cli = Cli::try_parse_from(["daemoneye", "status"]).expect("status must still parse");
-        assert!(matches!(cli.command, Commands::Status));
+        assert!(
+            matches!(cli.command, Commands::Status { all: false }),
+            "plain status sets no --all"
+        );
+    }
+
+    #[test]
+    fn status_all_parses() {
+        let cli =
+            Cli::try_parse_from(["daemoneye", "status", "--all"]).expect("status --all must parse");
+        let Commands::Status { all } = cli.command else {
+            panic!("status --all is a Status command");
+        };
+        assert!(all, "--all sets the flag");
     }
 
     #[test]

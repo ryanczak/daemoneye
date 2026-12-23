@@ -178,7 +178,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09c2 | top-screen ([phase-09c2-top-screen.md](phase-09c2-top-screen.md)): the screen's assembly (header, headings, colour, folding to the height) and `--once` on it | done (review fixes by the architect; escalated) |
 | 09d1 | top-live ([phase-09d1-top-live.md](phase-09d1-top-live.md)): the live screen on the page, selection across sections by target, Enter on a shell or a run, the old panels removed | done (review fixes by the architect; escalated) |
 | 09d2 | top-drilldown ([phase-09d2-top-drilldown.md](phase-09d2-top-drilldown.md)): `… N more` opens the full section; Enter on an alert, a job or a chat; idle shells reachable and a blocked program in NEEDS YOU | done (review fixes by the architect; escalated) |
-| 09e | status-refresh ([phase-09e-status-refresh.md](phase-09e-status-refresh.md)): `daemoneye status` on `top`'s data and rendering, problems first, zero counters hidden, lifetime counters under `--all` | todo |
+| 09e | status-refresh ([phase-09e-status-refresh.md](phase-09e-status-refresh.md)): `daemoneye status` on `top`'s data and rendering, problems first, zero counters hidden, lifetime counters under `--all` | in-progress |
 | 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |
 | 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
 

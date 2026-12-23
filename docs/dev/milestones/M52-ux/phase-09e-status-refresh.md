@@ -1,7 +1,7 @@
 # Phase 09e: status-refresh
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09d2
 **Estimated diff:** ~600 lines, much of it the old section renderers removed
 **Tags:** language=rust, kind=refactor, size=m
@@ -122,3 +122,15 @@ The temp-HOME run above. The live check against a running daemon is in phase 11.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 14:00 (started)
+
+Work has begun. The breakdown, in the edit order the design gives:
+
+1. `Commands::Status` gains `--all`, `run_status(all)` takes it, and the main.rs parse tests change (`status_subcommand_still_parses` to `Commands::Status { .. }`, plus a `status --all` parse test).
+2. The page builder `src/cli/status_page.rs` (a child module of `status.rs`), with its tests, section by section: input struct, `top`'s header, `NEEDS YOU`, `DAEMON`, `NOW`, `SPEND`, then the `--all` sections (`LIFETIME`, `REDACTIONS`, `LIMITS`, `AGENTS`, `COST`).
+3. Printing and `run_status`: the shared plain-text print in `top_page.rs`/`top.rs`, glyph resolution through `top`'s shared function, width 100 and no ANSI into a pipe, palette colours and terminal width on a terminal.
+4. The old renderer goes: `render_daemon_status`, the four `render_*_sections`, `mcp_section`, `query_and_render_sandbox_section` and their tests, from `src/cli/status.rs` and `status_sections.rs`; `sandbox_section`, `Section`/`Row`, the colour helpers and `fmt_uptime` stay.
+5. CLAUDE.md rows for `status_page.rs` and the `status` mentions.
+
+`cargo test --test hygiene` after each step; a commit after each step that builds.
