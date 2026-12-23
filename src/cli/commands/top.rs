@@ -763,6 +763,10 @@ mod detail;
 pub use detail::*;
 
 #[cfg(test)]
+#[path = "top_detail_tests.rs"]
+mod detail_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
