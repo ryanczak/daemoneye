@@ -1,7 +1,7 @@
 # Phase 08b2: prompt-slash
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-08b1 (done)
 **Estimated diff:** ~400 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -205,3 +205,138 @@ test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
 test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 210.63s
 test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 210.97s
 ```
+
+### Update — 2026-12-23 00:56 (complete, server-authored)
+
+**Summary:** Phase 08b2 (prompt-slash) is implemented and verified. The chat's `/prompt` now runs the same verbs as `daemoneye prompts` through the same cores: a pure `prompt_action` parse (`List`/`Default`/`Show`/`Create`/`Edit`/`Delete{--yes}`/`Diff`/`Usage`/`Switch`) lives in the new `src/cli/commands/slash_prompt.rs` (with `cmd_prompt` moved out of `slash.rs` and its tests in `slash_prompt_tests.rs`); the list panel marks the active role with `●` and adds the `show · create · edit · delete · diff` footer; delete without `--yes` shows the `delete_plan` outcome plus the confirm line, and a deleted active custom role returns the chat to the configured role; create/edit hand the terminal to `$VISUAL`/`$EDITOR`/`vi` under an `AltScreenGuard` that restores raw mode and re-pins the viewport on every exit path; the table row carries `args: "[name | action]"`, all eight forms, and completion (verbs + role names at position 1, role names only after `show`/`edit`/`delete`/`diff` via `refine`, mirroring `/session`); README's `/prompt` row is updated.
+
+**Notes for review:**
+- The gate re-run failed once on the pre-existing flaky test `assemble_off_runtime_matches_the_inline_assembly` (one-second `Local::now()` skew between the inline and off-runtime paths — the same known failure recorded in the M47 phase-02 log); this phase touches nothing that test reads. Three consecutive full `cargo test --lib` runs since are green (4997 passed each), and the flakiness is logged as an adjacent observation in the phase Update Log — not fixed, per scope.
+- The `/prompt` summary in the table reads "list, show, edit, delete or diff the roles" (create dropped) purely to keep the 78-column `/help` width test green; the forms list all verbs including create.
+- The editor handoff itself is untested here per the phase doc's Facts (Facts 2) — it is the milestone-close live check (phase 11). One incidental adaptation: `delete_role` derives "deleted" from `delete_plan` being a `Remove` plus a zero exit, since `prompts_delete`'s text is prose; a refused/`Nothing` delete leaves `current_prompt` untouched.
+- End-to-end evidence (all four criteria, both mutation checks with failed-test output, four gates at exit 0) is in the phase doc's `(end-to-end verification)` Update Log entry; phase status left at `in-progress` for the server's completion tail, working tree clean at `ab2f404e`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+or ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.66s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (608684): No such process
+kill: (-609471): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-08b2-prompt-slash.md` — +119 -1
+- `src/cli/commands/chat_loop.rs` — +1 -1
+- `src/cli/commands/prompts.rs` — +3 -3
+- `src/cli/commands/slash.rs` — +4 -45
+- `src/cli/commands/slash_prompt.rs` — +260 -0
+- `src/cli/commands/slash_prompt_tests.rs` — +160 -0
+- `src/cli/completion.rs` — +30 -0
+- `src/slash_commands.rs` — +22 -4
+
+**Commit:** 30041ffea37ac791f944f9c6e1342aa4b51fa497
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
