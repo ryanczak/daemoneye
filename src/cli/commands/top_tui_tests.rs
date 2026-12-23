@@ -201,7 +201,7 @@ pub(super) fn drawn_rows(terminal: &Terminal<ratatui::backend::TestBackend>) -> 
         .collect()
 }
 
-pub(super) fn press(model: &mut TopModel, code: KeyCode) {
+pub(crate) fn press(model: &mut TopModel, code: KeyCode) {
     model.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 

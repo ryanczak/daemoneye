@@ -4,7 +4,8 @@
 
 use std::time::Instant;
 
-use super::page::{PageRow, once_text, page};
+use super::page::{PageRow, once_text, page, section_page};
+use super::screen::Section;
 use crate::cli::commands::top::{
     ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, JobOutcome, JobRow,
     ShellsPanel, SpendPanel, TopRunRow, TopSnapshot,
@@ -351,4 +352,153 @@ fn no_row_is_wider_than_the_page() {
             );
         }
     }
+}
+
+/// Six jobs on a 100×12 page fold behind a more row; Enter on it opens the
+/// section view, whose selection reaches every job and whose drawing keeps
+/// the selected row on screen; Esc returns to the page.
+#[test]
+fn a_more_row_opens_the_whole_section() {
+    let mut snap = full_snapshot();
+    snap.alerts = AlertsPanel::Rows(Vec::new());
+    snap.chats = ChatsPanel::Rows(Vec::new());
+    snap.jobs = (0..6)
+        .map(|i| JobRow {
+            name: format!("job-{i}"),
+            next_run: None,
+            last_error: None,
+            history: vec![JobOutcome::Ok],
+        })
+        .collect();
+    let mut model = crate::cli::commands::top_tui::TopModel::new(snap.clone());
+    model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 12)));
+    // Folded: the page shows the heading, at most one job and the more row.
+    let page = model.page_rows();
+    let texts: Vec<String> = page
+        .iter()
+        .map(|r| r.line.spans.iter().map(|s| s.content.clone()).collect())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("more")),
+        "six jobs fold on a 12-row screen: {texts:?}"
+    );
+    // Select the more row and press Enter: the section view opens.
+    let more = page
+        .iter()
+        .find(|r| {
+            matches!(
+                r.target,
+                Some(crate::cli::commands::top::screen::Target::Section(_))
+            )
+        })
+        .expect("the more row is selectable");
+    model.selected = more.target.clone();
+    crate::cli::commands::top_tui::tests::press(&mut model, crossterm::event::KeyCode::Enter);
+    assert!(
+        model.section.is_some(),
+        "Enter on the more row opens the view"
+    );
+    let section = model.page_rows();
+    let section_texts: Vec<String> = section
+        .iter()
+        .map(|r| r.line.spans.iter().map(|s| s.content.clone()).collect())
+        .collect();
+    for i in 0..6 {
+        assert!(
+            section_texts
+                .iter()
+                .any(|t| t.contains(&format!("job-{i}"))),
+            "every job is in the section view (missing job-{i}): {section_texts:?}"
+        );
+    }
+    assert!(
+        !section_texts.iter().any(|t| t.contains("more")),
+        "the section view folds nothing: {section_texts:?}"
+    );
+    // The selection reaches every job; the last one drawn on a 100×12
+    // TestBackend when selected.
+    for i in 0..6 {
+        model.selected = Some(crate::cli::commands::top::screen::Target::Job(format!(
+            "job-{i}"
+        )));
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 12)));
+    }
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 12))
+        .expect("a test backend");
+    terminal
+        .draw(|f| crate::cli::commands::top_tui::draw(f, &model))
+        .expect("a draw");
+    let buffer = terminal.backend().buffer();
+    let drawn: Vec<String> = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| {
+                    buffer
+                        .cell((x, y))
+                        .map(|c| c.symbol().to_string())
+                        .unwrap_or_default()
+                })
+                .collect::<String>()
+        })
+        .collect();
+    assert!(
+        drawn.iter().any(|r| r.contains("job-5")),
+        "the last job is drawn when selected: {drawn:?}"
+    );
+    // Esc returns to the page.
+    crate::cli::commands::top_tui::tests::press(&mut model, crossterm::event::KeyCode::Esc);
+    assert!(model.section.is_none(), "Esc closes the view");
+    let back = model.page_rows();
+    let back_texts: Vec<String> = back
+        .iter()
+        .map(|r| r.line.spans.iter().map(|s| s.content.clone()).collect())
+        .collect();
+    assert!(
+        back_texts.iter().any(|t| t.contains("more")),
+        "the page folds again behind its more row: {back_texts:?}"
+    );
+}
+
+/// 25 activity rows: the Recent section view holds all 25 with no cap.
+#[test]
+fn the_section_view_shows_every_recent_row() {
+    let mut snap = full_snapshot();
+    snap.alerts = AlertsPanel::Rows(Vec::new());
+    snap.chats = ChatsPanel::Rows(Vec::new());
+    snap.jobs = Vec::new();
+    snap.runs = Vec::new();
+    snap.activity = (0..25)
+        .map(|i| {
+            activity_row(
+                &format!("09:{i:02}:00"),
+                "cache_refresh",
+                &format!("row {i}"),
+            )
+        })
+        .collect();
+    let rows = section_page(
+        &snap,
+        "",
+        &EMOJI,
+        &palette(),
+        Instant::now(),
+        120,
+        Section::Recent,
+    );
+    let texts: Vec<String> = rows
+        .iter()
+        .map(|r| r.line.spans.iter().map(|s| s.content.clone()).collect())
+        .collect();
+    for i in 0..25 {
+        assert!(
+            texts.iter().any(|t| t.contains(&format!("row {i}"))),
+            "all 25 rows are in the view (missing row {i}): {} rows total",
+            texts.len()
+        );
+    }
+    assert_eq!(
+        texts.len(),
+        27,
+        "the header, the heading and 25 rows: {texts:?}"
+    );
 }

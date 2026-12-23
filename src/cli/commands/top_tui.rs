@@ -632,7 +632,7 @@ use attach::attach_key;
 pub(crate) use attach::{AttachBox, AttachOpen, open_attach};
 #[cfg(test)]
 #[path = "top_tui_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 #[path = "top_tui_once_tests.rs"]
 mod top_once_escape_tests;
