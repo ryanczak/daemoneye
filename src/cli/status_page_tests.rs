@@ -1,13 +1,11 @@
 //! The page's tests (M52 09e): pure, no daemon, no HOME — a report, a
 //! snapshot, a sandbox report and the agent list are built by hand.
 
-use std::time::Instant;
-
 use super::{StatusPage, page};
 use crate::agents::AgentInfo;
 use crate::cli::commands::{
-    AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, FailureRow, PageRow, ShellsPanel,
-    SpendPanel, TopSnapshot, rows_to_plain_text,
+    AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, FailureRow, ShellsPanel, SpendPanel,
+    TopSnapshot,
 };
 use crate::cli::palette::{ColorDepth, Palette};
 use crate::cli::status_glyphs::EMOJI;
@@ -17,10 +15,6 @@ use crate::ipc::{
 
 /// The wall clock the tests' ages run from.
 const NOW_UNIX: u64 = 1_800_000_000;
-
-fn palette() -> Palette {
-    Palette::for_depth(ColorDepth::Truecolor)
-}
 
 /// The palette the tests draw with, borrowed.
 fn palette_ref() -> &'static Palette {
@@ -189,14 +183,6 @@ fn draw(report: &DaemonStatusReport, all: bool) -> Vec<String> {
     let sbx = sandbox();
     let ags = agents();
     rows_text(&page(&input(report, &snap, Some(&sbx), &ags, all)))
-}
-
-fn first_heading(texts: &[String], after_header: usize) -> Option<String> {
-    texts
-        .iter()
-        .skip(after_header)
-        .find(|t| !t.trim().is_empty())
-        .cloned()
 }
 
 fn mcp(name: &str, state: &str, detail: &str) -> McpServerInfo {
@@ -443,7 +429,9 @@ fn an_all_zero_family_is_absent_from_lifetime() {
         "a zero family is left out: {lifetime:?}"
     );
     assert!(
-        lifetime.iter().any(|t| t.starts_with("runbooks")),
+        lifetime
+            .iter()
+            .any(|t| t.trim_start().starts_with("runbooks")),
         "a family with a nonzero counter stays: {lifetime:?}"
     );
 }

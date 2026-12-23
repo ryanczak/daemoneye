@@ -1,7 +1,10 @@
 use anyhow::Result;
 use tokio::io::BufReader;
 
-use crate::cli::commands::{connect, liveness_line, recv, send_request};
+use crate::cli::commands::{
+    RunCache, connect, liveness_line, recv, request_once, send_request, take_snapshot,
+    top_glyph_set,
+};
 use crate::cli::palette::{self, ColorDepth};
 use crate::cli::render::terminal_width;
 use crate::config::default_pid_path;
@@ -62,27 +65,6 @@ fn c_dim(s: &str) -> String {
     format!(
         "{}{s}\x1b[0m",
         palette::sgr_fg(depth(), (80, 80, 105), 60, 90)
-    )
-}
-
-fn dsep() -> String {
-    c_dim("  ·  ")
-}
-
-/// The COST TODAY `cap` line: today's spend against the cap, with the
-/// percentage used. Empty at `cap <= 0` — no cap, no line. Pure so it can
-/// be tested.
-fn cap_line(spent: f64, cap: f64) -> String {
-    if cap <= 0.0 {
-        return String::new();
-    }
-    let pct = (spent / cap * 100.0) as usize;
-    format!(
-        "{}{}{}{}",
-        c_warn(&format!("${:.4}", spent)),
-        c_dim(" of "),
-        c_val(&format!("${:.2}", cap)),
-        c_dim(&format!(" ({pct}%)"))
     )
 }
 
@@ -211,60 +193,12 @@ pub(crate) fn fmt_uptime(secs: u64) -> String {
     }
 }
 
-fn fmt_unlimited_u32(v: u32) -> String {
-    if v == 0 {
-        c_dim("unlimited")
-    } else {
-        c_num(&v.to_string())
-    }
-}
-
-fn fmt_unlimited_usize(v: usize) -> String {
-    if v == 0 {
-        c_dim("unlimited")
-    } else {
-        c_num(&v.to_string())
-    }
-}
-
-fn fmt_ok_fail(ok: usize, fail: usize) -> String {
-    let ok_s = if ok > 0 {
-        c_ok(&format!("{ok} ok"))
-    } else {
-        c_dim("0 ok")
-    };
-    let fail_s = if fail > 0 {
-        c_err(&format!("{fail} failed"))
-    } else {
-        c_dim("0 failed")
-    };
-    format!("{ok_s}{}{fail_s}", dsep())
-}
-
-fn fmt_appr_denied(a: usize, d: usize) -> String {
-    let ap = if a > 0 {
-        c_ok(&format!("{a} approved"))
-    } else {
-        c_dim("0 approved")
-    };
-    let dn = if d > 0 {
-        c_err(&format!("{d} denied"))
-    } else {
-        c_dim("0 denied")
-    };
-    format!("{ap}  {dn}")
-}
-
 // ── Entry point ───────────────────────────────────────────────────────────────
-
-#[path = "status_sections.rs"]
-mod sections;
-use sections::*;
 
 #[path = "status_page.rs"]
 pub(crate) mod page;
 
-pub async fn run_status(_all: bool) -> Result<()> {
+pub async fn run_status(all: bool) -> Result<()> {
     match connect().await {
         Err(_) => {
             let liveness = daemon_liveness().await;
@@ -283,13 +217,10 @@ pub async fn run_status(_all: bool) -> Result<()> {
             let mut rx = BufReader::new(rx);
             send_request(&mut tx, Request::Status).await?;
             match recv(&mut rx).await {
-                Ok(resp) => {
-                    if !render_daemon_status(resp).await {
-                        eprintln!("{}", c_err("Daemon did not return status."));
-                        std::process::exit(1);
-                    }
+                Ok(Response::DaemonStatus(report)) => {
+                    render_daemon_status(report, all).await;
                 }
-                Err(_) => {
+                _ => {
                     eprintln!("{}", c_err("Daemon did not return status."));
                     std::process::exit(1);
                 }
@@ -297,6 +228,50 @@ pub async fn run_status(_all: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// One page's inputs from a live daemon: the report, `top`'s snapshot (the
+/// way `top --once` takes it), the sandbox report and the defined agents.
+/// The MCP list is already in the report.
+async fn render_daemon_status(report: crate::ipc::DaemonStatusReport, all: bool) {
+    let cap = crate::config::Config::load()
+        .map(|c| c.budget.max_cost_per_day)
+        .unwrap_or(0.0);
+    let snapshot = take_snapshot(&mut RunCache::default(), cap).await;
+    let sandbox = match request_once(Request::ContainerStatus).await {
+        Ok(crate::ipc::Response::ContainerStatus { report }) => Some(report),
+        _ => None,
+    };
+    let agents = crate::agents::list_agents().unwrap_or_default();
+    let input = page::StatusPage {
+        report: &report,
+        snapshot: &snapshot,
+        sandbox: sandbox.as_ref(),
+        agents: &agents,
+        all,
+        g: top_glyph_set(),
+        palette: &page_palette(),
+        width: page_width(),
+    };
+    let rows = page::page(&input);
+    print!(
+        "{}",
+        crate::cli::render::escape_controls(&crate::cli::commands::rows_to_plain_text(&rows))
+    );
+}
+
+/// The palette `status` draws in: the process's detected depth.
+fn page_palette() -> crate::cli::palette::Palette {
+    crate::cli::palette::Palette::for_depth(crate::cli::palette::detect_from_env())
+}
+
+/// The page width: the terminal's on a tty, 100 into a pipe.
+fn page_width() -> u16 {
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        (terminal_width() as u16).max(1)
+    } else {
+        100
+    }
 }
 
 /// `daemoneye sandbox status` — the daemon's SANDBOX section on its own.
@@ -329,18 +304,6 @@ pub async fn run_sandbox_status() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cap_line_names_spend_and_cap() {
-        let line = cap_line(0.5, 2.0);
-        assert!(line.contains("$0.5000"), "the spend appears: {line}");
-        assert!(line.contains("$2.00"), "the cap appears: {line}");
-        assert!(line.contains("25%"), "the percentage used appears: {line}");
-        assert!(
-            !cap_line(0.0, 0.0).contains("$"),
-            "no line is rendered at cap 0 — the caller checks cap > 0"
-        );
-    }
 
     fn status_report(
         containers: Vec<crate::ipc::ContainerInfo>,

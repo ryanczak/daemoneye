@@ -32,6 +32,7 @@ pub use audit_prompts::run_audit_prompts;
 pub use config_cmd::{ConfigCommands, run_config};
 pub use costs::{GroupBy, run_costs};
 pub use interrupt::InterruptState;
+pub(crate) use ipc_client::request_once;
 pub use ipc_client::{connect, recv, send_request};
 pub use lifecycle::{liveness_line, run_logs, run_ping, run_stop, run_stop_run};
 pub use mcp::{render_mcp_list, run_mcp_list};
@@ -45,9 +46,7 @@ pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
 pub use skill::{SkillCommands, run_skill};
-pub(crate) use top::page::{
-    PageRow, once_text, page, rows_to_plain_text, section_page,
-};
+pub(crate) use top::page::{PageRow, rows_to_plain_text};
 pub(crate) use top::page::{header, heading, indent, shown, tone_line};
 pub use top::screen::{
     ScreenItem, Section, Target, Tone, chats, jobs, needs_you, recent, spend, working,
@@ -55,8 +54,9 @@ pub use top::screen::{
 pub(crate) use top::screen::{one_line, plain};
 pub use top::{
     AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, FailureRow, ShellsPanel, SpendPanel,
-    TopFingerprint, TopRunRow, TopSnapshot, fingerprint, run_top,
+    TopFingerprint, TopRunRow, TopSnapshot, fingerprint, run_top, take_snapshot,
 };
+pub(crate) use top::{RunCache, top_glyph_set};
 
 use chat::run_chat_inner;
 
