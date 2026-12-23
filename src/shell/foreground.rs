@@ -106,8 +106,12 @@ pub fn classify_record(
     };
     if transport {
         let in_flight = record.in_flight.as_ref().map(|f| f.cmd.as_str());
+        let sandbox = record
+            .sandbox
+            .as_ref()
+            .map(|name| record.profile.clone().unwrap_or_else(|| name.clone()));
         match state {
-            Some(state) => classify_transport(state, in_flight, last_line),
+            Some(state) => classify_transport(state, in_flight, last_line, sandbox.as_deref()),
             None => Foreground::Unknown,
         }
     } else {
@@ -126,11 +130,16 @@ pub fn classify_record(
 /// - otherwise, when the last non-blank rendered row ends in a prompt
 ///   character (`$`, `#`, `%`, `>` not preceded by a digit) → `Prompt`;
 /// - otherwise → `Program { cmd: "<remote>", tui: true }`: something the
-///   daemon did not start holds the remote terminal.
+///   daemon did not start holds the remote terminal. A sandbox shell names
+///   what the probe cannot see through instead: `cmd: "in sandbox <name>"`
+///   (issue #40) — the local child is `sbx exec`, so `<remote>` would name
+///   nothing. `sandbox` is `None` for an ssh transport shell, which keeps
+///   `<remote>`.
 pub fn classify_transport(
     state: ShellState,
     in_flight: Option<&str>,
     last_line: Option<&str>,
+    sandbox: Option<&str>,
 ) -> Foreground {
     match state {
         ShellState::Exited => Foreground::Exited,
@@ -141,10 +150,13 @@ pub fn classify_transport(
             },
             None => match last_line.filter(|l| is_prompt_line(l)) {
                 Some(_) => Foreground::Prompt,
-                None => Foreground::Program {
-                    cmd: "<remote>".to_string(),
-                    tui: true,
-                },
+                None => {
+                    let cmd = match sandbox {
+                        Some(name) => format!("in sandbox {name}"),
+                        None => "<remote>".to_string(),
+                    };
+                    Foreground::Program { cmd, tui: true }
+                }
             },
         },
     }
@@ -282,7 +294,8 @@ mod tests {
             classify_transport(
                 ShellState::Running,
                 Some("cargo build"),
-                Some("Compiling 3 crates")
+                Some("Compiling 3 crates"),
+                None,
             ),
             Foreground::Program {
                 cmd: "cargo build".into(),
@@ -292,14 +305,14 @@ mod tests {
         );
         // No in_flight, last row a prompt: reusable.
         assert_eq!(
-            classify_transport(ShellState::Running, None, Some("matt@zoidberg:~$ ")),
+            classify_transport(ShellState::Running, None, Some("matt@zoidberg:~$ "), None),
             Foreground::Prompt,
             "a remote prompt row"
         );
         // No in_flight, last row not a prompt: something daemon-unknown holds
         // the remote terminal.
         assert_eq!(
-            classify_transport(ShellState::Running, None, Some("claude> thinking")),
+            classify_transport(ShellState::Running, None, Some("claude> thinking"), None),
             Foreground::Program {
                 cmd: "<remote>".into(),
                 tui: true
@@ -308,9 +321,92 @@ mod tests {
         );
         // Exited wins over everything.
         assert_eq!(
-            classify_transport(ShellState::Exited, Some("cargo build"), None),
+            classify_transport(ShellState::Exited, Some("cargo build"), None, None),
             Foreground::Exited,
             "exited"
+        );
+    }
+
+    /// Issue #40: a sandbox transport shell's local child is `sbx exec`, so
+    /// the fallback cannot name `<remote>` — it names the sandbox instead,
+    /// `in sandbox <profile>` when the record carries a profile, else
+    /// `in sandbox <name>`. An ssh transport shell (no sandbox) keeps
+    /// `<remote>`.
+    #[test]
+    fn a_sandbox_shell_foreground_names_its_sandbox() {
+        use crate::shell::InFlight;
+        let record = |sandbox: Option<&str>, profile: Option<&str>| ShellRecord {
+            id: ShellId::from_index(0),
+            owner: Owner::Chat("r".into()),
+            host: HostId::Local,
+            sandbox: sandbox.map(str::to_string),
+            profile: profile.map(str::to_string),
+            started_unix: 1000,
+            dedicated: false,
+            exited_unix: None,
+            last_foreground: None,
+            in_flight: None,
+            last_programs: Vec::new(),
+            sudo_ok_unix: None,
+        };
+        let reply = status(ShellState::Running, Some(true), Some(false), None);
+        let tui_row = Some("claude> thinking");
+
+        // Profile wins over the sandbox name.
+        assert_eq!(
+            classify_record(
+                &record(Some("de-shell-1"), Some("dev")),
+                Some(&reply),
+                tui_row
+            ),
+            Foreground::Program {
+                cmd: "in sandbox dev".into(),
+                tui: true
+            },
+            "the record's profile names the sandbox when there is one"
+        );
+        // No profile: the sandbox's own name.
+        assert_eq!(
+            classify_record(&record(Some("de-shell-1"), None), Some(&reply), tui_row),
+            Foreground::Program {
+                cmd: "in sandbox de-shell-1".into(),
+                tui: true
+            },
+            "with no profile the sandbox's name is shown"
+        );
+        // Prompt and in_flight rules unchanged by the sandbox naming.
+        assert_eq!(
+            classify_record(
+                &record(Some("de-shell-1"), None),
+                Some(&reply),
+                Some("matt@sbx:~$ ")
+            ),
+            Foreground::Prompt,
+            "a sandbox shell at a prompt is still Prompt"
+        );
+        let mut busy = record(Some("de-shell-1"), None);
+        busy.in_flight = Some(InFlight {
+            cmd: "cargo build".into(),
+            started_unix: 1000,
+        });
+        assert_eq!(
+            classify_record(&busy, Some(&reply), tui_row),
+            Foreground::Program {
+                cmd: "cargo build".into(),
+                tui: false
+            },
+            "in_flight still wins inside a sandbox"
+        );
+        // An ssh transport shell (no sandbox) keeps `<remote>`.
+        let mut ssh = record(None, None);
+        ssh.host = HostId::Named("zoidberg".into());
+        assert_eq!(
+            classify_record(&ssh, Some(&reply), tui_row),
+            Foreground::Program {
+                cmd: "<remote>".into(),
+                tui: true
+            },
+            "a no-sandbox transport shell keeps <remote>"
         );
     }
 

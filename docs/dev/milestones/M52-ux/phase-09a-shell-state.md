@@ -1,7 +1,7 @@
 # Phase 09a: shell-state
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** none
 **Estimated diff:** ~300 lines, about half of them tests
 **Tags:** language=rust, kind=fix, size=s
@@ -66,5 +66,19 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 - `daemoneye top` (09b–09d).
 
 ## Update Log
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-23 05:32 (started)
+
+Status flipped to `in-progress`; the milestone README's row updated to match.
+
+**Task list (edit order):**
+
+1. **#40** — `foreground.rs`: sandbox records name their sandbox in the transport fallback (`in sandbox <profile-or-name>`); new test `a_sandbox_shell_foreground_names_its_sandbox`. Commit.
+2. **#42a** — `stamp_dead_hosts` + a `_with(probe)` seam beside `reap_exited`; test `stamp_dead_hosts_stamps_only_the_dead`. Commit.
+3. **#42b** — call the stamp pass at the start of the 1 s counters tick; test `the_counters_tick_leaves_out_a_shell_whose_host_died`. Commit.
+4. **#41** — the last interactive launch recorded on the shell's record; the shell list shows the newer of it and the recording's last command as `<cmd> (interactive)`; test `an_interactive_launch_is_the_shells_last_command`. Commit.
+5. **DoD** — the four gates, the two mutation checks, then the end-to-end evidence entry.
 
 <!-- entries appended below this line -->

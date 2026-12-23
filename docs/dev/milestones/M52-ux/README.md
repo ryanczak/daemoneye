@@ -170,7 +170,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | done |
 | 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | done (bounced: bug-08b1-1; escalated) |
 | 08b2 | prompt-slash ([phase-08b2-prompt-slash.md](phase-08b2-prompt-slash.md)): the chat's `/prompt` list, show, create, edit, delete and diff, with completion | done |
-| 09a | shell-state ([phase-09a-shell-state.md](phase-09a-shell-state.md)): issues #40, #41 and #42 | todo |
+| 09a | shell-state ([phase-09a-shell-state.md](phase-09a-shell-state.md)): issues #40, #41 and #42 | in-progress |
 | 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
 | 09c | top-screen: the new layout, colour and folding, and `--once`, on the status bar's glyphs, two-form parts and drop ranks | todo |
 | 09d | top-drilldown: selection across sections and the detail views | todo |
