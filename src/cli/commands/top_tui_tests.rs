@@ -315,6 +315,20 @@ fn a_vanished_selection_lands_on_its_neighbour() {
         Some(Target::Job("c".to_string())),
         "the job now at the old position is selected"
     );
+    // With rows below the vanished one, the row now at its position wins,
+    // not the last.
+    model.snapshot.jobs = vec![job("a"), job("b"), job("c"), job("d")];
+    model.after_refresh(model.size);
+    press(&mut model, KeyCode::Home);
+    press(&mut model, KeyCode::Down);
+    assert_eq!(model.selected, Some(Target::Job("b".to_string())));
+    model.snapshot.jobs = vec![job("a"), job("c"), job("d")];
+    model.after_refresh(model.size);
+    assert_eq!(
+        model.selected,
+        Some(Target::Job("c".to_string())),
+        "the neighbour below, not the last row"
+    );
     // Everything selectable goes: the selection is None.
     model.snapshot.jobs = Vec::new();
     model.snapshot.activity = Vec::new();
@@ -353,6 +367,7 @@ fn enter_on_a_shell_requests_the_attach() {
     );
     assert!(model.attach_requested, "the key asked for the open");
     assert!(model.attach.is_none(), "the loop opens it, not the key");
+    model.attach_requested = false;
     press(&mut model, KeyCode::Char('a'));
     assert!(model.attach_requested, "'a' asks for the open too");
     // A run selected: no attach is asked, and Enter opens the detail below.
@@ -471,6 +486,11 @@ fn the_selected_row_is_drawn_reversed() {
         "the selected shell's row is the reversed one: {:?}",
         reversed_rows[0]
     );
+    let y = rows.iter().position(|(_, r)| *r).expect("a reversed row");
+    assert!(
+        (0..buffer.area.width).all(|x| buffer[(x, y as u16)].modifier.contains(Modifier::REVERSED)),
+        "the reverse runs across the whole row"
+    );
     assert!(
         rows.iter()
             .filter(|(t, _)| t.contains("WORKING") || t.contains("JOBS") || t.contains("SPEND"))
@@ -524,10 +544,16 @@ fn a_narrow_footer_never_drops_q_quit() {
     let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1")]));
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 20, 10)));
     model.attach_note = Some("no live shell s9".to_string());
-    let footer = drawn_rows(&drawn(&model)).last().cloned().unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(30, 10)).unwrap();
+    terminal.draw(|f| draw(f, &model)).unwrap();
+    let footer = drawn_rows(&terminal).last().cloned().unwrap();
     assert!(
-        footer.contains("q quit"),
-        "the narrowest footer keeps `q quit`: {footer:?}"
+        footer.starts_with("q quit"),
+        "the narrow footer keeps `q quit` first: {footer:?}"
+    );
+    assert!(
+        footer.contains("no live shell s9"),
+        "and the newest hint, the note: {footer:?}"
     );
 }
 

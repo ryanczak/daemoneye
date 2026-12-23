@@ -71,6 +71,10 @@ pub struct TopModel {
     /// loop reports one. `after_refresh` sets it, and the page and the
     /// detail view draw inside it.
     pub size: Option<ratatui::layout::Rect>,
+    /// The selected row's position among the selectable rows, kept with
+    /// every move so a refresh that removes the selected item can land on
+    /// the row now at that position.
+    pub selected_pos: usize,
     /// The glyph set the page draws in, resolved once at startup.
     pub glyphs: &'static GlyphSet,
     /// The palette the page's tones draw in.
@@ -130,6 +134,7 @@ impl TopModel {
             snapshot,
             selected: None,
             size: None,
+            selected_pos: 0,
             glyphs,
             palette,
             filter: String::new(),
@@ -240,6 +245,9 @@ impl TopModel {
                 }
                 _ => {}
             }
+            // The filter changes Recent's rows: keep the selection on the
+            // page.
+            self.restore_selection();
             return;
         }
         if self.detail.is_some() {
@@ -273,7 +281,7 @@ impl TopModel {
             match key.code {
                 KeyCode::Enter | KeyCode::Char('a') => match self.selected.clone() {
                     Some(Target::Shell(_)) => self.attach_requested = true,
-                    Some(Target::Run(id)) => {
+                    Some(Target::Run(id)) if key.code == KeyCode::Enter => {
                         if let Ok(id) = crate::daemon::run::RunId::parse(&id) {
                             self.open_detail(id);
                         }
@@ -305,21 +313,24 @@ impl TopModel {
         let pos = selectable
             .iter()
             .position(|r| r.target == self.selected)
-            .unwrap_or(0);
+            .unwrap_or(self.selected_pos.min(selectable.len() - 1));
         let next = (pos as isize + dir).clamp(0, selectable.len() as isize - 1) as usize;
         self.selected = selectable[next].target.clone();
+        self.selected_pos = next;
     }
 
     /// Select the first selectable row.
     fn select_first(&mut self) {
         let selectable = self.selectable();
         self.selected = selectable.first().and_then(|r| r.target.clone());
+        self.selected_pos = 0;
     }
 
     /// Select the last selectable row.
     fn select_last(&mut self) {
         let selectable = self.selectable();
         self.selected = selectable.last().and_then(|r| r.target.clone());
+        self.selected_pos = selectable.len().saturating_sub(1);
     }
 
     /// A page of the detail view: its inner height minus one, at least 1.
@@ -382,18 +393,21 @@ impl TopModel {
         let selectable = self.selectable();
         if selectable.is_empty() {
             self.selected = None;
+            self.selected_pos = 0;
             return;
         }
-        let old_pos = match self.selected.as_ref().and_then(|sel| {
+        // The same item when it is still on the page; otherwise the row now
+        // at the selection's last position, clamped to the last one.
+        let pos = match self.selected.as_ref().and_then(|sel| {
             selectable
                 .iter()
                 .position(|r| r.target.as_ref() == Some(sel))
         }) {
             Some(pos) => pos,
-            None if self.selected.is_none() => 0,
-            None => selectable.len() - 1,
+            None => self.selected_pos.min(selectable.len() - 1),
         };
-        self.selected = selectable[old_pos].target.clone();
+        self.selected = selectable[pos].target.clone();
+        self.selected_pos = pos;
     }
 
     /// Apply one disk read to the model: the panels replaced, the frame's

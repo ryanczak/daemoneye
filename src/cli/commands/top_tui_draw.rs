@@ -41,6 +41,12 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         };
         let rect = ratatui::layout::Rect::new(area.x, area.y + y as u16, area.width, 1);
         Paragraph::new(line).render(rect, frame.buffer_mut());
+        if selected {
+            // The reverse runs across the whole row, past the line's end.
+            frame
+                .buffer_mut()
+                .set_style(rect, Style::default().add_modifier(Modifier::REVERSED));
+        }
     }
     render_footer(frame, model);
 }
@@ -82,21 +88,30 @@ fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     } else {
         "enter open"
     };
-    let mut footer =
-        format!("q quit \u{b7} \u{2191}\u{2193} select \u{b7} {open_hint} \u{b7} / filter");
+    let mut hints = vec![
+        "\u{2191}\u{2193} select".to_string(),
+        open_hint.to_string(),
+        "/ filter".to_string(),
+    ];
     if let Some(note) = &model.attach_note {
-        footer.push_str(&format!(" \u{b7} {note}"));
+        hints.push(note.clone());
     }
     if !model.filter.is_empty() {
-        footer.push_str(&format!(" \u{b7} filter: {}", model.filter));
+        hints.push(format!("filter: {}", model.filter));
     }
+    // `q quit` leads and is never dropped; an overflow drops the hints
+    // after it from the left, keeping the newest — the note and the filter.
     let width = area.width as usize;
-    while footer.chars().count() > width {
-        let Some(sep) = footer.char_indices().skip(2).find(|(_, c)| *c == '\u{b7}') else {
-            break;
-        };
-        footer = footer[sep.0 + 2..].to_string();
-    }
+    let footer = loop {
+        let line = std::iter::once("q quit".to_string())
+            .chain(hints.iter().cloned())
+            .collect::<Vec<String>>()
+            .join(" \u{b7} ");
+        if hints.is_empty() || unicode_width::UnicodeWidthStr::width(line.as_str()) <= width {
+            break line;
+        }
+        hints.remove(0);
+    };
     let rect = ratatui::layout::Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
     Paragraph::new(Line::raw(footer)).render(rect, frame.buffer_mut());
 }
