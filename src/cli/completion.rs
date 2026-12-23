@@ -75,6 +75,13 @@ fn refine(first_arg: &str, kind: Complete) -> Complete {
                 Complete::Nothing
             }
         }
+        Complete::Prompt => {
+            if matches!(first_arg, "show" | "edit" | "delete" | "diff") {
+                Complete::Prompt
+            } else {
+                Complete::Nothing
+            }
+        }
         other => other,
     }
 }
@@ -227,6 +234,17 @@ pub(crate) async fn candidates(kind: Complete) -> Vec<String> {
             names.sort();
             names
         }),
+        Complete::PromptVerb => {
+            let mut names: Vec<String> = [
+                "list", "show", "create", "edit", "delete", "diff", "default", "none",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            names.extend(prompt_names());
+            names.sort();
+            names
+        }
         Complete::Prompt => prompt_names(),
         Complete::Skill => {
             let scan = crate::skills::store::scan(&crate::config::skills_dir());

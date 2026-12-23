@@ -473,51 +473,6 @@ pub(super) fn show_approvals(r: &mut RatatuiRendererStdout, shown: ApprovalsShow
 
 // ── /prompt ──────────────────────────────────────────────────────────────────
 
-pub(super) fn cmd_prompt(ctx: SlashCtx<'_>, rest: &str) {
-    if rest.is_empty() {
-        let mut body = Vec::new();
-        let active = ctx.current_prompt.as_deref().unwrap_or("(daemon default)");
-        body.push(format!("active: {active}"));
-        body.push(String::new());
-        let names = crate::config::role_names();
-        if names.is_empty() {
-            body.push("no roles found".to_string());
-        } else {
-            for n in names {
-                let marker = if ctx.current_prompt.as_deref() == Some(n.as_str()) {
-                    "●"
-                } else {
-                    " "
-                };
-                body.push(format!("{marker} {n}"));
-            }
-        }
-        body.push(String::new());
-        body.push("switch with: /prompt <name>  ·  reset: /prompt default".to_string());
-        let _ = ctx.renderer.commit_panel("prompts", &body, false);
-        return;
-    }
-
-    if rest == "default" || rest == "none" {
-        *ctx.current_prompt = None;
-        note(ctx.renderer, "✓ using the daemon default role");
-        return;
-    }
-
-    if crate::config::role_text(rest).is_none() {
-        note(
-            ctx.renderer,
-            &format!("✗ no role '{rest}' with text (run /prompt to list)"),
-        );
-        return;
-    }
-    *ctx.current_prompt = Some(rest.to_string());
-    note(
-        ctx.renderer,
-        &format!("✓ system prompt set to role '{rest}'"),
-    );
-}
-
 // ── /limits ──────────────────────────────────────────────────────────────────
 
 pub(super) async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) {
@@ -577,6 +532,10 @@ pub(super) async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) 
         Err(e) => note(r, &format!("✗ {e}")),
     }
 }
+
+#[path = "slash_prompt.rs"]
+mod prompt_cmd;
+pub(super) use prompt_cmd::cmd_prompt;
 
 #[path = "slash_session.rs"]
 mod session;

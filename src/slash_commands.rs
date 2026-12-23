@@ -86,6 +86,9 @@ pub enum Complete {
     Model,
     /// The prompt file stems, plus `default`.
     Prompt,
+    /// The `/prompt` verbs plus the role names (`list show create edit
+    /// delete diff default none`, then the roles).
+    PromptVerb,
     /// The installed skill names.
     Skill,
     /// The `/session` actions: `list save load delete rename`.
@@ -188,12 +191,27 @@ pub static TABLE: [Row; 23] = [
         id: Command::Prompt,
         name: "/prompt",
         aliases: &[],
-        args: "[name]",
+        args: "[name | action]",
         group: Group::Agent,
-        summary: "list the system prompts, or switch",
+        summary: "list, show, create, edit, delete or diff the roles, or switch",
         see: None,
-        forms: &[],
-        completions: &[Complete::Prompt],
+        forms: &[
+            ("/prompt", "list the roles (● marks the active one)"),
+            ("/prompt <name>", "switch this chat to that role"),
+            ("/prompt show <name>", "the role's text"),
+            ("/prompt create <name>", "a new role, opened in your editor"),
+            ("/prompt edit <name>", "edit the role in your editor"),
+            (
+                "/prompt delete <name> [--yes]",
+                "remove it; without --yes only the plan is shown",
+            ),
+            (
+                "/prompt diff [name]",
+                "the on-disk copy against the built-in (daemoneye)",
+            ),
+            ("/prompt default", "back to the configured role"),
+        ],
+        completions: &[Complete::PromptVerb, Complete::Prompt],
     },
     Row {
         id: Command::Skills,

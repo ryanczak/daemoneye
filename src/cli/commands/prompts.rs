@@ -175,9 +175,9 @@ fn editable_text(name: &str, unknown_hint: &str) -> Result<String, (String, i32)
     }
 }
 
-/// The editor command: `$VISUAL`, then `$EDITOR`, then `vi`. Never set by
-/// tests — they pass the command as a parameter to the cores.
-fn editor_command() -> String {
+/// The editor command: `$VISUAL`, then `$EDITOR`, then `vi`. The chat's
+/// `/prompt create` and `/prompt edit` run it through the same core.
+pub fn editor_command() -> String {
     for var in ["VISUAL", "EDITOR"] {
         if let Ok(v) = std::env::var(var)
             && !v.trim().is_empty()

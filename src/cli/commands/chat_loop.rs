@@ -192,7 +192,7 @@ async fn dispatch_local_or_slash(
         }
         Command::Session => slash::cmd_session(ctx, rest).await,
         Command::Model => slash::cmd_model(ctx, rest).await,
-        Command::Prompt => slash::cmd_prompt(ctx, rest),
+        Command::Prompt => slash::cmd_prompt(ctx, rest).await,
         Command::Skills => slash::cmd_skills(renderer),
         Command::Approvals => slash::cmd_approvals(ctx, rest).await,
         Command::Limits => slash::cmd_limits(renderer, session_id).await,

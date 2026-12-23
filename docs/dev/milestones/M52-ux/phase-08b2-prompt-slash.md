@@ -1,7 +1,7 @@
 # Phase 08b2: prompt-slash
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-08b1 (done)
 **Estimated diff:** ~400 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -87,3 +87,17 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-22 23:40 (started)
+
+Work has begun on phase 08b2 (prompt-slash).
+
+**Task list:**
+1. `prompt_action` in new `src/cli/commands/slash_prompt.rs`, with its three named tests.
+2. List panel, Show panel, Diff panel.
+3. Delete (confirm flow, `--yes`, active-role reset).
+4. Create/Edit via editor handoff (raw-mode guard, `$VISUAL`/`$EDITOR`/`vi`).
+5. `/prompt` table row (args, forms) in `src/slash_commands.rs`.
+6. Tab completion (verbs at position 1, role names at positions 1–2) in `src/cli/completion.rs`.
+7. README chat `/prompt` usage.
+8. DoD gates + the two mutation checks; end-to-end evidence entry.
