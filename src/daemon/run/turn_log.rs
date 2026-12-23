@@ -11,8 +11,12 @@
 //!
 //! Nothing writes a turn log yet — wiring is phases 05–08.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+use crate::util::UnpoisonExt;
 
 use serde::{Deserialize, Serialize};
 
@@ -51,10 +55,44 @@ pub fn turn_log_file(id: &RunId) -> PathBuf {
     crate::config::runs_dir().join(format!("{}.jsonl", id))
 }
 
+/// The run logs this process holds open: a `RunStarted` appended and no
+/// `RunFinished` yet (M52 09b2). Every writer of either record goes through
+/// [`append_turn_event`], so this is every run the daemon is still running,
+/// whatever its kind: chat turns, ghosts, scheduled jobs and `wait: false`
+/// commands. `top` calls a running run whose log is not open in the daemon
+/// dead, because its writer is gone (a crash, or a daemon that restarted).
+static OPEN_RUN_LOGS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The ids of the run logs this process holds open, sorted.
+pub fn open_run_logs() -> Vec<String> {
+    OPEN_RUN_LOGS
+        .lock()
+        .unwrap_or_log()
+        .iter()
+        .cloned()
+        .collect()
+}
+
 /// Append one record to the run's turn log, flushing per record. The turn
 /// log is diagnostic — a failure to write is logged at WARN, never an error
-/// returned to the caller and never a panic.
+/// returned to the caller and never a panic. A `RunStarted` marks the run's
+/// log open and a `RunFinished` closes it ([`open_run_logs`]).
 pub fn append_turn_event(record: &TurnLogRecord) {
+    match &record.event {
+        TurnLogEvent::RunStarted { .. } => {
+            OPEN_RUN_LOGS
+                .lock()
+                .unwrap_or_log()
+                .insert(record.run_id.as_str().to_string());
+        }
+        TurnLogEvent::RunFinished { .. } => {
+            OPEN_RUN_LOGS
+                .lock()
+                .unwrap_or_log()
+                .remove(record.run_id.as_str());
+        }
+        _ => {}
+    }
     let path = turn_log_file(&record.run_id);
     if let Some(parent) = path.parent()
         && let Err(e) = std::fs::create_dir_all(parent)
@@ -327,6 +365,38 @@ mod tests {
             dir.is_dir(),
             "ensure_dirs() must create {} eagerly — F1's lifecycle gate",
             dir.display()
+        );
+    }
+
+    /// M52 09b2: a run's log is open from its `RunStarted` to its
+    /// `RunFinished`, whatever wrote them.
+    #[test]
+    fn a_run_log_is_open_from_its_start_to_its_finish() {
+        let (_home, _dir) = crate::test_home();
+        let id = RunId::new();
+        let at = |event| TurnLogRecord {
+            timestamp: "2026-12-23T10:00:00Z".to_string(),
+            run_id: id.clone(),
+            event,
+        };
+        assert!(!open_run_logs().contains(&id.as_str().to_string()));
+        append_turn_event(&at(TurnLogEvent::RunStarted {
+            kind: RunKind::Scheduled {
+                job: "nightly".into(),
+            },
+        }));
+        assert!(
+            open_run_logs().contains(&id.as_str().to_string()),
+            "open after its start"
+        );
+        append_turn_event(&at(TurnLogEvent::TurnStarted { turn: 1 }));
+        assert!(open_run_logs().contains(&id.as_str().to_string()));
+        append_turn_event(&at(TurnLogEvent::RunFinished {
+            state: RunState::Complete,
+        }));
+        assert!(
+            !open_run_logs().contains(&id.as_str().to_string()),
+            "closed after its finish"
         );
     }
 }

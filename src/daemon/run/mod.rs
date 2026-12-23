@@ -54,5 +54,6 @@ pub use resume::{
 };
 pub use scorecard::{Scorecard, ScorecardBy, ScorecardRow, aggregate_scorecard};
 pub use turn_log::{
-    TurnLogEvent, TurnLogRecord, append_turn_event, emit_turn_started, read_turn_log, turn_log_file,
+    TurnLogEvent, TurnLogRecord, append_turn_event, emit_turn_started, open_run_logs,
+    read_turn_log, turn_log_file,
 };

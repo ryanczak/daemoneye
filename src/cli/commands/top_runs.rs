@@ -19,6 +19,7 @@ use crate::daemon::run::{RunId, RunKind, RunState};
 /// One cached run: what the file looked like when it was read, and what the
 /// read produced.
 struct CachedRun {
+    id: RunId,
     mtime: Option<SystemTime>,
     len: u64,
     kind: RunKind,
@@ -51,6 +52,9 @@ pub struct CachedRunRow {
 #[derive(Default)]
 pub struct RunCache {
     entries: HashMap<String, CachedRun>,
+    /// Logs read once and found to carry no `RunStarted`, by the mtime and
+    /// length they had then: read again only when either moves.
+    undescribed: HashMap<String, (Option<SystemTime>, u64)>,
     /// How many files `refresh` has read, across its whole life. A test
     /// asserts a second refresh with nothing changed reads none.
     pub files_read: u64,
@@ -90,10 +94,12 @@ impl RunCache {
             if finished {
                 continue;
             }
+            let stamp = (meta.modified().ok(), meta.len());
             let unchanged = self
                 .entries
                 .get(stem)
-                .is_some_and(|c| c.mtime == meta.modified().ok() && c.len == meta.len());
+                .is_some_and(|c| (c.mtime, c.len) == stamp)
+                || self.undescribed.get(stem) == Some(&stamp);
             if unchanged {
                 continue;
             }
@@ -104,8 +110,10 @@ impl RunCache {
                 _ => None,
             }) else {
                 // Not a run log we can describe: the same rule `list_runs`
-                // applies. Leave it uncached so it is retried next refresh.
+                // applies. Remember its stamp so it is read again only when
+                // it changes (a `RunStarted` may still land).
                 self.entries.remove(stem);
+                self.undescribed.insert(stem.to_string(), stamp);
                 continue;
             };
             let state = records
@@ -134,9 +142,11 @@ impl RunCache {
                 })
                 .and_then(|ts| DateTime::parse_from_rfc3339(&ts).ok())
                 .map(|dt| dt.with_timezone(&Utc));
+            self.undescribed.remove(stem);
             self.entries.insert(
                 stem.to_string(),
                 CachedRun {
+                    id,
                     mtime: meta.modified().ok(),
                     len: meta.len(),
                     kind,
@@ -155,11 +165,13 @@ impl RunCache {
         for k in gone {
             self.entries.remove(&k);
         }
+        self.undescribed
+            .retain(|k, _| seen.contains_key(k.as_str()));
         let mut rows: Vec<CachedRunRow> = self
             .entries
-            .iter()
-            .map(|(stem, c)| CachedRunRow {
-                id: RunId::parse(stem).expect("cached under a parsed stem"),
+            .values()
+            .map(|c| CachedRunRow {
+                id: c.id.clone(),
                 kind: c.kind.clone(),
                 state: c.state.clone(),
                 turns: c.turns,
@@ -254,6 +266,34 @@ mod tests {
             .find(|r| r.id == finished)
             .expect("the finished run is still listed");
         assert_eq!(finished_row.state, RunState::Complete);
+
+        // A finished log is never read again, even when its mtime moves.
+        let path = crate::daemon::run::turn_log_file(&finished);
+        std::fs::File::options()
+            .append(true)
+            .open(&path)
+            .expect("open the finished log")
+            .set_modified(SystemTime::now() + std::time::Duration::from_secs(60))
+            .expect("move the finished log's mtime");
+        cache.refresh();
+        assert_eq!(
+            cache.files_read, 3,
+            "a finished log whose mtime moved is not read again"
+        );
+    }
+
+    #[test]
+    fn the_run_cache_reads_a_log_without_a_start_once() {
+        let _guard = HomeGuard::new();
+        let id = fresh_run_id();
+        write_turn(&id, 1);
+        let mut cache = RunCache::default();
+        assert!(cache.refresh().is_empty(), "no RunStarted: not listed");
+        assert!(cache.refresh().is_empty());
+        assert_eq!(cache.files_read, 1, "an unchanged log is not read again");
+        write_started(&id, &chat_kind());
+        assert_eq!(ids(&cache.refresh()).len(), 1, "listed once it starts");
+        assert_eq!(cache.files_read, 2);
     }
 
     #[test]

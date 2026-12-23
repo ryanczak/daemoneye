@@ -65,10 +65,10 @@ pub fn budget_bar(spent: f64, cap: f64, width: usize) -> Option<(String, BarLeve
     Some((bar, level))
 }
 
-/// Whether a run's line is drawn dimmed: a finished run past five minutes of
-/// age stops shouting at the screen. Pure.
+/// Whether a run's line is drawn dimmed: a finished or dead run past five
+/// minutes of age stops shouting at the screen. Pure.
 pub fn run_fades(row: &TopRunRow) -> bool {
-    row.liveness == Liveness::Done && row.age_s >= 300
+    matches!(row.liveness, Liveness::Done | Liveness::Dead) && row.age_s >= 300
 }
 
 /// The Runs section's text. Pure.

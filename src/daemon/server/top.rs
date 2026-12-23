@@ -116,11 +116,19 @@ pub fn build_top_state(
 
     TopState {
         chats,
-        in_flight_runs: in_flight
-            .iter()
-            .map(|run| run.run_id.as_str().to_string())
-            .collect(),
+        in_flight_runs: in_flight_run_ids(&in_flight),
     }
+}
+
+/// Every run the daemon is still running: the run logs it holds open (any
+/// kind, `wait: false` commands and scheduled jobs included) and the runs
+/// with a cancel handle, sorted and without repeats. `top` calls a running
+/// run missing from this list dead (09b2).
+fn in_flight_run_ids(in_flight: &[crate::daemon::run::InFlightRun]) -> Vec<String> {
+    let mut ids: std::collections::BTreeSet<String> =
+        crate::daemon::run::open_run_logs().into_iter().collect();
+    ids.extend(in_flight.iter().map(|run| run.run_id.as_str().to_string()));
+    ids.into_iter().collect()
 }
 
 fn session_facts(id: &str, entry: &SessionEntry, config: &Config) -> SessionFacts {

@@ -148,10 +148,10 @@ fn top_state_marks_busy_and_attached() {
     );
     let idle = by_session.get("idle").expect("idle row");
     assert!(!idle.busy && !idle.attached, "neither");
-    assert_eq!(
-        top.in_flight_runs,
-        vec![run_id.as_str().to_string()],
-        "the run shows in in_flight_runs"
+    assert!(
+        top.in_flight_runs.contains(&run_id.as_str().to_string()),
+        "the registered run is in flight: {:?}",
+        top.in_flight_runs
     );
 }
 
@@ -231,5 +231,35 @@ async fn the_top_state_request_answers_with_a_top_state() {
             .collect::<Vec<_>>(),
         vec!["s1"],
         "the served state names the interactive session"
+    );
+}
+
+/// M52 09b2: a run whose log is open counts as in flight even with no cancel
+/// handle — a `wait: false` command or a scheduled job registers none.
+#[test]
+fn top_state_counts_an_open_run_log_in_flight() {
+    let (_guard, _dir) = crate::test_home();
+    let state = state_with(Config::default());
+    let run_id = crate::daemon::run::RunId::new();
+    crate::daemon::run::append_turn_event(&crate::daemon::run::TurnLogRecord {
+        timestamp: "2026-12-23T10:00:00Z".to_string(),
+        run_id: run_id.clone(),
+        event: crate::daemon::run::TurnLogEvent::RunStarted {
+            kind: crate::daemon::run::RunKind::Scheduled {
+                job: "nightly".into(),
+            },
+        },
+    });
+    let top = build_top_state(
+        &state.sessions,
+        &state.shells,
+        &state.runs,
+        &state.presence,
+        &Config::default(),
+    );
+    assert!(
+        top.in_flight_runs.contains(&run_id.as_str().to_string()),
+        "an open run log is in flight: {:?}",
+        top.in_flight_runs
     );
 }
