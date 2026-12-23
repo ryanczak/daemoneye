@@ -28,6 +28,12 @@ pub(crate) fn background_lines(runs: &[BackgroundRun], now_unix: u64, width: usi
     lines
 }
 
+/// How many lines `background_lines` gives for `runs`: the rows the live
+/// region grows by.
+pub(crate) fn line_count(runs: &[BackgroundRun]) -> u16 {
+    runs.len().min(MAX_BACKGROUND_LINES) as u16
+}
+
 fn one_line(run: &BackgroundRun, now_unix: u64, width: usize) -> String {
     let elapsed = elapsed_str(now_unix.saturating_sub(run.started_unix));
     let prefix = format!("{} ", run.shell);
@@ -116,6 +122,25 @@ mod tests {
             background_lines(&three, now, 80).len(),
             3,
             "three runs each get a line"
+        );
+    }
+
+    /// The idle input wait redraws once a second only while the model is
+    /// time-based: a running background command makes it so, as its elapsed
+    /// clock ticks. (Here rather than in `status_bar_tests.rs`, which sits at
+    /// its allowlisted size.)
+    #[test]
+    fn a_running_background_command_keeps_the_clock_ticking() {
+        let now = std::time::Instant::now();
+        let mut m = crate::cli::status_bar::StatusModel::default();
+        assert!(
+            !m.is_time_based(now),
+            "an idle model with no runs needs no timer"
+        );
+        m.running = vec![run("s5", "cargo build", 1_700_000_000)];
+        assert!(
+            m.is_time_based(now),
+            "a running background command's elapsed clock ticks"
         );
     }
 }

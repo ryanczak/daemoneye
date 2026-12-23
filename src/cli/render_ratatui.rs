@@ -38,9 +38,52 @@ fn split_spinner_row(area: Rect) -> (Rect, Rect) {
     (chunks[0], chunks[1])
 }
 
+/// Carve the background-command lines (M52 03d2) off the top of the live
+/// region: as many as the region has grown for, and no more than the status
+/// model has runs for. Returns the lines, their rows, and the rest of the
+/// region, which the layouts below split as before.
+fn split_background(area: Rect, status: &StatusModel) -> (Vec<String>, Rect, Rect) {
+    let extra = area.height.saturating_sub(VIEWPORT_ROWS);
+    if extra == 0 || status.running.is_empty() {
+        return (Vec::new(), Rect { height: 0, ..area }, area);
+    }
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut lines = crate::cli::background_lines::background_lines(
+        &status.running,
+        now_unix,
+        area.width as usize,
+    );
+    lines.truncate(extra as usize);
+    let n = lines.len() as u16;
+    let chunks = Layout::vertical([Constraint::Length(n), Constraint::Min(1)]).split(area);
+    (lines, chunks[0], chunks[1])
+}
+
+/// Draw the background-command lines in their rows, dim gray like the
+/// running-tool row.
+fn render_background_lines(frame: &mut ratatui::Frame, rect: Rect, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let shown: Vec<Line<'static>> = lines
+        .iter()
+        .map(|l| {
+            Line::styled(
+                l.clone(),
+                Style::default().fg(Color::Gray).add_modifier(Modifier::DIM),
+            )
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(shown), rect);
+}
+
 /// Rows for a bottom repin: (clear_from, cursor_park).
 ///
-/// `cursor_park` is the future viewport TOP (`height − VIEWPORT_ROWS`) —
+/// `cursor_park` is the future viewport TOP (`height − rows`, the live region's
+/// current height) —
 /// see the phase-06 scroll-trap note for why never the bottom row.
 /// `clear_from` starts the wipe at the highest of the safe rows: the old
 /// viewport top, the end of real committed content (`content_end`), or the
@@ -48,8 +91,8 @@ fn split_spinner_row(area: Rect) -> (Rect, Rect) {
 /// is what removes stale live-region debris parked between history and the
 /// bottom; the `park` clamp makes a full-scrolled session degrade to the
 /// bottom-rows-only clear, which is correct there.
-fn repin_rows(old_top: u16, content_end: u16, height: u16) -> (u16, u16) {
-    let park = height.saturating_sub(VIEWPORT_ROWS);
+fn repin_rows(old_top: u16, content_end: u16, height: u16, rows: u16) -> (u16, u16) {
+    let park = height.saturating_sub(rows);
     (old_top.min(content_end).min(park), park)
 }
 
@@ -115,6 +158,9 @@ pub struct RatatuiRenderer<B: Backend> {
     history: std::collections::VecDeque<Line<'static>>,
     /// Terminal-restore duty; `None` on a TestBackend renderer.
     guard: Option<crate::cli::terminal_guard::TerminalGuard>,
+    /// Rows the live region has grown by for the background-command lines
+    /// (M52 03d2): the viewport is `VIEWPORT_ROWS + extra_rows` high.
+    extra_rows: u16,
 }
 
 // Type alias for the production backend.
@@ -163,6 +209,7 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
             rows_scrolled: 0,
             history: std::collections::VecDeque::new(),
             guard: Some(guard),
+            extra_rows: 0,
         })
     }
 
@@ -182,7 +229,8 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
             return;
         };
         let old_top = self.terminal.get_frame().area().y;
-        let park = size.height.saturating_sub(VIEWPORT_ROWS);
+        let rows = self.rows();
+        let park = size.height.saturating_sub(rows);
         let old_w = self.last_width;
         let old_h = self.last_height;
         self.last_width = size.width;
@@ -200,7 +248,7 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
             // committed content. Clear from the highest trustworthy marker;
             // nothing needs repainting.
             let content_end = self.origin_row.saturating_add(self.inserted_rows);
-            let (clear_from, _park) = repin_rows(old_top, content_end, size.height);
+            let (clear_from, _park) = repin_rows(old_top, content_end, size.height, rows);
             (clear_from, 0, 0)
         } else {
             // Repaint regime: the screen scrolled and/or the pane was
@@ -272,7 +320,7 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
         if let Ok(terminal) = Terminal::with_options(
             backend,
             ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Inline(VIEWPORT_ROWS),
+                viewport: ratatui::Viewport::Inline(rows),
             },
         ) {
             self.terminal = terminal;
@@ -284,6 +332,68 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
                 self.inserted_rows = paint_rows;
                 self.rows_scrolled = 0;
             }
+        }
+    }
+}
+
+/// A backend the renderer can build again for a new live-region height
+/// (M52 03d2): ratatui fixes an inline viewport's height when the
+/// `Terminal` is made, so growing or shrinking it means a new `Terminal`.
+pub trait Rebuild: Backend + Sized {
+    /// A backend on the same screen, for the new `Terminal`.
+    fn fresh(&self) -> Self;
+}
+
+impl Rebuild for ratatui::backend::CrosstermBackend<std::io::Stdout> {
+    fn fresh(&self) -> Self {
+        ratatui::backend::CrosstermBackend::new(std::io::stdout())
+    }
+}
+
+impl<B: Backend> RatatuiRenderer<B> {
+    /// The live region's current height: the base rows plus the rows the
+    /// background-command lines take.
+    pub(crate) fn rows(&self) -> u16 {
+        VIEWPORT_ROWS.saturating_add(self.extra_rows)
+    }
+}
+
+impl<B: Rebuild> RatatuiRenderer<B> {
+    /// Size the live region for `n` background-command lines (M52 03d2).
+    /// Nothing happens when `n` is the current count. Otherwise the old
+    /// region is cleared and the inline viewport is built again at the same
+    /// top row with the new height. When the screen has no room below for a
+    /// taller region, ratatui scrolls it up first, so committed text moves
+    /// up instead of being drawn over; those rows count as scrolled, which
+    /// sends the next `reanchor` down its repaint path. A shorter region
+    /// leaves blank rows below it.
+    pub fn set_extra_rows(&mut self, n: u16) {
+        if n == self.extra_rows {
+            return;
+        }
+        let old_top = self.terminal.get_frame().area().y;
+        let _ = self.terminal.clear();
+        let _ = self.terminal.backend_mut().flush();
+        let mut backend = self.terminal.backend().fresh();
+        if backend
+            .set_cursor_position(ratatui::layout::Position { x: 0, y: old_top })
+            .is_err()
+        {
+            return;
+        }
+        let rows = VIEWPORT_ROWS.saturating_add(n);
+        if let Ok(mut terminal) = Terminal::with_options(
+            backend,
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Inline(rows),
+            },
+        ) {
+            let new_top = terminal.get_frame().area().y;
+            self.rows_scrolled = self
+                .rows_scrolled
+                .saturating_add(old_top.saturating_sub(new_top));
+            self.terminal = terminal;
+            self.extra_rows = n;
         }
     }
 }
@@ -344,6 +454,8 @@ fn render_live_region(
     cursor_pos: Option<(u16, u16)>, // (col, row) within content area (before scroll)
     palette: &crate::cli::palette::Palette,
 ) {
+    let (bg, bg_rect, area) = split_background(area, status);
+    render_background_lines(frame, bg_rect, &bg);
     let (spinner_rect, body) = split_spinner_row(area);
     let _spinner_rect = spinner_rect; // reserved, blank in this mode
 
@@ -455,6 +567,8 @@ fn render_prompt_region(
     status: &StatusModel,
     palette: &crate::cli::palette::Palette,
 ) {
+    let (bg, bg_rect, area) = split_background(area, status);
+    render_background_lines(frame, bg_rect, &bg);
     let (spinner_rect, body) = split_spinner_row(area);
 
     if area.height < 4 {
@@ -530,6 +644,8 @@ fn render_spinner_region(
     status: &StatusModel,
     palette: &crate::cli::palette::Palette,
 ) {
+    let (bg, bg_rect, area) = split_background(area, status);
+    render_background_lines(frame, bg_rect, &bg);
     let (spinner_rect, body) = split_spinner_row(area);
 
     // ── Spinner line in the reserved row ───────────────────────
@@ -664,6 +780,13 @@ pub(crate) mod test_support {
             last_width: 0,
             last_height: 0,
             guard: None,
+            extra_rows: 0,
+        }
+    }
+
+    impl super::Rebuild for TestBackend {
+        fn fresh(&self) -> Self {
+            self.clone()
         }
     }
 

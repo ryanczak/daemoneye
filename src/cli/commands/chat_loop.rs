@@ -12,6 +12,7 @@ fn redraw_chat(
     input_state: &InputState,
     sb: &mut crate::cli::status_bar::StatusModel,
 ) {
+    renderer.set_extra_rows(crate::cli::background_lines::line_count(&sb.running));
     let _ = renderer.draw(input_state.current_line(), sb);
 }
 

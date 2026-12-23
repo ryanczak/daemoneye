@@ -550,7 +550,7 @@ fn input_content_width_matches_draw_width() {
 fn repin_rows_parks_at_viewport_top() {
     // Park is `height − VIEWPORT_ROWS`, never `height − 1`.
     // content_end = 18 (park), so the new min-term is not binding.
-    assert_eq!(repin_rows(10, 18, 24), (10, 18));
+    assert_eq!(repin_rows(10, 18, 24, VIEWPORT_ROWS), (10, 18));
 }
 
 #[test]
@@ -617,30 +617,30 @@ fn history_ring_caps_at_max() {
 #[test]
 fn repin_rows_clears_from_old_top_when_higher() {
     // Old viewport higher → clear from it. content_end >= park so not binding.
-    assert_eq!(repin_rows(3, 18, 24), (3, 18));
+    assert_eq!(repin_rows(3, 18, 24, VIEWPORT_ROWS), (3, 18));
     // Old viewport below the new top → clear from the new top.
-    assert_eq!(repin_rows(20, 18, 24), (18, 18));
+    assert_eq!(repin_rows(20, 18, 24, VIEWPORT_ROWS), (18, 18));
 }
 
 #[test]
 fn repin_rows_short_terminal_saturates() {
     // Terminal shorter than the viewport: park saturates to row 0.
-    assert_eq!(repin_rows(0, 0, 4), (0, 0));
+    assert_eq!(repin_rows(0, 0, 4, VIEWPORT_ROWS), (0, 0));
 }
 
 #[test]
 fn repin_rows_clears_debris_between_content_and_park() {
     // Old viewport at the bottom (18), real content ends at row 10.
     // The wipe starts at 10, removing everything in the debris gap.
-    assert_eq!(repin_rows(18, 10, 24), (10, 18));
+    assert_eq!(repin_rows(18, 10, 24, VIEWPORT_ROWS), (10, 18));
 }
 
 #[test]
 fn repin_rows_content_past_park_clamps() {
     // Full-scrolled session: content_end past park, old_top < park.
-    assert_eq!(repin_rows(10, 30, 24), (10, 18));
+    assert_eq!(repin_rows(10, 30, 24, VIEWPORT_ROWS), (10, 18));
     // Both old_top and content_end past park → clamped to park.
-    assert_eq!(repin_rows(20, 30, 24), (18, 18));
+    assert_eq!(repin_rows(20, 30, 24, VIEWPORT_ROWS), (18, 18));
 }
 
 #[test]
@@ -1333,4 +1333,121 @@ fn a_full_type_ahead_row_puts_the_cursor_after_the_last_character() {
         "the last type-ahead character keeps its cell, unreversed"
     );
     expect_underscore_cell(&mut renderer, 59, 2);
+}
+
+/// A background run for the M52 03d2 tests, started 192 s ago.
+fn background_run(shell: &str, command: &str) -> crate::ipc::BackgroundRun {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    crate::ipc::BackgroundRun {
+        shell: shell.to_string(),
+        command: command.to_string(),
+        started_unix: now.saturating_sub(192),
+    }
+}
+
+/// The rows of the live region as drawn: the viewport's rows of the buffer.
+fn region_rows(r: &mut RatatuiRenderer<TestBackend>) -> (Rect, Vec<String>) {
+    let area = r.terminal.get_frame().area();
+    let buf = r.terminal.backend().buffer();
+    let rows = (area.y..area.y + area.height)
+        .map(|y| row_text(buf, y))
+        .collect();
+    (area, rows)
+}
+
+/// M52 03d2: two running background commands grow the live region by two
+/// rows, drawn above the prompt row with the input box and the status bar
+/// still below them; with none it is the base height again, and no line
+/// is left on screen.
+#[test]
+fn the_viewport_grows_by_the_background_lines() {
+    let mut r = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+    let input = InputLine::new();
+    let mut status = default_status();
+    status.running = vec![
+        background_run("s5", "cargo build"),
+        background_run("s6", "make test"),
+    ];
+    r.set_extra_rows(crate::cli::background_lines::line_count(&status.running));
+    r.draw(&input, &status).unwrap();
+    let (area, rows) = region_rows(&mut r);
+    assert_eq!(area.height, VIEWPORT_ROWS + 2, "{rows:?}");
+    assert!(rows[0].starts_with("s5 cargo build 3m"), "{rows:?}");
+    assert!(rows[1].starts_with("s6 make test 3m"), "{rows:?}");
+    let top = corner_row(r.terminal.backend().buffer());
+    assert!(
+        top >= area.y + 2,
+        "the input box is below the lines: {rows:?}"
+    );
+    assert!(
+        !rows.last().map(|l| l.trim().is_empty()).unwrap_or(true),
+        "the status bar still draws: {rows:?}"
+    );
+
+    status.running.clear();
+    r.set_extra_rows(crate::cli::background_lines::line_count(&status.running));
+    r.draw(&input, &status).unwrap();
+    let (area, rows) = region_rows(&mut r);
+    assert_eq!(area.height, VIEWPORT_ROWS, "{rows:?}");
+    let buf = r.terminal.backend().buffer();
+    let screen: Vec<String> = (0..buf.area.height).map(|y| row_text(buf, y)).collect();
+    assert!(
+        !screen
+            .iter()
+            .any(|l| l.contains("cargo build") || l.contains("make test")),
+        "no background line is left: {screen:?}"
+    );
+}
+
+/// M52 03d2: growing the region on a full screen scrolls the committed text
+/// up rather than drawing over it — the last committed line sits directly
+/// above the taller region, and the lines above it are still in order.
+#[test]
+fn committed_text_survives_the_viewport_growing() {
+    let mut r = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+    let input = InputLine::new();
+    let idle = default_status();
+    r.draw(&input, &idle).unwrap();
+    for i in 0..40 {
+        r.commit(&format!("line {i:02}")).unwrap();
+    }
+    r.draw(&input, &idle).unwrap();
+
+    let mut status = default_status();
+    status.running = vec![
+        background_run("s1", "sleep 100"),
+        background_run("s2", "sleep 200"),
+        background_run("s3", "sleep 300"),
+    ];
+    r.set_extra_rows(crate::cli::background_lines::line_count(&status.running));
+    r.draw(&input, &status).unwrap();
+    let (area, rows) = region_rows(&mut r);
+    assert_eq!(area.height, VIEWPORT_ROWS + 3, "{rows:?}");
+    let buf = r.terminal.backend().buffer();
+    let above: Vec<String> = (0..area.y)
+        .map(|y| row_text(buf, y).trim_end().to_string())
+        .collect();
+    assert_eq!(
+        above.last().map(String::as_str),
+        Some("line 39"),
+        "the last committed line is directly above the region: {above:?}"
+    );
+    let first: usize = above[0]["line ".len()..].parse().unwrap();
+    for (i, line) in above.iter().enumerate() {
+        assert_eq!(line, &format!("line {:02}", first + i), "{above:?}");
+    }
+    assert!(rows[0].starts_with("s1 sleep 100"), "{rows:?}");
 }

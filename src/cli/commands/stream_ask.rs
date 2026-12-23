@@ -21,13 +21,14 @@ const VERBS: &[&str] = &[
 ];
 const TICKS_PER_VERB: usize = 62;
 
-fn draw_spinner_tick<B: ratatui::backend::Backend>(
+fn draw_spinner_tick<B: crate::cli::render_ratatui::Rebuild>(
     renderer: &mut RatatuiRenderer<B>,
     spin: &mut usize,
     typeahead_text: &str,
     sb: &mut crate::cli::status_bar::StatusModel,
     running: Option<&running_tool::RunningTool>,
 ) {
+    renderer.set_extra_rows(crate::cli::background_lines::line_count(&sb.running));
     let s = *spin;
     let verb = VERBS[(s / TICKS_PER_VERB) % VERBS.len()];
     let dot_period = 18;

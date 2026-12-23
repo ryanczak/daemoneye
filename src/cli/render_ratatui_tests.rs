@@ -84,6 +84,7 @@ pub(super) fn test_renderer(
         last_width: 0,
         last_height: 0,
         guard: None,
+        extra_rows: 0,
     }
 }
 

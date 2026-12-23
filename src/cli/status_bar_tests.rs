@@ -754,30 +754,6 @@ fn is_time_based_while_working_alerting_or_flashing() {
 }
 
 #[test]
-fn a_running_background_command_keeps_the_clock_ticking() {
-    let now = Instant::now();
-    let mut m = full_model();
-    m.alerts.clear();
-    m.resolved_flash = None;
-    m.resolve_flash_started_at = None;
-    m.state = ChatState::Idle;
-    m.running = Vec::new();
-    assert!(
-        !m.is_time_based(now),
-        "an idle model with no runs needs no timer"
-    );
-    m.running = vec![crate::ipc::BackgroundRun {
-        shell: "s5".to_string(),
-        command: "cargo build".to_string(),
-        started_unix: 1_700_000_000,
-    }];
-    assert!(
-        m.is_time_based(now),
-        "a running background command's elapsed clock ticks"
-    );
-}
-
-#[test]
 fn set_alerts_keeps_a_flash_only_for_a_real_drop() {
     let now = Instant::now();
     let mut m = StatusModel::default();
