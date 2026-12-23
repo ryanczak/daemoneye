@@ -10,7 +10,7 @@
 //! write half (the daemon's relay ends when the client's write side
 //! reaches EOF, so dropping it would stop the relay), and closes on `q`,
 //! `Esc` or `Ctrl-O` (`tail_key_action` decides what a key means),
-//! returning to the panels exactly as they were. No key reaches the shell
+//! returning to the page exactly as it was. No key reaches the shell
 //! as input, a signal or a resize: the view sends nothing after the one
 //! `ShellTail` request.
 
@@ -85,7 +85,7 @@ pub enum AttachOpen {
 /// Open the attach view on `id`: one read-only `ShellTail` request on its
 /// own daemon connection, the model built from the first frame, and one
 /// forwarding task reading the rest onto a channel. Any failure before the
-/// first frame is [`AttachOpen::Failed`]; the panels stay and the footer
+/// first frame is [`AttachOpen::Failed`]; the page stays and the footer
 /// shows the message.
 pub(crate) async fn open_attach(id: &str) -> AttachOpen {
     match open_attach_frames(id).await {
@@ -231,6 +231,7 @@ mod tests {
         activity_row, press, row, shell, snapshot, snapshot_with_all, snapshot_with_shells,
     };
     use super::*;
+    use crate::cli::commands::top::Liveness;
     use ratatui::backend::TestBackend;
 
     /// A view over `first`'s frame, with a forwarding task driven by a
@@ -317,20 +318,20 @@ mod tests {
 
     #[test]
     fn top_attach_enter_or_a_opens_only_on_a_selected_shell() {
-        // A fresh model is already on row 0: the drawn selection is the
-        // selection, so a bare Enter opens the first shell.
+        // A fresh model is already on the first selectable row: the drawn
+        // selection is the selection, so a bare Enter opens the first shell.
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1"), shell("s2")]));
-        model.focus = Panel::Shells;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
         assert_eq!(
             model.attach_candidate(),
             Some("s1".to_string()),
-            "row 0 is selected: Enter names it"
+            "the first shell is selected: Enter names it"
         );
         press(&mut model, KeyCode::Down);
         assert_eq!(
             model.attach_candidate(),
             Some("s2".to_string()),
-            "Enter on Shells names the selected shell"
+            "Enter on the second shell names it"
         );
         press(&mut model, KeyCode::Char('a'));
         assert_eq!(
@@ -338,28 +339,28 @@ mod tests {
             Some("s2".to_string()),
             "'a' names the selected shell too"
         );
-        // Runs focused: Enter opens a run detail, not a shell.
+        // A run selected: Enter opens a run detail, not a shell.
         let mut model = TopModel::new(snapshot_with_shells(
             vec![row("r01", Liveness::Live)],
             vec![shell("s1")],
         ));
-        model.focus = Panel::Runs;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
         assert_eq!(
             model.attach_candidate(),
             None,
-            "Runs focused, Enter is the run detail's"
+            "a run selected, Enter is the run detail's"
         );
         // No rows: nothing to open.
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![]));
-        model.focus = Panel::Shells;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
         assert_eq!(
             model.attach_candidate(),
             None,
-            "an empty Shells panel has nothing to open"
+            "an empty page has nothing to open"
         );
         // Editing the filter: keys are text.
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1")]));
-        model.focus = Panel::Shells;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
         press(&mut model, KeyCode::Char('/'));
         assert!(model.editing, "setup: the filter is being edited");
         assert_eq!(
@@ -369,15 +370,19 @@ mod tests {
         );
     }
 
-    // ── the trigger on row 0 ─────────────────────────────────────────────
+    // ── the trigger on the first row ─────────────────────────────────────
 
     #[test]
     fn top_attach_enter_on_the_first_shell_opens_it() {
-        // One shell, Shells focused, the selection never moved: row 0 is
+        // One shell, the selection never moved: the first selectable row is
         // still the selected row, and both keys open it.
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1")]));
-        model.focus = Panel::Shells;
-        assert_eq!(model.shells_selected, 0, "the panel starts on row 0");
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
+        assert_eq!(
+            model.selected,
+            Some(Target::Shell("s1".to_string())),
+            "the first selectable row is selected"
+        );
         press(&mut model, KeyCode::Enter);
         assert_eq!(
             model.attach_candidate(),
@@ -621,7 +626,7 @@ mod tests {
             read.is_err(),
             "the daemon read {read:?} with the view still open — Ok(0) is EOF, the write half was dropped (the defect)"
         );
-        // A frame the daemon sends after the view opened reaches the view.
+        // A frame the daemon sends after the view opens reaches the view.
         let chunk = serde_json::to_string(&Response::ShellChunk {
             bytes: b"two\n".to_vec(),
         })
@@ -691,15 +696,12 @@ mod tests {
     // ── opening failures and the footer ──────────────────────────────────
 
     #[test]
-    fn top_attach_open_error_leaves_the_panels_and_names_it() {
+    fn top_attach_open_error_leaves_the_page_and_names_it() {
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1")]));
-        model.focus = Panel::Shells;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
         press(&mut model, KeyCode::Down);
         model.attach_note = Some("no live shell s9".to_string());
-        assert!(
-            model.attach.is_none(),
-            "the panels stay when opening failed"
-        );
+        assert!(model.attach.is_none(), "the page stays when opening failed");
         assert_eq!(
             model.attach_note.as_deref(),
             Some("no live shell s9"),
@@ -719,23 +721,27 @@ mod tests {
                 .cloned()
                 .unwrap()
         };
-        // Shells focused with rows: the footer names the open.
+        // A shell selected: the footer names the open.
         let mut model = TopModel::new(snapshot_with_shells(vec![], vec![shell("s1")]));
-        model.focus = Panel::Shells;
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 80, 24)));
         let footer = footer_of(&model);
         assert!(
             footer.contains("enter attach"),
-            "Shells with rows names the open: {footer:?}"
+            "a shell selected names the open: {footer:?}"
         );
-        // Runs focused: the hint is not there.
-        model.focus = Panel::Runs;
+        // A run selected: the hint is not there.
+        let mut model = TopModel::new(snapshot_with_shells(
+            vec![row("r01", Liveness::Live)],
+            vec![shell("s1")],
+        ));
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 80, 24)));
+        model.selected = Some(Target::Run("r01".to_string()));
         let footer = footer_of(&model);
         assert!(
             !footer.contains("enter attach"),
-            "Runs focused, the hint is not there: {footer:?}"
+            "a run selected, the hint is not there: {footer:?}"
         );
         // A failed open names its message in the footer.
-        model.focus = Panel::Shells;
         model.attach_note = Some("no live shell s1".to_string());
         let footer = footer_of(&model);
         assert!(
@@ -754,32 +760,19 @@ mod tests {
     // ── the drawn view and the restore ───────────────────────────────────
 
     #[tokio::test]
-    async fn top_attach_view_draws_the_shell_and_close_restores_the_panels() {
+    async fn top_attach_view_draws_the_shell_and_close_restores_the_page() {
         let mut model = TopModel::new(snapshot_with_all(
             vec![row("r01", Liveness::Live), row("r02", Liveness::Done)],
             vec![activity_row("09:00:00", "ai_cost", "model01")],
             vec![shell("s1"), shell("s2"), shell("s3")],
         ));
-        model.focus = Panel::Shells;
-        model.heights = PanelHeights {
-            runs: 3,
-            shells: 4,
-            activity: 10,
-            detail: 0,
-        };
-        // Move the selection and scroll the panels so the restore has
-        // something to restore.
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 80, 24)));
+        // Move the selection so the restore has something to restore.
         press(&mut model, KeyCode::Down);
-        model.activity_top = 0;
-        model.tailing = false;
-        model.clamp_offsets();
-        let (focus, shells_selected, shells_top, activity_top, selected, tailing) = (
-            model.focus,
-            model.shells_selected,
-            model.shells_top,
-            model.activity_top,
-            model.selected,
-            model.tailing,
+        let selected = model.selected.clone();
+        assert!(
+            matches!(selected, Some(Target::Shell(_))),
+            "setup: a shell is selected"
         );
         // Open the view on the selected shell.
         let id = model
@@ -811,28 +804,13 @@ mod tests {
             "the status line names the shell: {text}"
         );
         assert!(
-            !text.contains(" 1 Runs "),
-            "the panels are not drawn behind the view: {text}"
+            !text.contains("daemoneye"),
+            "the page is not drawn behind the view: {text}"
         );
-        assert!(
-            !text.contains(" 3 Shells "),
-            "the panels are not drawn behind the view: {text}"
-        );
-        // Close with Esc: the panels come back exactly as they were.
+        // Close with Esc: the page comes back exactly as it was.
         press(&mut model, KeyCode::Esc);
         assert!(model.attach.is_none(), "Esc closed the view");
-        assert_eq!(model.focus, focus, "Esc restores the focus");
-        assert_eq!(
-            model.shells_selected, shells_selected,
-            "Esc restores the shell selection"
-        );
-        assert_eq!(model.shells_top, shells_top, "Esc restores Shells' window");
-        assert_eq!(
-            model.activity_top, activity_top,
-            "Esc restores Activity's offset"
-        );
-        assert_eq!(model.selected, selected, "Esc restores the run selection");
-        assert_eq!(model.tailing, tailing, "Esc restores Activity's tailing");
+        assert_eq!(model.selected, selected, "Esc restores the selection");
         terminal.draw(|f| draw(f, &model)).unwrap();
         let text: String = terminal
             .backend()
@@ -840,6 +818,6 @@ mod tests {
             .lines()
             .map(|l| format!("{l}\n"))
             .collect();
-        assert!(text.contains(" 1 Runs "), "the panels are back: {text}");
+        assert!(text.contains("daemoneye"), "the page is back: {text}");
     }
 }

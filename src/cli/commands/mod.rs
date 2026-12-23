@@ -49,9 +49,7 @@ pub use top::page::{PageRow, once_text, page};
 pub use top::screen::{
     ScreenItem, Section, Target, Tone, chats, jobs, needs_you, recent, spend, working,
 };
-pub use top::{
-    DaemonHeader, TopFingerprint, TopRunRow, fingerprint, header_text, plan_layout, run_top,
-};
+pub use top::{DaemonHeader, TopFingerprint, TopRunRow, fingerprint, run_top};
 
 use chat::run_chat_inner;
 

@@ -158,14 +158,13 @@ pub async fn daemon_header() -> Option<DaemonHeader> {
 /// Replace the model's Shells panel and daemon header with fresh answers
 /// from the daemon: one read-only `Request::ShellList` and one
 /// `Request::Status`, the header's facts on the same 2 s cadence as the
-/// shells. The selection stays on the shell it was on; a shell that has
-/// gone clamps it into the new rows. A test drives it without a daemon
-/// behind the [`ShellFetcher`] seam.
+/// shells. The selection is kept by its `Target` (09d1): a shell that has
+/// gone lets `after_refresh` land the selection on its neighbour. A test
+/// drives it without a daemon behind the [`ShellFetcher`] seam.
 pub(crate) async fn shells_refresh(
     model: &mut crate::cli::commands::top_tui::TopModel,
     fetch: &impl ShellFetcher,
 ) {
-    let keep = model.selected_shell_id();
     model.snapshot.shells = fetch.shells().await;
     model.snapshot.alerts = fetch.alerts().await;
     model.snapshot.daemon = fetch.daemon().await;
@@ -174,7 +173,7 @@ pub(crate) async fn shells_refresh(
     let (chats, in_flight_runs) = fetch.chats().await;
     model.snapshot.chats = chats;
     model.snapshot.in_flight_runs = in_flight_runs;
-    model.restore_shell_selection(keep);
+    model.after_refresh(model.size);
 }
 
 /// The daemon answers the live loop asks for: its shells, its firing alerts,
@@ -370,10 +369,10 @@ mod tests {
             "the exited row is dropped where the panel's rows are built"
         );
         let panel = ShellsPanel::Rows(rows);
-        let text = crate::cli::commands::top::shells_text(&panel);
-        assert!(
-            text.contains("s1 ") && !text.contains("s2 "),
-            "the drawn text names only the live shell: {text:?}"
+        assert_eq!(
+            panel_rows(vec![shell_row("s1", false), shell_row("s2", true)]).len(),
+            1,
+            "only the live shell survives the panel build"
         );
     }
 
