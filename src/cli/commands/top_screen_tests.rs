@@ -695,12 +695,17 @@ fn a_blocked_program_needs_you() {
     let blocked = shell(
         "s1",
         vec![
-            "Program claude (blocked permission) title: approve?".to_string(),
+            "Program claude (blocked (permission)) title: approve? (error 3)".to_string(),
             "Program vim (working)".to_string(),
         ],
     );
     let errored = shell("s2", vec!["Program make (error) msg: exit 2".to_string()]);
-    let done = shell("s3", vec!["Program ls (done)".to_string()]);
+    // An app name carrying a state group, and a title carrying one, never
+    // decide the state: this program reports done.
+    let done = shell(
+        "s3",
+        vec!["Program ls (blocked) (done) 40% id:7 title: (blocked)".to_string()],
+    );
     let shells = ShellsPanel::Rows(vec![blocked, errored, done]);
 
     // NEEDS YOU: blocked and error, each with the shell id and its line.

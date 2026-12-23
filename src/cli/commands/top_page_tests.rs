@@ -354,7 +354,7 @@ fn no_row_is_wider_than_the_page() {
     }
 }
 
-/// Six jobs on a 100×12 page fold behind a more row; Enter on it opens the
+/// Twenty jobs on a 100×12 page fold behind a more row; Enter on it opens the
 /// section view, whose selection reaches every job and whose drawing keeps
 /// the selected row on screen; Esc returns to the page.
 #[test]
@@ -362,7 +362,7 @@ fn a_more_row_opens_the_whole_section() {
     let mut snap = full_snapshot();
     snap.alerts = AlertsPanel::Rows(Vec::new());
     snap.chats = ChatsPanel::Rows(Vec::new());
-    snap.jobs = (0..6)
+    snap.jobs = (0..20)
         .map(|i| JobRow {
             name: format!("job-{i}"),
             next_run: None,
@@ -380,7 +380,7 @@ fn a_more_row_opens_the_whole_section() {
         .collect();
     assert!(
         texts.iter().any(|t| t.contains("more")),
-        "six jobs fold on a 12-row screen: {texts:?}"
+        "twenty jobs fold on a 12-row screen: {texts:?}"
     );
     // Select the more row and press Enter: the section view opens.
     let more = page
@@ -403,7 +403,7 @@ fn a_more_row_opens_the_whole_section() {
         .iter()
         .map(|r| r.line.spans.iter().map(|s| s.content.clone()).collect())
         .collect();
-    for i in 0..6 {
+    for i in 0..20 {
         assert!(
             section_texts
                 .iter()
@@ -415,14 +415,25 @@ fn a_more_row_opens_the_whole_section() {
         !section_texts.iter().any(|t| t.contains("more")),
         "the section view folds nothing: {section_texts:?}"
     );
-    // The selection reaches every job; the last one drawn on a 100×12
-    // TestBackend when selected.
-    for i in 0..6 {
-        model.selected = Some(crate::cli::commands::top::screen::Target::Job(format!(
-            "job-{i}"
-        )));
-        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 12)));
+    // Down walks the selection through every job, to the last; the last
+    // is drawn on a 100×12 TestBackend, which needs the view scrolled.
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(crate::cli::commands::top::screen::Target::Job(name)) = &model.selected {
+        seen.insert(name.clone());
     }
+    for _ in 0..25 {
+        crate::cli::commands::top_tui::tests::press(&mut model, crossterm::event::KeyCode::Down);
+        if let Some(crate::cli::commands::top::screen::Target::Job(name)) = &model.selected {
+            seen.insert(name.clone());
+        }
+    }
+    assert_eq!(seen.len(), 20, "Down reaches every job: {seen:?}");
+    assert_eq!(
+        model.selected,
+        Some(crate::cli::commands::top::screen::Target::Job(
+            "job-19".to_string()
+        ))
+    );
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 12))
         .expect("a test backend");
     terminal
@@ -442,12 +453,22 @@ fn a_more_row_opens_the_whole_section() {
         })
         .collect();
     assert!(
-        drawn.iter().any(|r| r.contains("job-5")),
+        drawn.iter().any(|r| r.contains("job-19")),
         "the last job is drawn when selected: {drawn:?}"
     );
-    // Esc returns to the page.
+    // Esc returns to the page, from the section's first job, which the page
+    // still shows: the more row is selected all the same.
+    crate::cli::commands::top_tui::tests::press(&mut model, crossterm::event::KeyCode::Home);
     crate::cli::commands::top_tui::tests::press(&mut model, crossterm::event::KeyCode::Esc);
     assert!(model.section.is_none(), "Esc closes the view");
+    assert!(
+        matches!(
+            model.selected,
+            Some(crate::cli::commands::top::screen::Target::Section(_))
+        ),
+        "back on the page, the section's more row is selected: {:?}",
+        model.selected
+    );
     let back = model.page_rows();
     let back_texts: Vec<String> = back
         .iter()

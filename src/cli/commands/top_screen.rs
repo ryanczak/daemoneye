@@ -197,8 +197,8 @@ pub fn needs_you(
     // failures.
     if let ShellsPanel::Rows(shell_rows) = shells {
         for shell in shell_rows {
-            for line in shell_program_needs_you(shell) {
-                let (tone, glyph) = if line.contains("(error") {
+            for (line, state) in shell_program_needs_you(shell) {
+                let (tone, glyph) = if state == "error" {
                     (Tone::Bad, g.alert_critical)
                 } else {
                     (Tone::Warn, g.alert_warning)
@@ -373,13 +373,17 @@ fn shell_slots(
     ]
 }
 
-/// The shell's foreground text when it is at its prompt: live, foreground
-/// `shell prompt` (or nothing observed). Exited shells never read idle.
+/// Whether a shell reads idle: live, and at its prompt — foreground
+/// `shell prompt`, or nothing observed yet, so a fresh shell stays reachable.
+/// Exited shells never read idle, and `unknown` (the host did not answer) is
+/// neither busy nor idle.
 fn shell_at_prompt(shell: &ShellInfo) -> Option<()> {
     if shell.exited_unix.is_some() {
         return None;
     }
-    let raw = shell.foreground.as_deref()?;
+    let Some(raw) = shell.foreground.as_deref() else {
+        return Some(());
+    };
     let bare = one_line(raw).trim().to_string();
     if bare == "shell prompt" {
         Some(())
@@ -404,25 +408,52 @@ fn shell_program_line(shell: &ShellInfo) -> Option<String> {
 /// The shell's program-status lines that need the user, oldest record
 /// last: a live shell whose line reads `(blocked` or `(error` after the app
 /// name. The lines are already masked and escaped by `program_line`.
-fn shell_program_needs_you(shell: &ShellInfo) -> Vec<String> {
+fn shell_program_needs_you(shell: &ShellInfo) -> Vec<(String, &'static str)> {
     if shell.exited_unix.is_some() {
         return Vec::new();
     }
     shell
         .programs
         .iter()
-        .filter(|line| {
-            let state = line
-                .split_once(" (")
-                .and_then(|(_, rest)| rest.split(')').next())
-                .unwrap_or_default()
-                .split(' ')
-                .next()
-                .unwrap_or_default();
-            matches!(state, "blocked" | "error")
+        .filter_map(|line| match program_state(line) {
+            Some(state @ ("blocked" | "error")) => Some((line.clone(), state)),
+            _ => None,
         })
-        .cloned()
         .collect()
+}
+
+/// The state word of one `program_line` rendering, `Program <app> (<state>)`
+/// or `Program <app> (<state> (<kind>))`, then an optional ` NN%`, ` id:…`,
+/// ` title: …` and ` msg: …`. The state is read from the group that ends the
+/// line once those tails are cut, never from the app name (which is not
+/// escaped) or the title and message: an app named `foo (blocked)` that
+/// reports `done` reads `done`. `None` when no state group ends it.
+pub(crate) fn program_state(line: &str) -> Option<&'static str> {
+    const STATES: [&str; 5] = ["idle", "working", "blocked", "done", "error"];
+    const KINDS: [&str; 3] = ["permission", "question", "auth"];
+    let mut head = line;
+    for marker in [" title: ", " msg: "] {
+        if let Some(i) = head.find(marker) {
+            head = &head[..i];
+        }
+    }
+    if let Some(i) = head.rfind(" id:") {
+        head = &head[..i];
+    }
+    let mut head = head.trim_end();
+    if let Some((rest, tail)) = head.rsplit_once(' ')
+        && let Some(digits) = tail.strip_suffix('%')
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+    {
+        head = rest;
+    }
+    STATES.into_iter().find(|state| {
+        head.ends_with(&format!(" ({state})"))
+            || KINDS
+                .iter()
+                .any(|kind| head.ends_with(&format!(" ({state} ({kind}))")))
+    })
 }
 
 /// What a shell is running, or `None` when it is at its prompt, exited, or

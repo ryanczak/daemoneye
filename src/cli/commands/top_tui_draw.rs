@@ -42,7 +42,6 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         .take(body_h as usize)
         .enumerate()
     {
-        let y = y + start;
         let selected = row.target.is_some() && row.target == model.selected;
         let line = if selected {
             row.line
@@ -63,14 +62,12 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
 }
 
 /// The section view's scroll: the index of the page row drawn first, so the
-/// selected row stays on screen. Pure, so drawing and clamping read the
-/// same window.
+/// selected row (`selected_pos`, an index into the view's rows) stays on
+/// screen. Pure.
 fn section_scroll(rows: usize, selected_pos: usize, visible: usize) -> usize {
     selected_pos
         .saturating_sub(visible.saturating_sub(1))
-        .min(selected_pos)
-        .min(rows.saturating_sub(visible.min(rows)))
-        .min(selected_pos)
+        .min(rows.saturating_sub(visible))
 }
 
 /// The detail view: one bordered panel titled `Run <id>` over the detail

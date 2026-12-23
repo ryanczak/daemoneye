@@ -85,7 +85,11 @@ fn the_item_details_name_their_facts() {
     job_row.next_run = Some(past - chrono::Duration::hours(1));
     job_row.history = vec![JobOutcome::Ok, JobOutcome::Failed];
     job_row.last_error = Some("disk is full".to_string());
-    let runs = vec![run("r1", "job:weather"), run("r2", "job:other")];
+    let runs = vec![
+        run("r1", "job:weather"),
+        run("r2", "job:other"),
+        run("r3", "job:weatherX"),
+    ];
     let now: chrono::DateTime<chrono::Utc> = "2026-10-22T01:00:00Z".parse().expect("now");
     let text = job_detail_text_in(&job_row, &runs, now, offset());
     assert!(text.contains("overdue 2h"), "{text:?}");
@@ -95,6 +99,10 @@ fn the_item_details_name_their_facts() {
     assert!(
         !text.contains("r2"),
         "another job's run stays out: {text:?}"
+    );
+    assert!(
+        !text.contains("r3"),
+        "a job whose name only starts with this one's stays out: {text:?}"
     );
 
     // The chat: model and the resume line.

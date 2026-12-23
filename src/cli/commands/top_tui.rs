@@ -24,6 +24,7 @@ use crate::cli::commands::top::{
     AlertsPanel, ChatsPanel, IpcFetcher, TopFingerprint, fingerprint, shells_refresh,
 };
 use crate::cli::palette::Palette;
+use crate::cli::render::escape_controls;
 use crate::cli::status_glyphs::GlyphSet;
 use crate::ipc::Response;
 
@@ -140,6 +141,8 @@ pub enum OpenDetail {
     Chat {
         /// The chat's session id.
         key: String,
+        /// The chat's name, when it has one: the title shows it.
+        name: Option<String>,
         /// The text the detail panel draws, line-broken.
         text: String,
     },
@@ -151,9 +154,11 @@ impl OpenDetail {
     pub fn title(&self) -> String {
         match self {
             OpenDetail::Run { id, .. } => format!(" Run {id} "),
-            OpenDetail::Alert { name, .. } => format!(" Alert {name} "),
-            OpenDetail::Job { key, .. } => format!(" Job {key} "),
-            OpenDetail::Chat { key, .. } => format!(" Chat {key} "),
+            OpenDetail::Alert { name, .. } => format!(" Alert {} ", escape_controls(name)),
+            OpenDetail::Job { key, .. } => format!(" Job {} ", escape_controls(key)),
+            OpenDetail::Chat { key, name, .. } => {
+                format!(" Chat {} ", escape_controls(name.as_deref().unwrap_or(key)))
+            }
         }
     }
 
@@ -253,7 +258,7 @@ impl TopModel {
                         alert,
                         self.snapshot.taken_at.timestamp(),
                     ),
-                    None => format!("alert {key} is gone"),
+                    None => format!("alert {} is gone", escape_controls(&key)),
                 };
                 // The title names the alert when the snapshot still holds
                 // it; a gone alert titles by its fingerprint.
@@ -267,22 +272,26 @@ impl TopModel {
                         &self.snapshot.runs,
                         self.snapshot.taken_at,
                     ),
-                    None => format!("job {key} is gone"),
+                    None => format!("job {} is gone", escape_controls(&key)),
                 };
                 OpenDetail::Job { key, text }
             }
-            OpenDetail::Chat { key, .. } => {
-                let text = match &self.snapshot.chats {
-                    ChatsPanel::Rows(chats) => match chats.iter().find(|c| c.session == key) {
-                        Some(chat) => crate::cli::commands::top::chat_detail_text(
+            OpenDetail::Chat { key, name, .. } => {
+                let found = match &self.snapshot.chats {
+                    ChatsPanel::Rows(chats) => chats.iter().find(|c| c.session == key),
+                    ChatsPanel::DaemonDown => None,
+                };
+                let (name, text) = match found {
+                    Some(chat) => (
+                        chat.name.clone(),
+                        crate::cli::commands::top::chat_detail_text(
                             chat,
                             self.snapshot.taken_at.timestamp(),
                         ),
-                        None => format!("chat {key} is gone"),
-                    },
-                    ChatsPanel::DaemonDown => format!("chat {key} is gone"),
+                    ),
+                    None => (name, format!("chat {} is gone", escape_controls(&key))),
                 };
-                OpenDetail::Chat { key, text }
+                OpenDetail::Chat { key, name, text }
             }
         }
     }
@@ -430,6 +439,7 @@ impl TopModel {
                     Some(Target::Chat(target)) if key.code == KeyCode::Enter => {
                         self.open_item_detail(OpenDetail::Chat {
                             key: target,
+                            name: None,
                             text: String::new(),
                         });
                     }
@@ -450,7 +460,9 @@ impl TopModel {
             KeyCode::End | KeyCode::PageDown => self.select_last(),
             KeyCode::Char('/') => self.editing = true,
             KeyCode::Esc if self.section.is_some() => {
-                self.section = None;
+                // Back on the page, the section's more row is the landing
+                // spot; when it no longer folds, the usual rules apply.
+                self.selected = self.section.take().map(Target::Section);
                 self.restore_selection();
             }
             _ => {}

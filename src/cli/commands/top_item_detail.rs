@@ -180,7 +180,10 @@ pub fn chat_detail_text_in(chat: &ChatRow, now_unix: i64, offset: chrono::FixedO
         )),
         None => lines.push("started: -".to_string()),
     }
-    lines.push(format!("resume: daemoneye chat --resume {}", chat.session));
+    lines.push(format!(
+        "resume: daemoneye chat --resume {}",
+        one_line(&chat.session)
+    ));
     lines.join("\n")
 }
 
