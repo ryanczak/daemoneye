@@ -408,7 +408,7 @@ fn shell_program_line(shell: &ShellInfo) -> Option<String> {
 /// The shell's program-status lines that need the user, oldest record
 /// last: a live shell whose line reads `(blocked` or `(error` after the app
 /// name. The lines are already masked and escaped by `program_line`.
-fn shell_program_needs_you(shell: &ShellInfo) -> Vec<(String, &'static str)> {
+pub(crate) fn shell_program_needs_you(shell: &ShellInfo) -> Vec<(String, &'static str)> {
     if shell.exited_unix.is_some() {
         return Vec::new();
     }
