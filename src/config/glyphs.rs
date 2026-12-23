@@ -233,9 +233,11 @@ pub static ASCII: GlyphSet = GlyphSet {
 };
 
 /// A one-line sample of `g`'s glyphs, for `doctor` — the user sees what their
-/// terminal does with the set before they rely on it.
+/// terminal does with the set before they rely on it. The five history
+/// marks and the sparkline cells ride along (M52 09c2), so `top`'s jobs and
+/// spend rows read before the user relies on them too.
 pub fn glyph_sample(g: &GlyphSet) -> String {
-    [
+    let mut marks = vec![
         g.idle,
         g.working,
         g.awaiting_approval,
@@ -265,8 +267,14 @@ pub fn glyph_sample(g: &GlyphSet) -> String {
         g.grant_hosts,
         g.grant_all,
         g.grant_cmds,
-    ]
-    .join(" ")
+        g.job_ok,
+        g.job_failed,
+        g.job_cancelled,
+        g.job_running,
+        g.job_dead,
+    ];
+    marks.extend(g.spark);
+    marks.join(" ")
 }
 
 /// The dialect names `[chat] glyphs` accepts, in the order the load error
@@ -343,6 +351,33 @@ mod tests {
                 mark.bytes().all(|b| b.is_ascii()),
                 "an ascii history mark is not ASCII: {mark:?}"
             );
+        }
+    }
+
+    /// The sample line doctor shows carries the history marks and the
+    /// sparkline cells too (M52 09c2), in every dialect.
+    #[test]
+    fn the_sample_carries_the_history_and_spark_glyphs() {
+        for g in [&EMOJI, &SYMBOLS, &ASCII] {
+            let sample = super::glyph_sample(g);
+            for mark in [
+                g.job_ok,
+                g.job_failed,
+                g.job_cancelled,
+                g.job_running,
+                g.job_dead,
+            ] {
+                assert!(
+                    sample.contains(mark),
+                    "the sample shows the history mark {mark:?}"
+                );
+            }
+            for cell in g.spark {
+                assert!(
+                    sample.contains(cell),
+                    "the sample shows the spark cell {cell:?}"
+                );
+            }
         }
     }
 }
