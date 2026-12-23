@@ -1,7 +1,7 @@
 # Phase 09b2: top-runs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** 09b1
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -74,3 +74,73 @@ The new screen (09c), jobs, failures and spend (09b3), and run log retention.
 
 Work on phase 09b2 (top-runs) has begun: the `Liveness::Dead` rule, the
 `RunCache` in a new `top_runs.rs`, and the live-loop wiring.
+
+### Update — 2026-12-23 10:12 (takeover)
+
+The executor (GLM-5.3-Flash) committed the dead-run rule (e510e002) and the
+`RunCache` (6c2a92c1). It then hard-failed with `VerifierFailurePersistent`
+after 280 turns, leaving the live-loop wiring uncommitted. That code had a
+syntax error, dropped two snapshot fields, ran the disk read without the
+daemon's runs in flight, and used an `expect`. The architect discarded it
+and wired the phase (a1cf1353):
+- One `RunCache` for the live loop's life, filled by the first frame and
+  locked only inside the blocking disk refresh. `--once` uses a fresh one.
+- The shells tick fetches the chat rows and the runs in flight through
+  `ShellFetcher::chats`, so a run started after `top` opened is not
+  called dead.
+- New test: `shells_refresh_follows_the_runs_in_flight`.
+
+The Opus review asked for a fix (622a0691):
+- **Wrong `Dead` (high).** The daemon's `in_flight_runs` named only runs
+  with a cancel handle, so a `wait: false` command or a scheduled job drew
+  as dead 10 s after its last write. Fix: `append_turn_event` now keeps the
+  set of run logs open in the daemon (from `RunStarted` to
+  `RunFinished`), and `TopState` lists that set with the cancel handles.
+  Tests: `a_run_log_is_open_from_its_start_to_its_finish` and
+  `top_state_counts_an_open_run_log_in_flight`.
+- **Production `expect`.** The cache keeps each run's `RunId` instead.
+- **Re-read logs.** A log with no `RunStarted` is remembered by its mtime
+  and length, so it is not re-read on every refresh. Test:
+  `the_run_cache_reads_a_log_without_a_start_once`.
+- **Test gap.** The finished-run test now moves the finished log's mtime
+  and asserts it is not read again.
+- **Fading.** A dead run fades like a finished one.
+
+Left as they are:
+- The `chats()` default on `ShellFetcher`. Only the test fakes use it,
+  and `top_tui_tests.rs` is at 1,999 test lines.
+- The detail view's liveness still passes `None`. That belongs to 09d,
+  the drilldown.
+
+Mutations, each run and then restored:
+1. Read every file on every refresh, with the finished short-circuit
+   disabled. `the_run_cache_reads_a_finished_run_once` failed: panic at
+   `top_runs.rs:279`, test result FAILED, 0 passed, 1 failed.
+2. Disable the unchanged check.
+   `the_run_cache_reads_a_finished_run_once` and
+   `the_run_cache_reads_a_log_without_a_start_once` failed: 2 failed.
+3. Make the 10 s grace `> -1`.
+   `a_running_run_the_daemon_does_not_hold_is_dead` failed: panic at
+   `top.rs:1034`.
+4. Never insert into the open-log set. Both open-log tests failed.
+
+Checks:
+- Criteria: `test result: ok. 4 passed`. `grep -c Dead` gives 6.
+- All four gates are green (lib 5019).
+- Real HOME: nothing newer than `marker09b2`.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** none (hard_fail, then a takeover. One Opus review round led
+  to fixes.)
+- **Executor:** GLM-5.3-Flash for the liveness rule and the cache. Claude
+  Code (direct) for the wiring and the review fixes.
+- **Scope deviations:**
+  - `daemon/run/turn_log.rs` gained the open-log set and
+    `daemon/server/top.rs` lists it. The rule needs it to be true for every
+    run kind.
+  - Dead runs fade.
+- **Calibration:** the review caught a definition gap carried over from
+  09b1, where "in flight" meant only runs with a cancel handle. Before a
+  spec builds a rule on a list, check which producers fill that list.
