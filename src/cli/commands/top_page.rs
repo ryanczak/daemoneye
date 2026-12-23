@@ -300,21 +300,70 @@ pub fn page(
             rows.push(shown(item, palette));
         }
         if truncated {
-            rows.push(more_row(hidden));
+            rows.push(more_row(hidden, section));
         }
     }
     rows
 }
 
-/// A section's `… N more` line, dim, no target.
-fn more_row(hidden: usize) -> PageRow {
+/// A section's `… N more` line, dim, targeted at the section view Enter
+/// opens.
+fn more_row(hidden: usize, section: Section) -> PageRow {
     PageRow {
         line: Line::styled(
             format!("  … {hidden} more"),
             Style::default().fg(ratatui::style::Color::Gray),
         ),
-        target: None,
+        target: Some(super::screen::Target::Section(section)),
     }
+}
+
+/// The section view Enter opens from a `… N more` row: the header, then
+/// that section alone with every item and no folding — for `Recent`, every
+/// filtered row with no cap. The same heading, indent and tone rules as
+/// [`page`].
+pub fn section_page(
+    snapshot: &super::TopSnapshot,
+    filter: &str,
+    g: &'static GlyphSet,
+    palette: &Palette,
+    now: Instant,
+    width: u16,
+    section: Section,
+) -> Vec<PageRow> {
+    let now_unix = snapshot.taken_at.timestamp().max(0) as u64;
+    let item_w = width.saturating_sub(2);
+    let items: Vec<ScreenItem> = match section {
+        Section::NeedsYou => super::screen::needs_you(
+            &snapshot.alerts,
+            &snapshot.shells,
+            &snapshot.failures,
+            g,
+            now_unix,
+            item_w,
+        ),
+        Section::Chats => super::screen::chats(&snapshot.chats, g, palette, now, now_unix, item_w),
+        Section::Working => {
+            super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, item_w)
+        }
+        Section::Jobs => super::screen::jobs(&snapshot.jobs, g, snapshot.taken_at, item_w),
+        Section::Spend => super::screen::spend(&snapshot.spend, &snapshot.budget, g, item_w),
+        Section::Recent => {
+            let activity =
+                super::collapse_activity(super::filter_activity(snapshot.activity.clone(), filter));
+            super::screen::recent(&activity, item_w)
+        }
+    };
+    let mut rows = vec![PageRow {
+        line: header(snapshot, g, width),
+        target: None,
+    }];
+    if items.is_empty() {
+        return rows;
+    }
+    rows.push(heading(section));
+    rows.extend(items.into_iter().map(|item| shown(item, palette)));
+    rows
 }
 
 /// The `--once` text: the page at `width` with nothing folded but

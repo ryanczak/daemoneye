@@ -116,6 +116,8 @@ pub enum Target {
     Job(String),
     /// The chat session, by session id.
     Chat(String),
+    /// The section view: every item of one section, unfolded.
+    Section(Section),
 }
 
 /// The severity glyph and colour an `AlertBadge`'s severity draws.

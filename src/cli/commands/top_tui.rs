@@ -19,7 +19,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget};
 
-use crate::cli::commands::top::screen::Target;
+use crate::cli::commands::top::screen::{Section, Target};
 use crate::cli::commands::top::{
     AlertsPanel, ChatsPanel, IpcFetcher, TopFingerprint, fingerprint, shells_refresh,
 };
@@ -98,6 +98,10 @@ pub struct TopModel {
     pub attach_note: Option<String>,
     /// Set while a key asked for the attach view to open; the loop opens it.
     pub attach_requested: bool,
+    /// The section view Enter opened from a `… N more` row, when one is
+    /// open: the page method returns the section's rows while it lasts,
+    /// `Esc` closes it.
+    pub section: Option<Section>,
 }
 
 /// The open detail view: what it shows and the text it draws. A run's
@@ -198,6 +202,7 @@ impl TopModel {
             attach: None,
             attach_note: None,
             attach_requested: false,
+            section: None,
         };
         model.selected = model
             .page_rows()
@@ -312,6 +317,19 @@ impl TopModel {
         let Some(size) = self.size else {
             return Vec::new();
         };
+        // The section view replaces the page while one is open: the header,
+        // then that section alone with every item, no folding.
+        if let Some(section) = self.section {
+            return crate::cli::commands::top::page::section_page(
+                &self.snapshot,
+                &self.filter,
+                self.glyphs,
+                &self.palette,
+                std::time::Instant::now(),
+                size.width,
+                section,
+            );
+        }
         crate::cli::commands::top::page::page(
             &self.snapshot,
             &self.filter,
@@ -415,6 +433,10 @@ impl TopModel {
                             text: String::new(),
                         });
                     }
+                    Some(Target::Section(section)) if key.code == KeyCode::Enter => {
+                        self.section = Some(section);
+                        self.select_first();
+                    }
                     _ => {}
                 },
                 _ => {}
@@ -427,6 +449,10 @@ impl TopModel {
             KeyCode::Home | KeyCode::PageUp => self.select_first(),
             KeyCode::End | KeyCode::PageDown => self.select_last(),
             KeyCode::Char('/') => self.editing = true,
+            KeyCode::Esc if self.section.is_some() => {
+                self.section = None;
+                self.restore_selection();
+            }
             _ => {}
         }
     }

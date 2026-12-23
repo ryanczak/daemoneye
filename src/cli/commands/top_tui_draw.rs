@@ -26,12 +26,23 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         render_footer(frame, model);
         return;
     }
-    for (y, row) in model
-        .page_rows()
+    let rows = model.page_rows();
+    let start = if model.section.is_some() {
+        let sel = rows
+            .iter()
+            .position(|r| r.target.is_some() && r.target == model.selected)
+            .unwrap_or(0);
+        section_scroll(rows.len(), sel, body_h as usize)
+    } else {
+        0
+    };
+    for (y, row) in rows
         .into_iter()
+        .skip(start)
         .take(body_h as usize)
         .enumerate()
     {
+        let y = y + start;
         let selected = row.target.is_some() && row.target == model.selected;
         let line = if selected {
             row.line
@@ -49,6 +60,17 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         }
     }
     render_footer(frame, model);
+}
+
+/// The section view's scroll: the index of the page row drawn first, so the
+/// selected row stays on screen. Pure, so drawing and clamping read the
+/// same window.
+fn section_scroll(rows: usize, selected_pos: usize, visible: usize) -> usize {
+    selected_pos
+        .saturating_sub(visible.saturating_sub(1))
+        .min(selected_pos)
+        .min(rows.saturating_sub(visible.min(rows)))
+        .min(selected_pos)
 }
 
 /// The detail view: one bordered panel titled `Run <id>` over the detail
@@ -93,6 +115,10 @@ fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         open_hint.to_string(),
         "/ filter".to_string(),
     ];
+    // In the section view Esc goes back, and the hints say so.
+    if model.section.is_some() {
+        hints.insert(0, "esc back".to_string());
+    }
     if let Some(note) = &model.attach_note {
         hints.push(note.clone());
     }
