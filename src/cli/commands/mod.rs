@@ -45,11 +45,18 @@ pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
 pub use skill::{SkillCommands, run_skill};
-pub use top::page::{PageRow, once_text, page, section_page};
+pub(crate) use top::page::{
+    PageRow, once_text, page, rows_to_plain_text, section_page,
+};
+pub(crate) use top::page::{header, heading, indent, shown, tone_line};
 pub use top::screen::{
     ScreenItem, Section, Target, Tone, chats, jobs, needs_you, recent, spend, working,
 };
-pub use top::{DaemonHeader, TopFingerprint, TopRunRow, fingerprint, run_top};
+pub(crate) use top::screen::{one_line, plain};
+pub use top::{
+    AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, FailureRow, ShellsPanel, SpendPanel,
+    TopFingerprint, TopRunRow, TopSnapshot, fingerprint, run_top,
+};
 
 use chat::run_chat_inner;
 

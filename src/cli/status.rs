@@ -261,6 +261,9 @@ fn fmt_appr_denied(a: usize, d: usize) -> String {
 mod sections;
 use sections::*;
 
+#[path = "status_page.rs"]
+pub(crate) mod page;
+
 pub async fn run_status(_all: bool) -> Result<()> {
     match connect().await {
         Err(_) => {
