@@ -180,8 +180,14 @@ pub fn page(
     // Items are indented two columns, so they are built two narrower.
     let item_w = width.saturating_sub(2);
     let mut sections: Vec<(Section, Vec<ScreenItem>)> = Vec::new();
-    let needs_you =
-        super::screen::needs_you(&snapshot.alerts, &snapshot.failures, g, now_unix, item_w);
+    let needs_you = super::screen::needs_you(
+        &snapshot.alerts,
+        &snapshot.shells,
+        &snapshot.failures,
+        g,
+        now_unix,
+        item_w,
+    );
     if !needs_you.is_empty() {
         sections.push((Section::NeedsYou, needs_you));
     }

@@ -52,7 +52,14 @@ fn needs_you_lines_carry_their_tone() {
         alert("warning", "HighCPU", "fp-2"),
     ]);
     let failures = vec![failure("r1", "job:weather", "hard-fail")];
-    let items = needs_you(&alerts, &failures, glyphs("emoji"), now_unix, 120);
+    let items = needs_you(
+        &alerts,
+        &ShellsPanel::Rows(Vec::new()),
+        &failures,
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
     assert_eq!(items.len(), 3, "two alerts then a failure: {items:?}");
     assert_eq!(
         items[0].tone,
@@ -67,6 +74,7 @@ fn needs_you_lines_carry_their_tone() {
     assert_eq!(items[2].tone, Tone::Bad, "a failure reads bad: {items:?}");
     let down = needs_you(
         &AlertsPanel::DaemonDown,
+        &ShellsPanel::Rows(Vec::new()),
         &[],
         glyphs("emoji"),
         now_unix,
@@ -105,6 +113,7 @@ fn an_overdue_job_reads_overdue_and_warns() {
 fn stale_runs_failing_jobs_and_info_alerts_carry_their_tone() {
     let info = needs_you(
         &AlertsPanel::Rows(vec![alert("info", "Note", "fp-3")]),
+        &ShellsPanel::Rows(Vec::new()),
         &[],
         glyphs("emoji"),
         1_800_000_000,
@@ -147,7 +156,14 @@ fn needs_you_lists_alerts_then_failures() {
     let now_unix = 1_800_000_000;
     let alerts = AlertsPanel::Rows(vec![alert("critical", "ScrappyHighMemory", "fp-1")]);
     let failures = vec![failure("r1", "job:weather", "hard-fail")];
-    let items = needs_you(&alerts, &failures, glyphs("emoji"), now_unix, 120);
+    let items = needs_you(
+        &alerts,
+        &ShellsPanel::Rows(Vec::new()),
+        &failures,
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
     assert_eq!(items.len(), 2, "an alert then a failure: {items:?}");
     assert_eq!(items[0].section, Section::NeedsYou);
     assert_eq!(items[0].target, Some(Target::Alert("fp-1".to_string())));
@@ -178,7 +194,14 @@ fn needs_you_lists_alerts_then_failures() {
 
 #[test]
 fn a_daemon_down_alerts_panel_gives_one_line_without_a_target() {
-    let items = needs_you(&AlertsPanel::DaemonDown, &[], glyphs("emoji"), 0, 120);
+    let items = needs_you(
+        &AlertsPanel::DaemonDown,
+        &ShellsPanel::Rows(Vec::new()),
+        &[],
+        glyphs("emoji"),
+        0,
+        120,
+    );
     assert_eq!(items.len(), 1, "one daemon-down line: {items:?}");
     assert_eq!(items[0].target, None, "nothing to open: {items:?}");
     assert!(
@@ -257,11 +280,13 @@ fn working_shows_live_runs_and_busy_shells_only() {
         .collect();
     assert_eq!(
         ids,
-        vec!["live", "stale", "s1"],
-        "runs first, then the one busy shell: {ids:?}"
+        vec!["live", "stale", "s1", "s2"],
+        "runs, the busy shell, then the idle one at its prompt: {ids:?}"
     );
     assert_eq!(items[0].target, Some(Target::Run("live".to_string())));
     assert_eq!(items[2].target, Some(Target::Shell("s1".to_string())));
+    // The idle shell reads Dim and comes last, so folding hides it first.
+    assert_eq!(items[3].tone, Tone::Dim, "an idle shell reads Dim");
     let stale = text_of(&items[1].line);
     assert!(
         stale.contains("stale"),
@@ -438,7 +463,7 @@ fn section_lines_shrink_to_the_width() {
     let now_instant = std::time::Instant::now();
     for width in [120u16, 30] {
         let sections = [
-            needs_you(&alerts, &failures, g, now_unix, width),
+            needs_you(&alerts, &shells, &failures, g, now_unix, width),
             chats(&chats_panel, g, &palette(), now_instant, now_unix, width),
             working(&runs, &shells, now_unix, width),
             jobs(&jobs_rows, g, now, width),
@@ -530,7 +555,14 @@ fn chat_rows_carry_their_session_as_the_target() {
 fn the_ascii_dialects_failure_mark_is_ascii() {
     let now_unix = 1_800_000_000;
     let failures = vec![failure("r1", "job:weather", "hard-fail")];
-    let items = needs_you(&AlertsPanel::Rows(vec![]), &failures, &ASCII, now_unix, 120);
+    let items = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &ShellsPanel::Rows(Vec::new()),
+        &failures,
+        &ASCII,
+        now_unix,
+        120,
+    );
     let line = text_of(&items[0].line);
     assert!(
         line.contains(ASCII.job_failed),
@@ -566,11 +598,25 @@ fn a_lead_wider_than_the_width_is_clipped_not_dropped() {
 fn a_failure_keeps_its_subject_and_one_summary_line() {
     let mut row = failure("r1", "job:weather-digest", "hard-fail");
     row.summary = Some("disk is full\nsecond line".to_string());
-    let wide = needs_you(&AlertsPanel::Rows(vec![]), &[row.clone()], &ASCII, 0, 120);
+    let wide = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &ShellsPanel::Rows(Vec::new()),
+        &[row.clone()],
+        &ASCII,
+        0,
+        120,
+    );
     let wide = text_of(&wide[0].line);
     assert!(wide.contains("disk is full"), "the summary: {wide:?}");
     assert!(!wide.contains("second line"), "one line only: {wide:?}");
-    let narrow = needs_you(&AlertsPanel::Rows(vec![]), &[row], &ASCII, 0, 22);
+    let narrow = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &ShellsPanel::Rows(Vec::new()),
+        &[row],
+        &ASCII,
+        0,
+        22,
+    );
     let narrow = text_of(&narrow[0].line);
     assert!(
         narrow.contains("job:weather"),
@@ -623,4 +669,117 @@ fn an_idle_shell_is_listed_last_and_dim() {
         Some(Target::Shell("s-idle".to_string())),
         "an idle shell opens the attach view"
     );
+}
+
+/// A live shell whose program line reads `(blocked` gives a `NEEDS YOU`
+/// item with the shell's id, tone Warn; `(error` gives one with tone Bad; a
+/// shell whose program is done gives none. The busy shell's `Working` row
+/// shows its program line.
+#[test]
+fn a_blocked_program_needs_you() {
+    let now_unix = 1_800_000_000;
+    let shell = |id: &str, programs: Vec<String>| ShellInfo {
+        id: id.to_string(),
+        host: "local".to_string(),
+        owner: "chat:abcd1234".to_string(),
+        started_unix: now_unix - 60,
+        dedicated: false,
+        exited_unix: None,
+        last_command: None,
+        foreground: Some("running cargo test".to_string()),
+        last_line: None,
+        programs,
+        sandbox: None,
+        profile: None,
+    };
+    let blocked = shell(
+        "s1",
+        vec![
+            "Program claude (blocked permission) title: approve?".to_string(),
+            "Program vim (working)".to_string(),
+        ],
+    );
+    let errored = shell("s2", vec!["Program make (error) msg: exit 2".to_string()]);
+    let done = shell("s3", vec!["Program ls (done)".to_string()]);
+    let shells = ShellsPanel::Rows(vec![blocked, errored, done]);
+
+    // NEEDS YOU: blocked and error, each with the shell id and its line.
+    let items = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &shells,
+        &[],
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
+    assert_eq!(
+        items.len(),
+        2,
+        "one blocked and one error item, the done shell left out: {items:?}"
+    );
+    assert_eq!(
+        items[0].tone,
+        Tone::Warn,
+        "a blocked program reads Warn: {items:?}"
+    );
+    assert_eq!(
+        items[0].target,
+        Some(Target::Shell("s1".to_string())),
+        "Enter opens the shell: {items:?}"
+    );
+    let first = text_of(&items[0].line);
+    assert!(
+        first.contains("s1") && first.contains("blocked"),
+        "the item names the shell and the program line: {first:?}"
+    );
+    assert_eq!(
+        items[1].tone,
+        Tone::Bad,
+        "an error program reads Bad: {items:?}"
+    );
+    // Items come after the alerts and before the failures.
+    let failures = vec![failure("r9", "job:weather", "hard-fail")];
+    let alerts = AlertsPanel::Rows(vec![alert("warning", "HighCPU", "fp-2")]);
+    let items = needs_you(&alerts, &shells, &failures, glyphs("emoji"), now_unix, 120);
+    let texts: Vec<String> = items.iter().map(|i| text_of(&i.line)).collect();
+    let alert_pos = texts
+        .iter()
+        .position(|t| t.contains("HighCPU"))
+        .expect("the alert");
+    let blocked_pos = texts
+        .iter()
+        .position(|t| t.contains("s1"))
+        .expect("blocked");
+    let fail_pos = texts
+        .iter()
+        .position(|t| t.contains("job:weather"))
+        .expect("failure");
+    assert!(
+        alert_pos < blocked_pos && blocked_pos < fail_pos,
+        "alerts, then the program items, then the failures: {texts:?}"
+    );
+
+    // Working: the busy shell shows its first program line, clipped.
+    let work = working(&[], &shells, now_unix, 120);
+    let first = text_of(&work[0].line);
+    assert!(
+        first.contains("Program claude"),
+        "the shell's first program line is on its Working row: {first:?}"
+    );
+    // An exited shell's program lines never need the user.
+    let mut exited = shell(
+        "s4",
+        vec!["Program claude (blocked permission)".to_string()],
+    );
+    exited.exited_unix = Some(now_unix - 10);
+    let shells = ShellsPanel::Rows(vec![exited]);
+    let items = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &shells,
+        &[],
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
+    assert!(items.is_empty(), "an exited shell is left out: {items:?}");
 }

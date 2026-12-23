@@ -128,11 +128,13 @@ fn severity_glyph(severity: &str, g: &GlyphSet) -> &'static str {
     }
 }
 
-/// The `NeedsYou` section: each firing alert worst first, then today's
-/// failures, then the daemon-down mark. `now_unix` is the wall-clock second
-/// the ages tick from.
+/// The `NeedsYou` section: each firing alert worst first, then a live
+/// shell's blocked or error program reports, then today's failures, then
+/// the daemon-down mark. `now_unix` is the wall-clock second the ages tick
+/// from.
 pub fn needs_you(
     alerts: &AlertsPanel,
+    shells: &ShellsPanel,
     failures: &[FailureRow],
     g: &GlyphSet,
     now_unix: u64,
@@ -183,6 +185,34 @@ pub fn needs_you(
                     ],
                     width,
                     Some(Target::Alert(alert.fingerprint.clone())),
+                    tone,
+                ));
+            }
+        }
+    }
+    // A program that reported blocked or error needs the user before any
+    // failure does: the items come after the alerts and before the
+    // failures.
+    if let ShellsPanel::Rows(shell_rows) = shells {
+        for shell in shell_rows {
+            for line in shell_program_needs_you(shell) {
+                let (tone, glyph) = if line.contains("(error") {
+                    (Tone::Bad, g.alert_critical)
+                } else {
+                    (Tone::Warn, g.alert_warning)
+                };
+                items.push(item(
+                    Section::NeedsYou,
+                    vec![
+                        vec![one_form(
+                            vec![Span::styled(glyph.to_string(), Style::default())],
+                            rank::GLYPH,
+                        )],
+                        vec![plain(lead(&shell.id, width), rank::NAME)],
+                        vec![plain(clip_to_width(&one_line(&line), 60), rank::SUBJECT)],
+                    ],
+                    width,
+                    Some(Target::Shell(shell.id.clone())),
                     tone,
                 ));
             }
@@ -367,6 +397,30 @@ fn shell_program_line(shell: &ShellInfo) -> Option<String> {
         .programs
         .first()
         .map(|line| clip_to_width(&one_line(line), 40))
+}
+
+/// The shell's program-status lines that need the user, oldest record
+/// last: a live shell whose line reads `(blocked` or `(error` after the app
+/// name. The lines are already masked and escaped by `program_line`.
+fn shell_program_needs_you(shell: &ShellInfo) -> Vec<String> {
+    if shell.exited_unix.is_some() {
+        return Vec::new();
+    }
+    shell
+        .programs
+        .iter()
+        .filter(|line| {
+            let state = line
+                .split_once(" (")
+                .and_then(|(_, rest)| rest.split(')').next())
+                .unwrap_or_default()
+                .split(' ')
+                .next()
+                .unwrap_or_default();
+            matches!(state, "blocked" | "error")
+        })
+        .cloned()
+        .collect()
 }
 
 /// What a shell is running, or `None` when it is at its prompt, exited, or
