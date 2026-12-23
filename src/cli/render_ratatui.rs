@@ -703,8 +703,8 @@ pub(crate) mod test_support {
     }
 
     /// The live region's rows, read from the backend's buffer by the
-    /// viewport's place. `live_rows` finds the region by the input box's top
-    /// rule, which is not drawn while live output lines show.
+    /// viewport's place, where `live_rows` finds the region by the input
+    /// box's top rule.
     pub(crate) fn viewport_rows(renderer: &mut RatatuiRenderer<TestBackend>) -> Vec<String> {
         let viewport = renderer.terminal.get_frame().area();
         let buf = renderer.terminal.backend().buffer();

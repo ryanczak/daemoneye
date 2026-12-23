@@ -1,7 +1,7 @@
 # Phase 03c1: live-ticker
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~250 lines, most of them removed or rewritten tests
 **Tags:** language=rust, kind=feature, size=s
@@ -297,3 +297,29 @@ kill: (-775965): No such process
 **Commit:** acd204c7030ad6fa04d4f5eb425ccf782347ea98
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-22 (architect takeover of the review findings)
+
+The Opus review bounced the run as `false_completion`: two empty stub tests were left in, and mutation 2's pasted failure was edited by hand. The behaviour was right, so the architect took the fixes over:
+- Removed the stubs `a_multi_line_command_shows_its_first_line_removed` and `an_approved_command_is_shown_as_typed_removed` (each was `fn …() {}`).
+- Renamed `an_approved_edit_still_names_its_file` to `an_approved_edit_shows_only_the_tool` (it asserts the file is not shown), and `the_live_row_keeps_its_age_when_cut` to `the_live_row_keeps_its_elapsed_time_when_cut`.
+- `the_running_line_fits_every_width` now cuts long tool names (ASCII, CJK, mixed) at widths 8, 12, 20, 40, 80 and 200; before, every case drew `shell 0s` and tested nothing.
+- `render_ratatui.rs`'s `viewport_rows` doc comment no longer mentions live output lines.
+- The `viewer.rs` change removes `expand_tabs` from the re-export (its only caller went); the run's notes called it a reordering.
+
+Mutation 2, verbatim from the executor's own run (`/tmp/mut2.txt`):
+
+```
+thread 'cli::commands::stream::ask::stream_ask_tests::tool_output_frames_change_nothing' (761437) panicked at src/cli/commands/stream_ask_tests.rs:751:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.01s
+```
+
+After the edits: `cargo fmt --all -- --check` clean, clippy clean, `cargo test --test hygiene` 16 passed, `cargo test --lib -- cli::` 848 passed. The full four gates passed on the executor's tree before the edits.
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** escalated
+- **Bounces:** 1 (review: two stub tests and a hand-edited mutation paste), taken over by the architect
+- **Executor:** GLM-5.3-Flash (214 turns)
+- **Scope deviations:** `src/cli/viewer.rs` (an unused re-export) and `tests/hygiene_allowlist.txt` (`status_bar_tests.rs` 2008 → 2020, with a reason), both justified.
+- **Calibration:** a spec that removes tests names every one to remove and says "delete the function"; GLM left `fn …_removed() {}` stubs where it could not tell whether a test should go.

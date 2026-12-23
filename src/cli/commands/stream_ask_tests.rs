@@ -603,22 +603,17 @@ fn an_interrupt_shows_the_running_tool() {
 
 #[test]
 fn the_running_line_fits_every_width() {
-    let t = running_tool::RunningTool::new(
-        "tc1".to_string(),
-        "shell".to_string(),
-        format!("cmd {}", "x".repeat(300)),
-    );
-    let cjk = running_tool::RunningTool::new(
-        "tc2".to_string(),
-        "shell".to_string(),
-        "漢字漢字漢字漢字漢字".to_string(),
-    );
+    // The name is what gets cut, so the names are the long part; the
+    // summary never shows.
+    let t = running_tool::RunningTool::new("tc1".to_string(), "x".repeat(300), "make".to_string());
+    let cjk =
+        running_tool::RunningTool::new("tc2".to_string(), "漢".repeat(150), "make".to_string());
     let wide = running_tool::RunningTool::new(
         "tc3".to_string(),
-        "shell".to_string(),
-        ".cmd ".to_string() + &"漢".repeat(150),
+        ".cmd_".to_string() + &"漢".repeat(150),
+        "make".to_string(),
     );
-    for width in [20usize, 40, 80, 200] {
+    for width in [8usize, 12, 20, 40, 80, 200] {
         for tool in [&t, &cjk, &wide] {
             let line = tool.live_line(std::time::Instant::now(), width);
             let w = crate::cli::render_ratatui::display_width(&line);
@@ -656,7 +651,7 @@ fn the_clock_restarts_when_the_user_answers() {
 /// The row as drawn, spinner included: a name too long for it is cut with
 /// `…` and the elapsed time stays whole.
 #[test]
-fn the_live_row_keeps_its_age_when_cut() {
+fn the_live_row_keeps_its_elapsed_time_when_cut() {
     for name in [
         "shell_".to_string() + &"x".repeat(300),
         "shell_漢".repeat(75),
@@ -678,9 +673,6 @@ fn the_live_row_keeps_its_age_when_cut() {
         }
     }
 }
-
-#[test]
-fn a_multi_line_command_shows_its_first_line_removed() {}
 
 #[test]
 fn a_finish_for_another_call_leaves_the_running_tool() {
@@ -767,10 +759,7 @@ fn a_very_low_region_keeps_the_input_box() {
 }
 
 #[test]
-fn an_approved_command_is_shown_as_typed_removed() {}
-
-#[test]
-fn an_approved_edit_still_names_its_file() {
+fn an_approved_edit_shows_only_the_tool() {
     for lines in [vec![], vec!["as root via sudo".to_string()]] {
         let mut r = renderer(80, 24);
         let mut h = Harness::new();
