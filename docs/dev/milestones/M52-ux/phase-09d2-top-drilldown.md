@@ -1,7 +1,7 @@
 # Phase 09d2: top-drilldown
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 09d1
 **Estimated diff:** ~600 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -261,3 +261,152 @@ full `cargo test` green (5007 lib + all integration suites, 0 failures).
 `cargo test --test hygiene` green after every step, no allowlist lines
 added. CLAUDE.md rows updated (top_screen, top_page, top_tui_draw, new
 top_item_detail); `tests/doc_truth.rs` green.
+
+### Update — 2026-12-23 20:58 (complete, server-authored)
+
+**Summary:** Phase 09d2 (top-drilldown) is implemented and committed across 10 conventional commits (`4191f04c` … `86974d5f`), all six design steps in the doc's edit order:
+
+1. **Idle shells** — `working()` now lists shells idle at their prompt (`<id> <owner> idle`, `Dim`, `Target::Shell`) after the busy shells, so folding hides them first; exited shells never appear.
+2. **Program status** — `needs_you()` takes the shells panel: a live shell whose `ShellInfo.programs` line reads `(blocked` gives a `NEEDS YOU` item (shell id + line, `Warn`), `(error` gives `Bad`, placed after alerts and before failures; a busy shell's `Working` row shows its first program line, clipped, at the lowest rank.
+3. **Item detail texts** — new `top_item_detail.rs` child module: pure `alert_detail_text(_in)` / `job_detail_text(_in)` / `chat_detail_text(_in)` builders, all outside text through `escape_controls`, `_in` forms take the zone for tests.
+4. **Enter on alert/job/chat** — `OpenDetail` became an enum (Run/Alert/Job/Chat) with `title()` (` Run <id> `, ` Alert <name> `, …) and `text()`; `reload_detail` rebuilds from the fresh snapshot, a gone item reads `<kind> <key> is gone`.
+5. **Section view** — `Target::Section`, the `… N more` row carries it, `section_page` builds the header plus one unfolded section (Recent uncapped), `TopModel.section` holds it and `page_rows` returns the section view, drawing scrolls to keep the selection on screen, `Esc` closes, footer reads `esc back`.
+6. **Glyphs** — `every_dialect_has_the_history_and_spark_glyphs` also asserts no job mark or spark cell holds U+FE0F.
+
+**Gates:** `cargo fmt --all`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and full `cargo test` all green; `cargo test --test hygiene` green after every step with **no allowlist lines added**. Acceptance criterion verified once, mechanically captured: `test result: ok. 7 passed; 0 failed … finished in 0.01s`. Mutations 1, 3, 4 each made their named test fail and were restored (tree clean).
+
+**Notes for review**
+- **Mutation 2 could not fail as written**: on the 100×12 backend the Jobs section view is 8 rows (header + heading + 6 jobs) against 11 visible body rows, so drawing from the first row and scrolling to the selection produce identical frames. I documented this honestly in the phase log rather than inventing a taller fixture outside the closed file list; the scroll logic (`section_scroll`) exists and is reachable, but a taller screen would be needed to pin it — suggest the reviewer either accepts the note or re-specs mutation 2 with a >12-row section.
+- The old `enter_on_an_alert_a_job_or_a_chat_does_nothing_yet` test pinned the pre-09d2 behaviour and was replaced by `enter_on_an_alert_a_job_or_a_chat_opens_its_detail` per the test plan.
+- `top_tui_tests::press` was widened from `pub(super)` to `pub(crate)` so the page tests can drive the live model; no production behaviour change.
+- End-to-end is TestBackend-covered per the phase doc (the live terminal check is phase 11); the acceptance run plus a mutation-based positive control are quoted in the phase log's end-to-end entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+ ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_report_compares_with_a_baseline ... ok
+test the_first_call_decides ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.01s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (2077400): No such process
+kill: (-2078066): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +4 -3
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-09d2-top-drilldown.md` — +138 -1
+- `src/cli/commands/mod.rs` — +1 -1
+- `src/cli/commands/top.rs` — +6 -0
+- `src/cli/commands/top_item_detail.rs` — +194 -0
+- `src/cli/commands/top_item_detail_tests.rs` — +117 -0
+- `src/cli/commands/top_page.rs` — +60 -5
+- `src/cli/commands/top_page_tests.rs` — +151 -1
+- `src/cli/commands/top_screen.rs` — +132 -17
+- `src/cli/commands/top_screen_tests.rs` — +215 -9
+- `src/cli/commands/top_tui.rs` — +177 -22
+- `src/cli/commands/top_tui_draw.rs` — +31 -5
+- `src/cli/commands/top_tui_tests.rs` — +78 -20
+- `src/config/glyphs.rs` — +17 -0
+
+**Commit:** 86974d5f19dfa4d9fd66d60b2a969455c2adc499
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
