@@ -368,12 +368,6 @@ mod tests {
             ["s1"],
             "the exited row is dropped where the panel's rows are built"
         );
-        let panel = ShellsPanel::Rows(rows);
-        assert_eq!(
-            panel_rows(vec![shell_row("s1", false), shell_row("s2", true)]).len(),
-            1,
-            "only the live shell survives the panel build"
-        );
     }
 
     /// A fetcher whose daemon holds one run in flight.

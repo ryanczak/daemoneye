@@ -765,7 +765,6 @@ pub use detail::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::AlertBadge;
 
     fn row(id: &str, running: bool) -> (TopRunRow, DateTime<Utc>, bool) {
         (

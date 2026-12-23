@@ -1,13 +1,10 @@
 use super::*;
-use crate::cli::commands::top::page::PageRow;
 use crate::cli::commands::top::{
     ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, Liveness, ShellFetcher,
     ShellsPanel, SpendPanel, TopRunRow, TopSnapshot,
 };
 use chrono::{DateTime, Utc};
 use ratatui::backend::TestBackend;
-use std::cell::RefCell;
-use std::collections::VecDeque;
 
 pub(super) fn row(id: &str, l: Liveness) -> TopRunRow {
     TopRunRow {
@@ -184,27 +181,6 @@ pub(super) fn job(name: &str) -> crate::cli::commands::top::JobRow {
         next_run: Some(taken_at + chrono::Duration::hours(1)),
         last_error: None,
         history: vec![crate::cli::commands::top::JobOutcome::Ok],
-    }
-}
-
-/// A chat row for the `Chats` section.
-pub(super) fn chat_row(session: &str) -> crate::ipc::ChatRow {
-    crate::ipc::ChatRow {
-        session: session.to_string(),
-        model: "glm-5".to_string(),
-        turn: 1,
-        name: None,
-        prompt_tokens: 0,
-        context_window: 0,
-        cost_usd: 0.1,
-        has_untracked: false,
-        busy: false,
-        attached: false,
-        started_unix: 0,
-        shells: 0,
-        background: 0,
-        sandboxes: 0,
-        approvals: crate::ipc::ApprovalState::default(),
     }
 }
 

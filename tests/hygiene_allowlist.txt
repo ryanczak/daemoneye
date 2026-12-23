@@ -143,5 +143,3 @@ fn src/daemon/executor/dispatch_artifacts.rs dispatch 158
 # shell_exec.rs 10 lines over its cap, and the launch test's new assertion
 # adds 11 test lines to shell_exec_tests.rs.
 file src/daemon/executor/shell_exec.rs 810
-# M52 09b3: TopSnapshot and DiskPanels gained the jobs, failures and spend panels; the TUI test file's snapshot helper and apply_disk test carry them.
-test src/cli/commands/top_tui_tests.rs 2012
