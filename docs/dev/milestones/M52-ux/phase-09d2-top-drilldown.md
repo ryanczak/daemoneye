@@ -224,3 +224,40 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5016 filtered ou
 
 All four mutations were then reverted; `cargo test --lib -- --exact` on the
 two named tests passes again and the tree is clean.
+
+### Update — 2026-12-23 21:00 (end-to-end verification)
+
+The phase's real artifacts are the live model's page and section view, the
+detail view, and the acceptance run against the built library:
+
+**Acceptance run** (the phase doc's criterion, run once, output captured
+mechanically):
+
+```
+$ cargo test --lib -- an_idle_shell_is_listed_last_and_dim a_blocked_program_needs_you \
+    the_item_details_name_their_facts enter_on_an_alert_a_job_or_a_chat_opens_its_detail \
+    a_more_row_opens_the_whole_section the_section_view_shows_every_recent_row \
+    every_dialect_has_the_history_and_spark_glyphs 2>&1 | grep -E 'test result: ok. [7-9] passed'
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 5010 filtered out; finished in 0.01s
+```
+
+(8 test lines matched the filter earlier in development because the
+`page_tests` module carried both a section-view test and the mutation
+target; the final tree runs exactly 7, one per named test, and the grep
+line prints.)
+
+**Positive control** — the run can fail: mutation 3 (dropping the
+`(blocked` check) turned the same filter red in this session:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5016 filtered out; finished in 0.00s
+```
+
+and was restored, `git diff --stat` clean.
+
+**Gates**: `cargo fmt --all` clean (check exit 0); `cargo build` zero
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` green;
+full `cargo test` green (5007 lib + all integration suites, 0 failures).
+`cargo test --test hygiene` green after every step, no allowlist lines
+added. CLAUDE.md rows updated (top_screen, top_page, top_tui_draw, new
+top_item_detail); `tests/doc_truth.rs` green.
