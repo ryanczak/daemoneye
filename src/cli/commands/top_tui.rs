@@ -20,7 +20,9 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget};
 
 use crate::cli::commands::top::screen::Target;
-use crate::cli::commands::top::{IpcFetcher, TopFingerprint, fingerprint, shells_refresh};
+use crate::cli::commands::top::{
+    AlertsPanel, ChatsPanel, IpcFetcher, TopFingerprint, fingerprint, shells_refresh,
+};
 use crate::cli::palette::Palette;
 use crate::cli::status_glyphs::GlyphSet;
 use crate::ipc::Response;
@@ -98,18 +100,69 @@ pub struct TopModel {
     pub attach_requested: bool,
 }
 
-/// The open detail view: which run it shows and the text it draws — the
-/// heading, the record or running state, the end state and the log tail, or
-/// the vanished line when the run's turn log is no longer on disk. The text
-/// is rendered once per load, so scroll clamping and drawing read the same
-/// lines.
-pub struct OpenDetail {
-    /// The open run's id.
-    pub id: crate::daemon::run::RunId,
-    /// The text the detail panel draws, line-broken.
-    pub text: String,
+/// The open detail view: what it shows and the text it draws. A run's
+/// detail reads the disk (the heading, the record or running state, the end
+/// state and the log tail, or the vanished line when the run's turn log is
+/// no longer on disk); an alert, a job or a chat builds its text from the
+/// snapshot, and a refresh rebuilds it — a gone item reads
+/// `<kind> <key> is gone`. The text is rendered once per load, so scroll
+/// clamping and drawing read the same lines.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OpenDetail {
+    /// A run's detail, read from disk.
+    Run {
+        /// The open run's id.
+        id: crate::daemon::run::RunId,
+        /// The text the detail panel draws, line-broken.
+        text: String,
+    },
+    /// An alert's detail, by fingerprint.
+    Alert {
+        /// The alert's name, for the title.
+        name: String,
+        /// The alert's fingerprint.
+        key: String,
+        /// The text the detail panel draws, line-broken.
+        text: String,
+    },
+    /// A job's detail, by name.
+    Job {
+        /// The job's name.
+        key: String,
+        /// The text the detail panel draws, line-broken.
+        text: String,
+    },
+    /// A chat's detail, by session id.
+    Chat {
+        /// The chat's session id.
+        key: String,
+        /// The text the detail panel draws, line-broken.
+        text: String,
+    },
 }
 
+impl OpenDetail {
+    /// The bordered title: ` Run <id> `, ` Alert <name> `, ` Job <name> `,
+    /// or ` Chat <name or session> `.
+    pub fn title(&self) -> String {
+        match self {
+            OpenDetail::Run { id, .. } => format!(" Run {id} "),
+            OpenDetail::Alert { name, .. } => format!(" Alert {name} "),
+            OpenDetail::Job { key, .. } => format!(" Job {key} "),
+            OpenDetail::Chat { key, .. } => format!(" Chat {key} "),
+        }
+    }
+
+    /// The text the detail panel draws.
+    pub fn text(&self) -> &str {
+        match self {
+            OpenDetail::Run { text, .. }
+            | OpenDetail::Alert { text, .. }
+            | OpenDetail::Job { text, .. }
+            | OpenDetail::Chat { text, .. } => text,
+        }
+    }
+}
 impl TopModel {
     /// The model over `snapshot`, in the emoji glyph set and a 16-colour
     /// palette — the test seam; the live loop resolves the real glyphs
@@ -162,14 +215,71 @@ impl TopModel {
         self.detail_top = 0;
     }
 
-    /// Re-read an open detail from disk: the fresh row, record and log, the
-    /// text re-rendered. The scroll offset is left for
+    /// Open the detail view on an alert, a job or a chat: its fresh text is
+    /// built from the snapshot, scrolled to the top.
+    fn open_item_detail(&mut self, d: OpenDetail) {
+        self.detail = Some(self.reload_one(d));
+        self.detail_top = 0;
+    }
+
+    /// Re-read an open detail: a run's from disk, an alert's, a job's or a
+    /// chat's from the fresh snapshot. The scroll offset is left for
     /// [`Self::clamp_offsets`] to clamp. A run whose turn log has gone off
-    /// disk draws the vanished line instead of panicking.
+    /// disk draws the vanished line instead of panicking; an item the fresh
+    /// snapshot no longer holds reads `<kind> <key> is gone`.
     pub fn reload_detail(&mut self) {
-        let Some(d) = &self.detail else { return };
-        let id = d.id.clone();
-        self.detail = Some(self.load_detail(id));
+        let Some(d) = self.detail.clone() else { return };
+        self.detail = Some(self.reload_one(d));
+    }
+
+    /// One open detail's fresh text.
+    fn reload_one(&self, d: OpenDetail) -> OpenDetail {
+        match d {
+            OpenDetail::Run { id, .. } => self.load_detail(id),
+            OpenDetail::Alert { name, key, .. } => {
+                let found = match &self.snapshot.alerts {
+                    AlertsPanel::Rows(alerts) => {
+                        alerts.iter().find(|a| a.fingerprint == key).cloned()
+                    }
+                    AlertsPanel::DaemonDown => None,
+                };
+                let text = match &found {
+                    Some(alert) => crate::cli::commands::top::alert_detail_text(
+                        alert,
+                        self.snapshot.taken_at.timestamp(),
+                    ),
+                    None => format!("alert {key} is gone"),
+                };
+                // The title names the alert when the snapshot still holds
+                // it; a gone alert titles by its fingerprint.
+                let name = found.map_or(name, |a| a.name);
+                OpenDetail::Alert { name, key, text }
+            }
+            OpenDetail::Job { key, .. } => {
+                let text = match self.snapshot.jobs.iter().find(|j| j.name == key) {
+                    Some(job) => crate::cli::commands::top::job_detail_text(
+                        job,
+                        &self.snapshot.runs,
+                        self.snapshot.taken_at,
+                    ),
+                    None => format!("job {key} is gone"),
+                };
+                OpenDetail::Job { key, text }
+            }
+            OpenDetail::Chat { key, .. } => {
+                let text = match &self.snapshot.chats {
+                    ChatsPanel::Rows(chats) => match chats.iter().find(|c| c.session == key) {
+                        Some(chat) => crate::cli::commands::top::chat_detail_text(
+                            chat,
+                            self.snapshot.taken_at.timestamp(),
+                        ),
+                        None => format!("chat {key} is gone"),
+                    },
+                    ChatsPanel::DaemonDown => format!("chat {key} is gone"),
+                };
+                OpenDetail::Chat { key, text }
+            }
+        }
     }
 
     /// Load one run's detail text from disk. Private: opening and reloading
@@ -192,7 +302,7 @@ impl TopModel {
             ),
             _ => format!("run {id} is no longer on disk"),
         };
-        OpenDetail { id, text }
+        OpenDetail::Run { id, text }
     }
 
     /// The page's rows at the stored size: one per terminal row, the last
@@ -286,6 +396,25 @@ impl TopModel {
                             self.open_detail(id);
                         }
                     }
+                    Some(Target::Alert(target)) if key.code == KeyCode::Enter => {
+                        self.open_item_detail(OpenDetail::Alert {
+                            name: target.clone(),
+                            key: target,
+                            text: String::new(),
+                        });
+                    }
+                    Some(Target::Job(target)) if key.code == KeyCode::Enter => {
+                        self.open_item_detail(OpenDetail::Job {
+                            key: target,
+                            text: String::new(),
+                        });
+                    }
+                    Some(Target::Chat(target)) if key.code == KeyCode::Enter => {
+                        self.open_item_detail(OpenDetail::Chat {
+                            key: target,
+                            text: String::new(),
+                        });
+                    }
                     _ => {}
                 },
                 _ => {}
@@ -357,7 +486,7 @@ impl TopModel {
     /// detail view's height, after a key or a refresh.
     pub fn clamp_offsets(&mut self) {
         if let Some(detail) = &self.detail {
-            let lines = detail.text.lines().count();
+            let lines = detail.text().lines().count();
             self.detail_top = self
                 .detail_top
                 .min(self.last_window_top(lines, self.detail_height()));
@@ -369,7 +498,7 @@ impl TopModel {
     fn detail_lines(&self) -> usize {
         self.detail
             .as_ref()
-            .map(|d| d.text.lines().count())
+            .map(|d| d.text().lines().count())
             .unwrap_or(0)
     }
 

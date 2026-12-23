@@ -766,6 +766,7 @@ pub use detail::*;
 /// snapshot, a child of `top` like `top_screen`.
 #[path = "top_item_detail.rs"]
 pub(crate) mod item_detail;
+pub use item_detail::{alert_detail_text, chat_detail_text, job_detail_text};
 
 #[cfg(test)]
 #[path = "top_detail_tests.rs"]

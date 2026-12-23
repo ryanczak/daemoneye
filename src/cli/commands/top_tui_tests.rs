@@ -409,25 +409,80 @@ fn enter_does_nothing_while_editing_or_with_no_selection() {
 }
 
 #[test]
-fn enter_on_an_alert_a_job_or_a_chat_does_nothing_yet() {
+/// Enter on an alert, a job or a chat opens its detail with the matching
+/// title; after a refresh that removes the item, the open detail reads
+/// `is gone`.
+#[test]
+fn enter_on_an_alert_a_job_or_a_chat_opens_its_detail() {
+    // Alert.
     let mut snap = snapshot(vec![]);
     snap.alerts = AlertsPanel::Rows(vec![badge("critical", "DiskFull", "fp-1")]);
     let mut model = TopModel::new(snap);
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
     assert_eq!(model.selected, Some(Target::Alert("fp-1".to_string())));
     press(&mut model, KeyCode::Enter);
+    let detail = model.detail.as_ref().expect("the alert's detail opened");
+    assert_eq!(detail.title(), " Alert DiskFull ", "the alert's title");
     assert!(
-        model.detail.is_none() && !model.attach_requested,
-        "an alert's Enter does nothing in this phase"
+        detail.text().contains("fingerprint: fp-1"),
+        "the text names the alert's facts: {}",
+        detail.text()
     );
+
+    // Job.
     let mut snap = snapshot(vec![]);
     snap.jobs = vec![job("weather")];
     let mut model = TopModel::new(snap);
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
     press(&mut model, KeyCode::Enter);
+    let detail = model.detail.as_ref().expect("the job's detail opened");
+    assert_eq!(detail.title(), " Job weather ", "the job's title");
+    assert!(detail.text().contains("name: weather"), "{}", detail.text());
+
+    // Chat: an unnamed chat titles by its session.
+    let mut snap = snapshot(vec![]);
+    snap.chats = ChatsPanel::Rows(vec![crate::ipc::ChatRow {
+        session: "abcdefabcdefabcd".to_string(),
+        model: "glm-5".to_string(),
+        turn: 1,
+        name: None,
+        prompt_tokens: 0,
+        context_window: 0,
+        cost_usd: 0.1,
+        has_untracked: false,
+        busy: false,
+        attached: false,
+        started_unix: 0,
+        shells: 0,
+        background: 0,
+        sandboxes: 0,
+        approvals: crate::ipc::ApprovalState::default(),
+    }]);
+    let mut model = TopModel::new(snap);
+    model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
+    press(&mut model, KeyCode::Enter);
+    let detail = model.detail.as_ref().expect("the chat's detail opened");
+    assert_eq!(
+        detail.title(),
+        " Chat abcdefabcdefabcd ",
+        "an unnamed chat titles by session"
+    );
     assert!(
-        model.detail.is_none() && !model.attach_requested,
-        "a job's Enter does nothing in this phase"
+        detail
+            .text()
+            .contains("daemoneye chat --resume abcdefabcdefabcd"),
+        "{}",
+        detail.text()
+    );
+
+    // A refresh that removes the item: the open detail reads `is gone`.
+    model.snapshot.chats = ChatsPanel::Rows(Vec::new());
+    model.reload_detail();
+    let detail = model.detail.as_ref().expect("the detail stays open");
+    assert!(
+        detail.text().contains("chat abcdefabcdefabcd is gone"),
+        "the gone item's detail says so: {}",
+        detail.text()
     );
 }
 
@@ -630,16 +685,20 @@ fn enter_on_a_run_opens_its_detail() {
     select_run(&mut model, DETAIL_ID);
     press(&mut model, KeyCode::Enter);
     let detail = model.detail.as_ref().expect("the detail opened");
-    assert_eq!(detail.id, detail_id(), "the detail names the selected run");
-    assert!(
-        detail.text.contains(DETAIL_ID),
-        "the heading names the run: {:?}",
-        detail.id
+    assert_eq!(
+        detail.title(),
+        format!(" Run {} ", detail_id()),
+        "the detail names the selected run"
     );
     assert!(
-        detail.text.contains("note-000") && detail.text.contains("note-001"),
+        detail.text().contains(DETAIL_ID),
+        "the heading names the run: {:?}",
+        detail.title()
+    );
+    assert!(
+        detail.text().contains("note-000") && detail.text().contains("note-001"),
         "the log tail is in the text: {:?}",
-        detail.id
+        detail.title()
     );
     assert_eq!(model.detail_top, 0, "the view opens at the top");
 }
@@ -648,7 +707,7 @@ fn enter_on_a_run_opens_its_detail() {
 fn the_detail_draws_inside_its_border_above_the_footer() {
     let mut model = TopModel::new(snapshot(vec![row(DETAIL_ID, Liveness::Done)]));
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
-    model.detail = Some(OpenDetail {
+    model.detail = Some(OpenDetail::Run {
         id: detail_id(),
         text: format!("{DETAIL_ID}  ghost  disk-full-l4\nstatus: running"),
     });
@@ -683,7 +742,7 @@ fn detail_scroll_clamps_at_both_ends() {
         .join("\n");
     let mut model = TopModel::new(snapshot(vec![row(DETAIL_ID, Liveness::Done)]));
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
-    model.detail = Some(OpenDetail {
+    model.detail = Some(OpenDetail::Run {
         id: detail_id(),
         text,
     });
@@ -701,7 +760,7 @@ fn detail_scroll_clamps_at_both_ends() {
     assert_eq!(model.detail_top, 23, "↓ past the end stays");
     press(&mut model, KeyCode::Up);
     assert_eq!(model.detail_top, 22, "one ↑ moves one line back");
-    model.detail = Some(OpenDetail {
+    model.detail = Some(OpenDetail::Run {
         id: detail_id(),
         text: "one\ntwo\nthree".to_string(),
     });
@@ -737,10 +796,10 @@ fn detail_refresh_keeps_the_scroll_and_survives_a_vanished_run() {
     let detail = model.detail.as_ref().expect("the detail stays open");
     assert!(
         detail
-            .text
+            .text()
             .contains(&format!("run {DETAIL_ID} is no longer on disk")),
         "a vanished run draws the message, not a panic: {}",
-        detail.text
+        detail.text()
     );
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal
@@ -755,7 +814,7 @@ fn panel_keys_do_nothing_in_the_detail() {
         row("r02", Liveness::Done),
     ]));
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
-    model.detail = Some(OpenDetail {
+    model.detail = Some(OpenDetail::Run {
         id: detail_id(),
         text: "heading\nbody".to_string(),
     });
@@ -800,7 +859,7 @@ fn esc_closes_the_detail_and_keeps_the_selection() {
 #[test]
 fn the_detail_view_draws_at_tiny_sizes_without_panicking() {
     let mut model = TopModel::new(snapshot(vec![row(DETAIL_ID, Liveness::Done)]));
-    model.detail = Some(OpenDetail {
+    model.detail = Some(OpenDetail::Run {
         id: detail_id(),
         text: format!("{DETAIL_ID}  ghost  disk-full-l4\nno run record yet"),
     });
@@ -1022,8 +1081,8 @@ fn apply_disk_keeps_taken_at_follow_and_the_selection() {
     );
     let detail = model.detail.as_ref().expect("the detail stays open");
     assert!(
-        detail.text.contains("note-002"),
+        detail.text().contains("note-002"),
         "the open detail reloaded from disk: {}",
-        detail.text
+        detail.text()
     );
 }

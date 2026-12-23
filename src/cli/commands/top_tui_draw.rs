@@ -58,17 +58,17 @@ fn draw_detail(frame: &mut ratatui::Frame<'_>, model: &TopModel, detail: &OpenDe
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(Line::styled(
-            format!(" Run {} ", detail.id),
+            detail.title(),
             Style::default().add_modifier(Modifier::BOLD),
         ));
     let rect = ratatui::layout::Rect::new(0, 0, frame.area().width, body_h);
     let inner = block.inner(rect);
     block.render(rect, frame.buffer_mut());
     let inner_h = inner.height as usize;
-    let total = detail.text.lines().count();
+    let total = detail.text().lines().count();
     let start = model.detail_top.min(total.saturating_sub(inner_h));
     let lines: Vec<Line<'_>> = detail
-        .text
+        .text()
         .lines()
         .skip(start)
         .take(inner_h)
