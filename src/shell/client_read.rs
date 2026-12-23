@@ -67,20 +67,6 @@ impl OutputCutter {
         }
     }
 
-    /// The end of `buf` that the live tail is cut from: what the command has
-    /// printed, without the echo of the typed line that comes before the begin
-    /// marker. When that is over [`LIVE_WINDOW_BYTES`], the rest of the line
-    /// the cut falls in is left out, because half a secret cannot be masked.
-    fn live_window<'b>(&self, buf: &'b [u8]) -> &'b [u8] {
-        let printed = self.head_end.map_or(&[][..], |begun| &buf[begun..]);
-        if printed.len() <= LIVE_WINDOW_BYTES {
-            return printed;
-        }
-        let window = &printed[printed.len() - LIVE_WINDOW_BYTES..];
-        let line_end = window.iter().position(|b| matches!(b, b'\n' | b'\r'));
-        line_end.map_or(&[], |at| &window[at + 1..])
-    }
-
     fn find_head(&mut self, buf: &[u8]) {
         if self.head_end.is_some() {
             return;
@@ -136,9 +122,6 @@ impl OutputCutter {
         Some(())
     }
 }
-
-/// The most of one command's output that is published while it runs.
-const LIVE_WINDOW_BYTES: usize = 64 * 1024;
 
 /// Handle a timeout slice in [`read_to_marker`]: poll whether the shell has
 /// exited or paused, extend `deadline` if paused, or type Ctrl-C into the PTY
@@ -358,9 +341,6 @@ where
 /// connection's write half while the read loop runs — the [`PromptReply`] on
 /// each chunk comes from `on_chunk`, which sees the accumulated output
 /// lossy-decoded.
-///
-/// `live` is given [`OutputCutter::live_window`] after every chunk. It is a
-/// snapshot, so a slow receiver never slows the read.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn read_to_marker<W, F, Fut>(
     reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
@@ -370,7 +350,6 @@ pub(super) async fn read_to_marker<W, F, Fut>(
     timeout: Duration,
     writer: &mut W,
     on_chunk: &mut F,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<CommandOutcome>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
@@ -486,13 +465,6 @@ where
                         return Ok(outcome);
                     }
                 }
-                if let Some(live) = live {
-                    let window = cutter.live_window(&buf);
-                    live.send_modify(|shown| {
-                        shown.clear();
-                        shown.extend_from_slice(window);
-                    });
-                }
                 if let Some(held) = &mut held {
                     held.extend();
                 }
@@ -536,23 +508,18 @@ where
 }
 
 #[cfg(test)]
-mod live_window_tests {
+mod cutter_head_tests {
     use super::*;
 
     #[test]
-    fn a_live_window_starts_after_the_echo_and_at_a_whole_line() {
+    fn find_head_stops_after_the_begin_marker() {
         let nonce = Nonce::new();
         let mut cutter = OutputCutter::new(OUTPUT_CAP, &nonce);
         let mut buf = Vec::new();
         cutter.absorb(&mut buf, b"$ printf ...; { echo hi\r\n", &mut 0);
-        assert_eq!(cutter.live_window(&buf), b"", "only the echo so far");
         cutter.absorb(&mut buf, &begin_marker(&nonce), &mut 0);
         cutter.absorb(&mut buf, b"\r\nhi\r\n", &mut 0);
-        assert_eq!(cutter.live_window(&buf), b"\r\nhi\r\n");
-        // A line longer than the window, then a whole one.
-        cutter.absorb(&mut buf, &b"S".repeat(2 * LIVE_WINDOW_BYTES), &mut 0);
-        assert_eq!(cutter.live_window(&buf), b"", "no whole line in it");
-        cutter.absorb(&mut buf, b"SSS\r\nlast\r\n", &mut 0);
-        assert_eq!(cutter.live_window(&buf), b"\nlast\r\n");
+        let text = String::from_utf8_lossy(&buf);
+        assert!(text.contains("hi"), "the printed line is kept: {text:?}");
     }
 }

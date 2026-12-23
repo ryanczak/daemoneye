@@ -22,8 +22,8 @@ use crate::shell::PromptReply;
 use crate::shell::{
     CommandOutcome, Foreground, MetaIndex, Owner, PROBE_TIMEOUT, ShellId, ShellRegistry,
     await_ready, host_entry_or_bare, marker_shell_name, master_running, meta_path_for, now_unix,
-    probe_foreground, run_command_with_prompts_and_live, shell_for_owner, socket_path,
-    spawn_for_on_host, which_ssh, with_shells,
+    probe_foreground, run_command_with_prompts, shell_for_owner, socket_path, spawn_for_on_host,
+    which_ssh, with_shells,
 };
 use crate::shell::{CommandRecord, marked_inner_range};
 use anyhow::Context as _;
@@ -93,18 +93,10 @@ async fn run_plain(
     marker: &str,
     applied_timeout: Duration,
     before: Option<u64>,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
     let never_answer = |_: &str| std::future::ready(PromptReply::Wait);
-    let result = run_command_with_prompts_and_live(
-        socket,
-        typed,
-        marker,
-        applied_timeout,
-        never_answer,
-        live,
-    )
-    .await;
+    let result =
+        run_command_with_prompts(socket, typed, marker, applied_timeout, never_answer).await;
     match result {
         Ok(outcome) => return finish_run(reg, cmd, id, &outcome, before).await,
         Err(e) => {
@@ -180,10 +172,10 @@ fn applied_timeout_secs(timeout_secs: Option<u64>) -> Duration {
     Duration::from_secs(secs)
 }
 
-/// The entry point `executor/mod.rs` calls with a pub/sub transport. `cmd` is
-/// the plain command: whether it needs a sudo prompt and which sentinel it
-/// gets is decided here, and the non-sudo result is byte-identical to the
-/// historical no-transport run (`prompts: None`).
+/// The run path for a foreground `run_terminal_command`: the sudo prompt
+/// round-trips over the caller's transport when the command names sudo, the
+/// plain result is byte-identical to the historical no-transport run
+/// (`prompts: None`).
 ///
 /// The prompt round-trips `Response::CredentialPrompt` →
 /// `Request::CredentialResponse` over the caller's transport, exactly as the
@@ -199,44 +191,6 @@ pub(crate) async fn run_in_shell_with_prompts<'p, C, F, Fut>(
     prompt_id: &str,
     client: &'p mut C,
     host: crate::host::HostId,
-    spawn: F,
-) -> anyhow::Result<(ShellId, ShellRunResult)>
-where
-    C: super::client::ToolClient + 'p,
-    F: FnOnce(ShellId) -> Fut,
-    Fut: std::future::Future<Output = anyhow::Result<()>>,
-{
-    run_in_shell_with_prompts_and_live(
-        reg,
-        owner,
-        cmd,
-        max_per_owner,
-        shell,
-        timeout_secs,
-        prompt_id,
-        client,
-        host,
-        None,
-        spawn,
-    )
-    .await
-}
-
-/// [`run_in_shell_with_prompts`], with the run's output tail published to
-/// `live` as it arrives (M52 03a). `None` is `run_in_shell_with_prompts`
-/// exactly.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_in_shell_with_prompts_and_live<'p, C, F, Fut>(
-    reg: &ShellRegistry,
-    owner: Owner,
-    cmd: &str,
-    max_per_owner: u32,
-    shell: Option<&str>,
-    timeout_secs: Option<u64>,
-    prompt_id: &str,
-    client: &'p mut C,
-    host: crate::host::HostId,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
     spawn: F,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
@@ -263,7 +217,6 @@ where
         false,
         prompts,
         host,
-        live,
         spawn,
     )
     .await
@@ -296,7 +249,6 @@ where
         true,
         None::<SudoPromptArgs<'_, super::client::NoClient>>,
         host,
-        None,
         spawn,
     )
     .await
@@ -552,7 +504,6 @@ async fn run_in_shell_core<'p, C, F, Fut>(
     interactive: bool,
     prompts: Option<SudoPromptArgs<'p, C>>,
     host: crate::host::HostId,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
     spawn: F,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
@@ -643,7 +594,6 @@ where
             &marker,
             applied_timeout,
             before,
-            live,
         )
         .await
         .map(marked);
@@ -657,7 +607,6 @@ where
         prompts,
         record_host.as_str(),
         SudoShell::of(local_shell),
-        live,
     )
     .await;
     match outcome {
@@ -841,7 +790,7 @@ mod auth;
 // The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
 use auth::*;
 pub(super) use auth::{
-    back_at_prompt, credential_round_trip, ensure_connected, index_command_output, scrub_answers,
+    back_at_prompt, credential_round_trip, ensure_connected, index_command_output,
     spawn_sudo_command,
 };
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.

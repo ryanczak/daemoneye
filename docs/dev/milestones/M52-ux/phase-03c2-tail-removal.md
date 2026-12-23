@@ -1,7 +1,7 @@
 # Phase 03c2: tail-removal
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03c1
 **Estimated diff:** ~400 lines removed, ~40 added
 **Tags:** language=rust, kind=refactor, size=s
@@ -70,3 +70,71 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 02:31 (started)
+
+Task list (edit order):
+1. Delete `src/daemon/executor/live_output.rs` and its `mod` line.
+2. `drive_run_with_live_output` → `drive_run` in `src/daemon/executor/client.rs`: drop the tail ticker, `shown`/`typed`, `credential_in`, `asked`, the `live` receiver; rewrite the doc comment.
+3. Drop the `watch::channel` at both `dispatch_foreground.rs` call sites; swap the replacement test in.
+4. Remove the `live` parameter from `run_in_shell_with_prompts_and_live` (`shell_exec.rs`), `run_command_with_prompts_and_live` (`shell/client.rs`), and `read_to_marker` (`shell/client_read.rs`); drop `OutputCutter::live_window` and its tests; merge `…_and_live` into the plain siblings.
+5. Delete the tests that pin the tail (`a_running_command_sends_its_last_lines`, `a_question_holds_back_the_tail_but_not_the_keepalive`, `an_echoed_password_is_not_in_the_live_lines`, `a_foreground_command_shows_its_output_as_it_runs`, the `live_lines` helper); adjust the three survivors to the new signature.
+6. Add `a_long_run_still_sends_keepalives` (`client.rs`).
+7. Rewrite `Response::ToolOutput`'s doc comment in `src/ipc.rs`.
+8. Update `tests/hygiene_allowlist.txt` as the hygiene gate directs.
+9. `CLAUDE.md`: delete the `live_output.rs` row, rewrite the `client.rs` row, check `shell/client.rs`.
+10. Gates, mutation checks, end-to-end evidence, commit.
+
+### Update — 2026-12-23 03:05 (end-to-end verification)
+
+All six acceptance criteria, run from `bash -c`, one pass (evidence captured
+from the actual runs this session):
+
+1. The two named tests exist:
+```
+$ for t in a_foreground_command_sends_no_tool_output a_long_run_still_sends_keepalives; do grep -rqE "fn $t\b" src tests || echo "missing: $t"; done
+(no output)
+```
+2. `live_output.rs` is gone:
+```
+$ test -e src/daemon/executor/live_output.rs && echo present
+(no output)
+```
+3. No tail identifiers remain:
+```
+$ grep -rnE "live_output|drive_run_with_live_output|_and_live\b|live_window|LIVE_TAIL_PERIOD" src CLAUDE.md
+(no output)
+```
+4. No daemon code sends the frame:
+```
+$ grep -rn "client.send(Response::ToolOutput" src/daemon
+(no output)
+```
+5. The variant stays for old peers:
+```
+$ grep -c "ToolOutput {" src/ipc.rs
+1
+```
+6. The four gates exit 0:
+```
+$ cargo fmt --all -- --check  → exit 0
+$ cargo build                 → Finished `dev` profile, no warnings
+$ cargo clippy --all-targets --all-features -- -D warnings → Finished, no warnings
+$ cargo test                  → 4984 passed; 0 failed (lib) + all integration suites ok
+```
+
+Mutation checks (each run once under `timeout 300`, file copied first and
+restored, confirmed with `cmp`):
+
+1. `Response::ToolOutput` sent before returning in `drive_run`:
+```
+test daemon::executor::dispatch_foreground::approved_path_tests::a_foreground_command_sends_no_tool_output ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4993 filtered out
+```
+2. Keepalive send removed from `drive_run`'s keepalive arm:
+```
+test daemon::executor::client::tests::a_long_run_still_sends_keepalives ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4993 filtered out
+```
+Both mutations were reverted and confirmed byte-identical to the committed
+state with `cmp` before the gates above were run.

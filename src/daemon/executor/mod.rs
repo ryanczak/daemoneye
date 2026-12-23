@@ -29,7 +29,6 @@ pub(crate) mod ghost_remote;
 pub mod ghost_sandbox;
 pub mod ghost_skill_staging;
 pub(crate) mod host_gate;
-pub(crate) mod live_output;
 // The gate's two public pieces are reachable as `super::…` for this
 // module's children (`ghost_exec.rs`, `knowledge/ghost.rs`) and through
 // their `use super::*` globs for the dispatch arms.

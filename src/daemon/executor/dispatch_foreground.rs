@@ -371,13 +371,10 @@ where
                 // without, is never silent. The run's own error is `run`'s: it
                 // still becomes a tool result.
                 let (mut relay_client, relay_server) = super::client::relay_client();
-                let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
-                super::client::drive_run_with_live_output(
+                super::client::drive_run(
                     client,
                     relay_server,
-                    live_rx,
-                    id.as_str(),
-                    shell_exec::run_in_shell_with_prompts_and_live(
+                    shell_exec::run_in_shell_with_prompts(
                         shells,
                         owner.clone(),
                         cmd,
@@ -387,7 +384,6 @@ where
                         id.as_str(),
                         &mut relay_client,
                         crate::host::HostId::Local,
-                        Some(&live_tx),
                         |id| {
                             let (rows, cols) = crate::shell::spawn_size();
                             crate::shell::spawn_detached_host(id, &[], rows, cols)
@@ -491,13 +487,10 @@ where
         // without, is never silent. The run's own error is `run`'s: it
         // still becomes a tool result.
         let (mut relay_client, relay_server) = super::client::relay_client();
-        let (live_tx, live_rx) = tokio::sync::watch::channel(Vec::new());
-        super::client::drive_run_with_live_output(
+        super::client::drive_run(
             client,
             relay_server,
-            live_rx,
-            id.as_str(),
-            shell_exec::run_in_shell_with_prompts_and_live(
+            shell_exec::run_in_shell_with_prompts(
                 shells,
                 owner.clone(),
                 cmd,
@@ -507,7 +500,6 @@ where
                 id.as_str(),
                 &mut relay_client,
                 host.clone(),
-                Some(&live_tx),
                 |id| {
                     let (rows, cols) = crate::shell::spawn_size();
                     crate::shell::spawn_ssh_host(id, name, rows, cols)
@@ -770,12 +762,11 @@ mod approved_path_tests {
             .collect()
     }
 
-    /// `a_foreground_command_shows_its_output_as_it_runs` (M52 03a): a real
-    /// bash runs `echo one; sleep 2; echo two`; a `ToolOutput` frame holding
-    /// `one` arrives before the `ToolResult`, and the result carries both
-    /// lines exactly as a run without the tail would.
+    /// A real bash runs `echo one; sleep 2; echo two` through the foreground
+    /// arm; no `Response::ToolOutput` frame goes out, and the `ToolResult`
+    /// carries `one` and `two`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_foreground_command_shows_its_output_as_it_runs() {
+    async fn a_foreground_command_sends_no_tool_output() {
         let (_home, _dir) = crate::test_home();
         let sid = "sess-03a-live";
         let id = crate::shell::spawn_for(
@@ -794,32 +785,16 @@ mod approved_path_tests {
             &reply,
         )
         .await;
-        let result_pos = frames
-            .iter()
-            .position(|f| matches!(f, Response::ToolResult { .. }))
-            .expect("the command produces a result");
-        let live: Vec<&Vec<String>> = frames[..result_pos]
-            .iter()
-            .filter_map(|f| match f {
-                Response::ToolOutput { lines, .. } => Some(lines),
-                _ => None,
-            })
-            .collect();
         assert!(
-            live.iter()
-                .any(|lines| lines.iter().any(|l| l.contains("one"))),
-            "a ToolOutput holding `one` went out before the ToolResult: {frames:?}"
-        );
-        assert!(
-            !live
+            !frames
                 .iter()
-                .any(|lines| lines.iter().any(|l| l.contains("two"))),
-            "`two` is printed only after the sleep, so no early tail names it: {live:?}"
+                .any(|f| matches!(f, Response::ToolOutput { .. })),
+            "no ToolOutput frame goes out: {frames:?}"
         );
         let out = tool_result(&frames);
         assert!(
             out.contains("one") && out.contains("two"),
-            "the result is the same as without the tail: {out}"
+            "the result carries both lines: {out}"
         );
         assert!(
             out.contains(&format!("[ran in shell {}]", id.as_str())),

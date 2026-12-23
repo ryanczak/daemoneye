@@ -477,27 +477,7 @@ pub async fn run_command_with_prompts<F, Fut>(
     cmd: &str,
     shell_name: &str,
     timeout: Duration,
-    on_chunk: F,
-) -> anyhow::Result<CommandOutcome>
-where
-    F: FnMut(&str) -> Fut,
-    Fut: std::future::Future<Output = PromptReply>,
-{
-    run_command_with_prompts_and_live(sock, cmd, shell_name, timeout, on_chunk, None).await
-}
-
-/// [`run_command_with_prompts`], publishing the command's output tail to
-/// `live` as it arrives: after every chunk the last
-/// [`client_read::LIVE_WINDOW_BYTES`] of what the command has printed are
-/// sent through the `watch` channel, so a caller can show them while the
-/// command still runs. `None` is `run_command_with_prompts` exactly.
-pub async fn run_command_with_prompts_and_live<F, Fut>(
-    sock: &Path,
-    cmd: &str,
-    shell_name: &str,
-    timeout: Duration,
     mut on_chunk: F,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<CommandOutcome>
 where
     F: FnMut(&str) -> Fut,
@@ -517,7 +497,6 @@ where
         timeout,
         &mut writer,
         &mut on_chunk,
-        live,
     )
     .await;
     drop(writer);
@@ -610,7 +589,6 @@ pub async fn spawn_command(
             timeout,
             &mut writer,
             &mut never_wait,
-            None,
         )
         .await;
         // The writer must outlive the read loop: dropping it half-closes the

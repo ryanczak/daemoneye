@@ -366,7 +366,6 @@ pub(super) async fn run_sudo_command<'p, C>(
     prompts: SudoPromptArgs<'p, C>,
     host_name: &str,
     shell: SudoShell,
-    live: Option<&tokio::sync::watch::Sender<Vec<u8>>>,
 ) -> anyhow::Result<CommandOutcome>
 where
     C: super::super::client::ToolClient + 'p,
@@ -384,7 +383,7 @@ where
     let socket_path = std::sync::Arc::new(socket.to_path_buf());
     let sent = std::sync::Arc::clone(&attempts);
     let printed = std::sync::Arc::clone(&sentinel);
-    let mut result = run_command_with_prompts_and_live(
+    let mut result = run_command_with_prompts(
         socket,
         &wrapped_cmd,
         shell_name,
@@ -474,7 +473,6 @@ where
                 }
             }
         },
-        live,
     )
     .await;
     // A command that was timed out has printed as much as one that ended.
@@ -516,17 +514,8 @@ pub(in crate::daemon::executor) fn spawn_sudo_command(
         let local = crate::host::HostId::Local;
         let host = local.as_str();
         let shell = SudoShell::Background;
-        let result = run_sudo_command(
-            &socket,
-            &cmd,
-            &shell_name,
-            timeout,
-            prompts,
-            host,
-            shell,
-            None,
-        )
-        .await;
+        let result =
+            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, shell).await;
         let _ = tx.send(result);
     });
     crate::shell::CommandHandle { outcome }

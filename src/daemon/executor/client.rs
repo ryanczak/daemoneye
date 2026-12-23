@@ -4,10 +4,10 @@
 //! absent one.
 
 use crate::daemon::utils::{KEEPALIVE_PERIOD_SECS, send_response_split};
-use crate::ipc::{MAX_IPC_MESSAGE_BYTES, Request, Response, read_bounded_line};
+use crate::ipc::{MAX_IPC_MESSAGE_BYTES, Response, read_bounded_line};
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncWrite};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 /// One end of the client connection the executor talks prompts and feedback
@@ -176,22 +176,15 @@ impl RelayServer {
     }
 }
 
-/// A changed tail is sent at most this often.
-const LIVE_TAIL_PERIOD: Duration = Duration::from_millis(500);
-
 /// Drive one foreground run for the user behind `client`: pass its frames and
-/// the user's replies through `relay`, keep the connection alive, and send the
-/// last lines of its output, which `live` carries, when they have changed. No
-/// lines go out while a question is with the user.
+/// the user's replies through `relay`, and keep the connection alive.
 ///
 /// A user who is gone when a reply is wanted reads as EOF to the run, which
-/// then cancels its prompt itself. A keepalive or a tail that cannot be sent is
-/// an error, as in [`with_keepalive_client`].
-pub async fn drive_run_with_live_output<C, F>(
+/// then cancels its prompt itself. A keepalive that cannot be sent is an
+/// error, as in [`with_keepalive_client`].
+pub async fn drive_run<C, F>(
     client: &mut C,
     relay: RelayServer,
-    mut live: watch::Receiver<Vec<u8>>,
-    tool_call_id: &str,
     run: F,
 ) -> anyhow::Result<F::Output>
 where
@@ -206,22 +199,14 @@ where
     // `None` once the user is gone.
     let mut replies = Some(replies);
     let mut keepalive = ticker(Duration::from_secs(KEEPALIVE_PERIOD_SECS));
-    let mut tail_due = ticker(LIVE_TAIL_PERIOD);
-    let mut shown = Vec::new();
-    let mut typed = Vec::new();
-    // A question is with the user, from its frame until the reply.
-    let mut asked = false;
     let mut reply_wanted = false;
     // Kept across the loop's turns: a tick may come in the middle of a reply.
     let mut line = Zeroizing::new(Vec::new());
     loop {
-        // In this order: a question is seen before the next tail is sent, and
-        // a run that is always ready cannot hold up the ticks.
         tokio::select! {
             biased;
             Some(relayed) = from_task.recv() => match relayed {
                 Relayed::Frame(frame) => {
-                    asked |= matches!(*frame, Response::CredentialPrompt { .. });
                     // Not an error: a run that asked must cancel its prompt.
                     if replies.is_some() && client.send(*frame).await.is_err() {
                         replies = None;
@@ -230,11 +215,10 @@ where
                 Relayed::ReplyWanted => reply_wanted = replies.is_some(),
             },
             read = client.read_reply(&mut line), if reply_wanted => {
-                (reply_wanted, asked) = (false, false);
+                reply_wanted = false;
                 let reply = std::mem::take(&mut line);
                 match &replies {
                     Some(replies) if matches!(read, Ok(1..)) => {
-                        typed.extend(credential_in(&reply));
                         let _ = replies.try_send(reply);
                     }
                     _ => replies = None,
@@ -242,20 +226,6 @@ where
             }
             _ = keepalive.tick(), if replies.is_some() => {
                 client.send(Response::KeepAlive).await?;
-            }
-            _ = tail_due.tick(), if replies.is_some() && !asked => {
-                // An error says the run has dropped its end: it is over.
-                if !live.has_changed().unwrap_or(false) {
-                    continue;
-                }
-                let mut output = live.borrow_and_update().clone();
-                super::shell_exec::scrub_answers(&mut output, &typed);
-                let lines = super::live_output::tail(&output);
-                if !lines.is_empty() && lines != shown {
-                    shown.clone_from(&lines);
-                    let tool_call_id = tool_call_id.to_string();
-                    client.send(Response::ToolOutput { tool_call_id, lines }).await?;
-                }
             }
             out = &mut run => {
                 // What it sent last.
@@ -276,16 +246,6 @@ fn ticker(period: Duration) -> tokio::time::Interval {
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     ticker
-}
-
-/// What the user typed, if `reply` answers a credential prompt.
-fn credential_in(reply: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    match serde_json::from_slice(reply) {
-        Ok(Request::CredentialResponse { credential, .. }) => {
-            Some(Zeroizing::new(credential.into_inner().into_bytes()))
-        }
-        _ => None,
-    }
 }
 
 /// `with_keepalive` for a `ToolClient`: drive `fut` to completion while
@@ -572,7 +532,6 @@ mod tests {
     /// millisecond it came at, and what the run returned.
     async fn driven<F>(
         relay: RelayServer,
-        live: watch::Receiver<Vec<u8>>,
         pieces: &'static [(u64, &'static str)],
         run: F,
     ) -> (Vec<(u128, Response)>, F::Output)
@@ -611,81 +570,43 @@ mod tests {
             let (rx, mut tx) = tokio::io::split(daemon);
             let mut rx = tokio::io::BufReader::new(rx);
             let mut client = StreamClient::new(&mut tx, &mut rx);
-            drive_run_with_live_output(&mut client, relay, live, "call-1", run)
+            drive_run(&mut client, relay, run)
                 .await
                 .expect("the user is there")
         };
         (user.await.expect("the user"), out)
     }
 
-    /// The live lines among `frames`, with their times.
-    fn live_lines(frames: &[(u128, Response)]) -> Vec<(u128, String)> {
-        frames
-            .iter()
-            .filter_map(|(at, frame)| match frame {
-                Response::ToolOutput { lines, .. } => Some((*at, lines.join("|"))),
-                _ => None,
-            })
-            .collect()
-    }
-
+    /// A run that outlasts two keepalive periods still reports it is alive,
+    /// and carries no tail frame: the daemon sends none.
     #[tokio::test(start_paused = true)]
-    async fn a_running_command_sends_its_last_lines() {
+    async fn a_long_run_still_sends_keepalives() {
         let (_relay, server) = relay_client();
-        let (live, shown) = watch::channel(Vec::new());
-        let (frames, ()) = driven(server, shown, &[], async {
-            for n in 1..=15 {
-                live.send_replace(format!("line {n}\r\n").into_bytes());
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            // More output that shows the same lines, then none.
-            live.send_replace(b"line 15\r\nhalf a li".to_vec());
-            tokio::time::sleep(Duration::from_secs(5)).await;
+        let (frames, out) = driven(server, &[], async {
+            tokio::time::sleep(Duration::from_secs(2 * KEEPALIVE_PERIOD_SECS + 5)).await;
+            "the run's output"
         })
         .await;
-        let sent = live_lines(&frames);
-        let times: Vec<u128> = sent.iter().map(|(at, _)| *at).collect();
-        assert_eq!(times, [500, 1000, 1500], "{sent:?}");
-        assert_eq!(sent[2].1, "line 15");
-    }
-
-    /// The hold ends with the answer, and an answer that comes in two pieces,
-    /// with ticks between them, arrives whole.
-    #[tokio::test(start_paused = true)]
-    async fn a_question_holds_back_the_tail_but_not_the_keepalive() {
-        let (mut relay, server) = relay_client();
-        let (live, shown) = watch::channel(Vec::new());
-        let answer = &[(10_000, "sec"), (10_000, "ret\n")];
-        let (frames, line) = driven(server, shown, answer, async {
-            live.send_replace(b"before\r\n".to_vec());
-            // The question falls on a tick.
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            live.send_replace(b"meanwhile\r\n".to_vec());
-            relay.send(question()).await.expect("the question is sent");
-            let mut line = Vec::new();
-            relay.read_reply(&mut line).await.expect("the answer");
-            live.send_replace(b"after\r\n".to_vec());
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            line
-        })
-        .await;
-        assert_eq!(line, b"secret\n");
-        let sent = live_lines(&frames);
-        let texts: Vec<&str> = sent.iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(texts, ["before", "meanwhile", "after"], "{frames:?}");
-        assert!(sent[1].0 >= 21_000, "{sent:?}");
+        assert_eq!(out, "the run's output");
+        let keepalives = frames
+            .iter()
+            .filter(|(_, f)| matches!(f, Response::KeepAlive))
+            .count();
         assert!(
-            frames
+            keepalives >= 2,
+            "a run past two periods reports at least two keepalives: {frames:?}"
+        );
+        assert!(
+            !frames
                 .iter()
-                .any(|(at, f)| (1_000..21_000).contains(at) && matches!(f, Response::KeepAlive)),
-            "{frames:?}"
+                .any(|(_, f)| matches!(f, Response::ToolOutput { .. })),
+            "no tail frame goes out: {frames:?}"
         );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_run_reads_eof_when_the_user_is_gone() {
         let (mut relay, server) = relay_client();
-        let (_live, shown) = watch::channel(Vec::new());
         let began = tokio::time::Instant::now();
         let run = async {
             relay.send(question()).await.expect("the question is sent");
@@ -694,7 +615,7 @@ mod tests {
             (first, again)
         };
         let mut nobody = NoClient;
-        let driven = drive_run_with_live_output(&mut nobody, server, shown, "call-1", run);
+        let driven = drive_run(&mut nobody, server, run);
         let out = tokio::time::timeout(Duration::from_secs(60), driven).await;
         assert_eq!(out.expect("it ends").expect("no error"), (0, 0));
         assert_eq!(began.elapsed(), Duration::ZERO);
@@ -706,7 +627,6 @@ mod tests {
         let (daemon, user) = duplex(4096);
         drop(user);
         let (mut relay, server) = relay_client();
-        let (_live, shown) = watch::channel(Vec::new());
         let (rx, mut tx) = tokio::io::split(daemon);
         let mut rx = tokio::io::BufReader::new(rx);
         let mut client = StreamClient::new(&mut tx, &mut rx);
@@ -714,38 +634,15 @@ mod tests {
             relay.send(question()).await.expect("the relay is there");
             relay.read_reply(&mut Vec::new()).await.expect("EOF")
         };
-        let out = drive_run_with_live_output(&mut client, server, shown, "call-1", run).await;
+        let out = drive_run(&mut client, server, run).await;
         assert_eq!(out.expect("no error"), 0);
-    }
-
-    /// `sudo a | sudo b` can leave the terminal's echo on for the second one.
-    #[tokio::test(start_paused = true)]
-    async fn an_echoed_password_is_not_in_the_live_lines() {
-        let (mut relay, server) = relay_client();
-        let (live, shown) = watch::channel(Vec::new());
-        let answer = &[(
-            100,
-            "{\"CredentialResponse\":{\"id\":\"call-1\",\"credential\":\"correct horse\"}}\n",
-        )];
-        let (frames, _) = driven(server, shown, answer, async {
-            relay.send(question()).await.expect("the question is sent");
-            let mut line = Vec::new();
-            relay.read_reply(&mut line).await.expect("the answer");
-            live.send_replace(b"correct horse\r\ndone\r\n".to_vec());
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        })
-        .await;
-        let sent = live_lines(&frames);
-        assert_eq!(sent.len(), 1, "{frames:?}");
-        assert_eq!(sent[0].1, "<REDACTED>|done");
     }
 
     /// Frames sent just before the run ends are passed on.
     #[tokio::test(start_paused = true)]
     async fn the_last_frames_of_a_run_arrive() {
         let (mut relay, server) = relay_client();
-        let (_live, shown) = watch::channel(Vec::new());
-        let (frames, ()) = driven(server, shown, &[], async {
+        let (frames, ()) = driven(server, &[], async {
             for _ in 0..3 {
                 relay.send(Response::KeepAlive).await.expect("it is served");
             }

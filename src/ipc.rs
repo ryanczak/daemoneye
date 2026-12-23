@@ -387,9 +387,8 @@ pub enum Response {
         lines: Vec<String>,
     },
     /// The last whole lines of a foreground command that is still running
-    /// (M52 03a), replacing the ones sent before. `tool_call_id` is the
-    /// running tool call's. The lines are already masked, cut and bounded
-    /// (`live_output::tail`). The client may ignore them: the `ToolResult`
+    /// (M52 03a). Kept on the wire so an older peer still decodes it: this
+    /// daemon no longer sends it, and the chat ignores it — the `ToolResult`
     /// that follows carries the whole output.
     ToolOutput {
         tool_call_id: String,

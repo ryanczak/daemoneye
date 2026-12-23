@@ -33,8 +33,8 @@ pub mod status;
 pub use backend::PtyBackend;
 pub use client::{
     CommandHandle, CommandTimedOut, PromptGivenUp, PromptReply, ShellExited, close_or_term,
-    programs, run_command, run_command_with_prompts, run_command_with_prompts_and_live, screen,
-    send_input, send_resize, send_signal, spawn_command, status,
+    programs, run_command, run_command_with_prompts, screen, send_input, send_resize, send_signal,
+    spawn_command, status,
 };
 pub use foreground::{Foreground, classify, classify_record, classify_transport};
 pub use host::{ShellBackend, bind, serve, serve_until_exit};

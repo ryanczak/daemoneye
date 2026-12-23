@@ -107,10 +107,6 @@ file src/shell/registry.rs 835
 # M50 phase-05a — `handle_shell_list` fills `ShellInfo`'s new `sandbox` and
 # `profile` fields, which puts src/daemon/server/shells.rs one line over its cap.
 file src/daemon/server/shells.rs 801
-# M52 03a — the run path passes the live-output sender on: the
-# run_in_shell_with_prompts_and_live form and its argument push shell_exec.rs
-# past its cap.
-file src/daemon/executor/shell_exec.rs 849
 # M50 10a — the four profile keys (env, env_file, workdir, user), their doc
 # lines, Default entries and the env_warnings / env_warnings_matching pair
 # push sandbox.rs past its cap, with the producer-side severity lookup
