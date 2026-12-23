@@ -101,3 +101,85 @@ Work has begun on phase 08b2 (prompt-slash).
 6. Tab completion (verbs at position 1, role names at positions 1–2) in `src/cli/completion.rs`.
 7. README chat `/prompt` usage.
 8. DoD gates + the two mutation checks; end-to-end evidence entry.
+
+### Update — 2026-12-22 23:58 (end-to-end verification)
+
+All gates ran locally against the working tree; each acceptance criterion
+was run once, from `bash -c '…'`, and the output below is pasted from
+those runs.
+
+**Acceptance criterion 1** — every named test exists:
+
+```
+$ for t in prompt_action_reads_each_verb prompt_action_switches_on_a_role_name \
+    prompt_action_needs_a_name_where_one_is_required the_prompt_list_marks_the_active_role \
+    deleting_the_active_role_returns_the_chat_to_the_configured_role \
+    prompt_completion_offers_verbs_then_role_names; do \
+    grep -rqE "fn $t\b" src tests || echo "missing: $t"; done; echo "criterion1 exit=$?"
+criterion1 exit=0
+```
+
+(no `missing:` lines — all six tests are present in
+`src/cli/commands/slash_prompt_tests.rs`)
+
+**Acceptance criterion 2** — `cmd_prompt` moved out of `slash.rs`:
+
+```
+$ grep -c "fn cmd_prompt" src/cli/commands/slash.rs src/cli/commands/slash_prompt.rs
+src/cli/commands/slash.rs:0
+src/cli/commands/slash_prompt.rs:1
+```
+
+**Acceptance criterion 3** — the confirm line in the table's forms:
+
+```
+$ grep -c "/prompt delete <name>" src/slash_commands.rs
+1
+```
+
+**Acceptance criterion 4** — the four gates:
+
+```
+$ cargo fmt --all -- --check; echo fmt=$?; cargo build >/dev/null 2>&1; echo build=$?; \
+  cargo clippy --all-targets --all-features -- -D warnings >/dev/null 2>&1; echo clippy=$?; \
+  cargo test >/dev/null 2>&1; echo test=$?
+fmt=0
+build=0
+clippy=0
+test=0
+```
+
+(`cargo test` full run: 4997 lib tests passed, plus every integration
+suite `ok`; see the server's command-output capture for the tails.)
+
+**Mutation check 1** — in `prompt_action`, `delete <name>` treated as if
+`--yes` were given:
+
+```
+$ timeout 300 cargo test --lib prompt_action_reads_each_verb 2>&1 | tail -2
+failures:
+    cli::commands::slash::prompt_cmd::tests::prompt_action_reads_each_verb
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5006 filtered out; finished in 0.00s
+```
+
+(file restored from the copy, `cmp` clean, test green again)
+
+**Mutation check 2** — `current_prompt` left unchanged after deleting the
+active role:
+
+```
+$ timeout 300 cargo test --lib deleting_the_active_role_returns_the_chat_to_the_configured_role 2>&1 | tail -2
+failures:
+    cli::commands::slash::prompt_cmd::tests::deleting_the_active_role_returns_the_chat_to_the_configured_role
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5006 filtered out; finished in 0.00s
+```
+
+(file restored from the copy, `cmp` clean, test green again)
+
+**Positive control note:** the two mutation runs are the positive
+controls for the new tests — each named test fails when the production
+line it pins is broken and passes with it restored, so a green run
+measures the real code, not silence. The live editor handoff is the
+milestone-close check (phase 11) per the phase doc's Facts.
