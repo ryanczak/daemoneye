@@ -94,3 +94,57 @@ Work has begun on the phase's Spec: `fit_slots` in `status_bar.rs`, the new
 glyph slots in `glyphs.rs`, then the section builders in `top_screen.rs`,
 each with its tests and a commit per step that builds.
 
+### Update — 2026-12-23 12:40 (mutations)
+
+Mutation 1 — `working` keeps dead runs (the `Liveness::Live | Stale` filter
+removed):
+
+```
+assertion `left == right` failed: runs first, then the one busy shell:
+["live", "stale", "dead", "done", "s1"]
+ left: ["live", "stale", "dead", "done", "s1"]
+right: ["live", "stale", "s1"]
+```
+
+Restored (`cmp` clean against the pre-mutation copy).
+
+Mutation 2 — the sparkline scales to a fixed value instead of the busiest
+hour. The test's busiest hour is 1.0, which a fixed 1.0 cannot bite, so the
+non-busiest hour was first moved to 0.5 (mutation bites: cell 1 draws
+`▅` instead of `▃`) and then settled at 0.25, where the fixed-scale run
+draws `▁▅█…` against the wanted `▁▃█…`:
+
+```
+cell 1 is a quarter, cell 0 empty: "$ today $0.77  of $5.00 · ▁▅█▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·  chat $0.07"
+```
+
+Restored; the test keeps hour 1 at 0.25 so the mutation stays biteable.
+
+### Update — 2026-12-23 12:45 (end-to-end verification)
+
+The acceptance run against the real artifacts, captured mechanically:
+
+```
+$ cargo test --lib -- fit_slots_drops_the_lowest_rank_first needs_you_lists_alerts_then_failures working_shows_live_runs_and_busy_shells_only a_jobs_line_shows_its_history_and_next_run spend_sparkline_scales_to_the_busiest_hour section_lines_shrink_to_the_width every_dialect_has_the_history_and_spark_glyphs 2>&1 | grep -E 'test result: ok. [7-9] passed'
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 5037 filtered out; finished in 0.01s
+
+$ grep -c 'pub(crate) fn fit_slots' src/cli/status_bar.rs
+1
+```
+
+Positive control: both mutation runs above failed through the same test
+binary before restoration, so the green run is live.
+
+The four gates:
+
+```
+$ cargo fmt --all                      → clean
+$ cargo build                          → Finished `dev` profile, no warnings
+$ cargo clippy --all-targets --all-features -- -D warnings → clean
+$ cargo test                           → 5216 passed, 0 failed (all suites)
+```
+
+`cargo test --test hygiene` passes with no new allowlist lines:
+`top_screen.rs` is 474 production lines (under the 800 cap) and
+`top_screen_tests.rs` 436 test lines (under 2000); `status_bar.rs` gained
+only `fit_slots` and `gray`'s visibility.
