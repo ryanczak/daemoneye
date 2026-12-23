@@ -84,4 +84,27 @@ Drawing the rows (09c), dead runs and the run cache (09b2), jobs, failures and s
 5. Bar model: `StatusModel::from_chat_row(row, glyphs, now_unix)` in a new `src/cli/status_from_row.rs` (status_bar.rs is at 747 lines and near the 800 cap), with the `a_chat_row_draws_through_the_status_bar` test beside it.
 6. Gates: fmt/build/clippy/test; mutations 1 and 2 with `cmp` restores; `grep -c 'TopState' src/ipc.rs` ≥ 2; allowlist touch-ups only if a gate demands.
 
+### Update — 2026-12-23 07:30 (end-to-end verification)
+
+**Gates (full sequence, this session):**
+- `cargo fmt --all -- --check` → clean (`FMT_OK`).
+- `cargo build` → `Finished dev profile` — zero new warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished dev profile` — clean (three executor-introduced diagnostics fixed at source, no lint directives added).
+- `cargo test` → 17 suites, all `test result: ok`; lib `5010 passed; 0 failed` (was 5001 before the phase). One hygiene failure during the phase (`top_tui_tests.rs` at 2002 test lines) fixed by deduplicating that file's snapshot helpers — no allowlist change.
+
+**Acceptance criteria:**
+- `cargo test --lib -- top_state_ a_chat_row_draws_through_the_status_bar 2>&1 | grep -E 'test result: ok. [5-9] passed'` prints exactly one line:
+  `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 5014 filtered out; finished in 0.02s`
+- `grep -c 'TopState' src/ipc.rs` → `4` (≥ 2): the request doc comment, the request variant, the response doc comment and the response variant.
+
+**Mutations (each run, observed failing, then restored with `cmp`):**
+1. `build_top_state` keeps ghost sessions (filter replaced by `true`):
+   `top_state_lists_interactive_sessions_only` FAILED — `left: ["ghost-abc-1", "newer", "older"], right: ["newer", "older"]`.
+   Restored: `cmp src/daemon/server/top.rs /tmp/top.rs.bak` → `RESTORED_IDENTICAL`.
+2. `build_top_state` sets `busy` to `false` always:
+   `top_state_marks_busy_and_attached` FAILED — `assertion failed: by_session.get("busy").expect("busy row").busy` (top_tests.rs:140).
+   Restored: `cmp src/daemon/server/top.rs /tmp/top.rs.bak` → `RESTORED_IDENTICAL`.
+
+**Live-check note:** `build_top_state`'s acceptance evidence runs against a `DaemonState::new_for_test` state with real registries (SessionStore, PresenceRegistry, ShellRegistry, RunRegistry) and the real wire serde, not a fake; the one path not exercised against a live daemon process is the socket round-trip of `Request::TopState` itself, which 09c's live `top` run covers.
+
 <!-- entries appended below this line -->
