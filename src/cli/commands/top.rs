@@ -626,6 +626,8 @@ pub fn collapse_activity(rows: Vec<ActivityRow>) -> Vec<ActivityRow> {
 #[path = "top_load.rs"]
 pub(crate) mod load;
 pub use load::*;
+#[path = "top_runs.rs"]
+pub(crate) mod runs;
 #[path = "top_text.rs"]
 pub(crate) mod text_frame;
 pub use text_frame::*;
