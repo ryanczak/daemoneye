@@ -1,7 +1,7 @@
 # Phase 03c1: live-ticker
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-03b (done)
 **Estimated diff:** ~250 lines, most of them removed or rewritten tests
 **Tags:** language=rust, kind=feature, size=s
@@ -155,4 +155,145 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5000 filtered ou
 RESTORED
 ```
 
+### Update — 2026-12-23 02:21 (complete, server-authored)
 
+**Summary:** Phase 03c1 (live-ticker) is implemented and committed (`acd204c7`), working tree clean, phase doc left at `in-progress` for the server's completion tail.
+
+- `elapsed_str(secs)` added to `src/cli/status_words.rs` (`45s`, `3m12s`, `1h05m`, smaller unit always two digits) with `elapsed_str_reads_like_the_status_bar`; `state_part` now renders `thinking 3m12s` so the two clocks read alike (`the_thinking_time_reads_in_minutes` added; `status_line_working_state_shows_elapsed_seconds` still passes unchanged).
+- `RunningTool::live_line` is now `<tool> <elapsed>` — subject and ` · ` dropped, `first_line` deleted, narrow rows cut the name with `…` and never the elapsed time. Rewrote the inline tests to the two named tests; `the_running_line_fits_every_width` and `the_clock_restarts_when_the_user_answers` were rewritten for the new line.
+- `Response::ToolOutput` is now a screen no-op: `RunningTool.output_lines`, `draw_spinner_with_lines` (folded into `draw_spinner`), and `render_spinner_region`'s output branch are gone; the box always holds the type-ahead text. New `tool_output_frames_change_nothing` pins the region equality, the box, and the transcript. `src/ipc.rs` untouched.
+- All four gates pass; the two mutation checks each failed the named test (pasted in the phase doc's end-to-end entry), and all five named tests plus acceptance criteria 1–3 were run from `bash -c` with output captured.
+
+**Notes for review**
+
+- Two files outside the closed list were touched, both forced by gates: `src/cli/viewer.rs` (a `cargo fmt` reordering of the pre-existing re-export lines — no semantic change) and `tests/hygiene_allowlist.txt` (`status_bar_tests.rs` cap 2008 → 2020, with a comment noting this phase's new test; raising the count was the only alternative to deleting existing coverage, which the hygiene test itself forbids).
+- The prior 03b tests `the_result_takes_the_place_of_the_live_lines`, `live_lines_of_another_call_are_not_shown`, `live_lines_after_an_answered_prompt`, `live_lines_fit_every_width` were removed as the Facts direct; the region test above them (`a_running_command_shows_its_last_lines`) was rewritten to pin the *absence* of output lines rather than their presence, and `a_multi_line_command_shows_its_first_line` / `an_approved_command_is_shown_as_typed` (subject-line tests) were deleted with the subject.
+- Mutation check 2's paste is elided mid-array for width; the full rendered rows are in `/tmp/mut2.txt` on the run host if the reviewer wants them verbatim.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.96s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.41s
+
+
+TEST
+tp_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test gate_skips_test_only_items ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.93s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (775274): No such process
+kill: (-775965): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-03c1-live-ticker.md` — +87 -1
+- `src/cli/commands/running_tool.rs` — +43 -70
+- `src/cli/commands/stream_ask.rs` — +5 -13
+- `src/cli/commands/stream_ask_tests.rs` — +37 -159
+- `src/cli/render_ratatui.rs` — +16 -36
+- `src/cli/render_ratatui_draw.rs` — +0 -22
+- `src/cli/status_bar.rs` — +8 -5
+- `src/cli/status_bar_tests.rs` — +14 -0
+- `src/cli/status_words.rs` — +37 -0
+- `src/cli/viewer.rs` — +1 -1
+- `tests/hygiene_allowlist.txt` — +3 -2
+
+**Commit:** acd204c7030ad6fa04d4f5eb425ccf782347ea98
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
