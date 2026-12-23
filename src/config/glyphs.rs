@@ -336,6 +336,23 @@ mod tests {
             for cell in g.spark {
                 assert!(!cell.is_empty(), "the {name} dialect lacks a spark cell");
             }
+            // No job mark or spark cell carries a variation selector
+            // (U+FE0F), as the other slots' test in status_bar_tests pins.
+            for mark in [
+                g.job_ok,
+                g.job_failed,
+                g.job_cancelled,
+                g.job_running,
+                g.job_dead,
+            ]
+            .into_iter()
+            .chain(g.spark)
+            {
+                assert!(
+                    !mark.contains('\u{fe0f}') && !mark.contains('\u{fe0e}'),
+                    "a history or spark glyph in the {name} dialect carries a variation selector: {mark:?}"
+                );
+            }
         }
         for mark in [
             ASCII.job_ok,
