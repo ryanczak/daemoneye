@@ -153,7 +153,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 03c1 | live-ticker ([phase-03c1-live-ticker.md](phase-03c1-live-ticker.md)): a running tool shows `<tool> <elapsed>` (`45s`, `3m12s`, `1h05m`) instead of a live tail; the chat ignores `ToolOutput`; the status bar's thinking time reads the same way (PE 2026-12-22) | done (bounced; escalated) |
 | 03c2 | tail-removal ([phase-03c2-tail-removal.md](phase-03c2-tail-removal.md)): the daemon's tail code goes (`live_output.rs`, the 500 ms `ToolOutput` timer, the `live` watch channel); `ToolOutput` stays on the wire, no protocol bump (PE 2026-12-22). After 03c1 | done |
 | 03d1 | background-runs ([phase-03d1-background-runs.md](phase-03d1-background-runs.md)): `SessionCounters` carries each running `wait: false` command (shell, masked one-line command, start time) to the chat's status model (PE 2026-12-22) | done |
-| 03d2 | background-lines ([phase-03d2-background-lines.md](phase-03d2-background-lines.md)): one dim line per running background command just above the prompt, `s5 cargo build 3m12s`, at most 3; the viewport grows by the line count. After 03d1 | in-progress |
+| 03d2 | background-lines ([phase-03d2-background-lines.md](phase-03d2-background-lines.md)): one dim line per running background command just above the prompt, `s5 cargo build 3m12s`, at most 3; the viewport grows by the line count. After 03d1 | done (hard_fail; escalated) |
 | 04a | command-table ([phase-04a-command-table.md](phase-04a-command-table.md)): one table for dispatch, `/help` and `/help <command>` | done        |
 | 04b | command-completion ([phase-04b-command-completion.md](phase-04b-command-completion.md)): Tab completes commands and the arguments the client knows | done (escalated: bounced once, taken over) |
 | 05a | prompt-eval ([phase-05a-prompt-eval.md](phase-05a-prompt-eval.md)): the live tool-choice eval and the 2.23.0 baseline (21/45) | done (escalated: hard fail, taken over) |
@@ -170,7 +170,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 08a | role-tools ([phase-08a-role-tools.md](phase-08a-role-tools.md)): the agent's role tools and the `prompts` gate | done |
 | 08b1 | prompts-cli ([phase-08b1-prompts-cli.md](phase-08b1-prompts-cli.md)): the role rules shared in `config/roles.rs`, and `daemoneye prompts` list, show, create, edit, delete and diff | done (bounced: bug-08b1-1; escalated) |
 | 08b2 | prompt-slash ([phase-08b2-prompt-slash.md](phase-08b2-prompt-slash.md)): the chat's `/prompt` list, show, create, edit, delete and diff, with completion | done |
-| 09a | shell-state: issues #40, #41 and #42 | todo |
+| 09a | shell-state ([phase-09a-shell-state.md](phase-09a-shell-state.md)): issues #40, #41 and #42 | todo |
 | 09b | top-data: a per-chat row from the daemon with the status bar's facts; jobs with history and next run, failures, spend by hour, dead runs, and no re-read of finished runs | todo |
 | 09c | top-screen: the new layout, colour and folding, and `--once`, on the status bar's glyphs, two-form parts and drop ranks | todo |
 | 09d | top-drilldown: selection across sections and the detail views | todo |

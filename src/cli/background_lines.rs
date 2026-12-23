@@ -16,7 +16,11 @@ pub(crate) fn background_lines(runs: &[BackgroundRun], now_unix: u64, width: usi
     if runs.is_empty() {
         return Vec::new();
     }
-    let show = runs.len().min(MAX_BACKGROUND_LINES - 1);
+    let show = if runs.len() > MAX_BACKGROUND_LINES {
+        MAX_BACKGROUND_LINES - 1
+    } else {
+        runs.len()
+    };
     let mut lines: Vec<String> = runs[..show]
         .iter()
         .map(|run| one_line(run, now_unix, width))
@@ -119,9 +123,13 @@ mod tests {
             .map(|i| run(&format!("s{i}"), &format!("cmd {i}"), now - 10))
             .collect();
         assert_eq!(
-            background_lines(&three, now, 80).len(),
-            3,
-            "three runs each get a line"
+            background_lines(&three, now, 80),
+            vec![
+                "s0 cmd 0 10s".to_string(),
+                "s1 cmd 1 10s".to_string(),
+                "s2 cmd 2 10s".to_string(),
+            ],
+            "three runs each get a line, with no count"
         );
     }
 

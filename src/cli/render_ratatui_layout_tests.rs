@@ -1451,3 +1451,30 @@ fn committed_text_survives_the_viewport_growing() {
     }
     assert!(rows[0].starts_with("s1 sleep 100"), "{rows:?}");
 }
+
+/// M52 03d2: a grow with no room below scrolls the screen, and the rows it
+/// scrolled count, so the next `reanchor` repaints from history instead of
+/// trusting row arithmetic that no longer holds.
+#[test]
+fn growing_at_the_bottom_counts_the_scrolled_rows() {
+    let mut r = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+    let input = InputLine::new();
+    let idle = default_status();
+    r.draw(&input, &idle).unwrap();
+    for i in 0..18 {
+        r.commit(&format!("line {i:02}")).unwrap();
+    }
+    r.draw(&input, &idle).unwrap();
+    assert_eq!(r.rows_scrolled, 0, "18 lines and the region fit 24 rows");
+    let old_top = r.terminal.get_frame().area().y;
+
+    r.set_extra_rows(3);
+    let new_top = r.terminal.get_frame().area().y;
+    assert_eq!(old_top - new_top, 3, "the screen scrolled up three rows");
+    assert_eq!(r.rows_scrolled, 3, "and those rows count as scrolled");
+}

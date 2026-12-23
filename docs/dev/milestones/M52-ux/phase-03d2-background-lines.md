@@ -1,7 +1,7 @@
 # Phase 03d2: background-lines
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** phase-03d1
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -88,3 +88,42 @@ Work on background-lines has begun. Task list, in the spec's edit order:
 6. The renderer tests `the_viewport_grows_by_the_background_lines` and `committed_text_survives_the_viewport_growing`.
 7. Mutation checks, gates, end-to-end evidence.
 
+### Update — 2026-12-23 (architect takeover after hard_fail)
+
+The run hard-failed at turn 187 (`NoProgressStall: consecutive_read_only: 100`). It had committed the pure part (66415914: `background_lines.rs`, `is_time_based`) and then read ratatui's sources without editing the renderer. ratatui 0.30 has no API to change an inline viewport's height on a live `Terminal`, so there was nothing to find. The architect took the renderer over (eec45b06 and the commit after it):
+- `RatatuiRenderer::set_extra_rows(n)`: nothing happens when `n` is unchanged. Otherwise it clears the old region, makes a fresh backend (`Rebuild`: a new `CrosstermBackend` on stdout, a clone in tests), parks the cursor at the old viewport top, and builds a new `Terminal` with `Viewport::Inline(6 + n)`. When there is no room below, ratatui's own inline init scrolls the screen up, so committed text moves rather than being drawn over. The shortfall `old_top − new_top` is added to `rows_scrolled`, so the next `reanchor` repaints from history.
+- `reanchor` and `repin_rows` park at the current height (`rows()`).
+- `split_background` carves the lines off the top of the region in `render_live_region`, `render_prompt_region` and `render_spinner_region`: as many as the region grew for, and no more than there are runs. The approval, credential and picker panels draw as today, `n` rows taller, without the lines.
+- `redraw_chat` (idle) and `draw_spinner_tick` call `set_extra_rows(line_count(&running))` before drawing.
+- `a_running_background_command_keeps_the_clock_ticking` moved into `background_lines.rs`: `status_bar_tests.rs` is at its allowlisted size, and the gate never raises a count.
+- The Opus review of the takeover found that 3 runs showed two lines plus `… 1 more running` in the executor's pure code; the test only counted lines. Fixed: the fold applies only above 3 runs, and the test asserts the three run lines.
+- Added `growing_at_the_bottom_counts_the_scrolled_rows` for the scroll accounting.
+- Acceptance criterion 2 no longer fits: `new()` and the test helpers still build at the base height. In its place, `grep -c "Viewport::Inline(rows)" src/cli/render_ratatui.rs` prints `2` (`reanchor` and `set_extra_rows`).
+
+Mutation checks, run by the architect (copy, mutate, `timeout 300`, restore, `cmp`):
+
+```
+# 1. background_lines shows every run (no fold)
+thread 'cli::background_lines::tests::more_than_three_runs_fold_into_a_count' (1006047) panicked at src/cli/background_lines.rs:114:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4999 filtered out; finished in 0.00s
+# 2. set_extra_rows builds a Fixed viewport at old_top - n (no scroll)
+thread 'cli::render_ratatui::layout_tests::committed_text_survives_the_viewport_growing' (1006400) panicked at src/cli/render_ratatui_layout_tests.rs:1443:5:
+assertion `left == right` failed: the last committed line is directly above the region: ["line 22", … "line 36"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4999 filtered out; finished in 0.01s
+# 3. set_extra_rows drops the rows_scrolled update
+thread 'cli::render_ratatui::layout_tests::growing_at_the_bottom_counts_the_scrolled_rows' (1042445) panicked at src/cli/render_ratatui_layout_tests.rs:1479:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5000 filtered out; finished in 0.01s
+```
+
+(Mutation 2's assertion line is shortened here with `…`. Its run printed the 15 rows `line 22` to `line 36`.)
+
+Gates: the full `cargo test` passed (lib 4990), with fmt and clippy clean, before the review fix. After the fix: clippy clean, hygiene 16 passed, `cargo test --lib -- cli::` 855 passed. Nothing was written under the real `~/.daemoneye`.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** none; hard_fail (read-only stall), taken over by the architect
+- **Executor:** GLM-5.3-Flash (187 turns; the pure lines and the clock tick are its work)
+- **Scope deviations:** the clock test lives in `background_lines.rs`, not `status_bar_tests.rs`.
+- **Phase 11 live check:** start two `wait: false` commands and watch the lines and their clocks. Then let one finish while text fills the screen, and confirm nothing is overdrawn and the region shrinks. Also check a resize and the viewer's return while lines show.
+- **Calibration:** a spec that asks for a library capability names whether the library has it. Here it should have said that ratatui cannot resize an inline viewport and the `Terminal` must be rebuilt, as `reanchor` does. GLM spent 100 turns looking for the API.
