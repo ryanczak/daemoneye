@@ -112,8 +112,8 @@ pub fn disk_panels(
         runs: load_runs(&run_rows, now, in_flight),
         budget: fold_today(&events, now, config_cap),
         activity: last_activity(&events),
-        jobs: job_rows(&run_rows),
-        failures: failure_rows(&run_rows),
+        jobs: job_rows(&run_rows, in_flight),
+        failures: failure_rows(&run_rows, in_flight),
         spend: spend_panel(&events),
     }
 }
@@ -421,7 +421,7 @@ mod tests {
             in_flight_runs: Some(Vec::new()),
             jobs: Vec::new(),
             failures: Vec::new(),
-            spend: SpendPanel { by_hour: [0.0; 24], by_kind: Vec::new() },
+            spend: SpendPanel::default(),
         };
         let mut model = crate::cli::commands::top_tui::TopModel::new(snapshot);
         tokio::runtime::Builder::new_current_thread()

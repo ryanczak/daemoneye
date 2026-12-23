@@ -501,6 +501,9 @@ impl TopModel {
         self.snapshot.runs = disk.runs;
         self.snapshot.budget = disk.budget;
         self.snapshot.activity = disk.activity;
+        self.snapshot.jobs = disk.jobs;
+        self.snapshot.failures = disk.failures;
+        self.snapshot.spend = disk.spend;
         self.snapshot.taken_at = taken_at;
         if self.follow {
             self.selected = follow_target(&self.snapshot.runs);

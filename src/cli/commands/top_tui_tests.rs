@@ -213,10 +213,7 @@ pub(super) fn snapshot_with(
         in_flight_runs: None,
         jobs: Vec::new(),
         failures: Vec::new(),
-        spend: SpendPanel {
-            by_hour: [0.0; 24],
-            by_kind: Vec::new(),
-        },
+        spend: SpendPanel::default(),
     }
 }
 
@@ -1981,7 +1978,7 @@ fn apply_disk_keeps_taken_at_follow_and_detail() {
         jobs: Vec::new(),
         failures: Vec::new(),
         spend: SpendPanel {
-            by_hour: [0.0; 24],
+            by_hour: [1.0; 24],
             by_kind: Vec::new(),
         },
     };
@@ -2002,6 +1999,10 @@ fn apply_disk_keeps_taken_at_follow_and_detail() {
         "the Activity panel is replaced"
     );
     assert_eq!(model.snapshot.runs.len(), 2, "the Runs panel is replaced");
+    assert_eq!(
+        model.snapshot.spend.by_hour[0], 1.0,
+        "the 09b3 panels are replaced"
+    );
     let detail = model.detail.as_ref().expect("the detail stays open");
     assert!(
         detail.text.contains("note-002"),

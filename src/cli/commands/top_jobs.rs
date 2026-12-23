@@ -57,7 +57,7 @@ pub struct FailureRow {
 }
 
 /// The Spend panel: today's `ai_cost` by local hour and by kind.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SpendPanel {
     /// 24 buckets of cost in USD, index 0 = 00:00–01:00 local.
     pub by_hour: [f64; 24],
@@ -85,9 +85,11 @@ pub fn spend_panel_in(events: &[serde_json::Value], offset: FixedOffset) -> Spen
             by_hour[hour] += cost;
         }
         let kind = spend_kind(value);
-        match by_kind.iter_mut().find(|(k, _)| *k == kind) {
-            Some((_, total)) => *total += cost,
-            None => by_kind.push((kind, cost)),
+        if cost != 0.0 {
+            match by_kind.iter_mut().find(|(k, _)| *k == kind) {
+                Some((_, total)) => *total += cost,
+                None => by_kind.push((kind, cost)),
+            }
         }
     }
     by_kind.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -118,6 +120,7 @@ fn spend_kind(value: &serde_json::Value) -> String {
     value
         .get("agent_name")
         .and_then(|v| v.as_str())
+        .filter(|a| !a.is_empty() && *a != "-")
         .unwrap_or("-")
         .to_string()
 }
@@ -135,15 +138,19 @@ fn event_ts(value: &serde_json::Value) -> Option<DateTime<Utc>> {
 /// newest first, capped at [`MAX_FAILURE_ROWS`]. `now` and `offset` decide
 /// "today": a run counts when its `RunStarted` instant falls in the local
 /// day that holds `now`.
-pub fn failure_rows_in(runs: &[CachedRunRow], now_local: DateTime<FixedOffset>) -> Vec<FailureRow> {
+pub fn failure_rows_in(
+    runs: &[CachedRunRow],
+    now_local: DateTime<FixedOffset>,
+    in_flight: Option<&[String]>,
+) -> Vec<FailureRow> {
     let (day_start, _) = crate::daemon::spend::local_day_bounds_in(now_local);
     let now = now_local.with_timezone(&Utc);
-    let mut rows: Vec<FailureRow> = Vec::new();
+    let mut rows: Vec<(DateTime<Utc>, FailureRow)> = Vec::new();
     for run in runs {
-        match run.started {
-            Some(s) if s >= day_start => {}
+        let started = match run.started {
+            Some(s) if s >= day_start => s,
             _ => continue,
-        }
+        };
         let row = match &run.state {
             crate::daemon::run::RunState::HardFail(b) => FailureRow {
                 id: run.id.as_str().to_string(),
@@ -166,7 +173,7 @@ pub fn failure_rows_in(runs: &[CachedRunRow], now_local: DateTime<FixedOffset>) 
                     .map(str::to_string),
             },
             state if !state.is_terminal() => {
-                let dead = super::liveness(true, run.modified, now, None, run.id.as_str())
+                let dead = super::liveness(true, run.modified, now, in_flight, run.id.as_str())
                     == super::Liveness::Dead;
                 if !dead {
                     continue;
@@ -180,15 +187,22 @@ pub fn failure_rows_in(runs: &[CachedRunRow], now_local: DateTime<FixedOffset>) 
             }
             _ => continue,
         };
-        rows.push(row);
+        rows.push((started, row));
     }
-    rows.truncate(MAX_FAILURE_ROWS);
-    rows
+    rows.sort_by_key(|(started, _)| std::cmp::Reverse(*started));
+    rows.into_iter()
+        .take(MAX_FAILURE_ROWS)
+        .map(|(_, row)| row)
+        .collect()
 }
 
 /// [`failure_rows_in`] at the process's local zone, now.
-pub fn failure_rows(runs: &[CachedRunRow]) -> Vec<FailureRow> {
-    failure_rows_in(runs, Utc::now().with_timezone(&Local).fixed_offset())
+pub fn failure_rows(runs: &[CachedRunRow], in_flight: Option<&[String]>) -> Vec<FailureRow> {
+    failure_rows_in(
+        runs,
+        Utc::now().with_timezone(&Local).fixed_offset(),
+        in_flight,
+    )
 }
 
 /// Read `schedules.json` read-only, the way `ScheduleStore::load_or_create`
@@ -205,15 +219,17 @@ fn load_jobs_readonly() -> Vec<crate::scheduler::ScheduledJob> {
 /// The Jobs panel: one row per job that is not cancelled, sorted by next
 /// run (soonest first, a job with none last), each with its last
 /// [`HISTORY_LEN`] run outcomes from the cache the refresh just filled.
-pub fn job_rows(runs: &[CachedRunRow]) -> Vec<JobRow> {
-    let history_for = |job_name: &str| job_history(runs, job_name);
+/// `in_flight` is the daemon's runs in flight, for the dead-run rule.
+pub fn job_rows(runs: &[CachedRunRow], in_flight: Option<&[String]>) -> Vec<JobRow> {
+    let now = Utc::now();
+    let history_for = |job_name: &str| job_history(runs, job_name, now, in_flight);
     let mut rows: Vec<JobRow> = load_jobs_readonly()
         .into_iter()
         .filter(|job| job.status != crate::scheduler::JobStatus::Cancelled)
         .map(|job| {
             let history = history_for(&job.name);
             JobRow {
-                next_run: job.kind.next_run(),
+                next_run: next_run_of(&job),
                 name: job.name,
                 last_error: job.last_error,
                 history,
@@ -229,15 +245,31 @@ pub fn job_rows(runs: &[CachedRunRow]) -> Vec<JobRow> {
     rows
 }
 
+/// A job's next run. A one-shot that has fired (no longer pending or
+/// running) has none, though its `at` stays in the store.
+fn next_run_of(job: &crate::scheduler::ScheduledJob) -> Option<DateTime<Utc>> {
+    use crate::scheduler::{JobStatus, ScheduleKind};
+    match (&job.kind, &job.status) {
+        (ScheduleKind::Once { .. }, JobStatus::Pending | JobStatus::Running) => job.kind.next_run(),
+        (ScheduleKind::Once { .. }, _) => None,
+        _ => job.kind.next_run(),
+    }
+}
+
 /// One job's last [`HISTORY_LEN`] run outcomes, oldest first. The job's
 /// runs are the cached `RunKind::Scheduled` runs whose `job` is the job's
 /// name; a run the cache holds as running and the liveness rule calls dead
-/// is `Dead`.
-fn job_history(runs: &[CachedRunRow], job_name: &str) -> Vec<JobOutcome> {
+/// (at `now`, against the daemon's `in_flight`) is `Dead`.
+fn job_history(
+    runs: &[CachedRunRow],
+    job_name: &str,
+    now: DateTime<Utc>,
+    in_flight: Option<&[String]>,
+) -> Vec<JobOutcome> {
     let mut started: Vec<(Option<DateTime<Utc>>, JobOutcome)> = runs
         .iter()
         .filter(|run| matches!(&run.kind, crate::daemon::run::RunKind::Scheduled { job } if job == job_name))
-        .map(|run| (run.started, outcome_of(run)))
+        .map(|run| (run.started, outcome_of(run, now, in_flight)))
         .collect();
     started.sort_by_key(|(started, _)| *started);
     let start = started.len().saturating_sub(HISTORY_LEN);
@@ -249,14 +281,14 @@ fn job_history(runs: &[CachedRunRow], job_name: &str) -> Vec<JobOutcome> {
 }
 
 /// The history outcome one cached run got.
-fn outcome_of(run: &CachedRunRow) -> JobOutcome {
+fn outcome_of(run: &CachedRunRow, now: DateTime<Utc>, in_flight: Option<&[String]>) -> JobOutcome {
     match &run.state {
         crate::daemon::run::RunState::Complete => JobOutcome::Ok,
         crate::daemon::run::RunState::HardFail(_)
         | crate::daemon::run::RunState::BudgetExceeded(_) => JobOutcome::Failed,
         crate::daemon::run::RunState::Cancelled { .. } => JobOutcome::Cancelled,
         crate::daemon::run::RunState::Running => {
-            if super::liveness(true, run.modified, Utc::now(), None, run.id.as_str())
+            if super::liveness(true, run.modified, now, in_flight, run.id.as_str())
                 == super::Liveness::Dead
             {
                 JobOutcome::Dead
@@ -264,5 +296,306 @@ fn outcome_of(run: &CachedRunRow) -> JobOutcome {
                 JobOutcome::Running
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::run::RunId;
+    use crate::daemon::run::cancel::test_support::{HomeGuard, fresh_run_id};
+
+    /// An `ai_cost` event value with a fixed `ts` and the given cost fields.
+    fn cost_event(
+        ts: &str,
+        session: &str,
+        agent: &str,
+        ghost: bool,
+        cost: f64,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "ts": ts,
+            "event": "ai_cost",
+            "session_id": session,
+            "agent_name": agent,
+            "is_ghost": ghost,
+            "cost": {"total_cost_usd": cost},
+        })
+    }
+
+    #[test]
+    fn spend_folds_by_hour_and_kind() {
+        // -08:00, so a UTC bucket would be eight hours off.
+        let offset = chrono::FixedOffset::west_opt(8 * 3600).expect("offset -8");
+        let events = vec![
+            cost_event("2026-12-01T09:10:00Z", "s1", "-", false, 0.10),
+            cost_event("2026-12-01T09:40:00Z", "-", "-", true, 0.20),
+            cost_event("2026-12-01T13:05:00Z", "-", "watchdog", false, 0.05),
+            cost_event("2026-12-01T14:00:00Z", "s1", "-", false, 0.0),
+            serde_json::json!({"ts": "2026-12-01T10:00:00Z", "event": "ai_cost"}),
+            serde_json::json!({"ts": "2026-12-01T10:00:00Z", "event": "daemon_stop"}),
+        ];
+        let spend = spend_panel_in(&events, offset);
+        assert!(
+            (spend.by_hour[1] - 0.30).abs() < 1e-9,
+            "09:10Z and 09:40Z are 01:xx local: {:?}",
+            spend.by_hour
+        );
+        assert!(
+            (spend.by_hour[5] - 0.05).abs() < 1e-9,
+            "13:05Z is 05:05 local"
+        );
+        let rest: f64 = spend
+            .by_hour
+            .iter()
+            .enumerate()
+            .filter(|(h, _)| *h != 1 && *h != 5)
+            .map(|(_, c)| *c)
+            .sum();
+        assert!(rest.abs() < 1e-9, "every other bucket holds 0: {rest}");
+        assert_eq!(
+            spend.by_kind,
+            vec![
+                ("ghost".to_string(), 0.20),
+                ("chat".to_string(), 0.10),
+                ("watchdog".to_string(), 0.05),
+            ],
+            "by_kind is largest first: {:?}",
+            spend.by_kind
+        );
+    }
+
+    /// A cached run with the given kind, state, start instant and mtime.
+    fn cached(
+        id: &crate::daemon::run::RunId,
+        kind: crate::daemon::run::RunKind,
+        state: crate::daemon::run::RunState,
+        started: DateTime<Utc>,
+        modified: Option<DateTime<Utc>>,
+    ) -> CachedRunRow {
+        CachedRunRow {
+            id: id.clone(),
+            kind,
+            state,
+            turns: 1,
+            started: Some(started),
+            modified,
+        }
+    }
+
+    fn blocker_briefing(blocker: &str) -> crate::daemon::run::Briefing {
+        crate::daemon::run::Briefing::new(
+            "the run's goal".to_string(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Some(blocker.to_string()),
+            None,
+        )
+    }
+
+    #[test]
+    fn failures_list_todays_failed_and_dead_runs() {
+        let now: DateTime<Utc> = "2026-12-01T15:00:00Z".parse().expect("fixed now");
+        let offset = chrono::FixedOffset::east_opt(0).expect("offset 0");
+        let today = "2026-12-01T10:00:00Z".parse().expect("today start");
+        let yesterday = "2026-11-30T10:00:00Z".parse().expect("yesterday");
+        let hard = fresh_run_id();
+        let complete = fresh_run_id();
+        let dead = fresh_run_id();
+        let old = fresh_run_id();
+        let runs = vec![
+            cached(
+                &hard,
+                crate::daemon::run::RunKind::Scheduled { job: "j".into() },
+                crate::daemon::run::RunState::HardFail(blocker_briefing("disk full")),
+                today,
+                Some(today),
+            ),
+            cached(
+                &complete,
+                crate::daemon::run::RunKind::Chat {
+                    session: "s".into(),
+                },
+                crate::daemon::run::RunState::Complete,
+                today,
+                Some(today),
+            ),
+            // Running, the daemon answered (no ids held) and the log is
+            // quiet past the 10 s grace: dead.
+            cached(
+                &dead,
+                crate::daemon::run::RunKind::Ghost {
+                    runbook: "r".into(),
+                    trigger: "t".into(),
+                },
+                crate::daemon::run::RunState::Running,
+                "2026-12-01T11:00:00Z".parse().expect("later today"),
+                Some("2026-12-01T14:59:30Z".parse().expect("quiet")),
+            ),
+            cached(
+                &old,
+                crate::daemon::run::RunKind::Scheduled { job: "j".into() },
+                crate::daemon::run::RunState::HardFail(blocker_briefing("gone")),
+                yesterday,
+                Some(yesterday),
+            ),
+        ];
+        let rows = failure_rows_in(&runs, now.with_timezone(&offset), Some(&[]));
+        assert_eq!(rows.len(), 2, "dead and today's hard-fail only: {rows:?}");
+        assert_eq!(
+            rows[0].id,
+            dead.as_str(),
+            "the dead run started later, so it comes first: {rows:?}"
+        );
+        assert_eq!(rows[0].outcome, "dead");
+        assert_eq!(rows[1].id, hard.as_str());
+        assert_eq!(rows[1].outcome, "hard-fail");
+        assert_eq!(rows[1].summary.as_deref(), Some("disk full"));
+        assert_eq!(rows[1].subject, "job:j");
+    }
+
+    #[test]
+    fn a_jobs_history_is_its_last_eight_runs() {
+        let base: DateTime<Utc> = "2026-12-01T00:00:00Z".parse().expect("base");
+        let mut runs: Vec<CachedRunRow> = Vec::new();
+        let state = |i: usize| match i {
+            7 => crate::daemon::run::RunState::HardFail(blocker_briefing("boom")),
+            _ => crate::daemon::run::RunState::Complete,
+        };
+        for i in 0..10 {
+            let id = RunId::parse(&format!("a{i:015x}")).expect("valid id");
+            runs.push(cached(
+                &id,
+                crate::daemon::run::RunKind::Scheduled {
+                    job: "nightly".into(),
+                },
+                state(i),
+                base + chrono::Duration::minutes(i as i64),
+                Some(base),
+            ));
+        }
+        // Another job's run is not in nightly's history.
+        let other = RunId::parse("b000000000000001").expect("valid id");
+        runs.push(cached(
+            &other,
+            crate::daemon::run::RunKind::Scheduled {
+                job: "other".into(),
+            },
+            crate::daemon::run::RunState::HardFail(blocker_briefing("x")),
+            base,
+            Some(base),
+        ));
+        // A running run the daemon does not hold, quiet past the grace, is
+        // dead; one it holds is running.
+        let now = base + chrono::Duration::hours(1);
+        let dead = RunId::parse("c000000000000001").expect("valid id");
+        let live = RunId::parse("c000000000000002").expect("valid id");
+        for id in [&dead, &live] {
+            runs.push(cached(
+                id,
+                crate::daemon::run::RunKind::Scheduled {
+                    job: "hourly".into(),
+                },
+                crate::daemon::run::RunState::Running,
+                base,
+                Some(base),
+            ));
+        }
+        let held = [live.as_str().to_string()];
+        let mut hourly = job_history(&runs, "hourly", now, Some(&held));
+        hourly.sort_by_key(|o| *o == JobOutcome::Running);
+        assert_eq!(hourly, vec![JobOutcome::Dead, JobOutcome::Running]);
+
+        let history = job_history(&runs, "nightly", now, Some(&held));
+        assert_eq!(history.len(), 8, "exactly eight, oldest first: {history:?}");
+        assert_eq!(
+            &history[4..],
+            [
+                JobOutcome::Ok,
+                JobOutcome::Failed,
+                JobOutcome::Ok,
+                JobOutcome::Ok,
+            ],
+            "the history ends Ok, Failed, Ok, Ok: {history:?}"
+        );
+        assert_eq!(
+            history[..4],
+            [
+                JobOutcome::Ok,
+                JobOutcome::Ok,
+                JobOutcome::Ok,
+                JobOutcome::Ok
+            ],
+            "the first four of the kept eight are the older completes: {history:?}"
+        );
+        let other_history = job_history(&runs, "other", now, Some(&held));
+        assert_eq!(other_history, vec![JobOutcome::Failed]);
+    }
+
+    #[test]
+    fn jobs_come_from_the_store_without_writing_it() {
+        let _guard = HomeGuard::new();
+        crate::config::Config::ensure_dirs().ok();
+        let path = crate::config::Config::schedules_path();
+        let next: DateTime<Utc> = "2026-12-01T08:00:00Z".parse().expect("next run");
+        let cron = serde_json::json!([{
+            "id": "11111111-1111-1111-1111-111111111111",
+            "name": "nightly",
+            "kind": {"type": "Cron", "expression": "0 8 * * *", "next_run": next},
+            "action": {"type": "Alert"},
+            "runbook": null,
+            "status": "Pending",
+            "created_at": "2026-11-30T00:00:00Z",
+            "last_run": null,
+            "last_error": null,
+            "sandbox": "inherit",
+        }, {
+            "id": "22222222-2222-2222-2222-222222222222",
+            "name": "gone",
+            "kind": {"type": "Every", "interval_secs": 60, "next_run": next},
+            "action": {"type": "Alert"},
+            "runbook": null,
+            "status": "Cancelled",
+            "created_at": "2026-11-30T00:00:00Z",
+            "last_run": null,
+            "last_error": null,
+            "sandbox": "inherit",
+        }, {
+            "id": "33333333-3333-3333-3333-333333333333",
+            "name": "done-once",
+            "kind": {"type": "Once", "at": "2026-11-30T08:00:00Z"},
+            "action": {"type": "Alert"},
+            "runbook": null,
+            "status": "Succeeded",
+            "created_at": "2026-11-29T00:00:00Z",
+            "last_run": "2026-11-30T08:00:00Z",
+            "last_error": null,
+            "sandbox": "inherit",
+        }]);
+        std::fs::write(&path, serde_json::to_string_pretty(&cron).expect("json"))
+            .expect("write the store");
+        let before = std::fs::read(&path).expect("read the store");
+        let meta_before = std::fs::metadata(&path).expect("stat the store");
+
+        let rows = job_rows(&[], None);
+
+        let after = std::fs::read(&path).expect("read the store after");
+        let meta_after = std::fs::metadata(&path).expect("stat the store after");
+        assert_eq!(before, after, "the store's bytes are untouched");
+        assert_eq!(
+            meta_before.modified().ok(),
+            meta_after.modified().ok(),
+            "the store's mtime is untouched"
+        );
+        assert_eq!(rows.len(), 2, "the cancelled job has no row: {rows:?}");
+        assert_eq!(rows[0].name, "nightly", "the cron job comes first");
+        assert_eq!(rows[0].next_run, Some(next));
+        assert_eq!(rows[1].name, "done-once");
+        assert_eq!(
+            rows[1].next_run, None,
+            "a finished one-shot has no next run"
+        );
+        assert!(rows[1].history.is_empty());
     }
 }

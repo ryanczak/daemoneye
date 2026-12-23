@@ -2267,7 +2267,7 @@ mod tests {
             in_flight_runs: None,
             jobs: Vec::new(),
             failures: Vec::new(),
-            spend: SpendPanel { by_hour: [0.0; 24], by_kind: Vec::new() },
+            spend: SpendPanel::default(),
         };
         let frame = render_once(&snapshot, "");
         let shells = frame.find("Shells\n").expect("a Shells section");
