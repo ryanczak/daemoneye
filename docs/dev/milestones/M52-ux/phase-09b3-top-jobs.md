@@ -1,7 +1,7 @@
 # Phase 09b3: top-jobs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09b2
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -71,3 +71,13 @@ The new screen (09c), the drill-down (09d), and `daemoneye status` (09e).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 10:30 (progress)
+
+Work has begun. Breakdown of the steps, in the edit order the spec gives:
+
+1. `SpendPanel` — the 24 local-hour buckets and the per-kind fold over today's `ai_cost` events, in a new `src/cli/commands/top_jobs.rs`, with `spend_folds_by_hour_and_kind`.
+2. `FailureRow` — today's failed and dead runs from the 09b2 run cache, newest first, capped at 20, with `failures_list_todays_failed_and_dead_runs`.
+3. `JobRow` — a read-only read of `schedules.json` (`ScheduleStore::load_or_create`'s parse, never a save), history from the cached `RunKind::Scheduled` runs, with `a_jobs_history_is_its_last_eight_runs` and `jobs_come_from_the_store_without_writing_it`.
+4. Wiring — `TopSnapshot` gains `jobs`, `failures` and `spend`; `disk_panels` builds them from one `RunCache::refresh()` it hands to both `load_runs` and the new folds; the existing `TopSnapshot` literals gain the new fields.
+5. DoD — the four gates, the two mutations, the end-to-end check.
