@@ -106,3 +106,106 @@ Check that each pasted failure is the named test failing on the named mutation.
 3. Folding: pass 1 gives every shown section heading + one item while rows remain; pass 2 grows sections in order while rows remain, `Recent` keeping its newest; a truncated section shows `… N more` (Dim) in place of its last visible item; a section whose heading does not fit is left out. `height: None` folds nothing except `Recent`, which keeps its newest 10.
 4. `--once`: `run_top` prints `page(..., height: None)` joined per row through `escape_controls`; width = terminal when stdout is a terminal, else 100; glyphs resolved `config.chat.glyph_set()` → `glyph_set_for_locale`/`locale_is_utf8`. `render_once` removed from `top_text.rs` with its callers; the old `once_frame_has_an_alerts_section_between_shells_and_activity` test replaced by the page tests; `top_tui_once_tests.rs` moves to the page's `--once` text and still proves no raw ESC/BEL.
 5. `glyph_sample` also shows the five history marks and the sparkline cells. `mod.rs` re-exports, `CLAUDE.md` row, hygiene check after each step.
+
+### Update — 2026-12-23 15:10 (end-to-end verification)
+
+**Positive control first:** before the headline checks, the fold was verified
+live by mutation — keeping `Recent`'s oldest rows instead of its newest made
+`recent_keeps_its_newest_rows` fail with the page showing `row 0`/`row 1`
+instead of `row 17`/`row 18`/`row 19` (the newest); dropping the `… N more`
+row made `a_short_page_folds_each_section_to_a_more_line` fail with no `… `
+`more` row anywhere. Both restored with `cmp` identical (`RESTORED-IDENTICAL`)
+and the tests green again. A page that folds nothing would fail the first
+observation, so the measurement is live.
+
+**`cargo test --lib` named tests** (acceptance criterion 1):
+
+```
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 5043 filtered out; finished in 0.00s
+```
+
+(plus `an_overdue_job_reads_overdue_and_warns`, an eighth, also green).
+
+**`render_once` removed** (acceptance criterion 2):
+
+```
+$ grep -c 'fn render_once' src/cli/commands/top_text.rs
+0
+```
+
+**The real artifact — `target/debug/daemoneye top --once`** (build of the
+working tree, run on this host with the live store; output redirected to a
+file, `/tmp/once_out.txt`, pasted whole):
+
+```
+daemoneye 💀 · up - · - · 💰 $0.00 · 0 chats · 0 ghosts
+NEEDS YOU
+  💀
+WORKING
+  dd13046671f440e5 · job:deadman-watchdog · 44d stale
+JOBS
+  deadman-watchdog · ✅✅✅✅✅✅❌❌ · overdue 17h
+  opnsense-rules-poll · ✅✅✅✅✅✅✅✅ · overdue 16h
+  tmp-cast-purge-daily · ✅✅✅✅✅✅✅✅ · overdue 3h
+  weather-digest · ✅✅✅✅❌❌✅✅ · overdue 2h
+  cost-report-daily · ✅✅✅✅✅✅✅✅ · overdue 1h
+  opnsense-daily-digest · ✅✅✅✅✅✅✅✅ · next 24m
+SPEND
+  💰 $0.00 today
+EXIT=0
+```
+
+Checked on that file: `grep -c $'\x1b'` → 0, `grep -c $'\x07'` → 0 (no raw
+ESC or BEL survives `escape_controls`), exit status 0. The overdue jobs read
+`overdue <age>`, the stale run reads `44d stale`, the daemon-down tone line
+shows the `💀` mark under NEEDS YOU — every page behaviour of the Design is on
+the real artifact, not just in tests.
+
+**Doctor's glyph preview** (`target/debug/daemoneye doctor`, the glyphs row):
+
+```
+OK   status bar glyphs: emoji · 💤 🧠 ✋ 💀 📡 🔥 ⚠ ⚠ 🌑 🌕 💰 🔄 ⏳ 👻 🔧 🐚 📦 📌 🔒 🔑 📜 📖 📄 📅 🤖 🗑 🌐 ∗ 💻 ✅ ❌ 🚫 🏃 💀 ▁ ▂ ▃ ▄ ▅ ▆ ▇ █
+```
+
+— the five history marks (✅ ❌ 🚫 🏃 💀) and the eight sparkline cells
+(▁ ▂ ▃ ▄ ▅ ▆ ▇ █) ride along, as the Design's item 5 requires.
+
+**The four gates:** `cargo fmt --all -- --check` clean; `cargo build` zero
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` green;
+`cargo test` — lib 5041 passed (10 ignored), hygiene 16 passed, all other
+suites green, no failures anywhere.
+
+### Update — 2026-12-23 15:15 (mutations, pasted failures and restores)
+
+**Mutation 1 — the fold keeps `Recent`'s oldest rows instead of its newest**
+(`start` pinned to `0` in the emit pass):
+
+```
+---- cli::commands::top::page_tests::recent_keeps_its_newest_rows stdout ----
+
+thread '...' panicked at src/cli/commands/top_page_tests.rs:234:5:
+assertion `left == right` failed: three activity rows fit: ["daemoneye 💤 · up 1m 35s · ...", "SPEND", "  💰 $0.50 today", "RECENT", "  09:00:00 · cache_refresh · row 0", "  09:01:00 · cache_refresh · row 1", "  … 17 more"]
+  left: 2
+ right: 3
+
+test result: FAILED. 0 passed; 1 failed; ... finished in 0.00s
+```
+
+The named test fails on the named mutation: the oldest rows (`row 0`, `row 1`)
+are shown and the newest are gone. Restored with `cp` from a pre-mutation
+copy; `cmp` printed nothing (identical), `RESTORED-IDENTICAL` confirmed, and
+the test is green again (`test result: ok. 1 passed`).
+
+**Mutation 2 — drop the `… N more` row:**
+
+```
+---- cli::commands::top::page_tests::a_short_page_folds_each_section_to_a_more_line stdout ----
+
+thread '...' panicked at src/cli/commands/top_page_tests.rs:207:5:
+at least one section ends with a more row: ["daemoneye 💤 · up 1m 35s · ...", "NEEDS YOU", "  🔥 · A0 · firing 1m", "CHATS", ..., "JOBS", "  job-0 · ✅", "SPEND", "  💰 $0.50 today"]
+
+test result: FAILED. 0 passed; 1 failed; ... finished in 0.00s
+```
+
+The named test fails on the named mutation: no row reads `… N more`. Restored
+the same way; `cmp` identical (`RESTORED-IDENTICAL`), test green again.
