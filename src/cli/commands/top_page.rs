@@ -153,6 +153,7 @@ fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> Line<'static
 /// ends with `… N more`, and one whose heading does not fit is left out.
 /// With `height: None` nothing folds except `Recent`, which keeps its
 /// newest 10.
+#[allow(clippy::too_many_arguments)]
 pub fn page(
     snapshot: &super::TopSnapshot,
     filter: &str,

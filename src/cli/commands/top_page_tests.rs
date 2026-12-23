@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use super::page::{PageRow, page};
 use crate::cli::commands::top::{
-    ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, FailureRow, JobOutcome,
-    JobRow, ShellsPanel, SpendPanel, TopRunRow, TopSnapshot,
+    ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, JobOutcome, JobRow,
+    ShellsPanel, SpendPanel, TopRunRow, TopSnapshot,
 };
 use crate::cli::palette::{ColorDepth, Palette};
 use crate::cli::status_glyphs::EMOJI;
