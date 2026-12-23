@@ -17,7 +17,7 @@ pub const CLIENT_APPROVAL_TIMEOUT: Duration =
     APPROVAL_TIMEOUT.saturating_sub(APPROVAL_CLIENT_MARGIN);
 
 #[path = "ipc_types.rs"]
-mod types;
+pub mod types;
 pub use types::*;
 
 #[path = "ipc_bounded.rs"]
@@ -404,13 +404,16 @@ pub enum Response {
     /// active ghost runs, `shells` the session's open PTY shells, `sandboxes`
     /// the live sandbox shells the session or the user owns (05c). Older
     /// clients that predate `sandboxes` ignore it via `deny_unknown_fields`'
-    /// absence; older daemons omit it, and `#[serde(default)]` reads it as 0.
+    /// absence; older daemons omit them, and `#[serde(default)]` reads the
+    /// counts as 0 and `running` as empty.
     SessionCounters {
         background: u32,
         ghosts: u32,
         shells: u32,
         #[serde(default)]
         sandboxes: u32,
+        #[serde(default)]
+        running: Vec<types::BackgroundRun>,
     },
     /// Sent after each AI turn completes, carrying the prompt token count from
     /// that turn. The client uses this to update the context-budget display.
@@ -545,15 +548,21 @@ mod counters_wire_tests {
         );
     }
 
-    /// `SessionCounters` round-trips with its fields, and a frame without
-    /// `sandboxes` (02b's shape) reads `sandboxes: 0` (05c).
+    /// `SessionCounters` round-trips with its fields, a frame carrying
+    /// `running` round-trips the list (M52 03d1), and an old frame without
+    /// `running` (02b's shape) decodes with the list empty and `sandboxes: 0`.
     #[test]
-    fn session_counters_round_trips() {
+    fn session_counters_carry_the_running_list() {
         let frame = Response::SessionCounters {
             background: 2,
             ghosts: 1,
             shells: 3,
             sandboxes: 0,
+            running: vec![crate::ipc::BackgroundRun {
+                shell: "s5".to_string(),
+                command: "cargo build".to_string(),
+                started_unix: 1_700_000_000,
+            }],
         };
         assert_eq!(frame.kind(), "SessionCounters");
         let wire = serde_json::to_string(&frame).expect("the frame serializes");
@@ -562,12 +571,9 @@ mod counters_wire_tests {
             "the wire name: {wire}"
         );
         let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
-        assert_eq!(back, frame);
-    }
+        assert_eq!(back, frame, "the running list round-trips");
 
-    #[test]
-    fn a_counters_frame_without_sandboxes_deserialises() {
-        let frame: Response = serde_json::from_str(
+        let old: Response = serde_json::from_str(
             "{\"SessionCounters\":{\"background\":2,\"ghosts\":1,\"shells\":3}}",
         )
         .expect("the 02b frame parses");
@@ -576,7 +582,8 @@ mod counters_wire_tests {
             ghosts,
             shells,
             sandboxes,
-        } = frame
+            running,
+        } = old
         else {
             panic!("expected SessionCounters");
         };
@@ -584,6 +591,10 @@ mod counters_wire_tests {
             (background, ghosts, shells, sandboxes),
             (2, 1, 3, 0),
             "a frame without sandboxes reads sandboxes: 0"
+        );
+        assert!(
+            running.is_empty(),
+            "a frame from an older daemon decodes with the list empty"
         );
     }
 

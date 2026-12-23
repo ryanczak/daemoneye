@@ -7,26 +7,32 @@ use std::sync::Mutex;
 
 use crate::daemon::session::PRESENCE_QUEUE;
 use crate::ipc::Response;
+use crate::ipc::types::BackgroundRun;
 use crate::shell::{Owner, ShellRegistry, with_shells};
 use crate::util::UnpoisonExt;
 
 /// The counters one chat session's bar shows. `background` is the session's
 /// running `wait: false` commands, `ghosts` the daemon-wide active ghost
 /// runs, `shells` the session's open PTY shells, `sandboxes` the live
-/// sandbox shells the session or the user owns (05c).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// sandbox shells the session or the user owns (05c), and `running` lists
+/// those running `wait: false` commands themselves (M52 03d1) — always
+/// exactly `background` entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionCounters {
     pub background: u32,
     pub ghosts: u32,
     pub shells: u32,
     pub sandboxes: u32,
+    pub running: Vec<BackgroundRun>,
 }
 
 /// Compute a session's counters over one shell-registry snapshot.
 ///
 /// `shells` counts shells owned by `Owner::Chat(session_id)` that have not
 /// exited; `background` counts, of those, the `dedicated` shells with a
-/// command in flight — the session's running `wait: false` commands.
+/// command in flight — the session's running `wait: false` commands — and
+/// `running` lists those commands themselves (M52 03d1): one entry each,
+/// sorted by start time then shell id.
 /// `sandboxes` counts, of the not-exited shells whose `sandbox` names a
 /// sandbox shell (`de-shell-…`), the ones owned by this session or by the
 /// user (05c) — a ghost's, another session's, or an exited sandbox shell
@@ -39,10 +45,11 @@ pub fn counters_for_session(
     session_id: &str,
     ghosts_active: u32,
 ) -> SessionCounters {
-    let (shells, background, sandboxes) = with_shells(reg, |store| {
+    let (shells, background, sandboxes, mut running) = with_shells(reg, |store| {
         let mut shells = 0u32;
         let mut background = 0u32;
         let mut sandboxes = 0u32;
+        let mut running = Vec::new();
         for record in store.values() {
             if record.exited_unix.is_some() {
                 continue;
@@ -52,6 +59,15 @@ pub fn counters_for_session(
                 shells += 1;
                 if record.dedicated && record.in_flight.is_some() {
                     background += 1;
+                }
+                if record.dedicated
+                    && let Some(in_flight) = &record.in_flight
+                {
+                    running.push(BackgroundRun {
+                        shell: record.id.as_str().to_string(),
+                        command: one_line_command(&in_flight.cmd),
+                        started_unix: in_flight.started_unix,
+                    });
                 }
             }
             if record
@@ -63,14 +79,42 @@ pub fn counters_for_session(
                 sandboxes += 1;
             }
         }
-        (shells, background, sandboxes)
+        (shells, background, sandboxes, running)
+    });
+    running.sort_by(|a, b| {
+        a.started_unix
+            .cmp(&b.started_unix)
+            .then_with(|| a.shell.cmp(&b.shell))
     });
     SessionCounters {
         background,
         ghosts: ghosts_active,
         shells,
         sandboxes,
+        running,
     }
+}
+
+/// The in-flight command as one masked line for the bar: secrets masked, cut
+/// to the first line (with a trailing ` …` when more follow), at most 200
+/// characters cut on a character boundary.
+fn one_line_command(cmd: &str) -> String {
+    let masked = crate::ai::filter::mask_sensitive(cmd);
+    let (first, more) = match masked.split_once('\n') {
+        Some((first, rest)) => (first, !rest.trim().is_empty()),
+        None => (masked.as_str(), false),
+    };
+    let mut line = first.trim().to_string();
+    let mut ellipsis = more;
+    const MAX: usize = 200;
+    if line.chars().count() > MAX {
+        line = line.chars().take(MAX).collect();
+        ellipsis = true;
+    }
+    if ellipsis {
+        line.push_str(" …");
+    }
+    line
 }
 
 /// Per-session last-pushed counter values, so the 1 s task pushes only on
@@ -145,16 +189,18 @@ pub fn record_session_counters(
     value: SessionCounters,
     push: impl FnOnce(&Response),
 ) {
-    {
-        let mut tracker = tracker.lock().unwrap_or_log();
-        tracker.record_push(session_id, value);
-    }
-    push(&Response::SessionCounters {
+    let frame = Response::SessionCounters {
         background: value.background,
         ghosts: value.ghosts,
         shells: value.shells,
         sandboxes: value.sandboxes,
-    });
+        running: value.running.clone(),
+    };
+    {
+        let mut tracker = tracker.lock().unwrap_or_log();
+        tracker.record_push(session_id, value);
+    }
+    push(&frame);
 }
 
 /// Forget a session's last-pushed counters. Called by the attach handler when
@@ -203,15 +249,18 @@ pub fn counters_tick(
         .map(|sid| (sid.clone(), counters_for_session(reg, sid, ghosts_active)))
         .collect();
     for (sid, value) in values {
-        if tracker.wants_push(&sid, value) {
-            tracker.record_push(&sid, value);
-            let frame = Response::SessionCounters {
-                background: value.background,
-                ghosts: value.ghosts,
-                shells: value.shells,
-                sandboxes: value.sandboxes,
-            };
-            push(&sid, &frame);
+        if tracker.wants_push(&sid, value.clone()) {
+            tracker.record_push(&sid, value.clone());
+            push(
+                &sid,
+                &Response::SessionCounters {
+                    background: value.background,
+                    ghosts: value.ghosts,
+                    shells: value.shells,
+                    sandboxes: value.sandboxes,
+                    running: value.running,
+                },
+            );
         }
     }
 }
@@ -310,6 +359,7 @@ mod tests {
                 ghosts: 0,
                 shells: 2,
                 sandboxes: 2,
+                running: Vec::new(),
             }
         );
     }
@@ -358,6 +408,92 @@ mod tests {
         assert_eq!(c.shells, 3, "all three live shells count");
     }
 
+    /// The running list (M52 03d1) counts exactly the shells `background`
+    /// counts — the session's own, live, dedicated, in-flight — one entry
+    /// each, sorted by start time then shell id.
+    #[test]
+    fn background_runs_list_the_sessions_running_wait_false_commands() {
+        let reg = registry_with(vec![
+            // Own, dedicated, in flight: a background run.
+            record(2, Owner::Chat("sess".to_string()), true, false),
+            // Own, dedicated, in flight, started earlier: sorts first.
+            record(4, Owner::Chat("sess".to_string()), true, false),
+            // Own, in flight, but not dedicated: a foreground command.
+            record(1, Owner::Chat("sess".to_string()), false, false),
+            // Another session's dedicated in-flight shell.
+            record(3, Owner::Chat("other".to_string()), true, false),
+            // Own dedicated in flight, but exited: gone.
+            record(5, Owner::Chat("sess".to_string()), true, true),
+        ]);
+        set_in_flight(&reg, &ShellId::from_index(2), "sleep 60", 100);
+        set_in_flight(&reg, &ShellId::from_index(4), "make", 50);
+        set_in_flight(&reg, &ShellId::from_index(1), "grep -r pattern .", 30);
+        set_in_flight(&reg, &ShellId::from_index(3), "sleep 60", 70);
+        set_in_flight(&reg, &ShellId::from_index(5), "sleep 60", 90);
+        let c = counters_for_session(&reg, "sess", 0);
+        assert_eq!(
+            c.running,
+            vec![
+                BackgroundRun {
+                    shell: "s4".to_string(),
+                    command: "make".to_string(),
+                    started_unix: 50,
+                },
+                BackgroundRun {
+                    shell: "s2".to_string(),
+                    command: "sleep 60".to_string(),
+                    started_unix: 100,
+                },
+            ],
+            "the two background runs, earliest start first"
+        );
+        assert_eq!(
+            c.background,
+            c.running.len() as u32,
+            "background always equals the running list's length"
+        );
+    }
+
+    /// The bar shows one line per run: secrets masked, only the first line,
+    /// a trailing ` …` when either more lines follow or the line was cut, and
+    /// never more than 200 characters.
+    #[test]
+    fn a_background_run_shows_one_masked_line() {
+        let reg = registry_with(vec![record(
+            2,
+            Owner::Chat("sess".to_string()),
+            true,
+            false,
+        )]);
+        set_in_flight(
+            &reg,
+            &ShellId::from_index(2),
+            "psql postgres://admin:hunter2@db/prod\n\\dt\n\\q",
+            100,
+        );
+        let c = counters_for_session(&reg, "sess", 0);
+        let command = &c.running[0].command;
+        assert!(
+            !command.contains("hunter2"),
+            "the secret is masked: {command:?}"
+        );
+        assert!(!command.contains('\n'), "one line only: {command:?}");
+        assert!(
+            command.ends_with(" …"),
+            "the later lines become the ellipsis: {command:?}"
+        );
+
+        set_in_flight(&reg, &ShellId::from_index(2), &"x".repeat(500), 101);
+        let c = counters_for_session(&reg, "sess", 0);
+        let command = &c.running[0].command;
+        assert!(
+            command.chars().count() <= 200 + " …".chars().count(),
+            "at most 200 characters plus the ellipsis: {len}",
+            len = command.chars().count()
+        );
+        assert!(command.ends_with(" …"), "the cut is announced: {command:?}");
+    }
+
     #[test]
     fn tracker_pushes_a_value_once_and_again_on_change() {
         let mut tracker = CountersTracker::default();
@@ -366,11 +502,15 @@ mod tests {
             ghosts: 1,
             shells: 2,
             sandboxes: 0,
+            running: Vec::new(),
         };
-        assert!(tracker.wants_push("s", first), "the first value pushes");
-        tracker.record_push("s", first);
         assert!(
-            !tracker.wants_push("s", first),
+            tracker.wants_push("s", first.clone()),
+            "the first value pushes"
+        );
+        tracker.record_push("s", first.clone());
+        assert!(
+            !tracker.wants_push("s", first.clone()),
             "the same value does not push again"
         );
         let changed = SessionCounters {
@@ -378,9 +518,13 @@ mod tests {
             ghosts: 1,
             shells: 2,
             sandboxes: 0,
+            running: Vec::new(),
         };
-        assert!(tracker.wants_push("s", changed), "a new value pushes");
-        tracker.record_push("s", changed);
+        assert!(
+            tracker.wants_push("s", changed.clone()),
+            "a new value pushes"
+        );
+        tracker.record_push("s", changed.clone());
         tracker.forget("s");
         assert!(
             tracker.wants_push("s", changed),
@@ -396,6 +540,7 @@ mod tests {
             ghosts: 1,
             shells: 3,
             sandboxes: 1,
+            running: Vec::new(),
         };
         tracker.record_push("s", before);
         let after = SessionCounters {
@@ -403,6 +548,7 @@ mod tests {
             ghosts: 1,
             shells: 3,
             sandboxes: 2,
+            running: Vec::new(),
         };
         assert!(
             tracker.wants_push("s", after),
@@ -424,6 +570,7 @@ mod tests {
             ghosts: 0,
             shells: 2,
             sandboxes: 0,
+            running: Vec::new(),
         };
         let pushed = presence_push_to_session(&presence, "sess-a", &frame);
         assert_eq!(pushed, 2, "both of session A's connections got the frame");
@@ -456,13 +603,18 @@ mod tests {
             ghosts: 2,
             shells: 3,
             sandboxes: 0,
+            running: Vec::new(),
         };
         {
             let mut tracker = a.counters.lock().unwrap_or_log();
-            assert!(tracker.wants_push("sess", value));
-            tracker.record_push("sess", value);
+            assert!(tracker.wants_push("sess", value.clone()));
+            tracker.record_push("sess", value.clone());
         }
-        let a_holds = a.counters.lock().unwrap_or_log().wants_push("sess", value);
+        let a_holds = a
+            .counters
+            .lock()
+            .unwrap_or_log()
+            .wants_push("sess", value.clone());
         let b_holds = b.counters.lock().unwrap_or_log().wants_push("sess", value);
         assert!(!a_holds, "state A's tracker recorded the value");
         assert!(b_holds, "state B's tracker does not hold state A's record");
@@ -487,6 +639,7 @@ mod tests {
                 ghosts,
                 shells,
                 sandboxes,
+                ..
             } = frame
             {
                 pushed.lock().unwrap().push((

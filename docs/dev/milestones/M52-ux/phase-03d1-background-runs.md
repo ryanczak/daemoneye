@@ -1,7 +1,7 @@
 # Phase 03d1: background-runs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03c2 (done)
 **Estimated diff:** ~250 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=s
@@ -76,3 +76,14 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 03:25 (started)
+
+Work has begun.
+
+Task breakdown (edit order):
+1. Wire: add `BackgroundRun` to `ipc_types.rs`; add `#[serde(default)] running` to `Response::SessionCounters`; update its doc comment.
+2. Daemon: `counters.rs` — `SessionCounters.running`, fill in `counters_for_session` (own + not exited + dedicated + in_flight), masked one-line 200-char command, sort by `(started_unix, shell)`, thread through `record_session_counters` and the 1 s push task.
+3. Client: `chat_presence.rs` `PresencePush::Counters` carries `running`; `StatusModel.running` set by `set_session_counters` (`status_bar.rs`, `chat_loop.rs` wiring as the compiler demands).
+4. Tests: the four named tests.
+5. Mutation checks, gates, end-to-end evidence.

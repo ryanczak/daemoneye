@@ -650,7 +650,8 @@ async fn read_input_line_inner_ratatui(
                         ghosts,
                         shells,
                         sandboxes,
-                    } => sb.set_session_counters(background, ghosts, shells, sandboxes),
+                        running,
+                    } => sb.set_session_counters(background, ghosts, shells, sandboxes, running),
                     super::chat_presence::PresencePush::Approvals(state) => {
                         if let Some(notice) = yolo_notice(sb.grants.yolo, &state) {
                             let _ = renderer.commit(&format!("\n{notice}\n"));

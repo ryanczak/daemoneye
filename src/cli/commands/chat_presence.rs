@@ -21,12 +21,14 @@ pub(crate) enum PresencePush {
     Text(String),
     Alerts(Vec<crate::ipc::AlertBadge>),
     /// The session's live counters (M37 02b): the bar's background, ghost and
-    /// shell slots, plus the sandbox-shell slot (05c).
+    /// shell slots, plus the sandbox-shell slot (05c), and the list of the
+    /// session's running `wait: false` commands (M52 03d1).
     Counters {
         background: u32,
         ghosts: u32,
         shells: u32,
         sandboxes: u32,
+        running: Vec<crate::ipc::BackgroundRun>,
     },
     /// A background task this chat started finished (M48 10b): the wake's
     /// `query` is the automatic turn to submit at an empty prompt.
@@ -178,12 +180,14 @@ impl HeldPresence {
                             ghosts,
                             shells,
                             sandboxes,
+                            running,
                         }) => {
                             let _ = push_tx.send(PresencePush::Counters {
                                 background,
                                 ghosts,
                                 shells,
                                 sandboxes,
+                                running,
                             });
                         }
                         Ok(Response::Wake { query }) => {
@@ -612,11 +616,13 @@ mod tests {
 
     /// A `SessionCounters` frame the fake daemon pushes arrives on the
     /// channel as `PresencePush::Counters` (M37 02b) — the arm the chat
-    /// loop's `StatusModel` method consumes.
+    /// loop's `StatusModel` method consumes — carrying the running list
+    /// (M52 03d1), which `set_session_counters` stores on the model.
     #[tokio::test]
-    async fn parked_presence_forwards_session_counters_frames() {
+    async fn a_counters_push_forwards_the_running_list() {
         let mut parked = park_with_daemon_held(vec![
-            "{\"SessionCounters\":{\"background\":2,\"ghosts\":1,\"shells\":3}}\n".to_string(),
+            "{\"SessionCounters\":{\"background\":1,\"ghosts\":0,\"shells\":1,\"running\":[{\"shell\":\"s5\",\"command\":\"cargo build\",\"started_unix\":1700000000}]}}\n"
+                .to_string(),
         ])
         .await;
         let pushes = parked.pushes();
@@ -624,19 +630,41 @@ mod tests {
             .await
             .expect("the counters frame within 5 s")
             .expect("a push");
+        let running = vec![crate::ipc::BackgroundRun {
+            shell: "s5".to_string(),
+            command: "cargo build".to_string(),
+            started_unix: 1_700_000_000,
+        }];
         assert_eq!(
             push,
             PresencePush::Counters {
-                background: 2,
-                ghosts: 1,
-                shells: 3,
-                sandboxes: 0
+                background: 1,
+                ghosts: 0,
+                shells: 1,
+                sandboxes: 0,
+                running: running.clone()
             },
-            "a SessionCounters frame forwards as Counters"
+            "a SessionCounters frame forwards as Counters, running list in tow"
         );
         assert!(
             parked.holds_presence(),
             "the guard is still live after the frame"
+        );
+        let mut sb = crate::cli::status_bar::StatusModel::default();
+        let PresencePush::Counters {
+            background,
+            ghosts,
+            shells,
+            sandboxes,
+            running: pushed,
+        } = push
+        else {
+            panic!("expected Counters");
+        };
+        sb.set_session_counters(background, ghosts, shells, sandboxes, pushed);
+        assert_eq!(
+            sb.running, running,
+            "set_session_counters stores the list on the model"
         );
     }
 
@@ -661,7 +689,8 @@ mod tests {
                 background: 0,
                 ghosts: 0,
                 shells: 1,
-                sandboxes: 2
+                sandboxes: 2,
+                running: Vec::new()
             },
             "the frame's sandboxes lands in the push"
         );

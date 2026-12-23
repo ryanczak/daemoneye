@@ -1989,6 +1989,7 @@ async fn attach_sends_session_counters_after_ok() {
         ghosts,
         shells,
         sandboxes,
+        running,
     } = second
     else {
         panic!("`Ok` is followed by the SessionCounters frame, got {second:?}");
@@ -1998,6 +1999,10 @@ async fn attach_sends_session_counters_after_ok() {
         (background, ghosts, shells, sandboxes),
         (0, 0, 0, 0),
         "an empty registry and no ghost runs give zero counters"
+    );
+    assert!(
+        running.is_empty(),
+        "no running background commands: {running:?}"
     );
 
     client_w.shutdown().await.unwrap();

@@ -479,6 +479,21 @@ pub struct AlertBadge {
     pub last_seen_unix: u64,
 }
 
+/// One running `wait: false` command of a chat session, as
+/// `Response::SessionCounters` carries it (M52 03d1). The chat's status
+/// model stores these so phase 03d2 can draw one line per run above the
+/// prompt.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct BackgroundRun {
+    /// The shell id the daemon assigned, e.g. `s5`.
+    pub shell: String,
+    /// The command, masked of secrets, cut to its first line, at most 200
+    /// characters.
+    pub command: String,
+    /// Seconds since the UNIX epoch when the command started.
+    pub started_unix: u64,
+}
+
 impl Response {
     /// A stable, human-readable label for this variant — its PascalCase
     /// name. Used in user-facing "unexpected reply" messages instead of a

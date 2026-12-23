@@ -108,6 +108,10 @@ pub struct StatusModel {
     pub resolve_flash_started_at: Option<Instant>,
     /// This session's running `wait: false` commands. Zero until phase 02b.
     pub background: u32,
+    /// Those running `wait: false` commands themselves — shell id, masked
+    /// one-line command, start time (M52 03d1). Nothing draws it yet; phase
+    /// 03d2 does.
+    pub running: Vec<crate::ipc::BackgroundRun>,
     /// Active ghost runs. Zero until phase 02b.
     pub ghosts: u32,
     /// Silent tool calls this session.
@@ -146,6 +150,7 @@ impl Default for StatusModel {
             resolved_flash: None,
             resolve_flash_started_at: None,
             background: 0,
+            running: Vec::new(),
             ghosts: 0,
             tools_total: 0,
             shells: 0,
@@ -180,16 +185,20 @@ impl StatusModel {
     }
 
     /// Apply a `SessionCounters` push (M37 02b) to the bar's counters: the
-    /// background, ghost and shell slots, plus the sandbox-shell slot (05c).
-    /// The draw hides zero counters; a nonzero frame shows them again.
+    /// background, ghost and shell slots, plus the sandbox-shell slot (05c),
+    /// and the list of the session's running `wait: false` commands (M52
+    /// 03d1, drawn by phase 03d2). The draw hides zero counters; a nonzero
+    /// frame shows them again.
     pub fn set_session_counters(
         &mut self,
         background: u32,
         ghosts: u32,
         shells: u32,
         sandboxes: u32,
+        running: Vec<crate::ipc::BackgroundRun>,
     ) {
         self.background = background;
+        self.running = running;
         self.ghosts = ghosts;
         self.shells = shells;
         self.sandboxes = sandboxes;

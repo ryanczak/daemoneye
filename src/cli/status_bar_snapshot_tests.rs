@@ -62,6 +62,7 @@ fn fixture() -> (StatusModel, Instant) {
         resolved_flash: None,
         resolve_flash_started_at: None,
         background: 2,
+        running: Vec::new(),
         ghosts: 1,
         tools_total: 7,
         shells: 3,

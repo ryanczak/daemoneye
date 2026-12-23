@@ -47,6 +47,7 @@ fn full_model() -> StatusModel {
         resolved_flash: None,
         resolve_flash_started_at: None,
         background: 2,
+        running: Vec::new(),
         ghosts: 1,
         tools_total: 7,
         shells: 3,
@@ -993,7 +994,7 @@ fn status_model_applies_session_counters() {
     let mut m = full_model();
 
     // A nonzero frame shows all three counters.
-    m.set_session_counters(2, 1, 3, 0);
+    m.set_session_counters(2, 1, 3, 0, Vec::new());
     let text = compact_line(&m, now);
     for slot in ["⏳2", "👻1", "🐚3"] {
         assert!(
@@ -1003,7 +1004,7 @@ fn status_model_applies_session_counters() {
     }
 
     // A zero frame hides them entirely.
-    m.set_session_counters(0, 0, 0, 0);
+    m.set_session_counters(0, 0, 0, 0, Vec::new());
     let text = compact_line(&m, now);
     for slot in ["⏳", "👻", "🐚"] {
         assert!(
@@ -1013,7 +1014,7 @@ fn status_model_applies_session_counters() {
     }
 
     // A later nonzero frame shows them again.
-    m.set_session_counters(1, 0, 2, 0);
+    m.set_session_counters(1, 0, 2, 0, Vec::new());
     let text = compact_line(&m, now);
     assert!(text.contains("⏳1"), "background shows again: {text:?}");
     assert!(
