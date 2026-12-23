@@ -194,9 +194,14 @@ impl TopModel {
     /// differ only in whether the scroll resets.
     fn load_detail(&self, id: crate::daemon::run::RunId) -> OpenDetail {
         let loaded = crate::cli::commands::top::load_run_detail(&id);
-        let row = loaded
-            .as_ref()
-            .and_then(|d| crate::cli::commands::top::detail_row(&id, &d.log, chrono::Utc::now()));
+        let row = loaded.as_ref().and_then(|d| {
+            crate::cli::commands::top::detail_row(
+                &id,
+                &d.log,
+                chrono::Utc::now(),
+                self.snapshot.in_flight_runs.as_deref(),
+            )
+        });
         let text = match (row, loaded) {
             (Some(row), Some(loaded)) => crate::cli::commands::top::run_detail_text(
                 &row,

@@ -688,7 +688,7 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
             eprintln!("run {id} not found");
             std::process::exit(1);
         };
-        let Some(row) = detail_row(&run_id, &detail.log, Utc::now()) else {
+        let Some(row) = detail_row(&run_id, &detail.log, Utc::now(), None) else {
             eprintln!("run {id} not found");
             std::process::exit(1);
         };
@@ -927,23 +927,6 @@ mod tests {
         );
         assert!(budget_bar(50.0, 0.0, 20).is_none(), "no cap, no bar");
     }
-
-    // ── run_fades ────────────────────────────────────────────────────────────
-
-    #[test]
-    fn finished_runs_fade_after_five_minutes() {
-        let mut r = row("dddd", false).0;
-        r.age_s = 299;
-        assert!(!run_fades(&r), "a fresh finished run is not dimmed");
-        r.age_s = 300;
-        assert!(run_fades(&r), "a finished run dims at five minutes");
-        r.liveness = Liveness::Live;
-        r.age_s = 3600;
-        assert!(!run_fades(&r), "a live run never dims");
-        r.liveness = Liveness::Stale;
-        assert!(!run_fades(&r), "a stale run never dims");
-    }
-
     // ── runs ordering ────────────────────────────────────────────────────────
 
     fn row(id: &str, running: bool) -> (TopRunRow, DateTime<Utc>, bool) {

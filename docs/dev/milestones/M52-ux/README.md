@@ -176,7 +176,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09b3 | top-jobs ([phase-09b3-top-jobs.md](phase-09b3-top-jobs.md)): jobs with history and next run, today's failures, and spend by hour | done (hard_fail; escalated) |
 | 09c1 | top-sections ([phase-09c1-top-sections.md](phase-09c1-top-sections.md)): the screen's sections as fitted lines, on the status bar's glyphs, two-form parts and drop ranks; new history and sparkline glyphs | done (review fixes by the architect; escalated) |
 | 09c2 | top-screen ([phase-09c2-top-screen.md](phase-09c2-top-screen.md)): the screen's assembly (header, headings, colour, folding to the height) and `--once` on it | done (review fixes by the architect; escalated) |
-| 09d1 | top-live ([phase-09d1-top-live.md](phase-09d1-top-live.md)): the live screen on the page, selection across sections by target, Enter on a shell or a run, the old panels removed | todo |
+| 09d1 | top-live ([phase-09d1-top-live.md](phase-09d1-top-live.md)): the live screen on the page, selection across sections by target, Enter on a shell or a run, the old panels removed | in-progress |
 | 09d2 | top-drilldown: `… N more` opens the full section; Enter on an alert, a job or a chat | todo |
 | 09e | status-refresh: `daemoneye status` on `top`'s data and rendering, and `--all` | todo |
 | 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |

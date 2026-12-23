@@ -1,7 +1,7 @@
 # Phase 09d1: top-live
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09c2
 **Estimated diff:** ~700 lines, most of it removed panel code and rewritten tests
 **Tags:** language=rust, kind=refactor, size=l
@@ -129,5 +129,36 @@ Covered by the `TestBackend` draw tests. The live terminal check is in phase 11.
 - `page()`'s folding rules and the section builders. Change them only if a test here shows a bug, and log it.
 
 ## Update Log
+
+### Update — 2026-12-23 16:20 (started)
+
+Work begun on 09d1 top-live. Breakdown of the steps (edit order from the phase doc):
+
+1. **Detail liveness** — `detail_row` (`top_detail.rs`) takes the daemon's `in_flight` runs and
+   passes them to `liveness` in place of `None`; `load_detail` passes
+   `snapshot.in_flight_runs.as_deref()`; `--run <id>` passes `None`. Test:
+   `a_detail_row_uses_the_daemons_in_flight_runs`.
+2. **The model's new fields and selection** — `TopModel` loses the panel state (`Panel`,
+   `focus`, `PanelHeights` and heights, `shells_top`/`shells_selected`,
+   `activity_top`/`tailing`/`activity_anchor`, `follow`, index `selected`) and gains
+   `selected: Option<Target>`, `size: Option<Rect>`, `glyphs: &'static GlyphSet` and
+   `palette: Palette`. One shared glyph-resolution function in `top.rs` for both `run_tui`
+   and `--once`. `page()` built at the stored size. Selection by `Target` across refreshes,
+   clamped to the selectable rows. Tests: `down_and_up_move_the_selection_across_sections`,
+   `the_selection_follows_its_item_across_a_refresh`,
+   `a_vanished_selection_lands_on_its_neighbour`.
+3. **Enter** — `Target::Shell(id)` attaches (Enter or `a`, via `attach_candidate`);
+   `Target::Run(id)` opens the detail through `open_detail`; other targets do nothing.
+   Tests: `enter_on_a_run_opens_its_detail`, `enter_on_a_shell_requests_the_attach`.
+4. **Drawing** — `top_tui_draw.rs` draws the page rows one per terminal row, the selected row
+   reversed, footer on the last row (`q quit · ↑↓ select · enter open · / filter`, shell
+   selected reads `enter attach`), then the attach note and filter, dropping hints from the
+   left, never `q quit`. Tests: `the_live_screen_draws_the_page`,
+   `the_selected_row_is_drawn_reversed`.
+5. **Removing the old panels** — the named functions and structs leave `top_text.rs` and
+   `top_tui*.rs` with their tests and re-exports; `short_owner` and `format_age` stay;
+   `CLAUDE.md`'s two rows updated.
+6. **The allowlist** — `top_tui_tests.rs`'s line leaves `tests/hygiene_allowlist.txt` when the
+   file drops to 2000 test lines or fewer, with `cargo test --test hygiene` after each step.
 
 <!-- entries appended below this line -->

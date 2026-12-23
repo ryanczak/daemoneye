@@ -56,6 +56,7 @@ pub(crate) fn detail_row(
     id: &crate::daemon::run::RunId,
     log: &[crate::daemon::run::TurnLogRecord],
     now: DateTime<Utc>,
+    in_flight: Option<&[String]>,
 ) -> Option<TopRunRow> {
     let summary = crate::daemon::run::summarize(id, log)?;
     let started = started_at_of(log)?;
@@ -71,7 +72,7 @@ pub(crate) fn detail_row(
         state: state_word(&summary.state),
         turns: summary.turns,
         age_s: (now - started).num_seconds(),
-        liveness: liveness(running, mtime, now, None, id.as_str()),
+        liveness: liveness(running, mtime, now, in_flight, id.as_str()),
     })
 }
 
