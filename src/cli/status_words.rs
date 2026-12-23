@@ -280,6 +280,23 @@ pub fn compact_tokens(n: u32) -> String {
 mod tests {
     use super::*;
 
+    /// The bar's shared fitting (M52 09c1): at a width that holds only two
+    /// of three parts, the lowest-ranked part goes and the others stay.
+    #[test]
+    fn fit_slots_drops_the_lowest_rank_first() {
+        let part = |text: &str, rank: u16| {
+            one_form(vec![Span::styled(text.to_string(), Style::default())], rank)
+        };
+        let slots = vec![
+            vec![part("aaa", 9)],
+            vec![part("bbbbb", 5)],
+            vec![part("ccccccccc", 1)],
+        ];
+        let line = super::super::super::status_bar::fit_slots(slots, 16);
+        let text: String = line.spans.iter().map(|s| s.content.clone()).collect();
+        assert_eq!(text, "aaa bbbbb", "the rank-1 part went: {text:?}");
+    }
+
     /// The running clock reads `45s`, `3m12s`, `1h05m` — like the status
     /// bar's `thinking <elapsed>` and a running tool's live line.
     #[test]
