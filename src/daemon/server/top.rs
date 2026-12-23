@@ -95,10 +95,15 @@ pub fn build_top_state(
                 attached: presence.count(&f.session) > 0,
                 session: f.session,
                 name: f.name,
-                model: config.resolve_model(f.model_override.as_deref()).model.clone(),
+                model: config
+                    .resolve_model(f.model_override.as_deref())
+                    .model
+                    .clone(),
                 turn: f.turn,
                 prompt_tokens: f.prompt_tokens,
-                context_window: config.resolve_model(f.model_override.as_deref()).context_window(),
+                context_window: config
+                    .resolve_model(f.model_override.as_deref())
+                    .context_window(),
                 cost_usd: f.cost_usd,
                 has_untracked: f.has_untracked,
                 started_unix: f.started_unix,
