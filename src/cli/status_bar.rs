@@ -109,8 +109,8 @@ pub struct StatusModel {
     /// This session's running `wait: false` commands. Zero until phase 02b.
     pub background: u32,
     /// Those running `wait: false` commands themselves — shell id, masked
-    /// one-line command, start time (M52 03d1). Nothing draws it yet; phase
-    /// 03d2 does.
+    /// one-line command, start time (M52 03d1); the background lines above
+    /// the prompt draw them (`cli::background_lines`, 03d2).
     pub running: Vec<crate::ipc::BackgroundRun>,
     /// Active ghost runs. Zero until phase 02b.
     pub ghosts: u32,

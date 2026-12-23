@@ -1,7 +1,7 @@
 # Phase 09a: shell-state
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** none
 **Estimated diff:** ~300 lines, about half of them tests
 **Tags:** language=rust, kind=fix, size=s
@@ -82,3 +82,30 @@ Status flipped to `in-progress`; the milestone README's row updated to match.
 5. **DoD** — the four gates, the two mutation checks, then the end-to-end evidence entry.
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 (architect takeover after hard_fail)
+
+The run hard-failed at turn 333 (`NoProgressStall: consecutive_read_only: 100`). By then it had committed #40 (cfdbd9c2) and #42 (e566078b, 1769324e) with their tests. #41's `last_launch` field and recording were uncommitted, the newer-of rule was missing (the recording always won), and the test was not written. The architect took over:
+- **#41:** `newer_last_command(recorded, launch)` (pure) picks the newer, with the launch winning a tie, and says which one won. A launch reads `<cmd> (interactive)`, and when it wins, the row's `last_line` is dropped, because the recording's output belongs to an older command. `last_command_and_line` now returns the recorded command with its start second (the recording's start plus the command's offset). `list_shells` shows no last command, so only `/shells` (`Request::ShellList`) needed this. The list's last-command code moved to a child module, `src/daemon/server/shells_last.rs`, which brings `shells.rs` back under the cap, and its allowlist line is removed.
+- **#42 race (found by the Opus review of the takeover):** `spawn_for` inserts the record before the host process takes its lock, so a probe every second could stamp a shell that is still starting. For a sandbox shell, that lets the reaper remove a live sandbox. `stamp_dead_hosts` now skips records younger than `STAMP_GRACE_SECS` (15 s, past the host's 10 s ready wait). New test: `stamp_dead_hosts_spares_a_shell_still_starting`.
+- **Real HOME:** GLM's `the_counters_tick_leaves_out_a_shell_whose_host_died` used the real probe without `test_home()`. During the run it took `~/.daemoneye/var/run/shells/s1.lock` and `s2.lock` (mtime 21:56 local). Both hosts were dead and both locks free, so only the diagnostic PID payload changed. The test now takes `test_home()` and asserts that its lock directory is under it. It also had a clippy failure (`assert_eq!` with `true`), now fixed.
+- Added `the_shell_list_row_shows_a_launch_with_no_recording` and a `last_launch` assertion in `launch_interactive_returns_the_settled_screen`.
+- Allowlist: `registry.rs` 835 → 846 and `shell_exec_tests.rs` 2004 → 2015, plus a new `shell_exec.rs 810` line, each with its reason. The `server/shells.rs` line is removed.
+
+Mutation check, run by the architect (copy, mutate, `timeout 300`, restore, `cmp`): the grace filter replaced by `< u64::MAX`.
+
+```
+thread 'shell::registry::tests::stamp_dead_hosts_spares_a_shell_still_starting' (1080766) panicked at src/shell/registry_tests.rs:768:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5006 filtered out; finished in 0.01s
+```
+
+Gates: fmt, build and clippy clean; `cargo test` passes (lib 4997 passed, hygiene 16). Nothing new was written under the real `~/.daemoneye` since the run; the two lock files keep their 21:56 mtime.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** none; hard_fail (read-only stall), taken over by the architect
+- **Executor:** GLM-5.3-Flash (333 turns; #40 and #42 are its work)
+- **Scope deviations:** `list_shells` needed no change. The last-command code moved to `shells_last.rs`.
+- **Phase 11 live check:** open a sandbox shell and run `top` in it, then check the `send_input` panel names the sandbox. Launch `vim` with `interactive: true` and check that `/shells` shows `vim (interactive)`. Stop a sandbox by hand (`sbx stop`) and check that its shell leaves `/shells` and the counters within a few seconds.
+- **Calibration:** a spec that adds a test calling a real probe (`host_is_alive`, `socket_path`) must name `test_home()`. A spec that adds a 1 s probe must name the spawn-insert race. Two read-only stalls in a row (03d2, 09a) on phases with three loosely coupled parts: split such phases.

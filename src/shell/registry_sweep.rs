@@ -25,13 +25,25 @@ use std::path::Path;
 /// do; the store pass stamps in one acquisition. `host_is_alive` fails
 /// closed (an unreadable lock reads alive), so only a host whose lock
 /// nobody holds is stamped.
+///
+/// A record younger than [`STAMP_GRACE_SECS`] is skipped. `spawn_for`
+/// inserts the record before the host process starts and takes its lock,
+/// so a probe in that gap would stamp a shell that is still starting (and
+/// a stamped sandbox shell no longer holds its sandbox). A probe also
+/// takes the lock itself for a moment, and the grace keeps that away from
+/// a host about to acquire it.
 pub fn stamp_dead_hosts(reg: &ShellRegistry, now_unix: u64) -> usize {
     stamp_dead_hosts_with(reg, now_unix, host_is_alive)
 }
 
+/// How old a record must be before the stamp pass probes it: past the
+/// host's ready wait (10 s in `launch::spawn_detached`'s caller), with room
+/// to spare.
+pub(crate) const STAMP_GRACE_SECS: u64 = 15;
+
 /// [`stamp_dead_hosts`] over an injected probe — the seam tests drive, the
 /// way [`reap_exited_with`] takes one.
-pub fn stamp_dead_hosts_with(
+pub(crate) fn stamp_dead_hosts_with(
     reg: &ShellRegistry,
     now_unix: u64,
     probe: impl Fn(&Path) -> bool,
@@ -39,7 +51,10 @@ pub fn stamp_dead_hosts_with(
     let unstamped: Vec<String> = with_shells(reg, |store| {
         store
             .values()
-            .filter(|record| record.exited_unix.is_none())
+            .filter(|record| {
+                record.exited_unix.is_none()
+                    && now_unix.saturating_sub(record.started_unix) > STAMP_GRACE_SECS
+            })
             .map(|record| record.id.as_str().to_string())
             .collect()
     });

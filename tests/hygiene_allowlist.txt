@@ -21,7 +21,7 @@ test tests/integration.rs 3016
 test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # M52 phase-02d — the sudo and shell-reuse tests share this file's PTY hosts,
 # transports and fake sudos.
-test src/daemon/executor/shell_exec_tests.rs 2004
+test src/daemon/executor/shell_exec_tests.rs 2015
 # M52 03a — the_reader_publishes_the_output_so_far shares the streaming
 # module's stream host and pushes client_tests.rs past its test cap.
 test src/shell/client_tests.rs 2039
@@ -104,10 +104,7 @@ file src/ai/tools/args.rs 862
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.
-file src/shell/registry.rs 835
-# M50 phase-05a — `handle_shell_list` fills `ShellInfo`'s new `sandbox` and
-# `profile` fields, which puts src/daemon/server/shells.rs one line over its cap.
-file src/daemon/server/shells.rs 801
+file src/shell/registry.rs 846
 # M50 10a — the four profile keys (env, env_file, workdir, user), their doc
 # lines, Default entries and the env_warnings / env_warnings_matching pair
 # push sandbox.rs past its cap, with the producer-side severity lookup
@@ -139,3 +136,10 @@ file src/cli/doctor.rs 807
 # M52 phase-08a — the three role tools add one arm each to the exhaustive
 # ArtifactCall match (list, write, delete).
 fn src/daemon/executor/dispatch_artifacts.rs dispatch 158
+
+# M52 09a (issue #41): an interactive launch records itself on the shell
+# (`ShellRecord.last_launch`), so the shell list can show it. The field and
+# its initialisers grow registry.rs to 846, the recording step puts
+# shell_exec.rs 10 lines over its cap, and the launch test's new assertion
+# adds 11 test lines to shell_exec_tests.rs.
+file src/daemon/executor/shell_exec.rs 810

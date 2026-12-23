@@ -10,6 +10,10 @@ use crate::daemon::utils::send_response_split;
 use crate::ipc::{LogCommand, LogEvent, Response, ShellInfo, ShellLogInfo};
 use crate::shell::{ShellId, ShellRegistry, meta_path_for, with_shells};
 
+#[path = "shells_last.rs"]
+mod last;
+use last::*;
+
 /// The socket round-trip budget for one relay call. The ack is the write, not
 /// the program reacting — the same reasoning `INPUT_TIMEOUT` uses in the
 /// executor's `send_input`.
@@ -78,48 +82,6 @@ where
     };
     send_response_split(tx, Response::ShellList { shells }).await?;
     Ok(())
-}
-
-/// Fills each row's `last_command` and `last_line` from its recording and
-/// the shell's last interactive launch, whichever is newer
-/// (`newer_last_command`). A launch is typed input the recording's index
-/// never lists (issue #41). When the launch is newer, the row has no
-/// `last_line`: the recording's last output belongs to an older command.
-fn fill_last_command_and_line(rows: Vec<(ShellInfo, Option<(String, u64)>)>) -> Vec<ShellInfo> {
-    rows.into_iter()
-        .map(|(mut info, launch)| {
-            let (recorded, line) = last_command_and_line(&info.id, info.started_unix);
-            let recorded_wins = match (&recorded, &launch) {
-                (Some((_, at)), Some((_, launched))) => at > launched,
-                (_, None) => true,
-                (None, Some(_)) => false,
-            };
-            info.last_command = newer_last_command(recorded, launch);
-            info.last_line = if recorded_wins { line } else { None };
-            info
-        })
-        .collect()
-}
-
-/// The shell's last command for the list: the recording's last command
-/// (with the unix second it started) or the last interactive launch (with
-/// the second it was typed), whichever is newer. A launch reads
-/// `<cmd> (interactive)`. At the same second the launch wins: it is typed
-/// at a prompt, so it came after the command that second started. Pure.
-pub(super) fn newer_last_command(
-    recorded: Option<(String, u64)>,
-    launch: Option<(String, u64)>,
-) -> Option<String> {
-    match (recorded, launch) {
-        (Some((cmd, at)), Some((_, launched))) if at > launched => Some(cmd),
-        (_, Some((cmd, _))) => Some(interactive_label(&cmd)),
-        (recorded, None) => recorded.map(|(cmd, _)| cmd),
-    }
-}
-
-/// How the list names an interactive launch.
-fn interactive_label(cmd: &str) -> String {
-    format!("{cmd} (interactive)")
 }
 
 pub(super) async fn handle_shell_input<W>(
@@ -365,43 +327,6 @@ fn shell_index(id: &str) -> u32 {
     ShellId::parse(id).map(|s| s.index()).unwrap_or(u32::MAX)
 }
 
-/// Both list fields for one shell: the last recorded command, and the last
-/// readable line of its output. Loads the index once for the pair; a record
-/// that is absent or unreadable gives `(None, None)` — the listing still
-/// answers when one shell's log is unreadable.
-fn last_command_and_line(id: &str, started_unix: u64) -> (Option<(String, u64)>, Option<String>) {
-    #[cfg(test)]
-    bump_meta_loads();
-    let cast = crate::shell::cast_path(id, started_unix);
-    let path = meta_path_for(&cast);
-    crate::shell::MetaIndex::load(&path)
-        .ok()
-        .map_or((None, None), |meta| {
-            let last = meta.commands.last();
-            // A record's `started` is seconds into the recording.
-            let last_command =
-                last.map(|c| (c.command.clone(), started_unix + c.started.max(0.0) as u64));
-            let last_line = last.and_then(|record| {
-                crate::shell::read_command_output(&cast, &meta, record.index)
-                    .ok()
-                    .and_then(|bytes| last_visible_line(&bytes))
-            });
-            (last_command, last_line)
-        })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Counts `MetaIndex::load` calls this test's thread made through the
-    /// shell-list helpers. Thread-local, so parallel tests never share it.
-    static META_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn bump_meta_loads() {
-    META_LOADS.with(|c| c.set(c.get() + 1));
-}
-
 /// What holds `id`'s shell's foreground, as the daemon last observed it: the
 /// `Display` of the record's `last_foreground`, or `running <cmd>` when an
 /// in-flight command started later than that observation — the in-flight
@@ -419,25 +344,6 @@ fn shell_foreground(
         (None, None) => None,
     }
 }
-
-/// The last non-empty line of raw PTY output, made readable: escapes gone,
-/// carriage-return overwrites resolved, secrets masked, cut to 120 chars.
-/// Empty or all-blank input gives `None`. Pure.
-fn last_visible_line(raw: &[u8]) -> Option<String> {
-    let text = crate::daemon::executor::knowledge::visible_text(&String::from_utf8_lossy(raw));
-    let line = text
-        .lines()
-        .rfind(|l| !l.trim().is_empty())
-        .map(str::trim)?;
-    if line.is_empty() {
-        return None;
-    }
-    let masked = crate::ai::filter::mask_sensitive(line);
-    Some(masked.chars().take(LAST_LINE_CAP).collect())
-}
-
-/// The most characters a `last_line` row shows.
-const LAST_LINE_CAP: usize = 120;
 
 /// How many recordings `/logs` shows when it names no limit.
 const LOG_LIST_DEFAULT_LIMIT: usize = 50;

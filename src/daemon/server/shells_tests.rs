@@ -1672,29 +1672,55 @@ async fn shell_tail_ends_on_an_oversized_client_line() {
 
 /// Issue #41: an interactive launch is the shell's last command when it is
 /// newer than the recording's last command, and reads `<cmd> (interactive)`;
-/// a recorded command started after the launch shows instead.
+/// a recorded command started after the launch shows instead. The flag says
+/// the launch won, which is what drops the row's last output line.
 #[test]
 fn an_interactive_launch_is_the_shells_last_command() {
     let launch = || Some(("vim notes.md".to_string(), 200));
+    let won = |text: &str, from_launch: bool| Some((text.to_string(), from_launch));
     assert_eq!(
-        super::newer_last_command(None, launch()).as_deref(),
-        Some("vim notes.md (interactive)"),
+        super::newer_last_command(None, launch()),
+        won("vim notes.md (interactive)", true),
         "a launch with nothing recorded"
     );
     assert_eq!(
-        super::newer_last_command(Some(("make".to_string(), 100)), launch()).as_deref(),
-        Some("vim notes.md (interactive)"),
+        super::newer_last_command(Some(("make".to_string(), 100)), launch()),
+        won("vim notes.md (interactive)", true),
         "a launch after the recorded command"
     );
     assert_eq!(
-        super::newer_last_command(Some(("make".to_string(), 300)), launch()).as_deref(),
-        Some("make"),
+        super::newer_last_command(Some(("make".to_string(), 300)), launch()),
+        won("make", false),
         "a recorded command after the launch"
     );
     assert_eq!(
-        super::newer_last_command(Some(("make".to_string(), 100)), None).as_deref(),
-        Some("make"),
+        super::newer_last_command(Some(("make".to_string(), 100)), None),
+        won("make", false),
         "no launch"
     );
     assert_eq!(super::newer_last_command(None, None), None, "neither");
+}
+
+/// The list's fill step carries a launch through to the row: a shell with
+/// no recording and a launch shows the launch, with no last line.
+#[test]
+fn the_shell_list_row_shows_a_launch_with_no_recording() {
+    let (_home, _dir) = crate::test_home();
+    let info = crate::ipc::ShellInfo {
+        id: "s4".to_string(),
+        host: "local".to_string(),
+        owner: "chat:a".to_string(),
+        started_unix: 42,
+        dedicated: false,
+        exited_unix: None,
+        last_command: None,
+        foreground: None,
+        last_line: None,
+        programs: Vec::new(),
+        sandbox: None,
+        profile: None,
+    };
+    let rows = super::fill_last_command_and_line(vec![(info, Some(("htop".to_string(), 50)))]);
+    assert_eq!(rows[0].last_command.as_deref(), Some("htop (interactive)"));
+    assert_eq!(rows[0].last_line, None);
 }

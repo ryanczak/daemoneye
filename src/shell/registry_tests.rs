@@ -752,6 +752,41 @@ fn stamp_dead_hosts_stamps_only_the_dead() {
     assert_eq!(still_there, 3, "the stamp pass never removes a record");
 }
 
+/// A record inserted moments ago may be a shell whose host has not started
+/// yet (`spawn_for` inserts before it spawns), so the stamp pass leaves it
+/// alone until it is older than the grace, even when the probe says dead.
+#[test]
+fn stamp_dead_hosts_spares_a_shell_still_starting() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let mut r = record(1, Owner::Chat("a".into()));
+    r.started_unix = 1_000;
+    with_shells(&reg, |store| {
+        store.insert("s1".to_string(), r);
+    });
+    let dead = |_: &std::path::Path| false;
+    assert_eq!(
+        stamp_dead_hosts_with(&reg, 1_000 + STAMP_GRACE_SECS, dead),
+        0,
+        "a record within the grace is not probed"
+    );
+    assert_eq!(
+        with_shells(&reg, |store| store["s1"].exited_unix),
+        None,
+        "the starting shell stays unstamped"
+    );
+    let later = 1_000 + STAMP_GRACE_SECS + 1;
+    assert_eq!(
+        stamp_dead_hosts_with(&reg, later, dead),
+        1,
+        "past the grace it is"
+    );
+    assert_eq!(
+        with_shells(&reg, |store| store["s1"].exited_unix),
+        Some(later)
+    );
+}
+
 #[tokio::test]
 async fn registry_spawn_for_does_not_hold_the_lock_across_the_spawn() {
     let (_home, _dir) = crate::test_home();

@@ -855,7 +855,7 @@ pub(crate) fn reap_exited_with(
 pub use super::registry_sweep::{reap_and_sweep, stamp_dead_hosts, sweep_orphaned, sweep_stale};
 
 #[cfg(test)]
-pub use super::registry_sweep::stamp_dead_hosts_with;
+pub(crate) use super::registry_sweep::{STAMP_GRACE_SECS, stamp_dead_hosts_with};
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]
