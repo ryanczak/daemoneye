@@ -218,7 +218,7 @@ pub async fn run_status(all: bool) -> Result<()> {
             send_request(&mut tx, Request::Status).await?;
             match recv(&mut rx).await {
                 Ok(Response::DaemonStatus(report)) => {
-                    render_daemon_status(report, all).await;
+                    build_daemon_page(report, all).await;
                 }
                 _ => {
                     eprintln!("{}", c_err("Daemon did not return status."));
@@ -233,7 +233,7 @@ pub async fn run_status(all: bool) -> Result<()> {
 /// One page's inputs from a live daemon: the report, `top`'s snapshot (the
 /// way `top --once` takes it), the sandbox report and the defined agents.
 /// The MCP list is already in the report.
-async fn render_daemon_status(report: crate::ipc::DaemonStatusReport, all: bool) {
+async fn build_daemon_page(report: crate::ipc::DaemonStatusReport, all: bool) {
     let cap = crate::config::Config::load()
         .map(|c| c.budget.max_cost_per_day)
         .unwrap_or(0.0);
