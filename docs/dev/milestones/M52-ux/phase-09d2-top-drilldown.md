@@ -1,7 +1,7 @@
 # Phase 09d2: top-drilldown
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09d1
 **Estimated diff:** ~600 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -410,3 +410,58 @@ kill: (-2078066): No such process
 **Commit:** 86974d5f19dfa4d9fd66d60b2a969455c2adc499
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-23 21:20 (review fixes, architect)
+
+The executor finished `complete` in 443 turns, and the gates were green. It
+reported that mutation 2 could not fail. That was a spec bug: 6 jobs fit on
+a 100×12 screen without scrolling. Raising the jobs to 20 uncovered a real
+bug, which the Opus review also found.
+
+Fixes:
+- **The section view never scrolled.** `let y = y + start;` in
+  `top_tui_draw.rs` drew each row `start` rows too far down, so a tall
+  section showed blank rows and never its selected row. The line is gone,
+  and `section_scroll` lost two redundant clamps.
+  `a_more_row_opens_the_whole_section` now walks 20 jobs with Down,
+  asserting every job is reached, and draws the last one on a 100×12
+  `TestBackend`.
+- **Program state could be misread.** It was the first `" ("` group, so
+  an app named `foo (blocked)` read as blocked, and the tone came from
+  `(error` anywhere in the line. `program_state` now cuts the title,
+  message, id and percentage tails and matches the state group that ends
+  the line. The tone follows that state. The fixtures use the real
+  `(blocked (permission))` format, with an app-name trap and a title trap.
+- **Escaping.** Item titles, the alert, job and chat "is gone" lines, and
+  the resume line are escaped. A chat's title shows its name when it has
+  one.
+- **Esc** out of a section view lands on that section's more row. The test
+  presses Home first, so the old fallback cannot pass by coincidence.
+- **Idle shells.** A live shell with nothing observed reads idle, so it
+  stays reachable. `unknown` is still neither busy nor idle.
+- **Job runs.** The job-runs test has a `job:weatherX` case, so a prefix
+  match would now fail it.
+
+Mutations, each run and then restored. Each named test failed:
+1. Draw the section view from its first row:
+   `a_more_row_opens_the_whole_section`.
+2. Tone from `(error` anywhere in the line: `a_blocked_program_needs_you`.
+3. State taken from any `" (<state>"`: `a_blocked_program_needs_you`.
+4. Esc no longer lands on the more row:
+   `a_more_row_opens_the_whole_section`.
+
+Checks:
+- Criteria: `test result: ok. 7 passed`.
+- All four gates are green (lib 5007).
+- Real HOME: nothing newer than the pre-dispatch marker.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** one review round. The architect made the fixes, with no
+  bug doc and no re-dispatch.
+- **Executor:** GLM-5.3-Flash. Claude Code (direct) for the review fixes.
+- **Scope deviations:** none.
+- **Calibration:** a scroll test must hold more rows than the screen. The
+  architect's spec gave 6 jobs on 12 rows. The executor saw that the
+  mutation could not fail and logged it, rather than inventing evidence.

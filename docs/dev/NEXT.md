@@ -27,9 +27,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 09d2 top-drilldown
-([`phase-09d2-top-drilldown.md`](milestones/M52-ux/phase-09d2-top-drilldown.md)),
-todo. Then 09e.
+**Active phase:** M52 phase 09e status-refresh, to be drafted.
+Phase 09d2 top-drilldown
+([`phase-09d2-top-drilldown.md`](milestones/M52-ux/phase-09d2-top-drilldown.md))
+done 2026-12-23 (review fixes by the architect; escalated): the section view,
+item details, idle shells and blocked programs on `top`.
 Phase 09d1 top-live
 ([`phase-09d1-top-live.md`](milestones/M52-ux/phase-09d1-top-live.md))
 done 2026-12-23 (review fixes by the architect; escalated): the live screen
