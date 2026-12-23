@@ -27,9 +27,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 09b3 top-jobs
-([`phase-09b3-top-jobs.md`](milestones/M52-ux/phase-09b3-top-jobs.md)),
-todo. Then 09c–09e.
+**Active phase:** M52 phase 09c1 top-sections
+([`phase-09c1-top-sections.md`](milestones/M52-ux/phase-09c1-top-sections.md)),
+todo. Then 09c2, 09d, 09e.
+Phase 09b3 top-jobs
+([`phase-09b3-top-jobs.md`](milestones/M52-ux/phase-09b3-top-jobs.md))
+done 2026-12-23 (hard_fail; escalated): jobs with history and next run,
+today's failures, and spend by hour and kind.
 Phase 09b2 top-runs
 ([`phase-09b2-top-runs.md`](milestones/M52-ux/phase-09b2-top-runs.md))
 done 2026-12-23 (hard_fail; escalated): a run cache, and a dead-run rule

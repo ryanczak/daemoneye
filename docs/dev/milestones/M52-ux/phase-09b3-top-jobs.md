@@ -1,7 +1,7 @@
 # Phase 09b3: top-jobs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** 09b2
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -81,3 +81,58 @@ Work has begun. Breakdown of the steps, in the edit order the spec gives:
 3. `JobRow` — a read-only read of `schedules.json` (`ScheduleStore::load_or_create`'s parse, never a save), history from the cached `RunKind::Scheduled` runs, with `a_jobs_history_is_its_last_eight_runs` and `jobs_come_from_the_store_without_writing_it`.
 4. Wiring — `TopSnapshot` gains `jobs`, `failures` and `spend`; `disk_panels` builds them from one `RunCache::refresh()` it hands to both `load_runs` and the new folds; the existing `TopSnapshot` literals gain the new fields.
 5. DoD — the four gates, the two mutations, the end-to-end check.
+
+### Update — 2026-12-23 11:44 (takeover)
+
+The executor (GLM-5.3-Flash) wrote the three folds, the snapshot fields and
+the four named tests (a3a945aa). It then stalled: `NoProgressStall` at 100
+read-only turns, 426 turns in all, with `jobs_come_from_the_store_without_writing_it`
+failing. The architect finished it (466b0912, then the review fixes):
+- **Jobs.** A one-shot that has fired has no next run (`next_run_of`).
+  Before, its old `at` sorted it first. So does a job that failed for good.
+  A `Failed` status's message fills `last_error` when the store's field is
+  empty.
+- **Dead-run rule.** A job's history and the failures list judge a running
+  run against the daemon's runs in flight. The executor passed `None`,
+  which never finds a dead run.
+- **Failures** sort newest first by start; the cap applies after the sort.
+- `apply_disk` carries the three panels into the live screen.
+- **Spend** buckets each event in the local zone at its own instant. The
+  test runs at -08:00, so a UTC bucket fails it.
+- `SpendPanel` derives `Default`. `top_tui_tests.rs` gets an allowlist
+  line, 2012, with its reason.
+
+Mutations, each run and then restored:
+1. Bucket by UTC hour. `spend_folds_by_hour_and_kind` failed: panic at
+   `top_jobs.rs:339`, 1 failed. At the executor's offset of 0 this
+   mutation passed, which is why the test moved to -08:00.
+2. Keep the first eight runs. `a_jobs_history_is_its_last_eight_runs`
+   failed: panic at `top_jobs.rs:511`.
+3. Give a fired one-shot its `at` back.
+   `jobs_come_from_the_store_without_writing_it` failed.
+4. Drop the `Failed` arm of `next_run_of`. The same test failed: panic at
+   `top_jobs.rs:614`.
+
+Checks:
+- Criteria: `test result: ok. 4 passed`. `grep -c SpendPanel top.rs`
+  gives 3.
+- All four gates are green (lib 5023).
+- Real HOME: nothing newer than `marker09b3`, `schedules.json` included.
+
+Opus review: approve. Its two medium-low findings, failed jobs and
+`last_error`, are fixed. Its low findings are left for 09c:
+- the `apply_disk` test seeds no jobs or failures rows, since the test file
+  is at its cap;
+- the failure summary is not cut to one line;
+- "today" for failures uses the offset in force now.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** none (hard_fail on a stall, then a takeover)
+- **Executor:** GLM-5.3-Flash for the folds and tests. Claude Code (direct)
+  for the fixes, the wiring and the review fixes.
+- **Scope deviations:** `top_tui.rs` (`apply_disk`) was outside the
+  closed file list. The live screen needs it.
+- **Calibration:** a zone test at offset 0 cannot catch a UTC bug. Specs
+  for local-time folds should name a non-zero offset.
