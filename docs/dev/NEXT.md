@@ -27,9 +27,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 08b2 prompt-slash
+**Active phase:** M52 phase 03c live-ticker, to be drafted. Then 03d
+background-ticker (PE 2026-12-22), then 09a–09e.
+Phase 08b2 prompt-slash
 ([`phase-08b2-prompt-slash.md`](milestones/M52-ux/phase-08b2-prompt-slash.md)),
-todo. Then 03c live-ticker and 03d background-ticker (PE 2026-12-22), then 09a–09e.
+done 2026-12-22 (approved first try; editor guard re-enables paste and focus).
 Phase 08b1 prompts-cli
 ([`phase-08b1-prompts-cli.md`](milestones/M52-ux/phase-08b1-prompts-cli.md)),
 done 2026-12-22 (bounced once, then the last test fix taken over).

@@ -1,7 +1,7 @@
 # Phase 08b2: prompt-slash
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase-08b1 (done)
 **Estimated diff:** ~400 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -340,3 +340,14 @@ kill: (-609471): No such process
 **Commit:** 30041ffea37ac791f944f9c6e1342aa4b51fa497
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-22
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (178 turns)
+- **Scope deviations:** none. The `/prompt` summary drops "create" to fit the 78-column `/help` test; the forms still list it (logged by the executor).
+- **Architect follow-up (review finding, spec gap):** the editor guard now turns bracketed paste and focus reporting back on before `reanchor()`. vim turns both off when it exits, and the spec named only raw mode and the re-pin. `CLAUDE.md` gained the `slash_prompt.rs` row and the `/prompt` completion refinement.
+- **Left as nits:** position-2 completion also offers `default`; `diff` on a built-in with no seeded copy draws a panel rather than a note; the show refusal names `daemoneye prompts list`.
+- **Phase 11 live check:** the editor handoff (create, edit, paste after the editor exits) and deleting the active custom role. The call site that resets `current_prompt` has no unit test; the pure decision has one.
+- **Calibration:** a spec that hands the terminal to another program names every terminal mode the chat set at start (raw mode, bracketed paste, focus reporting), not only raw mode.

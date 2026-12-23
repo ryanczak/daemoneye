@@ -235,13 +235,20 @@ async fn delete_role(
 /// Raw mode goes off while the editor owns the screen (fd 0 stays blocking,
 /// so the editor reads it; nothing else draws — the chat loop is inside this
 /// dispatch, and the presence pushes wait in their channel), and the guard
-/// restores raw mode and re-pins the viewport on every exit path.
+/// restores raw mode, turns bracketed paste and focus reporting back on (an
+/// editor such as vim turns both off as it exits) and re-pins the viewport
+/// on every exit path.
 async fn run_role_editor(
     r: &mut RatatuiRendererStdout,
     core: impl FnOnce(&str) -> anyhow::Result<(String, i32, bool)> + Send + 'static,
 ) -> String {
     let guard = crate::cli::viewer::AltScreenGuard::new(|| {
         let _ = crossterm::terminal::enable_raw_mode();
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::EnableBracketedPaste,
+            crossterm::event::EnableFocusChange
+        );
         r.reanchor();
     });
     let _ = crossterm::terminal::disable_raw_mode();
