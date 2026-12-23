@@ -79,7 +79,7 @@ pub(crate) struct TwoFormPart {
 /// style). The wide form is `glyph ␣ word` — or `word` alone when `replace`
 /// is set, the choice for a dialect whose glyph already spells the word
 /// (`ctx`, `bg`, `$`, `$/h` …). `word = None` makes the two forms equal.
-pub(crate) fn two_form(
+pub(super) fn two_form(
     style: Style,
     glyph: &str,
     compact_value: String,

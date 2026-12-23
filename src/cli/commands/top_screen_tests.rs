@@ -148,9 +148,10 @@ fn working_shows_live_runs_and_busy_shells_only() {
     let shells = ShellsPanel::Rows(vec![
         shell("s1", Some("running cargo test"), None),
         shell("s2", Some("shell prompt"), None),
-        shell("s3", None, Some(now_unix - 10)),
+        shell("s3", Some("running x"), Some(now_unix - 10)),
+        shell("s4", Some("unknown"), None),
     ]);
-    let items = working(&runs, &shells, glyphs("emoji"), now_unix, 120);
+    let items = working(&runs, &shells, now_unix, 120);
     let ids: Vec<String> = items
         .iter()
         .map(|i| text_of(&i.line))
@@ -163,10 +164,17 @@ fn working_shows_live_runs_and_busy_shells_only() {
     );
     assert_eq!(items[0].target, Some(Target::Run("live".to_string())));
     assert_eq!(items[2].target, Some(Target::Shell("s1".to_string())));
+    let stale = text_of(&items[1].line);
     assert!(
-        text_of(&items[1].line).contains(EMOJI.job_dead),
-        "the stale run is marked: {:?}",
-        text_of(&items[1].line)
+        stale.contains("stale"),
+        "the stale run is marked: {stale:?}"
+    );
+    assert!(!stale.contains(EMOJI.job_dead), "never as dead: {stale:?}");
+    assert!(stale.contains("ghost:watch"), "its kind: {stale:?}");
+    let live = text_of(&items[0].line);
+    assert!(
+        live.contains("job:nightly") && !live.contains("scheduled:"),
+        "a job subject keeps its own kind word: {live:?}"
     );
     let busy = text_of(&items[2].line);
     assert!(busy.contains("cargo test"), "what the shell runs: {busy:?}");
@@ -213,8 +221,8 @@ fn a_jobs_line_shows_its_history_and_next_run() {
 fn spend_sparkline_scales_to_the_busiest_hour() {
     let mut by_hour = [0.0; 24];
     by_hour[0] = 0.0;
-    by_hour[1] = 0.25;
-    by_hour[2] = 1.0;
+    by_hour[1] = 0.5;
+    by_hour[2] = 2.0;
     let spend = SpendPanel {
         by_hour,
         by_kind: vec![("chat".to_string(), 0.07)],
@@ -261,7 +269,7 @@ fn section_lines_shrink_to_the_width() {
     let g = glyphs("emoji");
     let alerts = AlertsPanel::Rows(vec![alert("critical", "ScrappyHighMemoryUsage", "fp-1")]);
     let failures = vec![failure("r1", "job:weather-digest", "hard-fail")];
-    let mut chat_row = crate::ipc::ChatRow {
+    let chat_row = crate::ipc::ChatRow {
         session: "abcdefabcdefabcd".to_string(),
         model: "glm-5".to_string(),
         turn: 7,
@@ -334,7 +342,7 @@ fn section_lines_shrink_to_the_width() {
         let sections = [
             needs_you(&alerts, &failures, g, now_unix, width),
             chats(&chats_panel, g, &palette(), now_instant, now_unix, width),
-            working(&runs, &shells, g, now_unix, width),
+            working(&runs, &shells, now_unix, width),
             jobs(&jobs_rows, g, now, width),
             spend(&spend_panel, &budget, g, width),
             recent(&activity, width),
@@ -357,7 +365,6 @@ fn section_lines_shrink_to_the_width() {
             );
         }
     }
-    chat_row.turn += 0;
 }
 
 #[test]
@@ -422,7 +429,7 @@ fn chat_rows_carry_their_session_as_the_target() {
 }
 
 #[test]
-fn the_ascii_dialects_marks_are_ascii_on_every_section_line() {
+fn the_ascii_dialects_failure_mark_is_ascii() {
     let now_unix = 1_800_000_000;
     let failures = vec![failure("r1", "job:weather", "hard-fail")];
     let items = needs_you(&AlertsPanel::Rows(vec![]), &failures, &ASCII, now_unix, 120);
@@ -430,5 +437,45 @@ fn the_ascii_dialects_marks_are_ascii_on_every_section_line() {
     assert!(
         line.contains(ASCII.job_failed),
         "the ascii failure mark: {line:?}"
+    );
+}
+
+/// A lead wider than the width is clipped, never dropped: the row still
+/// names what it is.
+#[test]
+fn a_lead_wider_than_the_width_is_clipped_not_dropped() {
+    let job = JobRow {
+        name: "a-very-long-job-name-that-will-not-fit-here".to_string(),
+        next_run: None,
+        last_error: None,
+        history: Vec::new(),
+    };
+    let items = super::jobs(&[job], &ASCII, chrono::Utc::now(), 20);
+    let line = text_of(&items[0].line);
+    assert!(
+        line.starts_with("a-very"),
+        "the clipped name leads: {line:?}"
+    );
+    assert!(
+        unicode_width::UnicodeWidthStr::width(line.as_str()) <= 20,
+        "the line fits: {line:?}"
+    );
+}
+
+/// A failure's subject is its lead: at a narrow width the outcome goes
+/// first, and a multi-line summary keeps only its first line.
+#[test]
+fn a_failure_keeps_its_subject_and_one_summary_line() {
+    let mut row = failure("r1", "job:weather-digest", "hard-fail");
+    row.summary = Some("disk is full\nsecond line".to_string());
+    let wide = needs_you(&AlertsPanel::Rows(vec![]), &[row.clone()], &ASCII, 0, 120);
+    let wide = text_of(&wide[0].line);
+    assert!(wide.contains("disk is full"), "the summary: {wide:?}");
+    assert!(!wide.contains("second line"), "one line only: {wide:?}");
+    let narrow = needs_you(&AlertsPanel::Rows(vec![]), &[row], &ASCII, 0, 22);
+    let narrow = text_of(&narrow[0].line);
+    assert!(
+        narrow.contains("job:weather"),
+        "the subject stays: {narrow:?}"
     );
 }

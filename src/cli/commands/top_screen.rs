@@ -18,7 +18,7 @@ use super::{
 };
 use crate::cli::palette::Palette;
 use crate::cli::status_bar::fit_slots;
-use crate::cli::status_bar::words::{TwoFormPart, age_str, clip_to_width, one_form, two_form};
+use crate::cli::status_bar::words::{TwoFormPart, age_str, clip_to_width, one_form};
 use crate::cli::status_glyphs::GlyphSet;
 use crate::ipc::ShellInfo;
 
@@ -33,8 +33,36 @@ mod rank {
     pub const AGE: u16 = 7;
     pub const RUN: u16 = 8;
     pub const HISTORY: u16 = 9;
-    pub const NAME: u16 = 10;
-    pub const GLYPH: u16 = 11;
+    pub const GLYPH: u16 = 10;
+    pub const NAME: u16 = 11;
+}
+
+/// A text's first line with its control characters escaped: a row is one
+/// screen line, so a multi-line summary keeps only its first.
+fn one_line(s: &str) -> String {
+    crate::cli::render::escape_controls(s.lines().next().unwrap_or_default())
+}
+
+/// A row's lead (its name or id) as one line, clipped so it fits beside a
+/// glyph at `width`: the lead is cut, never dropped, so a row is never
+/// blank.
+fn lead(s: &str, width: u16) -> String {
+    clip_to_width(&one_line(s), (width as usize).saturating_sub(4).max(1))
+}
+
+/// A run's `kind:subject`, one line. A chat or scheduled run's subject
+/// already names its kind (`chat:…`, `job:…`); a ghost's or delegate's
+/// (`runbook ← trigger`) does not, so it gets the kind in front.
+fn kind_subject(run: &TopRunRow) -> String {
+    match run.kind.as_str() {
+        "ghost" | "delegated" => one_line(&format!("{}:{}", run.kind, run.subject)),
+        _ => one_line(&run.subject),
+    }
+}
+
+/// A one-form part of plain text.
+fn plain(text: String, rank: u16) -> TwoFormPart {
+    one_form(vec![Span::styled(text, Style::default())], rank)
 }
 
 /// One row the screen can show, with where Enter takes the user (09d).
@@ -109,7 +137,6 @@ pub fn needs_you(
         }
         AlertsPanel::Rows(rows) => {
             for alert in rows {
-                let escape = crate::cli::render::escape_controls;
                 items.push(item(
                     Section::NeedsYou,
                     vec![
@@ -120,10 +147,7 @@ pub fn needs_you(
                             )],
                             rank::GLYPH,
                         )],
-                        vec![one_form(
-                            vec![Span::styled(escape(&alert.name), Style::default())],
-                            rank::NAME,
-                        )],
+                        vec![plain(lead(&alert.name, width), rank::NAME)],
                         vec![one_form(
                             vec![Span::styled(
                                 format!(
@@ -147,34 +171,20 @@ pub fn needs_you(
         } else {
             g.job_failed
         };
-        let escape = crate::cli::render::escape_controls;
+        let mut slots = vec![
+            vec![plain(glyph.to_string(), rank::GLYPH)],
+            vec![plain(lead(&failure.subject, width), rank::NAME)],
+            vec![plain(one_line(&failure.outcome), rank::OUTCOME)],
+        ];
+        if let Some(summary) = failure.summary.as_deref() {
+            slots.push(vec![plain(
+                clip_to_width(&one_line(summary), 40),
+                rank::SUMMARY,
+            )]);
+        }
         items.push(item(
             Section::NeedsYou,
-            vec![
-                vec![one_form(
-                    vec![Span::styled(glyph.to_string(), Style::default())],
-                    rank::GLYPH,
-                )],
-                vec![one_form(
-                    vec![Span::styled(escape(&failure.subject), Style::default())],
-                    rank::SUBJECT,
-                )],
-                vec![one_form(
-                    vec![Span::styled(escape(&failure.outcome), Style::default())],
-                    rank::OUTCOME,
-                )],
-                vec![one_form(
-                    vec![Span::styled(
-                        failure
-                            .summary
-                            .as_deref()
-                            .map(|s| clip_to_width(&escape(s), 40))
-                            .unwrap_or_default(),
-                        Style::default(),
-                    )],
-                    rank::SUMMARY,
-                )],
-            ],
+            slots,
             width,
             Some(Target::Run(failure.id.clone())),
         ));
@@ -213,7 +223,6 @@ pub fn chats(
 pub fn working(
     runs: &[TopRunRow],
     shells: &ShellsPanel,
-    g: &GlyphSet,
     now_unix: u64,
     width: u16,
 ) -> Vec<ScreenItem> {
@@ -222,30 +231,20 @@ pub fn working(
         if !matches!(run.liveness, Liveness::Live | Liveness::Stale) {
             continue;
         }
-        let stale = run.liveness == Liveness::Stale;
-        let id = if stale {
-            format!("{} {}", run.id, g.job_dead)
+        // A stale run is still running, only quiet: its age says so in a
+        // word, never with the dead mark.
+        let age = age_str(run.age_s.max(0) as u64);
+        let age = if run.liveness == Liveness::Stale {
+            format!("{age} stale")
         } else {
-            run.id.clone()
+            age
         };
         items.push(item(
             Section::Working,
             vec![
-                vec![one_form(
-                    vec![Span::styled(id, Style::default())],
-                    rank::RUN,
-                )],
-                vec![one_form(
-                    vec![Span::styled(run.subject.clone(), Style::default())],
-                    rank::SUBJECT,
-                )],
-                vec![one_form(
-                    vec![Span::styled(
-                        age_str(run.age_s.max(0) as u64),
-                        Style::default(),
-                    )],
-                    rank::AGE,
-                )],
+                vec![plain(lead(&run.id, width), rank::NAME)],
+                vec![plain(kind_subject(run), rank::SUBJECT)],
+                vec![plain(age, rank::AGE)],
             ],
             width,
             Some(Target::Run(run.id.clone())),
@@ -261,26 +260,14 @@ pub fn working(
         items.push(item(
             Section::Working,
             vec![
-                vec![one_form(
-                    vec![Span::styled(shell.id.clone(), Style::default())],
-                    rank::RUN,
-                )],
-                vec![one_form(
-                    vec![Span::styled(
-                        super::short_owner(&shell.owner),
-                        Style::default(),
-                    )],
+                vec![plain(lead(&shell.id, width), rank::NAME)],
+                vec![plain(
+                    one_line(&super::short_owner(&shell.owner)),
                     rank::SUBJECT,
                 )],
-                vec![one_form(
-                    vec![Span::styled(what, Style::default())],
-                    rank::OUTCOME,
-                )],
-                vec![one_form(
-                    vec![Span::styled(
-                        age_str(now_unix.saturating_sub(shell.started_unix)),
-                        Style::default(),
-                    )],
+                vec![plain(what, rank::OUTCOME)],
+                vec![plain(
+                    age_str(now_unix.saturating_sub(shell.started_unix)),
                     rank::AGE,
                 )],
             ],
@@ -291,19 +278,18 @@ pub fn working(
     items
 }
 
-/// What a shell is running, or `None` when it is at its prompt or exited:
-/// the foreground text without its `running ` lead, cut to one line. A
-/// shell the daemon holds with a foreground recorded shows that; `programs`
-/// carries the OSC 7501 record, which names a TUI program the foreground
-/// text may not.
+/// What a shell is running, or `None` when it is at its prompt, exited, or
+/// its host did not say (`unknown`): the foreground text without its
+/// `running ` lead, cut to one line.
 fn shell_what_it_runs(shell: &ShellInfo) -> Option<String> {
     if shell.exited_unix.is_some() {
         return None;
     }
     let raw = shell.foreground.as_deref()?;
     let bare = raw.strip_prefix("running ").unwrap_or(raw);
-    let bare = bare.split('\n').next().unwrap_or_default().trim();
-    if bare.is_empty() || bare == "shell prompt" || bare == "exited" {
+    let bare = one_line(bare);
+    let bare = bare.trim();
+    if bare.is_empty() || bare == "shell prompt" || bare == "exited" || bare == "unknown" {
         return None;
     }
     Some(clip_to_width(bare, 40))
@@ -313,7 +299,6 @@ fn shell_what_it_runs(shell: &ShellInfo) -> Option<String> {
 /// string of marks oldest first, and `next <age>` until its next run. A job
 /// with no next run shows its last error instead, at the lowest rank.
 pub fn jobs(jobs: &[JobRow], g: &GlyphSet, now: DateTime<Utc>, width: u16) -> Vec<ScreenItem> {
-    let escape = crate::cli::render::escape_controls;
     jobs.iter()
         .map(|job| {
             let history: String = job
@@ -328,14 +313,8 @@ pub fn jobs(jobs: &[JobRow], g: &GlyphSet, now: DateTime<Utc>, width: u16) -> Ve
                 })
                 .collect();
             let mut slots = vec![
-                vec![one_form(
-                    vec![Span::styled(escape(&job.name), Style::default())],
-                    rank::NAME,
-                )],
-                vec![one_form(
-                    vec![Span::styled(history, Style::default())],
-                    rank::HISTORY,
-                )],
+                vec![plain(lead(&job.name, width), rank::NAME)],
+                vec![plain(history, rank::HISTORY)],
             ];
             match job.next_run {
                 Some(next) => {
@@ -352,7 +331,7 @@ pub fn jobs(jobs: &[JobRow], g: &GlyphSet, now: DateTime<Utc>, width: u16) -> Ve
                     if let Some(error) = &job.last_error {
                         slots.push(vec![one_form(
                             vec![Span::styled(
-                                clip_to_width(&escape(error), 40),
+                                clip_to_width(&one_line(error), 40),
                                 Style::default(),
                             )],
                             rank::SUMMARY,
@@ -378,29 +357,25 @@ pub fn spend(
     g: &GlyphSet,
     width: u16,
 ) -> Vec<ScreenItem> {
-    let mut slots = vec![vec![two_form(
-        Style::default(),
-        g.cost,
-        format!("${:.2} today", budget.ai_cost),
-        Some((format!("today ${:.2}", budget.ai_cost), false)),
-        rank::GLYPH,
-    )]];
+    // The bar's rule: a dialect whose cost glyph is the `$` sign shows the
+    // signed value alone, never `$$0.77`.
+    let mut cost = format!("${:.2} today", budget.ai_cost);
     if budget.cap > 0.0 {
-        slots[0].push(two_form(
-            Style::default(),
-            "",
-            format!("of ${:.2}", budget.cap),
-            Some((format!("of ${:.2}", budget.cap), false)),
-            rank::SUBJECT,
-        ));
+        cost.push_str(&format!(" of ${:.2}", budget.cap));
     }
+    let cost = if g.cost.contains('$') {
+        cost
+    } else {
+        format!("{} {cost}", g.cost)
+    };
+    let mut slots = vec![vec![plain(cost, rank::NAME)]];
     let busiest = spend.by_hour.iter().cloned().fold(0.0_f64, f64::max);
     if busiest > 0.0 {
         let cells: String = spend
             .by_hour
             .iter()
             .map(|hour| {
-                let share = if busiest > 0.0 { hour / busiest } else { 0.0 };
+                let share = hour / busiest;
                 let index = ((share * 7.0).round() as usize).min(7);
                 g.spark[index]
             })
@@ -411,11 +386,8 @@ pub fn spend(
         )]);
     }
     for (kind, cost) in spend.by_kind.iter().take(3) {
-        slots.push(vec![two_form(
-            Style::default(),
-            "",
-            format!("{kind} ${cost:.2}"),
-            Some((format!("{kind} ${cost:.2}"), false)),
+        slots.push(vec![plain(
+            format!("{} ${cost:.2}", one_line(kind)),
             rank::SUMMARY,
         )]);
     }
@@ -426,25 +398,15 @@ pub fn spend(
 /// oldest first, `time name summary`, the summary at the lowest rank. No
 /// target.
 pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
-    let escape = crate::cli::render::escape_controls;
     activity
         .iter()
         .map(|row| {
             item(
                 Section::Recent,
                 vec![
-                    vec![one_form(
-                        vec![Span::styled(row.time.clone(), Style::default())],
-                        rank::RUN,
-                    )],
-                    vec![one_form(
-                        vec![Span::styled(escape(&row.name), Style::default())],
-                        rank::NAME,
-                    )],
-                    vec![one_form(
-                        vec![Span::styled(escape(&row.summary), Style::default())],
-                        rank::SUMMARY,
-                    )],
+                    vec![plain(one_line(&row.time), rank::RUN)],
+                    vec![plain(lead(&row.name, width), rank::NAME)],
+                    vec![plain(one_line(&row.summary), rank::SUMMARY)],
                 ],
                 width,
                 None,

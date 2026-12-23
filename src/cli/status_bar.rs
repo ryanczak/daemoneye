@@ -302,7 +302,7 @@ impl StatusModel {
 
 // ── The line ─────────────────────────────────────────────────────────────────
 
-pub(crate) fn gray() -> Style {
+fn gray() -> Style {
     Style::default().fg(Color::Gray)
 }
 
@@ -322,11 +322,7 @@ pub fn status_bar_line(
 ) -> Line<'static> {
     let width = width as usize;
     let g = model.glyphs;
-    let sep = if width >= NARROW_BELOW {
-        WIDE_SEP
-    } else {
-        NARROW_SEP
-    };
+    let sep = separator(width);
     let mut slots: Vec<Vec<Part>> = vec![
         vec![state_part(model, now, g)],
         alert_parts(model, now, g, palette),
@@ -739,6 +735,17 @@ use fit::{
 use words::{TwoFormPart as Part, turn_parts, two_form as part_two_form, word};
 use words::{age_str, clip_to_width, compact_tokens, elapsed_str};
 
+/// The separator between segments at `width` columns: `WIDE_SEP` at
+/// `NARROW_BELOW` or more, `NARROW_SEP` below. The bar and `fit_slots`
+/// share it.
+fn separator(width: usize) -> &'static str {
+    if width >= NARROW_BELOW {
+        WIDE_SEP
+    } else {
+        NARROW_SEP
+    }
+}
+
 /// Fit the slots into one line at `width`, the way `status_bar_line` does,
 /// with no grants segment: `WIDE_SEP` at `NARROW_BELOW` or more columns and
 /// `NARROW_SEP` below, the rank drops lowest first, then the join. `top`'s
@@ -746,11 +753,7 @@ use words::{age_str, clip_to_width, compact_tokens, elapsed_str};
 /// and call this to get the bar's own shrinking behaviour.
 pub(crate) fn fit_slots(slots: Vec<Vec<Part>>, width: u16) -> Line<'static> {
     let width = width as usize;
-    let sep = if width >= NARROW_BELOW {
-        WIDE_SEP
-    } else {
-        NARROW_SEP
-    };
+    let sep = separator(width);
     let mut slots = slots;
     let mut grants = None;
     let wide = drop_loop(&mut slots, &mut grants, sep, width);

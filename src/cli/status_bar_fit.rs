@@ -14,33 +14,33 @@ use crate::cli::status_bar::StatusModel;
 use crate::cli::status_glyphs::GlyphSet;
 /// The separator between segments: ` · ` at ≥ 36 columns, a single space
 /// below.
-pub(crate) const WIDE_SEP: &str = " · ";
-pub(crate) const NARROW_SEP: &str = " ";
-pub(crate) const NARROW_BELOW: usize = 36;
+pub(super) const WIDE_SEP: &str = " · ";
+pub(super) const NARROW_SEP: &str = " ";
+pub(super) const NARROW_BELOW: usize = 36;
 
 // Drop ranks, lowest drops first.
-pub(crate) const RANK_GRANT_DETAIL: u16 = 1;
-pub(crate) const RANK_GROWTH: u16 = 2;
-pub(crate) const RANK_BURN: u16 = 3;
-pub(crate) const RANK_THROUGHPUT: u16 = 4;
-pub(crate) const RANK_ALERT_NAME: u16 = 5;
-pub(crate) const RANK_ALERT_AGE: u16 = 6;
-pub(crate) const RANK_WORDS: u16 = 7;
-pub(crate) const RANK_SESSION: u16 = 8;
-pub(crate) const RANK_MODEL: u16 = 9;
-pub(crate) const RANK_SANDBOXES: u16 = 10;
-pub(crate) const RANK_SHELLS: u16 = 11;
-pub(crate) const RANK_TOOLS: u16 = 12;
-pub(crate) const RANK_GHOSTS: u16 = 13;
-pub(crate) const RANK_BACKGROUND: u16 = 14;
-pub(crate) const RANK_GRANTS: u16 = 15;
-pub(crate) const RANK_TURN: u16 = 16;
-pub(crate) const RANK_COST: u16 = 17;
-pub(crate) const RANK_CONTEXT: u16 = 18;
-pub(crate) const RANK_ALERTS: u16 = 19;
-pub(crate) const RANK_STATE: u16 = 20;
+pub(super) const RANK_GRANT_DETAIL: u16 = 1;
+pub(super) const RANK_GROWTH: u16 = 2;
+pub(super) const RANK_BURN: u16 = 3;
+pub(super) const RANK_THROUGHPUT: u16 = 4;
+pub(super) const RANK_ALERT_NAME: u16 = 5;
+pub(super) const RANK_ALERT_AGE: u16 = 6;
+pub(super) const RANK_WORDS: u16 = 7;
+pub(super) const RANK_SESSION: u16 = 8;
+pub(super) const RANK_MODEL: u16 = 9;
+pub(super) const RANK_SANDBOXES: u16 = 10;
+pub(super) const RANK_SHELLS: u16 = 11;
+pub(super) const RANK_TOOLS: u16 = 12;
+pub(super) const RANK_GHOSTS: u16 = 13;
+pub(super) const RANK_BACKGROUND: u16 = 14;
+pub(super) const RANK_GRANTS: u16 = 15;
+pub(super) const RANK_TURN: u16 = 16;
+pub(super) const RANK_COST: u16 = 17;
+pub(super) const RANK_CONTEXT: u16 = 18;
+pub(super) const RANK_ALERTS: u16 = 19;
+pub(super) const RANK_STATE: u16 = 20;
 /// The YOLO badge (M51 07c): above `RANK_STATE`, so the fit drops it last.
-pub(crate) const RANK_YOLO: u16 = 21;
+pub(super) const RANK_YOLO: u16 = 21;
 
 /// The five counters (background, tools, ghosts, shells, sandboxes — the
 /// PE's order, sandboxes after shells) as
