@@ -14,6 +14,7 @@ mod sandbox_open;
 pub(crate) mod schedules;
 mod sessions;
 mod shells;
+mod top;
 
 // Re-exported for the webhook side's presence-push test (M27 phase 03b) and
 // the integration tests: they drive the real attach path over a duplex, not
@@ -176,6 +177,9 @@ where
         Request::ConfigRunning => handle_config_running(tx).await?,
         Request::Status => {
             handle_status(tx, state, config).await?;
+        }
+        Request::TopState => {
+            top::handle_top_state(tx, state, config).await?;
         }
         Request::ContainerStatus => handle_container_status(tx, config).await?,
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,
