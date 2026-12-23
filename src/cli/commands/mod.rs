@@ -45,6 +45,9 @@ pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
 pub use skill::{SkillCommands, run_skill};
+pub use top::screen::{
+    ScreenItem, Section, Target, chats, jobs, needs_you, recent, spend, working,
+};
 pub use top::{
     DaemonHeader, TopFingerprint, TopRunRow, fingerprint, header_text, plan_layout, run_top,
 };

@@ -654,6 +654,11 @@ pub use text_frame::*;
 // The children reach these sibling commands as `super::…`, through this import.
 use super::{ipc_client, scorecard};
 
+/// The screen's section builders (M52 09c1). A child of `top` like
+/// `top_jobs`, so `super::…` reaches the panels and `short_owner`.
+#[path = "top_screen.rs"]
+pub(crate) mod screen;
+
 /// `daemoneye top [--once] [--filter <name>] [--run <id>]`.
 ///
 /// Read-only: nothing is written, the daemon is asked only to list its
