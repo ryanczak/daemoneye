@@ -1,7 +1,7 @@
 # Phase 09c2: top-screen
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09c1
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -353,3 +353,71 @@ kill: (-1720492): No such process
 **Commit:** 48fa519f5245297fba411eeb22ba74ee49a3d877
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-23 16:04 (review fixes, architect)
+
+The executor finished the phase `complete` in 349 turns, and the gates
+were green (lib 5041). The Opus review asked for fixes, and the architect
+made them instead of bouncing:
+- **Width.** Items are built at `width - 2`, so the two-column indent
+  never makes a row wider than the page. On a terminal, `--once` rows
+  had wrapped. New test: `no_row_is_wider_than_the_page`.
+- **The `… N more` count** now covers every item not shown, including the
+  one the more row replaces. It had been one short. `Recent` shows the
+  row too; before, it never did.
+- **One-slot sections.** A section with more items than its one slot gets
+  a second slot for its more row, before any section grows. The test plan
+  (every shown section shows at least one item) and the fold rule (the more
+  row replaces the last item) disagreed for a one-slot section. Both now
+  hold whenever there is a row to spare. A section left with one slot keeps
+  its item.
+- **Header.** It counts only live or stale ghosts and keys its glyph on
+  `snapshot.daemon`. A zero height draws nothing, and the minimum width
+  of 20 is gone.
+- **The `#[allow(clippy::too_many_arguments)]` is gone.** `page` takes
+  its clock from `snapshot.taken_at`.
+- **`once_text(snapshot, filter, g, width)`** is what `run_top` prints
+  and what both escaping tests check. Before, it was unused and the join
+  was copied three times.
+- **Tone test gaps closed:**
+  `stale_runs_failing_jobs_and_info_alerts_carry_their_tone`, and
+  `the_header_counts_live_ghosts_and_marks_a_missing_daemon`.
+
+Mutations, each run and then restored. Each named test failed:
+1. N without the replaced item:
+   `a_short_page_folds_each_section_to_a_more_line`.
+2. `Recent` keeps its oldest rows: `recent_keeps_its_newest_rows`.
+3. Items built at the full width: `no_row_is_wider_than_the_page`. The
+   fold test alone did not catch this, which is why the width test was
+   added.
+4. No more row: `a_short_page_folds_each_section_to_a_more_line`.
+5. Dead ghosts counted:
+   `the_header_counts_live_ghosts_and_marks_a_missing_daemon`.
+
+Checks:
+- Criteria: `test result: ok. 7 passed`. `fn render_once` count 0.
+- All four gates are green (lib 5044).
+
+**Real-HOME leak.** The executor's end-to-end check ran
+`target/debug/daemoneye top --once` and `doctor` against the real
+HOME at 07:35. That seeded `~/.daemoneye/etc/prompts/daemoneye.md` and
+`sre.md` (byte-identical to the shipped roles), their `.seed` hashes,
+and `etc/config.schema.json`. It was additive: `config.toml` and
+`sre.toml` were untouched, and no daemon ran. As in 05b2, the architect
+checked the two role files byte for byte against the built-ins and removed
+them and their seed hashes. `config.schema.json` stays, since it is
+regenerated at every load. Nothing else is newer than that.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** one review round. The architect made the fixes, with no
+  bug doc and no re-dispatch.
+- **Executor:** GLM-5.3-Flash. Claude Code (direct) for the review fixes.
+- **Scope deviations:**
+  - `alerts_text` and its tests were removed with `render_once`, as dead
+    code. Alert names are escaped in the builders (`lead` → `one_line`).
+  - The one-slot rule, above.
+- **Calibration:** phase docs that end with an end-to-end check must name
+  `HOME=<tmp>` on the command line. This executor ran the real binary
+  against the real HOME.

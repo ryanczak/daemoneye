@@ -27,9 +27,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 09c2 top-screen
-([`phase-09c2-top-screen.md`](milestones/M52-ux/phase-09c2-top-screen.md)),
-todo. Then 09d, 09e.
+**Active phase:** M52 phase 09d top-drilldown, to be drafted. Then 09e.
+Phase 09c2 top-screen
+([`phase-09c2-top-screen.md`](milestones/M52-ux/phase-09c2-top-screen.md))
+done 2026-12-23 (review fixes by the architect; escalated): the page
+(header, headings, tone colour, folding) and `top --once` on it.
 Phase 09c1 top-sections
 ([`phase-09c1-top-sections.md`](milestones/M52-ux/phase-09c1-top-sections.md))
 done 2026-12-23 (review fixes by the architect; escalated): the screen's
