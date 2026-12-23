@@ -303,3 +303,46 @@ pub fn glyph_set_name(g: &GlyphSet) -> &'static str {
         "ascii"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ASCII, EMOJI, GlyphSet, SYMBOLS};
+
+    /// The job-history marks and the sparkline cells (M52 09c1) exist in
+    /// every dialect, and the ASCII dialect's are pure ASCII — a terminal
+    /// without UTF-8 must still draw a job's history and the spend line.
+    #[test]
+    fn every_dialect_has_the_history_and_spark_glyphs() {
+        let sets: [(&str, &GlyphSet); 3] =
+            [("emoji", &EMOJI), ("symbols", &SYMBOLS), ("ascii", &ASCII)];
+        for (name, g) in sets {
+            for mark in [
+                g.job_ok,
+                g.job_failed,
+                g.job_cancelled,
+                g.job_running,
+                g.job_dead,
+            ] {
+                assert!(!mark.is_empty(), "the {name} dialect lacks a history mark");
+            }
+            for cell in g.spark {
+                assert!(!cell.is_empty(), "the {name} dialect lacks a spark cell");
+            }
+        }
+        for mark in [
+            ASCII.job_ok,
+            ASCII.job_failed,
+            ASCII.job_cancelled,
+            ASCII.job_running,
+            ASCII.job_dead,
+        ]
+        .into_iter()
+        .chain(ASCII.spark)
+        {
+            assert!(
+                mark.bytes().all(|b| b.is_ascii()),
+                "an ascii history mark is not ASCII: {mark:?}"
+            );
+        }
+    }
+}
