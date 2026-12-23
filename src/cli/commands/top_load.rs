@@ -203,10 +203,29 @@ pub async fn alerts_panel() -> AlertsPanel {
     }
 }
 
+/// Ask the daemon for its live chat rows and the runs in flight. One
+/// read-only `Request::TopState`, nothing written. A daemon that answers
+/// anything other than a `TopState` is as good as a daemon that is not
+/// running: the panel says so either way, and the runs in flight read as
+/// `None`.
+pub async fn chats_panel() -> (ChatsPanel, Option<Vec<String>>) {
+    match super::ipc_client::request_once(crate::ipc::Request::TopState).await {
+        Ok(crate::ipc::Response::TopState(state)) => {
+            (ChatsPanel::Rows(state.chats), Some(state.in_flight_runs))
+        }
+        _ => (ChatsPanel::DaemonDown, None),
+    }
+}
+
 /// Take one frame: the disk panels plus the Shells panel from the daemon.
 pub async fn take_snapshot(config_cap: f64) -> TopSnapshot {
     let now = Utc::now();
-    let (shells, alerts, daemon) = tokio::join!(shells_panel(), alerts_panel(), daemon_header());
+    let (shells, alerts, daemon, (chats, in_flight_runs)) = tokio::join!(
+        shells_panel(),
+        alerts_panel(),
+        daemon_header(),
+        chats_panel()
+    );
     let DiskPanels {
         runs,
         budget,
@@ -220,6 +239,8 @@ pub async fn take_snapshot(config_cap: f64) -> TopSnapshot {
         shells,
         alerts,
         daemon,
+        chats,
+        in_flight_runs,
     }
 }
 

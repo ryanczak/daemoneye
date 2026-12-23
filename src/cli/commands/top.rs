@@ -146,6 +146,23 @@ pub struct TopSnapshot {
     pub alerts: AlertsPanel,
     /// The daemon facts the header names; `None` when the daemon is down.
     pub daemon: Option<DaemonHeader>,
+    /// The Chats panel: one row per live chat session, or the mark that the
+    /// daemon did not answer (M52 09b1). Drawn by phase 09c.
+    pub chats: ChatsPanel,
+    /// The run ids the daemon holds in flight; `None` when the daemon did
+    /// not answer. Phase 09b2 uses them to find dead runs.
+    pub in_flight_runs: Option<Vec<String>>,
+}
+
+/// The Chats panel: one row per live chat session, or the mark that the
+/// daemon did not answer (M52 09b1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum ChatsPanel {
+    /// The daemon answered: its chat rows, newest first.
+    Rows(Vec<crate::ipc::ChatRow>),
+    /// No daemon answered — the socket is closed or the reply was not a
+    /// `TopState`.
+    DaemonDown,
 }
 
 /// The disk-read panels this phase builds: Runs, Budget and Activity.
@@ -2134,6 +2151,8 @@ mod tests {
             shells: ShellsPanel::DaemonDown,
             alerts: AlertsPanel::Rows(vec![badge("HighCPU", "warning", 0, 0)]),
             daemon: None,
+            chats: ChatsPanel::DaemonDown,
+            in_flight_runs: None,
         };
         let frame = render_once(&snapshot, "");
         let shells = frame.find("Shells\n").expect("a Shells section");

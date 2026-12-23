@@ -206,6 +206,8 @@ pub(super) fn snapshot_with(
         shells: crate::cli::commands::top::ShellsPanel::DaemonDown,
         alerts: crate::cli::commands::top::AlertsPanel::DaemonDown,
         daemon: None,
+        chats: crate::cli::commands::top::ChatsPanel::DaemonDown,
+        in_flight_runs: None,
     }
 }
 
