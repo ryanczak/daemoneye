@@ -1,7 +1,7 @@
 # Phase 09d2: top-drilldown
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09d1
 **Estimated diff:** ~600 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -124,3 +124,16 @@ Covered by the `TestBackend` tests. The live terminal check is in phase 11.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 19:00 (started)
+
+Work has begun on 09d2. Breakdown of the steps, in the doc's edit order:
+
+1. **Idle shells** — `working()` (`top_screen.rs`) lists busy shells, then the shells idle at their prompt (`<id> <owner> idle`, Dim, `Target::Shell`), last in the section; exited shells never appear. Test: `an_idle_shell_is_listed_last_and_dim`.
+2. **Program status** — a live shell whose `ShellInfo.programs` line reads `(blocked` after the app name gives a `NEEDS YOU` item (shell id + the line, `Warn`, `Target::Shell`); `(error` gives one with `Bad`; after alerts, before failures. In `Working`, a shell with program lines shows the first one, clipped, at the lowest rank. Test: `a_blocked_program_needs_you`.
+3. **Item detail texts** — new `src/cli/commands/top_item_detail.rs` (child of `top.rs`), pure text builders for alert, job and chat details, every outside text through the section builders' escaping. Test: `the_item_details_name_their_facts`.
+4. **Enter on alert/job/chat** — `OpenDetail` gains a source (a `RunId` read from disk as today, or an alert/job/chat key from the snapshot); titles ` Run <id> `, ` Alert <name> `, ` Job <name> `, ` Chat <name or session> `; a refresh rebuilds from the fresh snapshot, a gone item reads `<kind> <key> is gone`. Test: `enter_on_an_alert_a_job_or_a_chat_opens_its_detail`.
+5. **Section view** — `Target` gains `Section(Section)`; the `… N more` row carries it; `section_page` in `top_page.rs` builds the header plus one unfolded section (no `Recent` cap of 10); `TopModel` holds the open section, its page method returns the section view; drawing scrolls to keep the selection on screen; `Esc` closes; footer reads `esc back`. Tests: `a_more_row_opens_the_whole_section`, `the_section_view_shows_every_recent_row`.
+6. **Glyphs** — `every_dialect_has_the_history_and_spark_glyphs` (`src/config/glyphs.rs`) also asserts no job mark or spark cell holds U+FE0F.
+
+Files touched are the phase doc's closed list. `cargo test --test hygiene` after each step.

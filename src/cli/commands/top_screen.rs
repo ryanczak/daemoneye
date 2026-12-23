@@ -243,8 +243,9 @@ pub fn chats(
 }
 
 /// The `Working` section: the runs still running (live or stale, stale
-/// marked), then the shells running something. A shell at its prompt, an
-/// exited shell, and a dead or finished run never appear.
+/// marked), then the shells running something, then the shells idle at
+/// their prompt (Dim, last, so folding hides them first). An exited shell,
+/// and a dead or finished run, never appear.
 pub fn working(
     runs: &[TopRunRow],
     shells: &ShellsPanel,
@@ -288,26 +289,84 @@ pub fn working(
         let Some(what) = shell_what_it_runs(shell) else {
             continue;
         };
+        let mut slots = shell_slots(shell, Some(what), now_unix, width);
+        // A shell with program-status records shows its first one, clipped,
+        // at the lowest rank — what the program last reported.
+        if let Some(prog) = shell_program_line(shell) {
+            slots.push(vec![plain(prog, rank::SUMMARY)]);
+        }
         items.push(item(
             Section::Working,
-            vec![
-                vec![plain(lead(&shell.id, width), rank::NAME)],
-                vec![plain(
-                    one_line(&super::short_owner(&shell.owner)),
-                    rank::SUBJECT,
-                )],
-                vec![plain(what, rank::OUTCOME)],
-                vec![plain(
-                    age_str(now_unix.saturating_sub(shell.started_unix)),
-                    rank::AGE,
-                )],
-            ],
+            slots,
             width,
             Some(Target::Shell(shell.id.clone())),
             Tone::Plain,
         ));
     }
+    // The idle shells come last: they are the least urgent rows, so folding
+    // hides them first.
+    for shell in rows {
+        if shell_at_prompt(shell).is_none() {
+            continue;
+        }
+        items.push(item(
+            Section::Working,
+            shell_slots(shell, Some("idle".to_string()), now_unix, width),
+            width,
+            Some(Target::Shell(shell.id.clone())),
+            Tone::Dim,
+        ));
+    }
     items
+}
+
+/// A shell's `Working` row: its id, its owner, what it holds, its age.
+fn shell_slots(
+    shell: &ShellInfo,
+    what: Option<String>,
+    now_unix: u64,
+    width: u16,
+) -> Vec<Vec<TwoFormPart>> {
+    vec![
+        vec![plain(lead(&shell.id, width), rank::NAME)],
+        vec![plain(
+            one_line(&super::short_owner(&shell.owner)),
+            rank::SUBJECT,
+        )],
+        vec![plain(what.unwrap_or_default(), rank::OUTCOME)],
+        vec![plain(
+            age_str(now_unix.saturating_sub(shell.started_unix)),
+            rank::AGE,
+        )],
+    ]
+}
+
+/// The shell's foreground text when it is at its prompt: live, foreground
+/// `shell prompt` (or nothing observed). Exited shells never read idle.
+fn shell_at_prompt(shell: &ShellInfo) -> Option<()> {
+    if shell.exited_unix.is_some() {
+        return None;
+    }
+    let raw = shell.foreground.as_deref()?;
+    let bare = one_line(raw).trim().to_string();
+    if bare == "shell prompt" {
+        Some(())
+    } else {
+        None
+    }
+}
+
+/// A live shell's first program-status line, for its `Working` row's
+/// lowest-rank slot. The lines are already masked and escaped by
+/// `program_line`.
+fn shell_program_line(shell: &ShellInfo) -> Option<String> {
+    if shell.exited_unix.is_some() {
+        return None;
+    }
+    shell
+        .programs
+        .first()
+        .map(|line| clip_to_width(&one_line(line), 40))
 }
 
 /// What a shell is running, or `None` when it is at its prompt, exited, or

@@ -577,3 +577,50 @@ fn a_failure_keeps_its_subject_and_one_summary_line() {
         "the subject stays: {narrow:?}"
     );
 }
+
+/// A shell at its prompt reads idle, Dim, and comes last in `Working`; an
+/// exited shell never appears.
+#[test]
+fn an_idle_shell_is_listed_last_and_dim() {
+    let now_unix = 1_800_000_000;
+    let shell = |id: &str, foreground: Option<&str>, exited: Option<u64>| ShellInfo {
+        id: id.to_string(),
+        host: "local".to_string(),
+        owner: format!("chat:{id}{id}"),
+        started_unix: now_unix - 60,
+        dedicated: false,
+        exited_unix: exited,
+        last_command: None,
+        foreground: foreground.map(str::to_string),
+        last_line: None,
+        programs: Vec::new(),
+        sandbox: None,
+        profile: None,
+    };
+    let shells = ShellsPanel::Rows(vec![
+        shell("s-idle", Some("shell prompt"), None),
+        shell("s-exited", Some("shell prompt"), Some(now_unix - 10)),
+        shell("s-busy", Some("running cargo test"), None),
+    ]);
+    let items = working(&[], &shells, now_unix, 120);
+    assert_eq!(items.len(), 2, "the exited shell is left out: {items:?}");
+    let texts: Vec<String> = items.iter().map(|i| text_of(&i.line)).collect();
+    assert!(
+        texts[0].contains("s-busy"),
+        "the busy shell comes first: {texts:?}"
+    );
+    assert!(
+        texts[1].contains("s-idle") && texts[1].contains("idle"),
+        "the idle shell reads idle: {texts:?}"
+    );
+    assert_eq!(
+        items[1].tone,
+        Tone::Dim,
+        "an idle shell reads Dim: {items:?}"
+    );
+    assert_eq!(
+        items[1].target,
+        Some(Target::Shell("s-idle".to_string())),
+        "an idle shell opens the attach view"
+    );
+}
