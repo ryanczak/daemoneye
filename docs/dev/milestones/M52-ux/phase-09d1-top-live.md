@@ -1,7 +1,7 @@
 # Phase 09d1: top-live
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09c2
 **Estimated diff:** ~700 lines, most of it removed panel code and rewritten tests
 **Tags:** language=rust, kind=refactor, size=l
@@ -308,3 +308,51 @@ kill: (-1892355): No such process
 **Commit:** 175db803aedb89200f631ceb077ef165c467d692
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-23 18:55 (review fixes, architect)
+
+The executor finished `complete` in 547 turns, and the gates were green
+(lib 5002). The Opus review asked for fixes, and the architect made them:
+- **The footer dropped `q quit` first.** The old loop cut from the left,
+  and its test drew on a 100-column backend, so it could not fail. Now
+  `q quit` leads and is never dropped. Hints after it drop from the left,
+  keeping the note and the filter. The test draws on a 30-column backend.
+- **A vanished selection jumped to the last row.** The old position was
+  never kept, and the test passed only because jobs were the last section.
+  `TopModel.selected_pos` now keeps it on every move, so a miss lands on
+  the row now at that position. A filter edit re-resolves the selection.
+  The test adds a neighbour below the vanished row.
+- **Smaller fixes:**
+  - `a` attaches only a shell; it no longer opens a run.
+  - The 'a' assertion resets `attach_requested` first.
+  - The reverse runs across the whole row, and the test checks every cell.
+
+Mutations, each run and then restored. Each named test failed:
+1. A miss lands on the last row: `a_vanished_selection_lands_on_its_neighbour`.
+2. The footer never drops a hint: `a_narrow_footer_never_drops_q_quit`.
+3. Selection kept by position, not by `Target`:
+   `the_selection_follows_its_item_across_a_refresh`.
+4. Enter ignores `Target::Run`: `enter_on_a_run_opens_its_detail`.
+5. `detail_row` passes `None`: `a_detail_row_uses_the_daemons_in_flight_runs`.
+
+The executor had not pasted output for 3–5, so the architect ran them.
+
+Checks:
+- Criteria: `test result: ok. 8 passed`; removal grep 0; allowlist 0.
+- All four gates are green (lib 5002).
+- Real HOME: nothing newer than the pre-dispatch marker.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** one review round. The architect made the fixes, with no
+  bug doc and no re-dispatch.
+- **Executor:** GLM-5.3-Flash. Claude Code (direct) for the review fixes.
+- **Scope deviations:** none.
+- **Carried to 09d2:** two losses from the old Shells panel.
+  - Working lists only shells running something, so `top` can no longer
+    reach an idle shell to attach to it.
+  - A program's OSC 7501 status (for example `blocked (permission)`) is
+    shown nowhere; its tests went with `shells_text`.
+- **Calibration:** a test that checks a size limit must draw at that size.
+  `model.size` does not resize the backend.
