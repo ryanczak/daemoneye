@@ -106,9 +106,15 @@ fn model_text(snapshot: &super::TopSnapshot) -> String {
 }
 
 /// A section's heading row: its name, bold, no target.
-fn heading(section: Section) -> PageRow {
+///
+/// With `label: None` the section's own word; `status` passes its own
+/// headings through `Some`.
+pub(crate) fn heading(section: Section, label: Option<&str>) -> PageRow {
     PageRow {
-        line: Line::styled(section_label(section), Style::default().bold()),
+        line: Line::styled(
+            label.unwrap_or(section_label(section)).to_string(),
+            Style::default().bold(),
+        ),
         target: None,
     }
 }
@@ -127,7 +133,7 @@ fn section_label(section: Section) -> &'static str {
 
 /// Two spaces before a row's first span, and the tone's colour: a section's
 /// shown item.
-fn shown(item: ScreenItem, palette: &Palette) -> PageRow {
+pub(crate) fn shown(item: ScreenItem, palette: &Palette) -> PageRow {
     PageRow {
         line: tone_line(indent(item.line), item.tone, palette),
         target: item.target,
@@ -135,7 +141,7 @@ fn shown(item: ScreenItem, palette: &Palette) -> PageRow {
 }
 
 /// Two spaces before a row's first span.
-fn indent(line: Line<'static>) -> Line<'static> {
+pub(crate) fn indent(line: Line<'static>) -> Line<'static> {
     let mut spans = vec![Span::raw("  ".to_string())];
     spans.extend(line.spans.iter().cloned());
     Line::from(spans)
@@ -143,7 +149,7 @@ fn indent(line: Line<'static>) -> Line<'static> {
 
 /// Apply a tone to a line's foreground, leaving the bar's own styling on a
 /// chat row untouched.
-fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> Line<'static> {
+pub(crate) fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> Line<'static> {
     let fg = match tone {
         Tone::Plain => return line,
         Tone::Bad => palette.red(),
@@ -283,7 +289,7 @@ pub fn page(
     // first — and a section that cannot show every item ends with
     // `… N more` in place of its last visible item.
     for (section, items, visible) in planned {
-        rows.push(heading(section));
+        rows.push(heading(section, None));
         // A section that cannot show every item gives its last slot to the
         // `… N more` row, and N counts every item not shown. With a single
         // slot it keeps its item instead.
@@ -361,9 +367,25 @@ pub fn section_page(
     if items.is_empty() {
         return rows;
     }
-    rows.push(heading(section));
+    rows.push(heading(section, None));
     rows.extend(items.into_iter().map(|item| shown(item, palette)));
     rows
+}
+
+/// The page's rows as plain text: the spans joined per row, one row per
+/// line. No ANSI and no tone colour — the caller pipes this through
+/// `escape_controls`. Shared by `top --once` and `daemoneye status`.
+pub(crate) fn rows_to_plain_text(rows: &[PageRow]) -> String {
+    rows.iter()
+        .map(|row| {
+            row.line
+                .spans
+                .iter()
+                .map(|s| s.content.clone())
+                .collect::<String>()
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
 }
 
 /// The `--once` text: the page at `width` with nothing folded but
@@ -377,14 +399,5 @@ pub fn once_text(
 ) -> String {
     let palette = crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Ansi16);
     let rows = page(snapshot, filter, g, &palette, Instant::now(), width, None);
-    rows.iter()
-        .map(|row| {
-            row.line
-                .spans
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<String>()
-        })
-        .collect::<Vec<String>>()
-        .join("\n")
+    rows_to_plain_text(&rows)
 }

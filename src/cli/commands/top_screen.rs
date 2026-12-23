@@ -24,7 +24,7 @@ use crate::ipc::ShellInfo;
 
 /// The ranks a section line drops through, lowest first. The lead — a row's
 /// name or id — sits at the highest rank, so it is the last part to go.
-mod rank {
+pub(crate) mod rank {
     pub const SUMMARY: u16 = 1;
     pub const NEXT: u16 = 3;
     pub const SUBJECT: u16 = 4;
@@ -39,7 +39,7 @@ mod rank {
 
 /// A text's first line with its control characters escaped: a row is one
 /// screen line, so a multi-line summary keeps only its first.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     crate::cli::render::escape_controls(s.lines().next().unwrap_or_default())
 }
 
@@ -61,7 +61,7 @@ fn kind_subject(run: &TopRunRow) -> String {
 }
 
 /// A one-form part of plain text.
-fn plain(text: String, rank: u16) -> TwoFormPart {
+pub(crate) fn plain(text: String, rank: u16) -> TwoFormPart {
     one_form(vec![Span::styled(text, Style::default())], rank)
 }
 
@@ -616,7 +616,7 @@ pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
 }
 
 /// Fit the slots into one `ScreenItem`, carrying its tone.
-fn item(
+pub(crate) fn item(
     section: Section,
     slots: Vec<Vec<TwoFormPart>>,
     width: u16,
