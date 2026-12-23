@@ -183,3 +183,25 @@ controls for the new tests — each named test fails when the production
 line it pins is broken and passes with it restored, so a green run
 measures the real code, not silence. The live editor handoff is the
 milestone-close check (phase 11) per the phase doc's Facts.
+
+### Update — 2026-12-23 00:45 (gate re-run: one flaky pre-existing test)
+
+The verifier's `cargo test` run failed once on
+`daemon::server::ask::helpers::off_runtime_tests::
+assemble_off_runtime_matches_the_inline_assembly` — a pre-existing,
+known-flaky test outside this phase's scope (same failure recorded in the
+M47 phase-02 log, 2026-12-08): the inline and off-runtime assembly paths
+each call `format_current_time_line()` (`Local::now()`, second
+resolution), and a second boundary between the two calls produced a
+one-second skew (`00:39:13` vs `00:39:12`). This phase touches no file
+that test reads; its clock is not injected — an adjacent observation for
+the phase that owns `ask_helpers.rs`, not fixed here.
+
+Re-verification this session: the test alone passes repeatedly, and
+three consecutive full `cargo test --lib` runs are green:
+
+```
+test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 211.01s
+test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 210.63s
+test result: ok. 4997 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 210.97s
+```
