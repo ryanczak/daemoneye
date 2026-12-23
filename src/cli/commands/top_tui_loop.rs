@@ -3,6 +3,7 @@
 //! disk-read / attach-frame `tokio::select!` driver.
 
 use super::*;
+use crate::util::UnpoisonExt;
 
 /// Wait for one frame from the open attach view's channel: `Some` applies
 /// it, `None` marks the model's stream ended and keeps the view. Called
@@ -97,7 +98,12 @@ pub(crate) async fn run_tui(
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
 
-    let snapshot = crate::cli::commands::top::take_snapshot(config_cap).await;
+    // One run cache for the whole session, so a finished run's log is read
+    // once (09b2). The first frame fills it here; the disk refreshes then
+    // share it with their blocking thread, one at a time.
+    let mut cache = crate::cli::commands::top::RunCache::default();
+    let snapshot = crate::cli::commands::top::take_snapshot(&mut cache, config_cap).await;
+    let run_cache = std::sync::Arc::new(std::sync::Mutex::new(cache));
     let mut model = TopModel::new(snapshot);
     model.filter = filter;
     // The snapshot's panels are the content the first frame sizes to, so the
@@ -177,9 +183,14 @@ pub(crate) async fn run_tui(
                     let tx = disk_tx.clone();
                     let cap = config_cap;
                     let in_flight = model.snapshot.in_flight_runs.clone();
+                    let run_cache = std::sync::Arc::clone(&run_cache);
                     tokio::task::spawn_blocking(move || {
-                        let disk =
-                            crate::cli::commands::top::disk_panels(cap, in_flight.as_deref());
+                        let mut cache = run_cache.lock().unwrap_or_log();
+                        let disk = crate::cli::commands::top::disk_panels(
+                            &mut cache,
+                            cap,
+                            in_flight.as_deref(),
+                        );
                         let _ = tx.send(disk);
                     });
                     disk_in_flight = true;

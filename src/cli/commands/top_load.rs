@@ -4,31 +4,30 @@ use super::*;
 
 // ── Loaders ──────────────────────────────────────────────────────────────────
 
-/// Build the Runs panel from [`list_runs`]: up to 20 rows, running first,
-/// then the rest newest first. The start instant and the log's mtime come
-/// from the run log itself, so the row's `age_s` and `liveness` are read
-/// where `list_runs` sorted from.
-fn load_runs(now: DateTime<Utc>, in_flight: Option<&[String]>) -> Vec<TopRunRow> {
-    let summaries = list_runs();
+/// Build the Runs panel from the run cache: up to 20 rows, running first,
+/// then the rest newest first. A finished run comes from the cache without
+/// a file read; a running run is read again only when its log's mtime or
+/// length moved (M52 09b2). The start instant and the mtime come from the
+/// same read as the summary.
+fn load_runs(
+    cache: &mut RunCache,
+    now: DateTime<Utc>,
+    in_flight: Option<&[String]>,
+) -> Vec<TopRunRow> {
     let mut rows: Vec<(TopRunRow, DateTime<Utc>, bool)> = Vec::new();
-    for summary in &summaries {
-        let Some(started) = run_started_at(&summary.id) else {
+    for run in cache.refresh() {
+        let Some(started) = run.started else {
             continue;
         };
-        let path = crate::daemon::run::turn_log_file(&summary.id);
-        let mtime = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .map(DateTime::<Utc>::from);
-        let running = !summary.state.is_terminal();
+        let running = !run.state.is_terminal();
         let row = TopRunRow {
-            id: summary.id.as_str().to_string(),
-            kind: summary.kind.label().to_string(),
-            subject: run_subject(&summary.kind),
-            state: state_word(&summary.state),
-            turns: summary.turns,
+            id: run.id.as_str().to_string(),
+            kind: run.kind.label().to_string(),
+            subject: run_subject(&run.kind),
+            state: state_word(&run.state),
+            turns: run.turns,
             age_s: (now - started).num_seconds(),
-            liveness: liveness(running, mtime, now, in_flight, summary.id.as_str()),
+            liveness: liveness(running, run.modified, now, in_flight, run.id.as_str()),
         };
         rows.push((row, started, running));
     }
@@ -70,12 +69,6 @@ pub(super) fn state_word(state: &crate::daemon::run::RunState) -> String {
     }
 }
 
-/// The instant the run log's `RunStarted` carries, or `None` when it cannot
-/// be read or parsed.
-fn run_started_at(id: &crate::daemon::run::RunId) -> Option<DateTime<Utc>> {
-    super::started_at_of(&read_turn_log(id))
-}
-
 /// Running runs first, then the rest newest first. Pure: takes the rows with
 /// their start instants and running flags, returns the order.
 pub(super) fn sort_rows(mut rows: Vec<(TopRunRow, DateTime<Utc>, bool)>) -> Vec<TopRunRow> {
@@ -106,11 +99,15 @@ fn read_today_events() -> Vec<serde_json::Value> {
 /// Read the disk panels: the Runs panel, the Budget panel and the Activity
 /// rows. No daemon involved; `in_flight` is the daemon's answer about the
 /// runs it holds (phase 09b2's dead-run rule), `None` when it did not answer.
-pub fn disk_panels(config_cap: f64, in_flight: Option<&[String]>) -> DiskPanels {
+pub fn disk_panels(
+    cache: &mut RunCache,
+    config_cap: f64,
+    in_flight: Option<&[String]>,
+) -> DiskPanels {
     let now = Utc::now();
     let events = read_today_events();
     DiskPanels {
-        runs: load_runs(now, in_flight),
+        runs: load_runs(cache, now, in_flight),
         budget: fold_today(&events, now, config_cap),
         activity: last_activity(&events),
     }
@@ -167,16 +164,26 @@ pub(crate) async fn shells_refresh(
     model.snapshot.shells = fetch.shells().await;
     model.snapshot.alerts = fetch.alerts().await;
     model.snapshot.daemon = fetch.daemon().await;
+    // The runs in flight decide which running runs are dead (09b2), so they
+    // follow the daemon on every shells tick, with the chat rows.
+    let (chats, in_flight_runs) = fetch.chats().await;
+    model.snapshot.chats = chats;
+    model.snapshot.in_flight_runs = in_flight_runs;
     model.restore_shell_selection(keep);
 }
 
-/// The daemon answers the live loop asks for: its shells, its firing alerts
-/// and the header's facts. The production impl calls the real IPC client;
+/// The daemon answers the live loop asks for: its shells, its firing alerts,
+/// the header's facts, and the chat rows with the runs in flight. The production impl calls the real IPC client;
 /// tests install a fake, so the loop's tests stay hermetic.
 pub(crate) trait ShellFetcher {
     fn shells(&self) -> impl Future<Output = ShellsPanel>;
     fn alerts(&self) -> impl Future<Output = AlertsPanel>;
     fn daemon(&self) -> impl Future<Output = Option<DaemonHeader>>;
+    /// The chat rows and the runs in flight. A fetcher that does not name
+    /// it answers as a daemon that is down.
+    fn chats(&self) -> impl Future<Output = (ChatsPanel, Option<Vec<String>>)> {
+        async { (ChatsPanel::DaemonDown, None) }
+    }
 }
 
 /// The production fetcher: real read-only IPC, one round-trip per call.
@@ -193,6 +200,10 @@ impl ShellFetcher for IpcFetcher {
 
     async fn daemon(&self) -> Option<DaemonHeader> {
         daemon_header().await
+    }
+
+    async fn chats(&self) -> (ChatsPanel, Option<Vec<String>>) {
+        chats_panel().await
     }
 }
 
@@ -221,7 +232,7 @@ pub async fn chats_panel() -> (ChatsPanel, Option<Vec<String>>) {
 }
 
 /// Take one frame: the disk panels plus the Shells panel from the daemon.
-pub async fn take_snapshot(config_cap: f64) -> TopSnapshot {
+pub async fn take_snapshot(cache: &mut RunCache, config_cap: f64) -> TopSnapshot {
     let now = Utc::now();
     let (shells, alerts, daemon, (chats, in_flight_runs)) = tokio::join!(
         shells_panel(),
@@ -233,7 +244,7 @@ pub async fn take_snapshot(config_cap: f64) -> TopSnapshot {
         runs,
         budget,
         activity,
-    } = disk_panels(config_cap, in_flight_runs.as_deref());
+    } = disk_panels(cache, config_cap, in_flight_runs.as_deref());
     TopSnapshot {
         taken_at: now,
         runs,
@@ -353,5 +364,61 @@ mod tests {
             text.contains("s1 ") && !text.contains("s2 "),
             "the drawn text names only the live shell: {text:?}"
         );
+    }
+
+    /// A fetcher whose daemon holds one run in flight.
+    struct InFlightFetcher;
+
+    impl ShellFetcher for InFlightFetcher {
+        async fn shells(&self) -> ShellsPanel {
+            ShellsPanel::Rows(Vec::new())
+        }
+        async fn alerts(&self) -> AlertsPanel {
+            AlertsPanel::Rows(Vec::new())
+        }
+        async fn daemon(&self) -> Option<DaemonHeader> {
+            None
+        }
+        async fn chats(&self) -> (ChatsPanel, Option<Vec<String>>) {
+            (
+                ChatsPanel::Rows(Vec::new()),
+                Some(vec!["run-new".to_string()]),
+            )
+        }
+    }
+
+    /// M52 09b2: the runs in flight decide which running runs are dead, so
+    /// the live loop's shells tick refreshes them. A list kept from the first
+    /// frame would call every run started since then dead.
+    #[test]
+    fn shells_refresh_follows_the_runs_in_flight() {
+        let snapshot = TopSnapshot {
+            taken_at: Utc::now(),
+            runs: Vec::new(),
+            budget: BudgetPanel {
+                ai_cost: 0.0,
+                tokens: 0,
+                cap: 0.0,
+                refused: 0,
+                tok_per_s: 0.0,
+            },
+            activity: Vec::new(),
+            shells: ShellsPanel::DaemonDown,
+            alerts: AlertsPanel::DaemonDown,
+            daemon: None,
+            chats: ChatsPanel::DaemonDown,
+            in_flight_runs: Some(Vec::new()),
+        };
+        let mut model = crate::cli::commands::top_tui::TopModel::new(snapshot);
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(shells_refresh(&mut model, &InFlightFetcher));
+        assert_eq!(
+            model.snapshot.in_flight_runs,
+            Some(vec!["run-new".to_string()]),
+            "the tick replaces the first frame's list"
+        );
+        assert_eq!(model.snapshot.chats, ChatsPanel::Rows(Vec::new()));
     }
 }

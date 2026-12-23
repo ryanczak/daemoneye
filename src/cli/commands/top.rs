@@ -11,7 +11,7 @@ use chrono::{DateTime, FixedOffset, Local, Utc};
 use ratatui::layout::Rect;
 use serde::Serialize;
 
-use crate::daemon::run::{list_runs, read_turn_log};
+use crate::daemon::run::read_turn_log;
 use crate::daemon::spend::local_day_bounds;
 use crate::daemon::utils::for_each_event_between;
 
@@ -628,6 +628,7 @@ pub(crate) mod load;
 pub use load::*;
 #[path = "top_runs.rs"]
 pub(crate) mod runs;
+pub use runs::RunCache;
 #[path = "top_text.rs"]
 pub(crate) mod text_frame;
 pub use text_frame::*;
@@ -689,7 +690,7 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
         let cap = crate::config::Config::load()
             .map(|c| c.budget.max_cost_per_day)
             .unwrap_or(0.0);
-        let snapshot = take_snapshot(cap).await;
+        let snapshot = take_snapshot(&mut RunCache::default(), cap).await;
         println!(
             "{}",
             crate::cli::render::escape_controls(&render_once(&snapshot, &needle))
@@ -971,10 +972,6 @@ mod tests {
     }
     #[test]
     fn liveness_is_live_stale_or_done() {
-        let now = Utc::now();
-        let fresh = now - chrono::Duration::seconds(10);
-        let old = now - chrono::Duration::seconds(600);
-        let fresh = now - chrono::Duration::seconds(10);
         let now = Utc::now();
         let fresh = now - chrono::Duration::seconds(10);
         let old = now - chrono::Duration::seconds(600);
