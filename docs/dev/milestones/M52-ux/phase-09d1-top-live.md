@@ -1,7 +1,7 @@
 # Phase 09d1: top-live
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 09c2
 **Estimated diff:** ~700 lines, most of it removed panel code and rewritten tests
 **Tags:** language=rust, kind=refactor, size=l
@@ -162,3 +162,149 @@ Work begun on 09d1 top-live. Breakdown of the steps (edit order from the phase d
    file drops to 2000 test lines or fewer, with `cargo test --test hygiene` after each step.
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 18:37 (complete, server-authored)
+
+**Summary:** Phase 09d1 `top-live` is complete and committed; the phase doc's status remains `in-progress` for the server to finalize.
+
+**Summary**
+
+The live `top` screen now draws `page()` from `top_page.rs` — one row per terminal row, the selected row reversed across its line, the footer on the last row (`q quit · ↑↓ select · enter open|attach · / filter`, hints dropping from the left, never `q quit`) — and the old five-panel layout, its texts (`runs_text`, `budget_text`, `budget_bar`, `activity_text`, `header_text`, `plan_layout`, `shells_text`, `alerts_body`, `run_fades`, `PanelRects`, `BarLevel`) and all their drawing machinery (`layout_at`, `detail_rect`, `draw_panel`, the scroll/follow helpers, `Panel`) are deleted with their tests; `short_owner` and `format_age` stay in a slimmed `top_text.rs`. `TopModel` holds `selected: Option<Target>` (kept by identity across refreshes, landed on its neighbour when it vanishes, first selectable row on the first frame), the stored `size`, the shared `top_glyph_set()` and a `Palette::from_env()`; `Up/Down/Home/End/PageUp/PageDown` move across sections without wrapping, Enter on a shell requests the attach and Enter on a run opens the detail, while alert/job/chat targets wait for 09d2. `detail_row` passes the daemon's `in_flight_runs` to `liveness` (`--run` passes `None`), and `top_tui_tests.rs` is down to 1003 test lines, so its hygiene-allowlist line is gone.
+
+**Notes for review**
+
+- All four gates are green (`cargo fmt --all -- --check`, `cargo build` zero warnings, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` — 5002 lib tests plus every integration suite, 0 failures); the acceptance-criteria grep returns `0` for the removed panel symbols, `0` for the allowlist line, and the 8 named tests pass in one run: `test result: ok. 8 passed; 0 failed`.
+- All three mutations from the phase doc were run and each failed its named test before restore (selection by index, Enter ignoring `Target::Run`, `None` passed to `liveness`), and each restore was verified with `git diff` clean.
+- Two spec details were adapted, not blocked: the shared glyph function lives in `top.rs` as `top_glyph_set()` (pub(crate), not re-exported from `commands::mod` since nothing outside the crate uses it), and the test-fixture shells needed a `foreground` so `working()`'s `shell_what_it_runs` shows them — that is `page()`'s folding rule working as built in 09c2, unchanged.
+- `top_tui_attach.rs`'s panel-era tests were rewritten around the new model (selection by `Target`, `attach_candidate`), keeping each one's original proof; the footer test now asserts `enter attach` only with a shell selected.
+- The live-terminal check is phase 11's, as the phase doc's E2E section states; `… N more` drill-down and Enter on alert/job/chat are untouched for 09d2.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (1891641): No such process
+kill: (-1892355): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-09d1-top-live.md` — +32 -1
+- `src/cli/commands/mod.rs` — +1 -3
+- `src/cli/commands/top.rs` — +26 -477
+- `src/cli/commands/top_detail.rs` — +2 -1
+- `src/cli/commands/top_detail_tests.rs` — +55 -0
+- `src/cli/commands/top_load.rs` — +4 -11
+- `src/cli/commands/top_text.rs` — +17 -354
+- `src/cli/commands/top_tui.rs` — +182 -468
+- `src/cli/commands/top_tui_attach.rs` — +49 -71
+- `src/cli/commands/top_tui_draw.rs` — +64 -498
+- `src/cli/commands/top_tui_loop.rs` — +5 -1
+- `src/cli/commands/top_tui_tests.rs` — +452 -1461
+- `tests/hygiene_allowlist.txt` — +0 -2
+
+**Commit:** 175db803aedb89200f631ceb077ef165c467d692
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
