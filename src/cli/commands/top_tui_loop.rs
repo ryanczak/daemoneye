@@ -176,8 +176,10 @@ pub(crate) async fn run_tui(
                 if plan.disk && !disk_in_flight {
                     let tx = disk_tx.clone();
                     let cap = config_cap;
+                    let in_flight = model.snapshot.in_flight_runs.clone();
                     tokio::task::spawn_blocking(move || {
-                        let disk = crate::cli::commands::top::disk_panels(cap);
+                        let disk =
+                            crate::cli::commands::top::disk_panels(cap, in_flight.as_deref());
                         let _ = tx.send(disk);
                     });
                     disk_in_flight = true;

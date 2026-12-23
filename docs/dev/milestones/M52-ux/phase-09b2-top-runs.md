@@ -1,7 +1,7 @@
 # Phase 09b2: top-runs
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09b1
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -69,3 +69,8 @@ The new screen (09c), jobs, failures and spend (09b3), and run log retention.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 08:35 (started)
+
+Work on phase 09b2 (top-runs) has begun: the `Liveness::Dead` rule, the
+`RunCache` in a new `top_runs.rs`, and the live-loop wiring.

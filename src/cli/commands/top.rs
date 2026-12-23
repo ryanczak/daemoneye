@@ -38,6 +38,9 @@ pub enum Liveness {
     Stale,
     /// A finished run.
     Done,
+    /// A running run the daemon does not hold in flight, whose log has sat
+    /// unchanged past the grace window (M52 09b2): the process is gone.
+    Dead,
 }
 
 impl Liveness {
@@ -47,22 +50,44 @@ impl Liveness {
             Liveness::Live => "live",
             Liveness::Stale => "stale",
             Liveness::Done => "done",
+            Liveness::Dead => "dead",
         }
     }
 }
 
+/// A running run the daemon answered it does not hold, whose log has sat
+/// unchanged this long, is dead: the grace covers a run whose log exists
+/// before its cancel handle is registered.
+const DEAD_GRACE_SECS: i64 = 10;
+
 /// The liveness rule for one run, pure: the run's state, its log's mtime and
-/// `now` decide. A finished run is `Done` however fresh its log is.
+/// `now` decide. A finished run is `Done` however fresh its log is. When the
+/// daemon answered (`in_flight` is `Some`), a running run it does not hold
+/// and whose log has not changed within [`DEAD_GRACE_SECS`] is `Dead`; with
+/// `None` the old `Live` / `Stale` rule stands.
 pub fn liveness(
     running: bool,
     log_modified: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
+    in_flight: Option<&[String]>,
+    run_id: &str,
 ) -> Liveness {
-    match (running, log_modified) {
-        (false, _) => Liveness::Done,
-        (true, None) => Liveness::Stale,
-        (true, Some(m)) if (now - m).num_seconds() <= LIVE_WINDOW => Liveness::Live,
-        (true, Some(_)) => Liveness::Stale,
+    if !running {
+        return Liveness::Done;
+    }
+    if let Some(list) = in_flight {
+        let held = list.iter().any(|id| id == run_id);
+        if !held
+            && let Some(m) = log_modified
+            && (now - m).num_seconds() > DEAD_GRACE_SECS
+        {
+            return Liveness::Dead;
+        }
+    }
+    match log_modified {
+        None => Liveness::Stale,
+        Some(m) if (now - m).num_seconds() <= LIVE_WINDOW => Liveness::Live,
+        Some(_) => Liveness::Stale,
     }
 }
 
@@ -919,19 +944,49 @@ mod tests {
     }
 
     #[test]
+    fn dead_runs_sort_with_the_finished() {
+        let t = |offset_s: i64| Utc::now() - chrono::Duration::seconds(offset_s);
+        let mut rows = vec![
+            row("eeee", true),  // dead, newest start of all
+            row("bbbb", false), // complete, older
+            row("aaaa", false), // complete, newest of the finished
+            row("cccc", true),  // live running, oldest
+        ];
+        rows[0].1 = t(50);
+        rows[0].0.liveness = Liveness::Dead;
+        rows[1].1 = t(900);
+        rows[2].1 = t(600);
+        rows[3].1 = t(300);
+
+        let ordered = sort_rows(rows);
+        let ids: Vec<&str> = ordered.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["cccc", "eeee", "aaaa", "bbbb"],
+            "the dead run sorts after every live or stale running run, with the finished \
+             ones (newest first among them)"
+        );
+    }
+    #[test]
     fn liveness_is_live_stale_or_done() {
         let now = Utc::now();
         let fresh = now - chrono::Duration::seconds(10);
         let old = now - chrono::Duration::seconds(600);
-        assert_eq!(liveness(true, Some(fresh), now), Liveness::Live);
-        assert_eq!(liveness(true, Some(old), now), Liveness::Stale);
-        assert_eq!(liveness(false, Some(fresh), now), Liveness::Done);
-        assert_eq!(liveness(false, None, now), Liveness::Done);
+        let fresh = now - chrono::Duration::seconds(10);
+        let now = Utc::now();
+        let fresh = now - chrono::Duration::seconds(10);
+        let old = now - chrono::Duration::seconds(600);
+        assert_eq!(liveness(true, Some(fresh), now, None, "r"), Liveness::Live);
+        assert_eq!(liveness(true, Some(old), now, None, "r"), Liveness::Stale);
+        assert_eq!(liveness(false, Some(fresh), now, None, "r"), Liveness::Done);
+        assert_eq!(liveness(false, None, now, None, "r"), Liveness::Done);
         assert_eq!(
             liveness(
                 true,
                 Some(now - chrono::Duration::seconds(LIVE_WINDOW)),
-                now
+                now,
+                None,
+                "r"
             ),
             Liveness::Live,
             "exactly 30 s old is still live"
@@ -940,16 +995,55 @@ mod tests {
             liveness(
                 true,
                 Some(now - chrono::Duration::seconds(LIVE_WINDOW + 1)),
-                now
+                now,
+                None,
+                "r"
             ),
             Liveness::Stale,
             "31 s old is stale"
         );
-        assert_eq!(liveness(true, None, now), Liveness::Stale);
+        assert_eq!(liveness(true, None, now, None, "r"), Liveness::Stale);
     }
 
+    #[test]
+    fn a_running_run_the_daemon_does_not_hold_is_dead() {
+        let now = Utc::now();
+        let fresh = now - chrono::Duration::seconds(2);
+        let sixty = now - chrono::Duration::seconds(60);
+        let held = vec!["aaaa".to_string()];
+        // Missing from the daemon's list, log 60 s old: dead.
+        assert_eq!(
+            liveness(true, Some(sixty), now, Some(&held), "bbbb"),
+            Liveness::Dead,
+            "a running run the daemon answered it does not hold, with a quiet log, is dead"
+        );
+        // Inside the list: the old rule stands.
+        assert_eq!(
+            liveness(true, Some(sixty), now, Some(&held), "aaaa"),
+            Liveness::Stale
+        );
+        assert_eq!(
+            liveness(true, Some(fresh), now, Some(&held), "aaaa"),
+            Liveness::Live
+        );
+        // Daemon did not answer: the old rule stands.
+        assert_eq!(
+            liveness(true, Some(sixty), now, None, "bbbb"),
+            Liveness::Stale
+        );
+        // Missing but the log changed within the grace window: not dead.
+        assert_eq!(
+            liveness(true, Some(fresh), now, Some(&held), "bbbb"),
+            Liveness::Live,
+            "a log that changed inside the 10 s grace is not dead yet"
+        );
+        // Finished runs are never dead.
+        assert_eq!(
+            liveness(false, Some(sixty), now, Some(&held), "bbbb"),
+            Liveness::Done
+        );
+    }
     // ── budget fold ─────────────────────────────────────────────────────────
-
     fn ai_cost(ts: &str, cost: f64, tokens: u64) -> serde_json::Value {
         serde_json::json!({
             "ts": ts,

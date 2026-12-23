@@ -8,7 +8,7 @@ use super::*;
 /// then the rest newest first. The start instant and the log's mtime come
 /// from the run log itself, so the row's `age_s` and `liveness` are read
 /// where `list_runs` sorted from.
-fn load_runs(now: DateTime<Utc>) -> Vec<TopRunRow> {
+fn load_runs(now: DateTime<Utc>, in_flight: Option<&[String]>) -> Vec<TopRunRow> {
     let summaries = list_runs();
     let mut rows: Vec<(TopRunRow, DateTime<Utc>, bool)> = Vec::new();
     for summary in &summaries {
@@ -28,7 +28,7 @@ fn load_runs(now: DateTime<Utc>) -> Vec<TopRunRow> {
             state: state_word(&summary.state),
             turns: summary.turns,
             age_s: (now - started).num_seconds(),
-            liveness: liveness(running, mtime, now),
+            liveness: liveness(running, mtime, now, in_flight, summary.id.as_str()),
         };
         rows.push((row, started, running));
     }
@@ -79,13 +79,15 @@ fn run_started_at(id: &crate::daemon::run::RunId) -> Option<DateTime<Utc>> {
 /// Running runs first, then the rest newest first. Pure: takes the rows with
 /// their start instants and running flags, returns the order.
 pub(super) fn sort_rows(mut rows: Vec<(TopRunRow, DateTime<Utc>, bool)>) -> Vec<TopRunRow> {
-    rows.sort_by(|(_a, a_started, a_running), (_b, b_started, b_running)| {
-        match (a_running, b_running) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            (true, true) => b_started.cmp(a_started),
-            (false, false) => b_started.cmp(a_started),
-        }
+    // A dead run is not in flight however fresh its log looks: it sorts with
+    // the finished ones, not with the running ones.
+    let is_running = |(row, _, running): &(TopRunRow, DateTime<Utc>, bool)| {
+        *running && row.liveness != Liveness::Dead
+    };
+    rows.sort_by(|a, b| match (is_running(a), is_running(b)) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => b.1.cmp(&a.1),
     });
     rows.into_iter().map(|(row, _, _)| row).collect()
 }
@@ -102,12 +104,13 @@ fn read_today_events() -> Vec<serde_json::Value> {
 }
 
 /// Read the disk panels: the Runs panel, the Budget panel and the Activity
-/// rows. No daemon involved.
-pub fn disk_panels(config_cap: f64) -> DiskPanels {
+/// rows. No daemon involved; `in_flight` is the daemon's answer about the
+/// runs it holds (phase 09b2's dead-run rule), `None` when it did not answer.
+pub fn disk_panels(config_cap: f64, in_flight: Option<&[String]>) -> DiskPanels {
     let now = Utc::now();
     let events = read_today_events();
     DiskPanels {
-        runs: load_runs(now),
+        runs: load_runs(now, in_flight),
         budget: fold_today(&events, now, config_cap),
         activity: last_activity(&events),
     }
@@ -230,7 +233,7 @@ pub async fn take_snapshot(config_cap: f64) -> TopSnapshot {
         runs,
         budget,
         activity,
-    } = disk_panels(config_cap);
+    } = disk_panels(config_cap, in_flight_runs.as_deref());
     TopSnapshot {
         taken_at: now,
         runs,

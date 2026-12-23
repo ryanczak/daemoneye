@@ -71,7 +71,7 @@ pub(crate) fn detail_row(
         state: state_word(&summary.state),
         turns: summary.turns,
         age_s: (now - started).num_seconds(),
-        liveness: liveness(running, mtime, now),
+        liveness: liveness(running, mtime, now, None, id.as_str()),
     })
 }
 
