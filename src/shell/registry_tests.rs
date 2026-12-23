@@ -715,6 +715,42 @@ fn registry_reap_reports_removed_ids_in_id_order() {
     );
 }
 
+/// Issue #42: the stamp-only pass stamps exactly the records whose host the
+/// probe reads dead — a record the probe says is alive is left unstamped, a
+/// record already stamped keeps its old stamp, and no record is removed.
+#[test]
+fn stamp_dead_hosts_stamps_only_the_dead() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    for index in [1u32, 2u32, 3u32] {
+        let r = record(index, Owner::Chat("a".into()));
+        let id = r.id.clone();
+        with_shells(&reg, |store| {
+            store.insert(id.as_str().to_string(), r);
+        });
+    }
+    // s3 is already stamped: its old stamp must survive untouched.
+    with_shells(&reg, |store| {
+        store.get_mut("s3").unwrap().exited_unix = Some(500);
+    });
+    let reaper = |lock: &std::path::Path| !lock.to_string_lossy().ends_with("s2.lock");
+    let stamped = stamp_dead_hosts_with(&reg, 1_000, reaper);
+    assert_eq!(stamped, 1, "only the dead host is stamped");
+    let stamps: Vec<Option<u64>> = with_shells(&reg, |store| {
+        ["s1", "s2", "s3"]
+            .iter()
+            .map(|id| store.get(*id).and_then(|r| r.exited_unix))
+            .collect()
+    });
+    assert_eq!(
+        stamps,
+        vec![None, Some(1_000), Some(500)],
+        "s2 is stamped now, s1 stays unstamped, s3 keeps its old stamp"
+    );
+    let still_there = with_shells(&reg, |store| store.len());
+    assert_eq!(still_there, 3, "the stamp pass never removes a record");
+}
+
 #[tokio::test]
 async fn registry_spawn_for_does_not_hold_the_lock_across_the_spawn() {
     let (_home, _dir) = crate::test_home();

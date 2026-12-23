@@ -1,12 +1,71 @@
 //! The dead-host sweeps beside the registry: `sweep_stale` runs once at
-//! startup; `sweep_orphaned` runs on the maintenance tick, and
-//! `reap_and_sweep` is the tick's reaper + sweeper in one call.
+//! startup; `sweep_orphaned` runs on the maintenance tick,
+//! `reap_and_sweep` is the tick's reaper + sweeper in one call, and
+//! `stamp_dead_hosts` (M52 09a) is the stamp-only pass the 1 s counters
+//! tick runs so a shell whose host died on its own leaves the counters at
+//! once instead of waiting for the hourly reap.
 
+use super::launch;
 use super::registry::{
     ShellId, ShellRegistry, host_is_alive, owner_sidecar_path, reap_exited, sandbox_sidecar_path,
     scan_shell_ids, with_shells,
 };
 use std::path::Path;
+
+/// The stamp-only half of `reap_exited` (issue #42): for every record whose
+/// `exited_unix` is `None`, probe `host_is_alive`; the dead ones get
+/// `exited_unix = now_unix`, so the shell list, `top`, `list_shells` and the
+/// status bar's counters stop counting a shell whose host died on its own —
+/// an `sbx stop` by hand, a VM crash, a killed host — the same second
+/// instead of at the hourly reap.
+///
+/// It never removes a record and never clears a stamp: removal and
+/// unstamping stay with `reap_exited` on the hourly maintenance tick. The
+/// probes run outside the registry lock, exactly as `reap_exited_with`'s
+/// do; the store pass stamps in one acquisition. `host_is_alive` fails
+/// closed (an unreadable lock reads alive), so only a host whose lock
+/// nobody holds is stamped.
+pub fn stamp_dead_hosts(reg: &ShellRegistry, now_unix: u64) -> usize {
+    stamp_dead_hosts_with(reg, now_unix, host_is_alive)
+}
+
+/// [`stamp_dead_hosts`] over an injected probe — the seam tests drive, the
+/// way [`reap_exited_with`] takes one.
+pub fn stamp_dead_hosts_with(
+    reg: &ShellRegistry,
+    now_unix: u64,
+    probe: impl Fn(&Path) -> bool,
+) -> usize {
+    let unstamped: Vec<String> = with_shells(reg, |store| {
+        store
+            .values()
+            .filter(|record| record.exited_unix.is_none())
+            .map(|record| record.id.as_str().to_string())
+            .collect()
+    });
+    let outcomes: Vec<(String, bool)> = unstamped
+        .into_iter()
+        .map(|key| {
+            let alive = probe(&launch::lock_path(&key));
+            (key, alive)
+        })
+        .collect();
+    with_shells(reg, |store| {
+        let mut stamped = 0usize;
+        for (key, alive) in &outcomes {
+            if *alive {
+                continue;
+            }
+            if let Some(record) = store.get_mut(key.as_str())
+                && record.exited_unix.is_none()
+            {
+                record.exited_unix = Some(now_unix);
+                stamped += 1;
+            }
+        }
+        stamped
+    })
+}
 
 /// Remove the socket and lock of every DEAD host in `dir`; return the ids
 /// swept. A live host's files are never removed — the same probe that

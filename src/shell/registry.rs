@@ -840,8 +840,12 @@ pub(crate) fn reap_exited_with(
 }
 
 // The dead-host sweeps live in the `registry_sweep` child module; they are
-// re-exported here so `registry`'s callers and tests see one surface.
-pub use super::registry_sweep::{reap_and_sweep, sweep_orphaned, sweep_stale};
+// re-exported here so `registry`'s callers and tests see one surface. The
+// M52 09a stamp pass (`stamp_dead_hosts*`) lives there too, keeping
+// `registry.rs` inside its hygiene allowlist line.
+pub use super::registry_sweep::{
+    reap_and_sweep, stamp_dead_hosts, stamp_dead_hosts_with, sweep_orphaned, sweep_stale,
+};
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]
