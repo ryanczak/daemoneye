@@ -667,6 +667,22 @@ pub(crate) mod page;
 #[path = "top_page_tests.rs"]
 mod page_tests;
 
+/// The glyph set `top` draws in: the config's dialect when the locale is
+/// UTF-8, ASCII otherwise — the same rule the chat status bar applies, so
+/// the live screen and `--once` cannot drift.
+pub(crate) fn top_glyph_set() -> &'static crate::cli::status_glyphs::GlyphSet {
+    crate::cli::status_bar::glyph_set_for_locale(
+        crate::config::Config::load()
+            .map(|c| c.chat.glyph_set())
+            .unwrap_or(&crate::cli::status_glyphs::EMOJI),
+        crate::cli::status_bar::locale_is_utf8(
+            std::env::var("LANG").ok().as_deref(),
+            std::env::var("LC_ALL").ok().as_deref(),
+            std::env::var("LC_CTYPE").ok().as_deref(),
+        ),
+    )
+}
+
 /// `daemoneye top [--once] [--filter <name>] [--run <id>]`.
 ///
 /// Read-only: nothing is written, the daemon is asked only to list its
@@ -723,16 +739,7 @@ pub async fn run_top(once: bool, filter: Option<String>, run: Option<String>) ->
             .map(|c| c.budget.max_cost_per_day)
             .unwrap_or(0.0);
         let snapshot = take_snapshot(&mut RunCache::default(), cap).await;
-        let g = crate::cli::status_bar::glyph_set_for_locale(
-            crate::config::Config::load()
-                .map(|c| c.chat.glyph_set())
-                .unwrap_or(&crate::cli::status_glyphs::EMOJI),
-            crate::cli::status_bar::locale_is_utf8(
-                std::env::var("LANG").ok().as_deref(),
-                std::env::var("LC_ALL").ok().as_deref(),
-                std::env::var("LC_CTYPE").ok().as_deref(),
-            ),
-        );
+        let g = top_glyph_set();
         let width = if std::io::stdout().is_terminal() {
             (crate::cli::render::terminal_width() as u16).max(1)
         } else {
