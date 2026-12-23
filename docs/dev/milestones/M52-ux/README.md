@@ -174,7 +174,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09b1 | top-chats ([phase-09b1-top-chats.md](phase-09b1-top-chats.md)): a per-chat row from the daemon with the status bar's facts, plus the runs in flight; `top` fetches them and turns each into a `StatusModel` | done (bounced; escalated) |
 | 09b2 | top-runs ([phase-09b2-top-runs.md](phase-09b2-top-runs.md)): a run cache, so a refresh does not re-read finished runs; a running run the daemon does not hold is dead | done (hard_fail; escalated) |
 | 09b3 | top-jobs ([phase-09b3-top-jobs.md](phase-09b3-top-jobs.md)): jobs with history and next run, today's failures, and spend by hour | done (hard_fail; escalated) |
-| 09c1 | top-sections ([phase-09c1-top-sections.md](phase-09c1-top-sections.md)): the screen's sections as fitted lines, on the status bar's glyphs, two-form parts and drop ranks; new history and sparkline glyphs | in-progress |
+| 09c1 | top-sections ([phase-09c1-top-sections.md](phase-09c1-top-sections.md)): the screen's sections as fitted lines, on the status bar's glyphs, two-form parts and drop ranks; new history and sparkline glyphs | review      |
 | 09c2 | top-screen: the screen's assembly (header, headings, colour, folding to the height) and `--once` on it | todo |
 | 09d | top-drilldown: the live screen on the new layout, selection across sections and the detail views | todo |
 | 09e | status-refresh: `daemoneye status` on `top`'s data and rendering, and `--all` | todo |
