@@ -59,6 +59,18 @@ pub struct GlyphSet {
     pub grant_all: &'static str,
     /// The commands-gate grant (an `allow` from the session or the config).
     pub grant_cmds: &'static str,
+    /// A job-history run that finished complete.
+    pub job_ok: &'static str,
+    /// A job-history run that hard-failed or ran out of budget.
+    pub job_failed: &'static str,
+    /// A job-history run that was cancelled.
+    pub job_cancelled: &'static str,
+    /// A job-history run still going.
+    pub job_running: &'static str,
+    /// A job-history run whose process is gone.
+    pub job_dead: &'static str,
+    /// The spend sparkline's cells, lowest to highest.
+    pub spark: [&'static str; 8],
 }
 
 /// The emoji dialect: the default.
@@ -106,6 +118,12 @@ pub static EMOJI: GlyphSet = GlyphSet {
     grant_hosts: "🌐",
     grant_all: "∗",
     grant_cmds: "💻",
+    job_ok: "✅",
+    job_failed: "❌",
+    job_cancelled: "🚫",
+    job_running: "🏃",
+    job_dead: "💀",
+    spark: ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
 };
 
 /// The symbols dialect.
@@ -153,6 +171,12 @@ pub static SYMBOLS: GlyphSet = GlyphSet {
     grant_hosts: "⌂",
     grant_all: "∗",
     grant_cmds: "▸",
+    job_ok: "✓",
+    job_failed: "✗",
+    job_cancelled: "⊘",
+    job_running: "▶",
+    job_dead: "†",
+    spark: ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
 };
 
 /// The ascii dialect, forced when the locale is not UTF-8.
@@ -200,6 +224,12 @@ pub static ASCII: GlyphSet = GlyphSet {
     grant_hosts: "h",
     grant_all: "*",
     grant_cmds: "x",
+    job_ok: "+",
+    job_failed: "x",
+    job_cancelled: "-",
+    job_running: ">",
+    job_dead: "!",
+    spark: ["_", ".", "-", ":", "=", "+", "*", "#"],
 };
 
 /// A one-line sample of `g`'s glyphs, for `doctor` — the user sees what their

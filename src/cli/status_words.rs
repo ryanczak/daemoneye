@@ -67,7 +67,7 @@ pub(super) mod word {
 /// its word; `compact` is the glyph-and-number form. The two are equal for a
 /// part with no word, and the exempt parts carry only one form.
 #[derive(Debug, Clone)]
-pub(super) struct TwoFormPart {
+pub(crate) struct TwoFormPart {
     pub wide: Vec<Span<'static>>,
     pub compact: Vec<Span<'static>>,
     pub rank: u16,
@@ -79,7 +79,7 @@ pub(super) struct TwoFormPart {
 /// style). The wide form is `glyph ␣ word` — or `word` alone when `replace`
 /// is set, the choice for a dialect whose glyph already spells the word
 /// (`ctx`, `bg`, `$`, `$/h` …). `word = None` makes the two forms equal.
-pub(super) fn two_form(
+pub(crate) fn two_form(
     style: Style,
     glyph: &str,
     compact_value: String,
@@ -114,7 +114,7 @@ pub(super) fn spells_its_word(glyph: &str) -> bool {
 /// A one-form part: the exempt state and severity words, and every part with
 /// no word (the model, the session, the alert name and age). Dropping to
 /// compact is a no-op — the pre-words builders' `Part::new(spans, rank)`.
-pub(super) fn one_form(spans: Vec<Span<'static>>, rank: u16) -> TwoFormPart {
+pub(crate) fn one_form(spans: Vec<Span<'static>>, rank: u16) -> TwoFormPart {
     TwoFormPart {
         wide: spans.clone(),
         compact: spans,

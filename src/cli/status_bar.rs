@@ -302,7 +302,7 @@ impl StatusModel {
 
 // ── The line ─────────────────────────────────────────────────────────────────
 
-fn gray() -> Style {
+pub(crate) fn gray() -> Style {
     Style::default().fg(Color::Gray)
 }
 
@@ -738,6 +738,24 @@ use fit::{
 };
 use words::{TwoFormPart as Part, turn_parts, two_form as part_two_form, word};
 use words::{age_str, clip_to_width, compact_tokens, elapsed_str};
+
+/// Fit the slots into one line at `width`, the way `status_bar_line` does,
+/// with no grants segment: `WIDE_SEP` at `NARROW_BELOW` or more columns and
+/// `NARROW_SEP` below, the rank drops lowest first, then the join. `top`'s
+/// section builders (M52 09c1) build their lines as slots of the bar's parts
+/// and call this to get the bar's own shrinking behaviour.
+pub(crate) fn fit_slots(slots: Vec<Vec<Part>>, width: u16) -> Line<'static> {
+    let width = width as usize;
+    let sep = if width >= NARROW_BELOW {
+        WIDE_SEP
+    } else {
+        NARROW_SEP
+    };
+    let mut slots = slots;
+    let mut grants = None;
+    let wide = drop_loop(&mut slots, &mut grants, sep, width);
+    join_slots(&slots, &mut grants, sep, wide, width)
+}
 
 #[cfg(test)]
 #[path = "status_bar_snapshot_tests.rs"]

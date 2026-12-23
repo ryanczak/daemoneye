@@ -1,7 +1,7 @@
 # Phase 09c1: top-sections
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09b3
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -87,3 +87,10 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 11:50 (started)
+
+Work has begun on the phase's Spec: `fit_slots` in `status_bar.rs`, the new
+glyph slots in `glyphs.rs`, then the section builders in `top_screen.rs`,
+each with its tests and a commit per step that builds.
+
