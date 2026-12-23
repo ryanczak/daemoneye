@@ -1,6 +1,7 @@
 // CLI Module
 
 pub mod attach;
+pub(crate) mod background_lines;
 pub mod commands;
 pub mod completion;
 pub(crate) mod diff;

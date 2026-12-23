@@ -1,7 +1,7 @@
 # Phase 03d2: background-lines
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-03d1
 **Estimated diff:** ~350 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -75,3 +75,16 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-23 04:40 (started)
+
+Work on background-lines has begun. Task list, in the spec's edit order:
+
+1. The pure lines: `src/cli/background_lines.rs` with `background_lines(runs, now_unix, width)`, `mod` in `src/cli/mod.rs`, plus its three fixed tests.
+2. `is_time_based` gains the running-runs clause (`status_bar.rs`) and the test `a_running_background_command_keeps_the_clock_ticking` in `status_bar_tests.rs`.
+3. The renderer's height: `extra_rows` on `RatatuiRenderer` with `set_extra_rows(n)`; every `Viewport::Inline(...)` and `park` computation takes `VIEWPORT_ROWS + extra`.
+4. Drawing the lines in `render_prompt_region` and `render_spinner_region` (dim gray, in the rows above the input box).
+5. The chat loop calls `set_extra_rows(lines.len())` before each draw; the spinner draw path in `stream_ask.rs` too.
+6. The renderer tests `the_viewport_grows_by_the_background_lines` and `committed_text_survives_the_viewport_growing`.
+7. Mutation checks, gates, end-to-end evidence.
+

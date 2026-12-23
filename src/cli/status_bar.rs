@@ -211,10 +211,14 @@ impl StatusModel {
     }
 
     /// Whether the bar carries anything time-based, so the input loop keeps
-    /// redrawing it once a second: a running turn, a firing alert, or a live
-    /// resolve flash.
+    /// redrawing it once a second: a running turn, a firing alert, a live
+    /// resolve flash, or a running background command (whose elapsed clock
+    /// ticks — M52 03d2).
     pub fn is_time_based(&self, now: Instant) -> bool {
-        self.state == ChatState::Working || !self.alerts.is_empty() || self.resolve_flash_live(now)
+        self.state == ChatState::Working
+            || !self.alerts.is_empty()
+            || self.resolve_flash_live(now)
+            || !self.running.is_empty()
     }
 
     /// Fold the session's daemon liveness into the chat state. A liveness
