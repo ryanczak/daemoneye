@@ -1,7 +1,7 @@
 # Phase 09c1: top-sections
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09b3
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -284,3 +284,69 @@ kill: (-1557039): No such process
 **Commit:** ac0d5dc4ad6845d3d1d32455c9dbc372cce9a0f0
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-23 13:33 (review fixes, architect)
+
+The executor finished the phase `complete` in 255 turns, and the gates
+were green (lib 5034). The Opus review asked for fixes, and the architect
+made them instead of bouncing:
+- **Ranks.** The lead (a row's name, id or subject) now outranks its glyph.
+  It is clipped to the width, never dropped. Before, a failure row lost its
+  subject before its outcome, and a long name left a blank row with a
+  target.
+- **One line.** A summary or last error keeps only its first line
+  (`one_line`). `escape_controls` keeps `\n`, so a two-line blocker
+  had stayed inside one span.
+- **Spend line.** It follows the bar's rule for a `$` glyph, so there is
+  no `$$0.77` and no doubled spaces, and it reads `$X.XX today of $Y`.
+- **Unknown shells.** A shell whose host did not answer (`unknown`) is not
+  shown as busy.
+- **Stale runs** read `stale` and no longer wear the dead mark.
+- **Subjects.** A ghost's or delegate's subject is prefixed with its kind.
+- **Escaping.** Working's text is escaped.
+- **Visibility.** `status_bar_fit.rs` is back to `pub(super)`, since
+  the widening was unused. `gray` and `two_form` are back to private.
+  The bar and `fit_slots` share `separator`.
+- **Tests.** The sparkline test's busiest hour is 2.0. With 1.0 the
+  fixed-scale mutation could not fail it, so the log's earlier evidence was
+  wrong. The exited-shell row now has a foreground, so the `exited_unix`
+  check is what drops it. An `unknown` shell was added. New tests:
+  `a_lead_wider_than_the_width_is_clipped_not_dropped` and
+  `a_failure_keeps_its_subject_and_one_summary_line`.
+
+Mutations, each run and then restored. Each named test failed:
+1. Keep dead runs in Working: `working_shows_live_runs_and_busy_shells_only`.
+2. Scale the sparkline to a fixed 1.0:
+   `spend_sparkline_scales_to_the_busiest_hour`.
+3. Never clip the lead:
+   `a_lead_wider_than_the_width_is_clipped_not_dropped`.
+4. Keep every line of a summary:
+   `a_failure_keeps_its_subject_and_one_summary_line`.
+5. Show an `unknown` shell as busy:
+   `working_shows_live_runs_and_busy_shells_only`.
+
+Checks:
+- Criteria: `test result: ok. 7 passed`. `fit_slots` count 1.
+- All four gates are green (lib 5036).
+- Real HOME: nothing newer than `marker09c1`.
+
+Left for 09c2:
+- `glyph_sample` (doctor's preview) does not show the history marks or
+  the sparkline.
+- `glyph_sets_contain_no_variation_selectors` lists its fields by hand.
+  The new slots were checked byte by byte in review, and that test file is
+  at its cap.
+- An overdue job reads `next 0s`.
+
+### Review verdict — 2026-12-23
+
+- **Verdict:** escalated
+- **Bounces:** one review round. The architect made the fixes, with no
+  bug doc and no re-dispatch.
+- **Executor:** GLM-5.3-Flash. Claude Code (direct) for the review fixes.
+- **Scope deviations:** none
+- **Calibration:**
+  - The executor's mutation 2 evidence came from a different mutation than
+    the one named. Check that a pasted failure matches the mutation as
+    written.
+  - Specs that rank parts should say that the lead outranks the glyph.
