@@ -663,6 +663,9 @@ pub(crate) mod screen;
 /// colour and folding to the height, and the `--once` text.
 #[path = "top_page.rs"]
 pub(crate) mod page;
+#[cfg(test)]
+#[path = "top_page_tests.rs"]
+mod page_tests;
 
 /// `daemoneye top [--once] [--filter <name>] [--run <id>]`.
 ///

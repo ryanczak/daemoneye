@@ -194,43 +194,74 @@ pub fn page(
         line: header(snapshot, g, width),
         target: None,
     }];
-    let mut budget = height.map(|h| h.saturating_sub(1) as usize);
-    for (section, items) in &mut sections {
-        let heading_row = heading(*section);
-        // The heading and one item first, then the growth pass: a section
-        // whose heading does not fit is left out entirely.
-        let Some(b) = budget else {
-            // `--once`: nothing folds except Recent, newest 10.
-            if *section == Section::Recent && items.len() > RECENT_ONCE_ROWS {
-                let start = items.len() - RECENT_ONCE_ROWS;
-                items.drain(..start);
-            }
-            rows.push(heading_row);
-            rows.extend(items.drain(..).map(|item| shown(item, palette)));
-            continue;
-        };
-        if b == 0 {
-            continue;
-        }
-        // Recent keeps its newest rows: fold the oldest away first.
-        if *section == Section::Recent && items.len() > b {
-            let keep = b.saturating_sub(1);
-            let start = items.len() - keep;
-            items.drain(..start);
-        }
+    let mut remaining = height.map(|h| h.saturating_sub(1) as usize);
+
+    // Pass 1: every shown section earns its heading and one item, in
+    // section order, while rows remain. A section whose heading (and one
+    // item) does not fit is left out, and nothing after it fits either.
+    let mut planned: Vec<(Section, Vec<ScreenItem>, usize)> = Vec::new();
+    for (section, mut items) in sections {
         if items.is_empty() {
             continue;
         }
-        rows.push(heading_row);
-        let shown_count = (items.len() - 1).min(b - 1);
-        for item in items.drain(..shown_count + 1) {
+        // `--once`: nothing folds except `Recent`, which keeps its newest
+        // 10.
+        if remaining.is_none() && section == Section::Recent && items.len() > RECENT_ONCE_ROWS {
+            let start = items.len() - RECENT_ONCE_ROWS;
+            items.drain(..start);
+        }
+        match remaining {
+            Some(b) if b < 2 => break,
+            Some(b) => {
+                remaining = Some(b - 2);
+                planned.push((section, items, 1));
+            }
+            None => {
+                let visible = items.len();
+                planned.push((section, items, visible));
+            }
+        }
+    }
+
+    // Pass 2: grow the sections, in section order, to all their items
+    // while rows remain.
+    if remaining.is_some() {
+        for (_section, items, visible) in &mut planned {
+            while *visible < items.len() {
+                match remaining {
+                    Some(0) | None => break,
+                    Some(b) => {
+                        remaining = Some(b - 1);
+                        *visible += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // Emit: `Recent` shows its newest rows — the oldest are folded away
+    // first — and a section that cannot show every item ends with
+    // `… N more` in place of its last visible item.
+    for (section, items, visible) in planned {
+        rows.push(heading(section));
+        // `Recent` keeps its newest rows: the oldest are folded away first.
+        let start = if section == Section::Recent {
+            items.len() - visible
+        } else {
+            0
+        };
+        let hidden = items.len() - visible - start;
+        // The more row takes the last visible item's place — but only when
+        // the section shows more than one, so a section with a single slot
+        // keeps its item.
+        let truncated = hidden > 0 && visible >= 2;
+        let shown_rows = if truncated { visible - 1 } else { visible };
+        for item in items.into_iter().skip(start).take(shown_rows) {
             rows.push(shown(item, palette));
         }
-        let hidden = items.len();
-        if hidden > 0 {
+        if truncated {
             rows.push(more_row(hidden));
         }
-        budget = Some(b.saturating_sub(1 + shown_count + usize::from(hidden > 0)));
     }
     rows
 }
