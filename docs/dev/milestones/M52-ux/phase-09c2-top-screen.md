@@ -1,7 +1,7 @@
 # Phase 09c2: top-screen
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 09c1
 **Estimated diff:** ~450 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -209,3 +209,147 @@ test result: FAILED. 0 passed; 1 failed; ... finished in 0.00s
 
 The named test fails on the named mutation: no row reads `… N more`. Restored
 the same way; `cmp` identical (`RESTORED-IDENTICAL`), test green again.
+
+### Update — 2026-12-23 15:43 (complete, server-authored)
+
+**Summary:** Phase 09c2 (top-screen) is implemented, verified end-to-end, and committed; the working tree is clean and the phase doc stays at `in-progress` for the server's completion tail.
+
+- **Tone + overdue:** `ScreenItem` gained `Tone` (`Plain`/`Bad`/`Warn`/`Dim`); the builders set it (critical alert, failure, dead run, daemon-down → `Bad`; warning alert, stale run, failed/dead job mark → `Warn`), and an overdue job reads `overdue <age>` instead of `next 0s` with `Warn`.
+- **The page:** new `src/cli/commands/top_page.rs` (child module of `top.rs`) builds `PageRow`s — header row 0 as `fit_slots` slots with the lead dropping last, then the sections in order with bold headings, two-space-indented items at `width - 2`, tone patched via `Line::patch_style` (`Bad` → palette red, `Warn` → yellow, `Dim` → gray, chat rows untouched).
+- **Folding + `--once`:** two-pass fold (heading+one item per shown section, then growth in section order; `… N more` in place of the last visible item; `Recent` keeps its newest; `height: None` folds only `Recent` to 10). `run_top`'s `--once` prints the page as plain text through `escape_controls` (terminal width, else 100), glyphs resolved via `glyph_set_for_locale`. `render_once` and `alerts_text` are removed from `top_text.rs` with their callers; the old section-name `--once` test was replaced by the page tests, and `top_tui_once_tests.rs` now proves the page's `--once` text carries no raw ESC/BEL.
+- **Glyph preview:** `glyph_sample` also shows the five history marks and the sparkline cells (test pins it in all three dialects).
+- **Verification:** the named acceptance grep prints `test result: ok. 7 passed…`; `grep -c 'fn render_once'` → 0; both mutations were run, each failing only the named test, restored with `cmp` identical. Real-artifact E2E: `target/debug/daemoneye top --once` pasted in the Update Log (overdue jobs, stale run, daemon-down tone, exit 0, 0 ESC / 0 BEL bytes), and `doctor`'s glyphs row shows the history marks and spark cells. All four gates green.
+
+**Notes for review**
+
+- Deviations: `page()` takes `now_unix` in addition to the spec's sketch (the builders' ages need it; the spec's own test list drives it) and carries `#[allow(clippy::too_many_arguments)]` for the 8-arg signature the spec pins. `chats()` needs `palette`, so it is threaded through `page()` as the spec's signature requires. The section with one visible slot keeps its item rather than replacing it with `… N more` (folding to zero would leave a heading with no content); the fold test pins both behaviours.
+- `top_tui_tests.rs` was left at its 2012-line allowlist cap untouched (the new tests live in `top_page_tests.rs`, as the Facts prescribed); no new allowlist lines were needed.
+- The live TUI (`top_tui*.rs`) is untouched — 09d moves it onto `page`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.84s
+
+
+LINT
+    Checking daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.40s
+
+
+TEST
+p_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test every_case_names_a_real_tool_or_group ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.08s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (1719809): No such process
+kill: (-1720492): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-09c2-top-screen.md` — +113 -1
+- `src/cli/commands/mod.rs` — +2 -1
+- `src/cli/commands/top.rs` — +38 -117
+- `src/cli/commands/top_page.rs` — +297 -0
+- `src/cli/commands/top_page_tests.rs` — +294 -0
+- `src/cli/commands/top_screen.rs` — +66 -10
+- `src/cli/commands/top_screen_tests.rs` — +54 -0
+- `src/cli/commands/top_text.rs` — +0 -46
+- `src/cli/commands/top_tui_once_tests.rs` — +32 -3
+- `src/config/glyphs.rs` — +39 -4
+
+**Commit:** 48fa519f5245297fba411eeb22ba74ee49a3d877
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
