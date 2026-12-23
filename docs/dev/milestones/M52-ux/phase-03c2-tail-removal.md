@@ -1,7 +1,7 @@
 # Phase 03c2: tail-removal
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-03c1
 **Estimated diff:** ~400 lines removed, ~40 added
 **Tags:** language=rust, kind=refactor, size=s
@@ -138,3 +138,142 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4993 filtered ou
 ```
 Both mutations were reverted and confirmed byte-identical to the committed
 state with `cmp` before the gates above were run.
+
+### Update — 2026-12-23 03:13 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Built phase 03c2 (tail-removal): deleted `src/daemon/executor/live_output.rs` and its `mod` line, renamed `drive_run_with_live_output` → `drive_run` and stripped its tail machinery (the 500 ms ticker + `LIVE_TAIL_PERIOD`, `shown`/`typed`, `credential_in`, `asked`, the `live` receiver), removed the `watch::channel` at both `dispatch_foreground.rs` call sites, and removed the `live` parameter down the chain — merging `run_in_shell_with_prompts_and_live` into `run_in_shell_with_prompts`, `run_command_with_prompts_and_live` into `run_command_with_prompts`, and deleting `OutputCutter::live_window`, `LIVE_WINDOW_BYTES` and the live-window test module in `shell/client_read.rs`. Deleted the four tail-pinning tests plus the `live_lines` helper; the three survivors (`a_run_reads_eof_when_the_user_is_gone`, `a_question_nobody_can_get_reads_eof`, `the_last_frames_of_a_run_arrive`) were adjusted to the new signature, and the two fixed-name tests (`a_foreground_command_sends_no_tool_output`, `a_long_run_still_sends_keepalives`) were added. `Response::ToolOutput` stays in `ipc.rs` (grep count 1) with a rewritten doc comment saying this daemon no longer sends it; `PROTOCOL_VERSION` untouched. Hygiene gate named `file src/daemon/executor/shell_exec.rs 849` stale (now 798 lines), so the line came out of `tests/hygiene_allowlist.txt` as Fact 3 directs; the `CLAUDE.md` key-files table was updated (live_output row deleted, `client.rs` row rewritten, `shell/client.rs` row needed no change).
+
+End-to-end verification: all six acceptance criteria pass exactly as specified (four gates exit 0; both greps silent; both named tests present; `grep -c "ToolOutput {" src/ipc.rs` = 1). Both mutation checks ran once under `timeout 300` and each made its named test FAIL (failure lines and `test result:` captured in the phase doc's end-to-end entry); the mutations were reverted and confirmed byte-identical with `cmp`. `cargo fmt --all`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` (4984 lib tests + all integration suites, 0 failed) all pass. One commit, working tree clean, phase doc left at `in-progress` with no hand-written complete entry.
+
+Notes for review: `scrub_answers` keeps its other caller in `shell_exec_auth.rs` (the final `ran.output` scrub), so it was not removed. `an_echoed_password_is_not_in_the_live_lines` — which pinned typed-password scrubbing of the tail — went with the tail; the credential-scrubbing of the *final* result (`strip_sudo_prompts` + `scrub_answers` in `run_sudo_command`) is untouched and still covered by `shell_exec_auth_tests.rs`. Net diff is ≈ −490/+60 lines, matching the estimate.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+tp_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.36s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (856617): No such process
+kill: (-857300): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -2
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-03c2-tail-removal.md` — +69 -1
+- `src/daemon/executor/client.rs` — +29 -132
+- `src/daemon/executor/dispatch_foreground.rs` — +12 -37
+- `src/daemon/executor/live_output.rs` — +0 -181
+- `src/daemon/executor/mod.rs` — +0 -1
+- `src/daemon/executor/shell_exec.rs` — +8 -59
+- `src/daemon/executor/shell_exec_auth.rs` — +3 -14
+- `src/ipc.rs` — +2 -3
+- `src/shell/client.rs` — +0 -22
+- `src/shell/client_read.rs` — +4 -37
+- `src/shell/client_tests.rs` — +11 -32
+- `src/shell/mod.rs` — +2 -2
+- `tests/hygiene_allowlist.txt` — +0 -4
+
+**Commit:** b015b8fc3d0f69cc62bbfec972807c719df82084
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
