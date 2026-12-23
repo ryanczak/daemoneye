@@ -235,6 +235,9 @@ pub enum Request {
         /// The command's arguments, e.g. `""`, `"file_edits on"`, `"yolo off"`.
         args: String,
     },
+    /// The live chat rows and the runs in flight, for `top` (M52 09b1).
+    /// Read-only; answered with `Response::TopState`.
+    TopState,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -440,6 +443,9 @@ pub enum Response {
     },
     /// Sandbox status snapshot (response to `Request::ContainerStatus`).
     ContainerStatus { report: ContainerStatusReport },
+    /// The live chat rows and the runs in flight (response to
+    /// `Request::TopState`, M52 09b1).
+    TopState(TopState),
     /// Daemon status snapshot returned in response to `Request::Status` (F1).
     /// The payload's fields live in `DaemonStatusReport`.
     DaemonStatus(DaemonStatusReport),

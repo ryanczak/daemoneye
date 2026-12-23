@@ -531,6 +531,7 @@ impl Response {
             Response::ModelChanged { .. } => "ModelChanged",
             Response::ModelList { .. } => "ModelList",
             Response::ContainerStatus { .. } => "ContainerStatus",
+            Response::TopState(_) => "TopState",
             Response::DaemonStatus(_) => "DaemonStatus",
             Response::SessionSaved { .. } => "SessionSaved",
             Response::SessionLoaded { .. } => "SessionLoaded",
@@ -665,6 +666,66 @@ pub struct ApprovalState {
     pub yolo_source: String,
     /// One entry per gate, in `Gate::ALL` order.
     pub gates: Vec<GateState>,
+}
+
+/// One live chat session's row, as the `top` chats panel (M52 09b1) reads
+/// it: the facts the chat status bar shows, one row per interactive session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatRow {
+    /// The session id.
+    pub session: String,
+    /// The session's `/model` override, or the configured default when it
+    /// has none — the model id as the config names it.
+    pub model: String,
+    /// The session's turn counter.
+    pub turn: usize,
+    /// The saved session's name; `None` when unnamed.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The last turn's prompt tokens.
+    #[serde(default)]
+    pub prompt_tokens: u32,
+    /// The resolved model's context window, in tokens.
+    #[serde(default)]
+    pub context_window: u32,
+    /// Cumulative session cost in USD.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Whether any AI call in this session had unknown pricing.
+    #[serde(default)]
+    pub has_untracked: bool,
+    /// A turn is in flight for this session.
+    #[serde(default)]
+    pub busy: bool,
+    /// The session has a live presence connection.
+    #[serde(default)]
+    pub attached: bool,
+    /// Seconds since the UNIX epoch when the session started.
+    #[serde(default)]
+    pub started_unix: u64,
+    /// The session's open PTY shells.
+    #[serde(default)]
+    pub shells: u32,
+    /// The session's running `wait: false` commands.
+    #[serde(default)]
+    pub background: u32,
+    /// The live sandbox shells the session or the user owns.
+    #[serde(default)]
+    pub sandboxes: u32,
+    /// The session's approval state (M51 07a).
+    #[serde(default)]
+    pub approvals: ApprovalState,
+}
+
+/// The daemon's live chat snapshot (response to `Request::TopState`, M52
+/// 09b1): one `ChatRow` per interactive session, newest first, plus the run
+/// ids in flight — the rows phase 09b2 uses to find dead runs.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TopState {
+    /// The interactive sessions, newest first.
+    pub chats: Vec<ChatRow>,
+    /// Every run id currently in flight.
+    pub in_flight_runs: Vec<String>,
 }
 
 /// The answer a panel sends for one `ApprovalPromptFrame`.

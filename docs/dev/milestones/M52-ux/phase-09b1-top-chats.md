@@ -1,7 +1,7 @@
 # Phase 09b1: top-chats
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09a
 **Estimated diff:** ~400 lines, about half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -73,5 +73,15 @@ You have 1200 turns (max_turns). Use them efficiently. **Make your first edit wi
 Drawing the rows (09c), dead runs and the run cache (09b2), jobs, failures and spend (09b3), and `daemoneye status` (09e).
 
 ## Update Log
+
+### Update — 2026-12-23 06:50 (started)
+
+**Executor plan (breakdown):**
+1. Wire (`src/ipc_types.rs`, `src/ipc.rs`): `ChatRow` + `TopState` payload structs, `Request::TopState`, `Response::TopState(TopState)`, the `kind()` arm, no protocol bump.
+2. Daemon: new `src/daemon/server/top.rs` with `build_top_state(state, config)` — interactive sessions only, newest first, ledger/model/approvals/presence/run facts; shells and presence read outside the session lock; plus its tests (the five fixed test names).
+3. Dispatch: `Request::TopState` arm beside `Request::Status` in `src/daemon/server/mod.rs`, blocking work in `spawn_blocking` like `handle_status`.
+4. Client: `TopSnapshot.chats: ChatsPanel` + `TopSnapshot.in_flight_runs: Option<Vec<String>>`, one `Request::TopState` per snapshot in `top_load.rs` (same timeout as shells), the `TopSnapshot` literals in `top.rs`/`top_tui_tests.rs` updated; `render_once` and the TUI ignore the new fields.
+5. Bar model: `StatusModel::from_chat_row(row, glyphs, now_unix)` in a new `src/cli/status_from_row.rs` (status_bar.rs is at 747 lines and near the 800 cap), with the `a_chat_row_draws_through_the_status_bar` test beside it.
+6. Gates: fmt/build/clippy/test; mutations 1 and 2 with `cmp` restores; `grep -c 'TopState' src/ipc.rs` ≥ 2; allowlist touch-ups only if a gate demands.
 
 <!-- entries appended below this line -->
