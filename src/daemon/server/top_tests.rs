@@ -14,9 +14,8 @@ fn state_with(config: Config) -> std::sync::Arc<DaemonState> {
 
 fn interactive(id: &str) -> SessionEntry {
     let mut entry = SessionEntry::new_interactive();
-    entry.persistence.started_at = chrono::DateTime::from_timestamp(1000, 0)
-        .expect("a fixed timestamp")
-        .into();
+    entry.persistence.started_at =
+        chrono::DateTime::from_timestamp(1000, 0).expect("a fixed timestamp");
     entry.persistence.saved_name = None;
     let _ = id;
     entry
@@ -28,13 +27,11 @@ fn top_state_lists_interactive_sessions_only() {
     let state = state_with(Config::default());
     with_sessions(&state.sessions, |store| {
         let mut older = interactive("older");
-        older.persistence.started_at = chrono::DateTime::from_timestamp(1000, 0)
-            .expect("a fixed timestamp")
-            .into();
+        older.persistence.started_at =
+            chrono::DateTime::from_timestamp(1000, 0).expect("a fixed timestamp");
         let mut newer = interactive("newer");
-        newer.persistence.started_at = chrono::DateTime::from_timestamp(2000, 0)
-            .expect("a fixed timestamp")
-            .into();
+        newer.persistence.started_at =
+            chrono::DateTime::from_timestamp(2000, 0).expect("a fixed timestamp");
         store.insert("older".to_string(), older);
         store.insert("newer".to_string(), newer);
         store.insert(

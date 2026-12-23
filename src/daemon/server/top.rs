@@ -77,7 +77,7 @@ pub fn build_top_state(
             .map(|(id, entry)| session_facts(id, entry, config))
             .collect()
     });
-    facts.sort_by(|a, b| b.started_unix.cmp(&a.started_unix));
+    facts.sort_by_key(|f| std::cmp::Reverse(f.started_unix));
 
     let ghost_count = stats::get_ghosts_active() as u32;
     let busy_sessions: Vec<String> = runs

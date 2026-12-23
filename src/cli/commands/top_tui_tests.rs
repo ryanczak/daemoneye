@@ -1,5 +1,8 @@
 use super::*;
-use crate::cli::commands::top::{DaemonHeader, ShellFetcher, ShellsPanel, TopRunRow};
+use crate::cli::commands::top::{
+    ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, ShellFetcher, ShellsPanel,
+    TopRunRow, TopSnapshot,
+};
 use chrono::{DateTime, Utc};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -166,7 +169,7 @@ fn q_and_ctrl_c_quit() {
 
 // ── the screen ──────────────────────────────────────────────────────────
 
-pub(super) fn snapshot(runs: Vec<TopRunRow>) -> crate::cli::commands::top::TopSnapshot {
+pub(super) fn snapshot(runs: Vec<TopRunRow>) -> TopSnapshot {
     snapshot_with(runs, vec![])
 }
 
@@ -190,12 +193,12 @@ pub(super) fn shell(id: &str) -> crate::ipc::ShellInfo {
 pub(super) fn snapshot_with(
     runs: Vec<TopRunRow>,
     activity: Vec<crate::cli::commands::top::ActivityRow>,
-) -> crate::cli::commands::top::TopSnapshot {
+) -> TopSnapshot {
     let taken_at: DateTime<Utc> = "2026-10-22T00:00:00Z".parse().expect("a fixed time");
-    crate::cli::commands::top::TopSnapshot {
+    TopSnapshot {
         taken_at,
         runs,
-        budget: crate::cli::commands::top::BudgetPanel {
+        budget: BudgetPanel {
             ai_cost: 0.5,
             cap: 0.0,
             tokens: 100,
@@ -203,10 +206,10 @@ pub(super) fn snapshot_with(
             tok_per_s: 0.0,
         },
         activity,
-        shells: crate::cli::commands::top::ShellsPanel::DaemonDown,
-        alerts: crate::cli::commands::top::AlertsPanel::DaemonDown,
+        shells: ShellsPanel::DaemonDown,
+        alerts: AlertsPanel::DaemonDown,
         daemon: None,
-        chats: crate::cli::commands::top::ChatsPanel::DaemonDown,
+        chats: ChatsPanel::DaemonDown,
         in_flight_runs: None,
     }
 }
@@ -214,28 +217,22 @@ pub(super) fn snapshot_with(
 pub(super) fn snapshot_with_shells(
     runs: Vec<TopRunRow>,
     shells: Vec<crate::ipc::ShellInfo>,
-) -> crate::cli::commands::top::TopSnapshot {
-    let mut snap = snapshot_with(runs, vec![]);
-    snap.shells = crate::cli::commands::top::ShellsPanel::Rows(shells);
-    snap
+) -> TopSnapshot {
+    snapshot_with_all(runs, vec![], shells)
 }
 
 pub(super) fn snapshot_with_all(
     runs: Vec<TopRunRow>,
-    activity: Vec<crate::cli::commands::top::ActivityRow>,
+    activity: Vec<ActivityRow>,
     shells: Vec<crate::ipc::ShellInfo>,
-) -> crate::cli::commands::top::TopSnapshot {
+) -> TopSnapshot {
     let mut snap = snapshot_with(runs, activity);
-    snap.shells = crate::cli::commands::top::ShellsPanel::Rows(shells);
+    snap.shells = ShellsPanel::Rows(shells);
     snap
 }
 
-pub(super) fn activity_row(
-    time: &str,
-    name: &str,
-    summary: &str,
-) -> crate::cli::commands::top::ActivityRow {
-    crate::cli::commands::top::ActivityRow {
+pub(super) fn activity_row(time: &str, name: &str, summary: &str) -> ActivityRow {
+    ActivityRow {
         time: time.to_string(),
         name: name.to_string(),
         summary: summary.to_string(),
@@ -352,7 +349,7 @@ fn screen_draws_the_five_panels() {
 fn screen_draws_the_header_line() {
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     let mut snap = snapshot(vec![]);
-    snap.daemon = Some(crate::cli::commands::top::DaemonHeader {
+    snap.daemon = Some(DaemonHeader {
         pid: 4242,
         uptime_secs: 95,
         provider: "anthropic".to_string(),
@@ -625,8 +622,8 @@ impl ShellFetcher for FakeFetcher {
         ShellsPanel::DaemonDown
     }
 
-    async fn alerts(&self) -> crate::cli::commands::top::AlertsPanel {
-        crate::cli::commands::top::AlertsPanel::DaemonDown
+    async fn alerts(&self) -> AlertsPanel {
+        AlertsPanel::DaemonDown
     }
 
     async fn daemon(&self) -> Option<DaemonHeader> {
@@ -1755,8 +1752,8 @@ impl ShellFetcher for SeqFetcher {
             .unwrap_or(ShellsPanel::DaemonDown)
     }
 
-    async fn alerts(&self) -> crate::cli::commands::top::AlertsPanel {
-        crate::cli::commands::top::AlertsPanel::DaemonDown
+    async fn alerts(&self) -> AlertsPanel {
+        AlertsPanel::DaemonDown
     }
 
     async fn daemon(&self) -> Option<DaemonHeader> {
@@ -1967,7 +1964,7 @@ fn apply_disk_keeps_taken_at_follow_and_detail() {
     write_detail_log(3);
     let disk = crate::cli::commands::top::DiskPanels {
         runs: vec![row("r02", Liveness::Done), row(DETAIL_ID, Liveness::Live)],
-        budget: crate::cli::commands::top::BudgetPanel {
+        budget: BudgetPanel {
             ai_cost: 1.5,
             cap: 10.0,
             tokens: 200,

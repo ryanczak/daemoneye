@@ -121,7 +121,7 @@ mod tests {
         assert!(model.resolved_flash.is_none(), "no flash");
         assert_eq!(model.last_turn_duration, None, "no last-turn throughput");
         assert_eq!(model.previous_prompt_tokens, None, "no growth baseline");
-        assert!(!model.grants.is_default() == false, "default grants");
+        assert!(model.grants.is_default(), "default grants");
     }
 
     #[test]
