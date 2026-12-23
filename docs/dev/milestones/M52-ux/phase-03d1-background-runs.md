@@ -87,3 +87,82 @@ Task breakdown (edit order):
 3. Client: `chat_presence.rs` `PresencePush::Counters` carries `running`; `StatusModel.running` set by `set_session_counters` (`status_bar.rs`, `chat_loop.rs` wiring as the compiler demands).
 4. Tests: the four named tests.
 5. Mutation checks, gates, end-to-end evidence.
+
+### Update — 2026-12-23 03:35 (end-to-end verification)
+
+Every acceptance criterion run once, from `bash -c`, output captured to
+`.rexymcp/output/e2e-03d1/` and pasted verbatim.
+
+**Criterion 1 — the four named tests exist** (`grep -rqE "fn $t\b" src tests`
+for each; nothing printed):
+
+```
+== acceptance criterion 1: the four named tests exist ==
+(no output above = all four present)
+```
+
+**Criterion 2 — `pub struct BackgroundRun` in `src/ipc_types.rs`:**
+
+```
+1
+```
+
+**Criterion 3 — `pub running: Vec<` in `src/cli/status_bar.rs`:**
+
+```
+1
+```
+
+**Criterion 4 — the four gates** (`.rexymcp/output/e2e-03d1/four-gates.txt`):
+
+```
+== gate 2: cargo fmt --all -- --check ==
+exit 0
+
+== gate 3: cargo build ==
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+== gate 4: cargo clippy --all-targets --all-features -- -D warnings ==
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+== gate 5: cargo test (summary) ==
+passed: 5166  failed: 0
+```
+
+The four named tests together:
+
+```
+running 4 tests
+test cli::commands::chat_presence::tests::a_counters_push_forwards_the_running_list ... ok
+test ipc::counters_wire_tests::session_counters_carry_the_running_list ... ok
+test daemon::counters::tests::background_runs_list_the_sessions_running_wait_false_commands ... ok
+test daemon::counters::tests::a_background_run_shows_one_masked_line ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4990 filtered out; finished in 0.06s
+```
+
+**Mutation check 1** — `dedicated` dropped from the `running` filter in
+`counters_for_session` → `background_runs_list_the_sessions_running_wait_false_commands`
+FAILS (the non-dedicated own shell `s1` leaks into the list):
+
+```
+assertion `left == right` failed: the two background runs, earliest start first
+  left: [BackgroundRun { shell: "s1", command: "grep -r pattern .", started_unix: 30 }, BackgroundRun { shell: "s4", command: "make", started_unix: 50 }, BackgroundRun { shell: "s2", command: "sleep 60", started_unix: 100 }]
+ right: [BackgroundRun { shell: "s4", command: "make", started_unix: 50 }, BackgroundRun { shell: "s2", command: "sleep 60", started_unix: 100 }]
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4993 filtered out; finished in 0.04s
+```
+
+**Mutation check 2** — `mask_sensitive` skipped in `one_line_command` →
+`a_background_run_shows_one_masked_line` FAILS:
+
+```
+the secret is masked: "psql postgres://admin:hunter2@db/prod …"
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4993 filtered out; finished in 0.00s
+```
+
+Both mutations were made under `timeout 300`, the file restored from a copy
+and confirmed with `cmp` (RESTORED). After the mutations the working tree was
+clean again, and the four gates were re-run on the restored tree (the outputs
+above are from that run).
