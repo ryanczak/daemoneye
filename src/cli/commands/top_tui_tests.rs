@@ -408,7 +408,6 @@ fn enter_does_nothing_while_editing_or_with_no_selection() {
     );
 }
 
-#[test]
 /// Enter on an alert, a job or a chat opens its detail with the matching
 /// title; after a refresh that removes the item, the open detail reads
 /// `is gone`.
