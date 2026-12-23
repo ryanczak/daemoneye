@@ -27,6 +27,7 @@ What stays: `Response::ToolOutput` in `src/ipc.rs`. Rewrite its doc comment to s
 3. `tests/hygiene_allowlist.txt` lists `src/daemon/executor/shell_exec.rs` and the `run_in_shell_with_prompts_and_live` function, and may list other files this phase shrinks. When the hygiene gate says to lower or remove a line, do what it says.
 4. `CLAUDE.md`'s key-files table has a row for `live_output.rs`; delete it. Its `client.rs` row describes `drive_run_with_live_output` and the `ToolOutput` tail; rewrite that sentence for `drive_run`. Also check the `shell/client.rs` row.
 5. Tests take `crate::test_home()` once each, and never set an environment variable.
+6. A test that goes is deleted outright, with its attribute and doc comment. Never leave an empty stub such as `fn …_removed() {}`.
 
 **Closed file list:** `src/daemon/executor/live_output.rs` (deleted), `src/daemon/executor/mod.rs`, `src/daemon/executor/client.rs`, `src/daemon/executor/dispatch_foreground.rs`, `src/daemon/executor/shell_exec.rs`, `src/shell/client.rs`, `src/shell/client_read.rs`, `src/ipc.rs` (the doc comment only), `tests/hygiene_allowlist.txt`, `CLAUDE.md`, this phase doc. Widen only if a gate demands it (another caller of a removed parameter, a test helper), and log why.
 
