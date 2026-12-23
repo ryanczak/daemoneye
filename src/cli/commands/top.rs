@@ -177,6 +177,15 @@ pub struct TopSnapshot {
     /// The run ids the daemon holds in flight; `None` when the daemon did
     /// not answer. Phase 09b2 uses them to find dead runs.
     pub in_flight_runs: Option<Vec<String>>,
+    /// The Jobs panel (M52 09b3): one row per not-cancelled job. Drawn by
+    /// phase 09c.
+    pub jobs: Vec<JobRow>,
+    /// The Failures panel (M52 09b3): today's failed and dead runs, newest
+    /// first. Drawn by phase 09c.
+    pub failures: Vec<FailureRow>,
+    /// The Spend panel (M52 09b3): today's cost by local hour and by kind.
+    /// Drawn by phase 09c.
+    pub spend: SpendPanel,
 }
 
 /// The Chats panel: one row per live chat session, or the mark that the
@@ -190,7 +199,8 @@ pub enum ChatsPanel {
     DaemonDown,
 }
 
-/// The disk-read panels this phase builds: Runs, Budget and Activity.
+/// The disk-read panels this phase builds: Runs, Budget, Activity and the
+/// 09b3 panels.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DiskPanels {
     /// The Runs panel: running runs first, then the rest newest first.
@@ -199,6 +209,12 @@ pub struct DiskPanels {
     pub budget: BudgetPanel,
     /// The Activity panel: today's last events, oldest first.
     pub activity: Vec<ActivityRow>,
+    /// The Jobs panel (M52 09b3): one row per not-cancelled job.
+    pub jobs: Vec<JobRow>,
+    /// The Failures panel (M52 09b3): today's failed and dead runs.
+    pub failures: Vec<FailureRow>,
+    /// The Spend panel (M52 09b3): today's cost by hour and kind.
+    pub spend: SpendPanel,
 }
 
 /// The Shells panel: one row per live PTY shell, or the mark that the daemon
@@ -628,7 +644,10 @@ pub(crate) mod load;
 pub use load::*;
 #[path = "top_runs.rs"]
 pub(crate) mod runs;
-pub use runs::RunCache;
+pub use runs::{CachedRunRow, RunCache};
+#[path = "top_jobs.rs"]
+pub(crate) mod jobs;
+pub use jobs::*;
 #[path = "top_text.rs"]
 pub(crate) mod text_frame;
 pub use text_frame::*;
@@ -2246,6 +2265,9 @@ mod tests {
             daemon: None,
             chats: ChatsPanel::DaemonDown,
             in_flight_runs: None,
+            jobs: Vec::new(),
+            failures: Vec::new(),
+            spend: SpendPanel { by_hour: [0.0; 24], by_kind: Vec::new() },
         };
         let frame = render_once(&snapshot, "");
         let shells = frame.find("Shells\n").expect("a Shells section");

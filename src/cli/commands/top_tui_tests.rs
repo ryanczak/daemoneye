@@ -1,7 +1,7 @@
 use super::*;
 use crate::cli::commands::top::{
     ActivityRow, AlertsPanel, BudgetPanel, ChatsPanel, DaemonHeader, ShellFetcher, ShellsPanel,
-    TopRunRow, TopSnapshot,
+    SpendPanel, TopRunRow, TopSnapshot,
 };
 use chrono::{DateTime, Utc};
 use std::cell::RefCell;
@@ -211,6 +211,12 @@ pub(super) fn snapshot_with(
         daemon: None,
         chats: ChatsPanel::DaemonDown,
         in_flight_runs: None,
+        jobs: Vec::new(),
+        failures: Vec::new(),
+        spend: SpendPanel {
+            by_hour: [0.0; 24],
+            by_kind: Vec::new(),
+        },
     }
 }
 
@@ -1972,6 +1978,12 @@ fn apply_disk_keeps_taken_at_follow_and_detail() {
             tok_per_s: 0.0,
         },
         activity: vec![activity_row("10:00:00", "ai_cost", "model01")],
+        jobs: Vec::new(),
+        failures: Vec::new(),
+        spend: SpendPanel {
+            by_hour: [0.0; 24],
+            by_kind: Vec::new(),
+        },
     };
     model.apply_disk(disk);
     assert_eq!(

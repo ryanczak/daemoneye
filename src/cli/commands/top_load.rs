@@ -1,5 +1,6 @@
 //! `top`'s loaders and change fingerprint: the Runs, Budget, Shells and header reads, `take_snapshot`, `fingerprint`.
 
+use super::jobs::{failure_rows, spend_panel};
 use super::*;
 
 // ── Loaders ──────────────────────────────────────────────────────────────────
@@ -10,12 +11,12 @@ use super::*;
 /// length moved (M52 09b2). The start instant and the mtime come from the
 /// same read as the summary.
 fn load_runs(
-    cache: &mut RunCache,
+    run_rows: &[CachedRunRow],
     now: DateTime<Utc>,
     in_flight: Option<&[String]>,
 ) -> Vec<TopRunRow> {
     let mut rows: Vec<(TopRunRow, DateTime<Utc>, bool)> = Vec::new();
-    for run in cache.refresh() {
+    for run in run_rows {
         let Some(started) = run.started else {
             continue;
         };
@@ -106,10 +107,14 @@ pub fn disk_panels(
 ) -> DiskPanels {
     let now = Utc::now();
     let events = read_today_events();
+    let run_rows = cache.refresh();
     DiskPanels {
-        runs: load_runs(cache, now, in_flight),
+        runs: load_runs(&run_rows, now, in_flight),
         budget: fold_today(&events, now, config_cap),
         activity: last_activity(&events),
+        jobs: job_rows(&run_rows),
+        failures: failure_rows(&run_rows),
+        spend: spend_panel(&events),
     }
 }
 
@@ -244,6 +249,9 @@ pub async fn take_snapshot(cache: &mut RunCache, config_cap: f64) -> TopSnapshot
         runs,
         budget,
         activity,
+        jobs,
+        failures,
+        spend,
     } = disk_panels(cache, config_cap, in_flight_runs.as_deref());
     TopSnapshot {
         taken_at: now,
@@ -255,6 +263,9 @@ pub async fn take_snapshot(cache: &mut RunCache, config_cap: f64) -> TopSnapshot
         daemon,
         chats,
         in_flight_runs,
+        jobs,
+        failures,
+        spend,
     }
 }
 
@@ -408,6 +419,9 @@ mod tests {
             daemon: None,
             chats: ChatsPanel::DaemonDown,
             in_flight_runs: Some(Vec::new()),
+            jobs: Vec::new(),
+            failures: Vec::new(),
+            spend: SpendPanel { by_hour: [0.0; 24], by_kind: Vec::new() },
         };
         let mut model = crate::cli::commands::top_tui::TopModel::new(snapshot);
         tokio::runtime::Builder::new_current_thread()
