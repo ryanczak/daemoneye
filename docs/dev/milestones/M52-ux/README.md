@@ -183,7 +183,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09f3 | chat-sandbox ([phase-09f3-chat-sandbox.md](phase-09f3-chat-sandbox.md)): one chat sandbox for foreground and background commands, `[sandbox] chat` and `chat_profile` with a built-in `chat` profile (proxy network), host shells through `sandbox_escape` (PE, 2026-12-24) | done (takeover by the architect after a stall; escalated) |
 | 09f4 | sandbox-budget ([phase-09f4-sandbox-budget.md](phase-09f4-sandbox-budget.md)): `[sandbox] max_memory` (auto = half the host's RAM) refusing a local sandbox create that would pass it (PE, 2026-12-24) | done                              |
 | 09f2 | shell-where ([phase-09f2-shell-where.md](phase-09f2-shell-where.md)): sandbox shells labelled `<user>@sbx-<profile>:sN` in chat history, and `top` naming where every shell runs (PE testing, 2026-12-24) | done        |
-| 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |
+| 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording); the shipped example agents become `architect` (unchanged) and `reviewer`, replacing `researcher` and `sysadmin` (PE, 2026-12-24) | todo |
 | 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
 
 ## Notes
@@ -193,3 +193,22 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 - A live tail is masked as a whole block, never chunk by chunk, so a secret split across two reads cannot slip through.
 - Adding a `Response` variant does not bump `PROTOCOL_VERSION`, but every client loop, `ask` included, must ignore an unknown or unwanted tail.
 - `tests/doc_truth.rs` pins the `sre.toml` headings, and `path_audit.rs` reads `SRE_PROMPT_TOML`. Phase 05b moves both to the new files.
+- Shipped example agents (PE, 2026-12-24, phase 10): keep `assets/agents/architect/config.toml` as it is; drop `researcher` and `sysadmin` (the seed calls in `config/seeds.rs`, their templates, and their entries in `daemoneye setup`); add `reviewer` with the text below. The software-factory milestone after M52 defines the agents properly.
+
+  ```toml
+  name        = "reviewer"
+  description = "Independent reviewer: verifies finished work against its spec and the project's gates before it is accepted."
+  model       = "opus"
+  prompt = """
+  You review work you did not write. Trust nothing the author claims: re-run the \
+  build, lint and tests yourself, read the diff against the spec, and check that each \
+  new test would fail if the code it guards were broken. Report findings most severe \
+  first, each with the file and line, a concrete failure scenario, and how to confirm \
+  it. State the problem and the condition a fix must meet, not the fix.
+  """
+  memory_namespace       = "reviewer"
+  max_turns              = 30
+  auto_approve_read_only = true
+  auto_approve_scripts   = []
+  read_namespaces        = ["global"]
+  ```
