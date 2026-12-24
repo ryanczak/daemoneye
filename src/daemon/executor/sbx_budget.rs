@@ -118,11 +118,18 @@ pub fn meminfo() -> Option<String> {
     std::fs::read_to_string("/proc/meminfo").ok()
 }
 
-/// The daemon's own sandbox state: in a unit test, the shared state the test
-/// helpers reach, standing in for the daemon's `DaemonState.sandboxes`.
+/// The sandbox state a create reads its running set from: in a unit test,
+/// the shared state the test helpers reach (standing in for the daemon's
+/// `DaemonState.sandboxes`, which a test cannot install); in a daemon, the
+/// state `run_daemon` created.
 pub(crate) fn state_default() -> &'static SandboxState {
-    static STATE: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::new();
-    STATE.get_or_init(SandboxState::default)
+    #[cfg(test)]
+    return super::ghost_sandbox::test_sandboxes();
+    #[cfg(not(test))]
+    {
+        static STATE: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::new();
+        STATE.get_or_init(SandboxState::default)
+    }
 }
 
 /// The running set from the process-wide sandbox state: the shared state the
