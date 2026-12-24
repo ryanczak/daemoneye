@@ -392,7 +392,7 @@ mod tests {
     async fn a_background_command_panel_names_where_it_runs() {
         let label_of = |out: &[u8]| -> Option<String> {
             std::io::BufRead::lines(std::io::Cursor::new(out))
-                .flatten()
+                .map_while(Result::ok)
                 .find_map(|l| match serde_json::from_str::<Response>(&l).ok()? {
                     Response::ApprovalPrompt(frame) => frame.where_label,
                     _ => None,
@@ -448,7 +448,7 @@ mod tests {
             String::from_utf8(out).expect("frames are utf-8")
         };
 
-        let label = label_of(&run("[sandbox]\nenabled = true\n").await.as_bytes())
+        let label = label_of(run("[sandbox]\nenabled = true\n").await.as_bytes())
             .expect("the gate frame is sent");
         assert!(
             label.starts_with("agent@sbx-chat:new"),
@@ -456,7 +456,7 @@ mod tests {
         );
 
         let label = label_of(
-            &run("[sandbox]\nenabled = true\nchat = false\n")
+            run("[sandbox]\nenabled = true\nchat = false\n")
                 .await
                 .as_bytes(),
         )
