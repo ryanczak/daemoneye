@@ -30,14 +30,16 @@ Each sbx sandbox is a microVM that holds its memory limit while it runs (the pro
 2. **No test may reach the real `sbx`.** Use the fake runners the `ghost_sandbox.rs` and `sbx_trial.rs` tests use, and assert on the argv the runner recorded (no `create` after a refusal).
 3. `ByteSize` (`src/config/units.rs`) parses and prints sizes. Reuse it; do not write a second size parser.
 4. Tests are pure. **Never run the daemoneye binary, `cargo run` included, without `HOME=<a temp dir>` on the same command line.** The real `~/.daemoneye` must not change. Config tests take the crate's test-home guard once.
-5. Production code is capped at 800 lines per file, and test code at 2000. Run `cargo test --test hygiene` after each step. A file over its cap gets an allowlist line with a reason. Do not touch `src/cli/status_bar_tests.rs`.
+5. Production code is capped at 800 lines per file, and test code at 2000. Run `cargo test --test hygiene` after each step. Do not touch `src/cli/status_bar_tests.rs`.
+6. **`src/config/sandbox.rs` and `src/daemon/executor/sbx_lifecycle.rs` are exactly at their allowlisted production counts (981 and 818): one more production line in either fails the hygiene gate.** So `sandbox.rs` gains only the `max_memory` field and its attributes, offset by moving something out if needed; the key's type, its parse and its doc go in `src/config/sandbox_limits.rs` (beside `SandboxLimits`). `create_with` in `sbx_lifecycle.rs` gains one call into the new budget module, and anything else it needs lives in that module. Never raise those two allowlist counts.
+7. `SandboxConfig`'s `Default` is hand-written in `src/config/sandbox_chat.rs`: add the new field there. A live key needs an arm in `apply_live_override` (`config/handle.rs`) and its name in two tests that list the live keys exactly: `live_overrides`'s sorted list in `handle.rs`, and the live-key loop in `schema.rs`. `chat_keys_are_applied_by_reload` in `handle.rs` is the model for `max_memory_is_applied_by_reload`.
+8. The fake runner in `ghost_sandbox.rs`'s `test_support` (`fake`, `push_ready`, `CreatedSet`) is what `ensure_chat_sandbox_stamps_last_used` in `chat_sandbox.rs` uses to drive a create: copy that test's shape for `ensure_sandbox_refuses_over_budget_before_create`. A test that sets a budget must not change the shared `test_sandboxes()` state for other tests: use a fresh `SandboxState::default()` where the function takes one.
 
 **Closed file list:**
-- `src/config/sandbox.rs`, `config/handle.rs`, `config/schema.rs`, `assets/memory/knowledge/config-reference.md` (blessed);
+- `src/config/sandbox.rs`, `config/sandbox_limits.rs`, `config/sandbox_chat.rs`, `config/handle.rs`, `config/schema.rs`, `assets/memory/knowledge/config-reference.md` (blessed);
 - `src/daemon/executor/ghost_sandbox.rs`, `sbx_lifecycle.rs`, `sbx_trial.rs`, `chat_sandbox.rs`, and their tests files;
 - one new module for the budget (for example `src/daemon/executor/sbx_budget.rs`) and its tests;
 - `CLAUDE.md`: a row for the new module and one line in the Sandbox section;
-- `tests/hygiene_allowlist.txt`, only if the gate says so;
 - this phase doc.
 
 Widen the list only if a gate demands it, and log why.
