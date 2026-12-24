@@ -1316,8 +1316,11 @@ pub static TOOLS: &[ToolDef] = &[
                 ty: ParamTy::Str,
                 required: false,
                 description: "Optional configured host name to open the shell on (a \
-                              [hosts.<name>] key, e.g. \"pinky\"). Omitted: the daemon \
-                              host. The shell is ordinary once open — run commands in it \
+                              [hosts.<name>] key, e.g. \"pinky\"). Omitted or \
+                              \"localhost\" (any case): the daemon host, outside \
+                              any sandbox — \"localhost\" is how you reach it when \
+                              the chat sandbox is on. The shell is ordinary once \
+                              open — run commands in it \
                               by passing its id as run_terminal_command's `shell`.",
             },
             ParamDef {

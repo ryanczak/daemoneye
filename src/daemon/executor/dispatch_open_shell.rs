@@ -43,7 +43,7 @@ where
         ));
     }
     if let Some(h) = host
-        && h != "local"
+        && !crate::host::HostId::is_local_spelling(h)
     {
         return Ok(ToolCallOutcome::Result(
             "Error: sandbox and host cannot be combined: a sandbox shell runs \

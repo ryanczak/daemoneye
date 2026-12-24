@@ -144,3 +144,7 @@ fn src/daemon/executor/dispatch_artifacts.rs dispatch 158
 # adds 11 test lines to shell_exec_tests.rs.
 file src/daemon/executor/shell_exec.rs 810
 
+
+# M52 11d: the `[hosts.local]`/`[hosts.localhost]` load-error test adds 55
+# test lines to an already-full file.
+test src/config/tests.rs 2030

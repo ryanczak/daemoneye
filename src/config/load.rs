@@ -383,16 +383,25 @@ fn budget_diagnostics(cfg: &mut Config, file: &str, text: &str) -> Vec<Diagnosti
     vec![diagnostic]
 }
 
-/// Every `[hosts.*]` diagnostic, one warning per bad entry.
+/// Every `[hosts.*]` diagnostic, one per bad entry. A reserved local
+/// spelling (`local`, `localhost` — any case) is an `Error`: the entry
+/// shadows the implicit daemon host, so the load must refuse. Every other
+/// host problem stays a `Warning`, which never refuses a load.
 fn host_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
     let mut names: Vec<&String> = cfg.hosts.keys().collect();
     names.sort();
     let mut out = Vec::new();
     for name in names {
+        let reserved = crate::host::HostId::is_local_spelling(name);
         let problems = Config::host_problems(&cfg.hosts[name], name);
         for message in problems {
             let path = KeyPath::new().key("hosts").key(name);
-            let mut diagnostic = Diagnostic::new(Severity::Warning, path.clone(), file, message);
+            let severity = if reserved {
+                Severity::Error
+            } else {
+                Severity::Warning
+            };
+            let mut diagnostic = Diagnostic::new(severity, path.clone(), file, message);
             if let Some((line, col)) = super::diagnostic::locate(text, &path) {
                 diagnostic = diagnostic.at(line, col);
             }

@@ -87,7 +87,9 @@ pub(super) fn need_of(call: &PendingCall, ssh_target: Option<&str>) -> Option<St
     match &call.kind {
         CallKind::Foreground { host, .. } | CallKind::Background { host, .. } => {
             match (host.as_deref(), ssh_target) {
-                (Some(h), _) if h != "local" => Some(format!("run_terminal_command host {h}")),
+                (Some(h), _) if !crate::host::HostId::is_local_spelling(h) => {
+                    Some(format!("run_terminal_command host {h}"))
+                }
                 (_, Some(t)) => Some(format!("run_terminal_command host {t}")),
                 _ => None,
             }

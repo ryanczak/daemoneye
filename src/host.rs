@@ -59,13 +59,13 @@ pub enum HostId {
 impl HostId {
     /// Parse a host name into an id.
     ///
-    /// `"local"` (any case) is reserved — it names the implicit host and can
-    /// never be a `[hosts]` entry, or it would shadow the host that needs no
-    /// configuration.  A configured name is `[A-Za-z0-9._-]+`, 1–64 chars:
-    /// the shape that survives both argv construction and path joins when
-    /// later phases build on it.
+    /// `"local"` and `"localhost"` (any case) are reserved — they name the
+    /// implicit host and can never be a `[hosts]` entry, or they would
+    /// shadow the host that needs no configuration.  A configured name is
+    /// `[A-Za-z0-9._-]+`, 1–64 chars: the shape that survives both argv
+    /// construction and path joins when later phases build on it.
     pub fn parse(name: &str) -> Result<HostId, String> {
-        if name.eq_ignore_ascii_case("local") {
+        if Self::is_local_spelling(name) {
             return Ok(HostId::Local);
         }
         if name.is_empty() {
@@ -101,6 +101,15 @@ impl HostId {
             HostId::Local => "local",
             HostId::Named(name) => name,
         }
+    }
+
+    /// Whether a host *name* is a spelling of the implicit daemon host:
+    /// `"local"` or `"localhost"`, any case. `HostId::parse` maps every such
+    /// spelling to [`HostId::Local`], so the string-compare sites (shell
+    /// host lookups, the approval classifier, the ghost checks) must match
+    /// the same set — this is that set, once.
+    pub fn is_local_spelling(name: &str) -> bool {
+        name.eq_ignore_ascii_case("local") || name.eq_ignore_ascii_case("localhost")
     }
 }
 
@@ -372,6 +381,24 @@ mod tests {
             assert!(
                 matches!(id, Ok(HostId::Local)),
                 "{spelling:?} must parse as the implicit local host, not a name"
+            );
+        }
+    }
+
+    #[test]
+    fn localhost_parses_as_the_local_host() {
+        for spelling in ["localhost", "LOCALHOST", "LocalHost"] {
+            let id = HostId::parse(spelling);
+            assert!(
+                matches!(id, Ok(HostId::Local)),
+                "{spelling:?} must parse as the implicit local host, not a name"
+            );
+        }
+        for name in ["localhost2", "my-localhost"] {
+            let id = HostId::parse(name);
+            assert!(
+                matches!(&id, Ok(HostId::Named(n)) if n == name),
+                "{name:?} is a configured host, not a local spelling: {id:?}"
             );
         }
     }

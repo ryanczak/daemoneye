@@ -233,7 +233,9 @@ where
 /// The sentence the model reads after `open_shell` opened shell `id` on
 /// `host`. `size` is the `(rows, cols)` the shell was actually opened at —
 /// the resolved request, after the clamp — so the model knows what it got
-/// when the request was out of range or absent.
+/// when the request was out of range or absent. With the chat sandbox on, a
+/// daemon-host shell is told apart from the chat's sandboxed shells: running
+/// in it leaves the sandbox and asks the user every time.
 fn opened_shell_sentence(id: &ShellId, host: &crate::host::HostId, size: (u16, u16)) -> String {
     // The local sentence is byte-identical to the pre-host one (`HostId` has
     // no printable form); a named host is appended so the model can see where
@@ -243,6 +245,21 @@ fn opened_shell_sentence(id: &ShellId, host: &crate::host::HostId, size: (u16, u
         crate::host::HostId::Local => String::new(),
         crate::host::HostId::Named(name) => format!(" It is on host {name}."),
     };
+    let escape = match host {
+        crate::host::HostId::Local
+            if crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(
+                &crate::config::current().sandbox,
+            ) =>
+        {
+            format!(
+                " Note: this shell is on the daemon host, outside this chat's \
+                 sandbox — run_terminal_command with shell: \"{}\" runs there \
+                 after asking the user every time.",
+                id.as_str()
+            )
+        }
+        _ => String::new(),
+    };
     format!(
         "Opened shell {}. It is now registered and readable — list_shells lists \
          it, read_shell and find_in_shells read its recorded output, close_shell \
@@ -250,7 +267,7 @@ fn opened_shell_sentence(id: &ShellId, host: &crate::host::HostId, size: (u16, u
          command still runs in this session's lowest-numbered open shell by \
          default, so this shell sees work only when it is that one — pass \
          shell: {:?} to run_terminal_command to target it directly, or \
-         shell: \"new\" for one command's exclusive shell.",
+         shell: \"new\" for one command's exclusive shell.{escape}",
         id.as_str(),
         id.as_str(),
         r = size.0,

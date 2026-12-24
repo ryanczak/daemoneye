@@ -65,7 +65,7 @@ The `history` group (`load_tools(groups=["history"])`): past shell recordings, f
 
 ### Sandboxes
 
-The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time.
+The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time. To run something on the daemon host itself, `open_shell(host: "localhost")` and pass its id as `shell`.
 
 - `run_sandbox(profile, command)` runs one command in a fresh, disposable sandbox and reports its exit, blocked hosts and missing commands and paths; for an interactive session, `open_shell` with `sandbox`.
 - `list_sandboxes` lists the sandboxes this daemon created; `stop_sandbox` and `remove_sandbox` act only on those, and are asked every time.

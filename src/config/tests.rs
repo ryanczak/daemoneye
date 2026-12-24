@@ -1961,3 +1961,68 @@ fn profile_limits_load_from_toml() {
     );
     assert_eq!(prof.cpus, Some(6.0), "cpus = 6 loads as 6.0");
 }
+
+// ── [hosts.local] / [hosts.localhost] are load errors (M52 11d) ─────────
+
+/// The reserved daemon-host names refuse the load: each gives one `Error`
+/// diagnostic at `hosts.<name>` and `into_config` bails. A merely bad host
+/// (empty ssh) stays a `Warning`, which never refuses.
+#[test]
+fn a_localhost_host_entry_is_a_load_error() {
+    let path = std::path::Path::new("config.toml");
+    for name in ["localhost", "LocalHost", "local", "LOCAL"] {
+        let text = format!(
+            "[models.default]\nprovider = \"ollama\"\n\n[hosts.{name}]\n\
+             ssh = \"matt@{name}\"\n"
+        );
+        let check = check_config_text(path, &text);
+        let at_host: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.to_string() == format!("hosts.{name}"))
+            .collect();
+        assert_eq!(
+            at_host.len(),
+            1,
+            "one diagnostic at hosts.{name}: {:#?}",
+            check.diagnostics
+        );
+        assert_eq!(
+            at_host[0].severity,
+            Severity::Error,
+            "a reserved name refuses the load: {:#?}",
+            check.diagnostics
+        );
+        assert!(
+            at_host[0].message.contains("reserved"),
+            "the message names the reservation: {}",
+            at_host[0].message
+        );
+        let err = parse_config_text(path, &text)
+            .expect_err("the config report must refuse a reserved [hosts] name");
+        assert!(
+            err.to_string().contains("reserved"),
+            "the refusal carries the reserved-name message: {err:#}"
+        );
+    }
+
+    let warn = check_config_text(
+        path,
+        "[models.default]\nprovider = \"ollama\"\n\n[hosts.pinky]\nssh = \"\"\n",
+    );
+    assert!(
+        warn.diagnostics
+            .iter()
+            .all(|d| d.severity == Severity::Warning),
+        "a bad ssh destination stays a warning: {:#?}",
+        warn.diagnostics
+    );
+    assert!(
+        parse_config_text(
+            path,
+            "[models.default]\nprovider = \"ollama\"\n\n[hosts.pinky]\nssh = \"\"\n"
+        )
+        .is_ok(),
+        "a warning never refuses a load"
+    );
+}

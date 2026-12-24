@@ -41,7 +41,9 @@ pub fn classify(host: Option<&str>, is_ghost: bool, known_hosts: &[String]) -> C
     }
     let named = match host {
         None => return Classification::Command,
-        Some(name) if name.eq_ignore_ascii_case("local") => return Classification::Command,
+        Some(name) if crate::host::HostId::is_local_spelling(name) => {
+            return Classification::Command;
+        }
         Some(name) => name,
     };
     if known_hosts.iter().any(|k| k == named) {

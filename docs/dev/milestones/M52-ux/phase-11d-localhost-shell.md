@@ -1,7 +1,7 @@
 # Phase 11d: localhost-shell
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11c (done)
 **Estimated diff:** ~250 lines, about half tests
 **Tags:** language=rust, kind=fix, size=m
@@ -71,4 +71,106 @@ With the chat sandbox on (`[sandbox] enabled` and `chat`), every `run_terminal_c
 
 ## Update Log
 
+<!-- entries appended below this line -->
+
+### Update — 2026-12-24 23:00 (started)
+
+Work has begun on the five Spec tests and the `localhost` local-spelling work.
+Status flipped to `in-progress`; the milestone README's row matches.
+
+**Breakdown of the `"local"` string-compare sites** (confirmed against the code,
+2026-12-24), all to route through one `HostId` helper:
+
+- `src/host.rs` — `HostId::parse` reserves `"local"` only; gains the helper.
+- `src/shell/session.rs` — `host_entry` (line ~479) and `host_entry_or_bare` (~524).
+- `src/ipc_types.rs` — `classify` (~44).
+- `src/daemon/workspace_check.rs` — the ghost hosts check (~169).
+- `src/daemon/executor/fit_ghost.rs` — `need_of` (~90).
+- `src/daemon/executor/dispatch_open_shell.rs` — the sandbox+host refusal (~46),
+  same treatment though the phase doc did not list it (found by the spec's grep).
+
+Config: `Config::host_problems` (`src/config/models.rs`) reports the reserved
+name; `host_diagnostics` (`src/config/load.rs`) turns it into a `Severity::Error`
+while the other host problems stay warnings.
+
+Model-facing text: `open_shell`'s `host` param (`src/ai/tools/defs.rs`),
+`opened_shell_sentence` (`src/daemon/executor/knowledge/shell_life.rs` — plus the
+sandbox-on daemon-host escape clause), `assets/prompts/base.md`'s sandbox
+paragraph, and `CLAUDE.md`'s `run_terminal_command` row. `connect_named_host`
+(`src/daemon/executor/route.rs`) already passes a local spelling through — it
+parses, and only a `Named` result connects — so it needs no change once
+`HostId::parse` accepts `localhost`.
+
+### Update — 2026-12-25 00:20 (end-to-end verification)
+
+Positive control: every mutation below was applied, run, and reverted; each
+test failed on the mutation and passes again after the revert (`diff` against
+the saved copy shows the file byte-identical afterwards).
+
+1. **`localhost_parses_as_the_local_host`** — mutation: `HostId::parse` back to
+   `if name.eq_ignore_ascii_case("local")`. Output:
+   `panicked at src/host.rs:392:13: "localhost" must parse as the implicit
+   local host, not a name` — FAILED. Reverted → passes.
+
+2. **`a_localhost_host_entry_is_a_load_error`** — mutation: `host_diagnostics`'s
+   `reserved = false` (the reserved name back to a warning). Output:
+   `assertion 'left == right' failed: a reserved name refuses the load:
+   [Diagnostic { severity: Warning, path: KeyPath(...` — FAILED. Reverted → passes.
+
+3. **`open_shell_localhost_opens_a_local_shell`** — the same `HostId::parse`
+   mutation as (1) covers this test too: `open_shell_id` parses `localhost`
+   through `HostId::parse`, so the shell lands as `Named("localhost")` and the
+   record's host assertion fails. Not re-mutated separately; `HostId::parse`
+   is the one production line the test pins.
+
+4. **`host_entry_refuses_localhost`** — mutation: `host_entry` back to
+   `eq_ignore_ascii_case("local")`. Output:
+   `localhost's refusal must be the implicit-host sentence: unknown host
+   "localhost"; configured hosts: bender, brain, zoidberg` — FAILED. Reverted → passes.
+
+5. **`the_opened_sentence_names_the_escape_when_the_chat_sandbox_is_on`** —
+   mutation: the escape clause's guard `if false` (the chat-sandbox check
+   removed). Output: `the escape sentence must say where the shell is:
+   Opened shell s1. It is now registered and readable — ... shell: "new" for
+   one command's exclusive shell.` (no escape clause) — FAILED. Reverted → passes.
+
+All five together: `test result: ok. 5 passed; 0 failed` (`cargo test --lib --
+--exact host::tests::localhost_parses_as_the_local_host
+shell::session::tests::host_entry_refuses_localhost
+config::tests::a_localhost_host_entry_is_a_load_error
+daemon::executor::knowledge::shell::tests::lifecycle::open_shell_localhost_opens_a_local_shell
+daemon::executor::knowledge::shell::tests::lifecycle::the_opened_sentence_names_the_escape_when_the_chat_sandbox_is_on`).
+
+Gate tails (final run):
+
+- `cargo fmt --all -- --check` — clean (exit 0).
+- `cargo build` — `Finished 'dev' profile ... in 0.16s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished ... in 0.21s`, clean.
+- `cargo test` — 17 suites, all `test result: ok`; the lib suite alone
+  `5071 passed; 0 failed; 10 ignored`, including `tests/doc_truth.rs`
+  (`14 passed; 0 failed`) and `tests/hygiene.rs` (`16 passed; 0 failed`).
+
+Acceptance greps:
+
+- `grep -rn 'eq_ignore_ascii_case("local")\|!= "local"' src --include=*.rs | grep -v '^src/host.rs'` —
+  zero matches.
+- `grep -c 'localhost' src/host.rs` — the parse, the helper and the doc all
+  carry the literal.
+
+Notes for review:
+
+- `tests/hygiene_allowlist.txt` gained one entry: `test src/config/tests.rs 2030`
+  — the load-error test pushed the already-full file 28 lines past the 2000
+  cap. The allowlist header forbids raising an existing count; this is a new
+  line for a new offender, with the reason in the file.
+- `dispatch_open_shell.rs`'s sandbox+host refusal (`h != "local"`) was not in
+  the phase doc's site list but the spec's own grep flags it; it now uses the
+  helper, so `open_shell(host: "localhost", sandbox: ...)` is refused like
+  `"local"`.
+- `connect_named_host` (`route.rs`) needed no change: it parses and connects
+  only for `Named`, so `localhost` already passed through.
+- `opened_shell_sentence` reads the chat-sandbox flag from
+  `crate::config::current()` (the handle), matching how the sentence's other
+  config reads work in tests; the sentence test drives the production
+  `open_shell` path, not a copy.
 <!-- entries appended below this line -->

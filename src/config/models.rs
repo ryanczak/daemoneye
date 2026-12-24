@@ -535,10 +535,11 @@ impl Config {
                  set ssh = \"user@hostname\" (or a bare alias from ~/.ssh/config)."
             ));
         }
-        if name.eq_ignore_ascii_case("local") {
+        if crate::host::HostId::is_local_spelling(name) {
             problems.push(format!(
-                "[hosts.{name}] `local` is reserved — the local host is implicit and cannot \
-                 be a [hosts] entry; remove this block and rely on HostId::Local."
+                "[hosts.{name}] `{}` is reserved — it names the daemon host itself and cannot \
+                 be a [hosts] entry; remove this block and rely on HostId::Local.",
+                name.to_ascii_lowercase()
             ));
             return problems;
         }

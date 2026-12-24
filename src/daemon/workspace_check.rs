@@ -164,9 +164,9 @@ fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnos
             ));
         }
         for host in &runbook.ghost_config.hosts {
-            // The ghost host gate's names: `local` (any case) or a
+            // The ghost host gate's names: a local spelling (any case) or a
             // configured `[hosts.<name>]`.
-            if host.eq_ignore_ascii_case("local") || cfg.hosts.contains_key(host) {
+            if crate::host::HostId::is_local_spelling(host) || cfg.hosts.contains_key(host) {
                 continue;
             }
             out.push(error(

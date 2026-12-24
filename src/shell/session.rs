@@ -476,7 +476,7 @@ pub async fn spawn_ghost_ssh_host(
 /// with an empty destination is its own refusal.
 pub fn host_entry(name: &str) -> anyhow::Result<crate::config::HostEntry> {
     let cfg = crate::config::current();
-    if name.eq_ignore_ascii_case("local") {
+    if crate::host::HostId::is_local_spelling(name) {
         return Err(anyhow::anyhow!(
             "the local host is implicit — it has no [hosts] entry and needs no ssh \
              spawn; a plain command (no `shell` argument) already runs there"
@@ -521,7 +521,7 @@ pub fn host_entry(name: &str) -> anyhow::Result<crate::config::HostEntry> {
 /// half-written entry is a mistake, not an invitation to guess.
 pub fn host_entry_or_bare(name: &str) -> anyhow::Result<crate::config::HostEntry> {
     let cfg = crate::config::current();
-    if name.eq_ignore_ascii_case("local") {
+    if crate::host::HostId::is_local_spelling(name) {
         return Err(anyhow::anyhow!(
             "the local host is implicit — it has no [hosts] entry and needs no ssh \
              spawn; a plain command (no `shell` argument) already runs there"

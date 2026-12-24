@@ -1730,3 +1730,84 @@ async fn reap_idle_does_nothing_when_idle_secs_is_zero() {
         "0 = never reap, the shell's host must survive"
     );
 }
+
+/// `localhost` (any case) is a local spelling (M52 11d): `open_shell_id`
+/// with `host: Some("localhost")` registers a shell whose record carries
+/// `HostId::Local`, spawned through the same in-process host the no-host
+/// form uses — never ssh, never a `[hosts]` lookup.
+#[tokio::test]
+async fn open_shell_localhost_opens_a_local_shell() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    for spelling in ["localhost", "LOCALHOST", "LocalHost"] {
+        let (id, host, _size) = open_shell_id(
+            &reg,
+            &Owner::Chat("loop".into()),
+            Some(spelling),
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{spelling} must open a local shell: {e}"));
+        assert_eq!(
+            host,
+            crate::host::HostId::Local,
+            "{spelling} must land on the implicit local host"
+        );
+        let record_host = with_shells(&reg, |store| store.get(id.as_str()).map(|r| r.host.clone()));
+        assert_eq!(
+            record_host,
+            Some(crate::host::HostId::Local),
+            "the record must be stamped local for {spelling}"
+        );
+    }
+}
+
+/// With the chat sandbox on, a daemon-host shell's sentence names the
+/// escape: this shell is outside the sandbox, `shell: "<id>"` runs there and
+/// asks the user every time. With it off the sentence reads as before —
+/// no escape clause.
+#[tokio::test]
+async fn the_opened_sentence_names_the_escape_when_the_chat_sandbox_is_on() {
+    let (_home, dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("escape-sentence".into());
+    let write_cfg = |chat: bool| {
+        std::fs::write(
+            dir.path().join(".daemoneye/etc/config.toml"),
+            format!(
+                "[models.default]\nprovider = \"ollama\"\n\n[sandbox]\n\
+                     enabled = true\nchat = {chat}\n"
+            ),
+        )
+        .expect("write config");
+    };
+    write_cfg(false);
+    let off = open_shell(&reg, &owner, None, None, None).await;
+    assert!(
+        !off.contains("outside this chat's sandbox"),
+        "with the chat sandbox off there is no escape to name: {off}"
+    );
+    write_cfg(true);
+    let on = open_shell(&reg, &owner, None, None, None).await;
+    let id = on
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_string()
+        })
+        .find(|w| w.starts_with('s') && w[1..].chars().all(|c| c.is_ascii_digit()))
+        .expect("the sentence names the id");
+    assert!(
+        on.contains("on the daemon host, outside this chat's sandbox"),
+        "the escape sentence must say where the shell is: {on}"
+    );
+    assert!(
+        on.contains(&format!("shell: \"{id}\"")),
+        "the escape sentence must name the run_terminal_command spelling: {on}"
+    );
+    assert!(
+        on.contains("asking the user every time"),
+        "the escape sentence must say the user is asked: {on}"
+    );
+}

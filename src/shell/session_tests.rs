@@ -1871,3 +1871,24 @@ async fn a_shell_that_frees_up_is_reused() {
     assert!(pick().await.is_none(), "a busy shell is not handed out");
     assert!(asked.elapsed() < Duration::from_secs(3));
 }
+
+/// `localhost` is a spelling of the implicit daemon host (M52 11d): the
+/// strict lookup refuses it with the same implicit-host sentence `local`
+/// gets — the model is pointed at the local path that already exists, never
+/// toward ssh loopback.
+#[test]
+fn host_entry_refuses_localhost() {
+    let _guard = crate::test_home_guard();
+    for spelling in ["localhost", "LOCALHOST", "LocalHost"] {
+        let err = host_entry(spelling).expect_err("the local host is refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("implicit") || msg.contains("already runs"),
+            "{spelling}'s refusal must be the implicit-host sentence: {msg}"
+        );
+        assert!(
+            !msg.contains("unknown host"),
+            "a local spelling is known, just not a destination: {msg}"
+        );
+    }
+}
