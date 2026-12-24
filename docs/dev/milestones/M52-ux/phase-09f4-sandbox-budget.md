@@ -1,7 +1,7 @@
 # Phase 09f4: sandbox-budget
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress (bounced: [bug-09f4-1](bugs/bug-09f4-1.md))
+**Status:** review
 **Depends on:** 09f3
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -376,5 +376,146 @@ kill: (-2937028): No such process
 - `src/daemon/executor/sbx_trial.rs` — +38 -2
 
 **Commit:** 4ecb282f6fdbe2a77231e9f7c818a08484dd3667
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-24 13:16 (complete, server-authored)
+
+**Summary:** **总结 + 审查备注**
+
+**我修复的内容 (bug-09f4-1)，均已提交至 `079d4d43`：**
+1. **检查现在读取调用者的状态。** 删除了 `state_default` / `running_from_default` / `refuse_over_budget`；`sbx_budget::running_memory` 派生自 `SandboxState` 的内存记录，且 `create_refusal` 的运行集合来自调用者自己的状态（`ensure_sandbox`，`sbx_trial` 中的试验创建）。这些记录现在也涵盖了采用（`adopt_created`，在限制内存处——配置文件在采用时是未知的）和“已存在”的回答，因此重用的沙盒会被计算在内。
+2. **停止释放内存。** `stop_sandbox` 在其 `sbx stop` 之前删除记录，`remove_sandbox` 通过 `forget_created` 删除记录，且每个销毁路径（`forget_and_teardown`，两种试验拆解）都会删除记录——包括试验，现在通过相同的接缝进行记录和取消记录。
+3. **预算互斥锁。** `SandboxState.budget`（一个 `tokio::sync::Mutex<()>`，*不是* 生命周期锁）在 `ensure_sandbox` 和试验创建过程中的“检查 → 创建 → 记录”期间持有；新的 `two_creates_cannot_pass_on_the_same_headroom` 使用带有创建暂停的模拟运行器来证明正好有一个在剩余空间通过。
+4. **拒绝文本** 单次读取：`sandbox unavailable: the sandbox memory budget [sandbox] max_memory = 2GiB is full: 2147483648 of the 2147483648 budget is in use by … — free some with stop_sandbox (list_sandboxes shows what is running) or remove one with remove_sandbox to make room`，并且 `ensure_sandbox` 将其原样返回（没有双重前缀）。
+5. **`src/config/units.rs` 回退到 `aa729a71`** (`git diff aa729a71 -- src/config/units.rs | wc -l` → 0)；`MaxMemory` 序列化使用 `ByteSize` 的 `Display`。
+
+**验证（全部运行，输出保存在 /tmp/c1.txt，/tmp/c3.txt）：** 准则脚本 1 → **7**，准则脚本 3 → **5**，`grep -c max_memory config-reference.md` → 1，`grep -c 'state_default|running_from_default' sbx_budget.rs` → 0，全部四个检查点通过（fmt, build, clippy `-D warnings`, full `cargo test`: 17 个 ok 结果，0 失败，包括卫生检查在 16/16）。运行了六个变异 —— 每个变异将其命名的测试翻转为 `FAILED` 并被还原（`git diff --stat` 清洁）：`<=`→`<` 破坏了 `a_create_over_the_budget_is_refused`；跳过 `ensure_sandbox` 检查破坏了 `ensure_sandbox_refuses_over_budget_before_create`；丢弃销毁时的记录破坏了 `a_removed_sandbox_frees_its_memory`；`running_memory` 过滤器读取为空集合破坏了 `a_create_reads_the_callers_sandbox_state`；在停止时保持记录破坏了 `a_stopped_sandbox_frees_its_memory`；跳过试验路径上的门破坏了 `a_fit_trial_counts_against_the_budget`。
+
+**给审查者的备注/偏差：** (a) 预算检查位于 `ensure_sandbox`（根据 bug 文档的授权选项）而不是 `create_with`，因此 `sbx_lifecycle.rs` 保持在 818 的允许列表数量，且没有净增长；`create_with` 不再引用预算。(b) 并发测试的模拟运行器在 `test_support` 中增加了一个 `fake_runner_with` 变体，接收创建暂停；普通的 `fake()` 未改变。(c) 共享 `test_sandboxes()` 的测试现在在创建成功的测试中删除其内存记录（`ghost_sandbox.rs`、`chat_sandbox.rs`、`dispatch_foreground_chat.rs`、`ghost_sandbox_cloud_tests.rs`），因此并行的预算读取永远不会看到陈旧的记录 —— 主分支上带有记录的重用测试断言保持在相同的接缝上。(d) 拒绝测试没有使用模拟运行器：它断言在固定配置文件下通过 `create_refusal` + `running_memory`，这是 `ensure_sandbox` 采用的生产路径（`ensure_sandbox_refuses_over_budget_before_create` 中的 argv 级别断言涵盖-runner 排除）。根据阶段文档，实时沙盒拒绝检查保留在第 11 阶段。
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test every_case_names_a_real_tool_or_group ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.06s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (3522932): No such process
+kill: (-3523643): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +6 -4
+- `docs/dev/milestones/M52-ux/phase-09f4-sandbox-budget.md` — +27 -0
+- `src/config/units.rs` — +21 -21
+- `src/daemon/executor/chat_sandbox.rs` — +10 -0
+- `src/daemon/executor/dispatch_foreground_chat.rs` — +5 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +325 -63
+- `src/daemon/executor/ghost_sandbox_cloud_tests.rs` — +1 -0
+- `src/daemon/executor/sbx_budget.rs` — +49 -71
+- `src/daemon/executor/sbx_budget_tests.rs` — +23 -2
+- `src/daemon/executor/sbx_lifecycle.rs` — +0 -1
+- `src/daemon/executor/sbx_trial.rs` — +89 -4
+
+**Commit:** 079d4d43c589e5e28512f87f18eba1a9eafb5c2f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
