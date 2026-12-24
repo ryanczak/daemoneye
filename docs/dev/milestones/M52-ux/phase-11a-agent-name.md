@@ -1,0 +1,49 @@
+# Phase 11a: agent-name
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** phase 11's live close (finding 1)
+**Estimated diff:** ~150 lines, most of them tests
+**Tags:** language=rust, kind=fix, size=s
+
+## Goal
+
+When a runbook's frontmatter names an agent (`agent: reviewer`) and the model spawns it with `spawn_ghost_shell` without an `agent` argument, the tool result says `agent: (default)`. The ghost does run as `reviewer` and writes its result to `agents/reviewer/mailbox/<job_id>.json`, but the model believes the result and calls `await_agent_result(job_id, "default")`, which waits its whole timeout on the wrong mailbox. In the live close it waited 300 s for a ghost that had finished in 20 s.
+
+## Design
+
+1. **The spawn result names the effective agent.** `start_spawn_session` (`src/daemon/executor/knowledge/ghost.rs`) formats the result from the tool's `agent` argument. It must use the agent the ghost actually runs as: the `GhostConfig.agent` after the runbook's `agent:` and the tool argument have been applied (the same value the mailbox is written under). With no agent at all, the text stays as today.
+2. **`await_agent_result` finds the job however it is named.** In `src/daemon/executor/knowledge/agents.rs`, when `<agent_name>`'s mailbox has no file for the job id, the wait also finds the job's result under the agent that job actually ran as. That agent comes from the live ghost session for that job id, or, once the session is gone, from a mailbox file named `<job_id>.json` under any agent. The job id and every agent name are validated as today, so a crafted name cannot leave `agents/`. When the result is found under another agent, the returned text says which agent's mailbox held it.
+3. The `await_agent_result` tool description (`src/ai/tools/defs.rs`) says that the agent name is the one the spawn result reported.
+
+## Spec
+
+1. **Break down** — read the two functions and the mailbox helpers (`src/agents/mailbox.rs`), then list the edits in the Update Log.
+2. **Implement** — the two behaviours above, with these tests (names fixed):
+   - `spawn_result_names_the_runbook_agent` — a runbook with `agent: reviewer`, spawned with no `agent` argument: the result text contains `agent: reviewer`, not `(default)`.
+   - `await_finds_a_result_under_the_jobs_agent` — a mailbox file for job J under `reviewer`, awaited with `agent_name: "default"` and a short timeout: it returns the result at once, naming `reviewer`.
+   - `await_still_refuses_a_traversal_name` — a job id or agent name containing `..` or `/` is refused as today.
+3. **DoD** — the four gates pass: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.
+4. **Evidence** — in the Update Log, a mutation for each of the first two tests (put the old behaviour back) and the failing test output, then the gate tails.
+
+## Facts
+
+- Tests that touch `~/.daemoneye` take `crate::test_home()` once per test (it is not re-entrant). `test_home_guard()` only takes the lock and does **not** move HOME: a test using it writes into the real home. Never run the `daemoneye` binary (`cargo run` included) without `HOME=<temp dir>` on the same command line.
+- `tests/hygiene.rs` caps production lines at 800 per file and test lines at 2000; run it before you add to a large file. Over a cap → put the new code in a child module, or add an allowlist line with a reason.
+- You have 1200 turns (max_turns). Use them efficiently: make your first edit within your first 15 turns, and commit after each step that builds.
+
+**Closed file list:** `src/daemon/executor/knowledge/ghost.rs`, `src/daemon/executor/knowledge/agents.rs` and their tests (a new `#[cfg(test)]` child file if a test module is near its cap), `src/agents/mailbox.rs` (only if a lookup helper belongs there), `src/ai/tools/defs.rs` (the one description), this phase doc.
+
+## Acceptance criteria
+
+- The three tests above exist and pass; each of the first two fails with its mutation (shown in the Update Log).
+- `grep -n 'agent_name.unwrap_or("(default)")' src/daemon/executor/knowledge/ghost.rs` prints nothing.
+- The four gates pass.
+
+## Out of scope
+
+- Changing where mailboxes live, or the spawn's agent-resolution rules.
+
+## Update Log
+
+<!-- entries appended below this line -->
