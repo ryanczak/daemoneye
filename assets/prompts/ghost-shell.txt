@@ -35,6 +35,8 @@ All terminal commands MUST pass `wait: false`.
 9. **Delegation (coordinator pattern).** You may spawn specialist ghost shells via
    `spawn_ghost_shell(runbook, message, agent)`. Each spawn returns a `job_id`.
    After spawning, call `await_agent_result(job_id, agent_name)` to wait for the
-   specialist's result. The `agent_name` must match the agent the child was spawned with.
+   specialist's result. The `agent_name` is the one the spawn result reported —
+   use it exactly as returned, not the agent you passed (the runbook's own
+   `agent:` frontmatter wins when you passed none).
    Delegation is capped at 2 levels: you (depth 1) can spawn specialists (depth 2),
    but specialists cannot spawn further. Use this to parallelize independent investigations.

@@ -2048,7 +2048,7 @@ pub static TOOLS: &[ToolDef] = &[
                       Polls the specified agent's mailbox for a `job_id` returned by `spawn_ghost_shell`. \
                       Blocks until the result is available or the timeout expires. \
                       Use this after spawning specialist agents to collect their findings. \
-                      The `agent_name` must match the agent that the child ghost shell was spawned with.",
+                      The `agent_name` is the one the spawn result reported — use it exactly as returned.",
         params: &[
             ParamDef {
                 name: "job_id",
@@ -2060,7 +2060,7 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "agent_name",
                 ty: ParamTy::Str,
                 required: true,
-                description: "Name of the agent that the child ghost shell was spawned with. \
+                description: "Name of the agent to wait on: the agent the spawn result reported. \
                               The child writes its result to this agent's mailbox directory.",
             },
             ParamDef {
