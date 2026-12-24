@@ -371,9 +371,16 @@ in 2.17.0: a config holding one refuses to load.
   - Further profile keys: `env`, `env_file`, `workdir`, `user`,
     `template`, `pull`, `publish`, `memory`, `cpus`. They are checked by
     `config/sandbox_template.rs` and `config/sandbox_limits.rs`.
-- **Chat `wait: false`** runs in a per-session sandbox `de-chat-<id>`; the
-  dedicated shell closes after its completion message, and the hourly
-  reaper removes a sandbox no shell uses once it has idled 600 s.
+- **Chat sandbox** (M52 09f3): with `[sandbox] chat` on (the default), a
+  chat's foreground and `wait: false` commands share one per-session
+  sandbox `de-chat-<id>`, built from `[sandbox] chat_profile` (default
+  `chat`; with no `[sandbox.profile.chat]` a built-in one with
+  `network = "proxy"`, `config/sandbox_chat.rs`;
+  `executor/dispatch_foreground_chat.rs` routes the foreground). A command
+  in a host shell leaves it and is asked through the `sandbox_escape`
+  floor gate. A `wait: false` shell closes after its completion message,
+  and the hourly reaper removes a sandbox no shell uses once it has idled
+  600 s.
 - **Scripts** are staged with `sbx cp` into `/de/scripts/` on every
   invocation; the scripts directory is never mounted.
 - **Skills:** an activated skill's files are staged into the sandbox at

@@ -124,6 +124,7 @@ fn the_command_panel_names_what_runs_and_where() {
         session_id: Some("sess"),
         sudo: Some(true),
         is_send_input: false,
+        escape: false,
     };
     let class = Classification::RemoteShell {
         host: "web-1".to_string(),
@@ -164,6 +165,7 @@ fn the_command_panel_names_what_runs_and_where() {
         user_shell: Some("s4"),
         sudo: None,
         is_send_input: true,
+        escape: false,
         shell_label: None,
         ..base
     };
@@ -215,6 +217,7 @@ pub(in crate::daemon::executor) fn plain_req(cmd: &str) -> ApprovalRequest<'_> {
         session_id: Some("sess"),
         sudo: None,
         is_send_input: false,
+        escape: false,
     }
 }
 
@@ -479,6 +482,7 @@ async fn typed_input_is_never_a_safe_command() {
 
     let typed = ApprovalRequest {
         is_send_input: true,
+        escape: false,
         ..plain_req("ls")
     };
     let run = drive(&one_session(), typed, None).await;

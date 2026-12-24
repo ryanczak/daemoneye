@@ -6,6 +6,9 @@
 
 use super::*;
 
+#[path = "dispatch_foreground_chat.rs"]
+mod dispatch_foreground_chat;
+
 /// The gate's verdict for a foreground call: the refusal text to send when
 /// the call may not go on, `None` when it may. `startup_failed` says the
 /// daemon fell back to defaults because its startup `Config::load()` failed
@@ -49,6 +52,10 @@ struct ApprovedRun<'a> {
     cmd_id: usize,
     session_id: Option<&'a str>,
     max_per_owner: u32,
+    /// The run lands in the session's chat sandbox (09f3): a `"new"` shell
+    /// is spawned there, never on the host.
+    in_chat_sandbox: bool,
+    sandboxes: &'a super::ghost_sandbox::SandboxState,
 }
 
 /// The shell the prompt's label names, picked **before** the prompt and
@@ -246,19 +253,27 @@ where
                 // explicit id names itself, "new" picks none, and the reuse
                 // rule picks the owner's idle shell on this host. The run is
                 // then pinned to exactly this id (or "new").
-                let picked = match pick_shell_for_run(
+                // While chat sandboxing is on, a local command is picked in
+                // the session's chat sandbox, and a host shell named by id
+                // leaves it: that call is asked through `sandbox_escape`.
+                let dispatch_foreground_chat::Pick {
+                    picked,
+                    escape,
+                    label: shell_label,
+                    in_chat_sandbox,
+                } = match dispatch_foreground_chat::pick_and_label(
                     shells,
                     &host,
                     shell.as_deref(),
                     session_id,
                     cmd,
+                    &config.sandbox,
                 )
                 .await
                 {
-                    Ok(picked) => picked,
+                    Ok(pick) => pick,
                     Err(msg) => return refuse_before_prompt(client, id, msg).await,
                 };
-                let shell_label = build_shell_label(shells, &host, picked.as_ref());
                 let run_shell = Some(pinned_shell(picked.as_ref()));
                 match prompt_and_await_approval(
                     ApprovalRequest {
@@ -273,6 +288,7 @@ where
                         shell_label: Some(shell_label),
                         sudo: None,
                         is_send_input: false,
+                        escape,
                         session_id,
                     },
                     ghost_policy.as_ref(),
@@ -293,6 +309,8 @@ where
                             cmd_id,
                             session_id,
                             max_per_owner: config.shells.max_per_owner,
+                            in_chat_sandbox,
+                            sandboxes: ctx.sandboxes,
                         };
                         let outcome = run_approved(run, host, shells, client).await?;
                         return Ok(ToolCallOutcome::Result(outcome));
@@ -352,13 +370,34 @@ where
     // is ignored (03e).
     let outcome = match &host {
         crate::host::HostId::Local => {
-            let run = if *interactive {
+            // The chat sandbox's new shell is spawned before the run, so the
+            // run reuses it by id and never spawns one on the host.
+            let boxed = match (a.in_chat_sandbox, session_id, shell.as_deref()) {
+                (true, Some(session), Some("new")) => Some(
+                    dispatch_foreground_chat::chat_sandbox_shell(
+                        a.sandboxes,
+                        shells,
+                        owner.clone(),
+                        session,
+                        max_per_owner,
+                    )
+                    .await,
+                ),
+                _ => None,
+            };
+            let target = match &boxed {
+                Some(Ok(id)) => Some(id.as_str().to_string()),
+                _ => shell.clone(),
+            };
+            let run = if let Some(Err(reason)) = boxed {
+                Err(anyhow::Error::msg(reason))
+            } else if *interactive {
                 shell_exec::run_interactive_in_shell(
                     shells,
                     owner.clone(),
                     cmd,
                     max_per_owner,
-                    shell.as_deref(),
+                    target.as_deref(),
                     crate::host::HostId::Local,
                     |id| {
                         let (rows, cols) = crate::shell::spawn_size();
@@ -379,7 +418,7 @@ where
                         owner.clone(),
                         cmd,
                         max_per_owner,
-                        shell.as_deref(),
+                        target.as_deref(),
                         *timeout_secs,
                         id.as_str(),
                         &mut relay_client,
@@ -423,6 +462,7 @@ where
         cmd_id,
         session_id,
         max_per_owner,
+        ..
     } = a;
     // The permissive lookup: an unconfigured host
     // is its own ssh destination behind the

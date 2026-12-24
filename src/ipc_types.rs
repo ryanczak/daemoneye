@@ -16,7 +16,8 @@ pub enum Classification {
     RemoteShell { host: String },
     /// A command naming a host that `[hosts]` does not configure.
     NewHost { host: String },
-    /// A ghost shell reaching outside its sandbox.
+    /// A ghost shell reaching outside its sandbox, or a chat command in a
+    /// host shell while chat sandboxing is on.
     EscapeHatch,
     /// A command or input aimed at a shell the user opened with `/shell`.
     /// Always asked: no session grant covers the user's own shell.

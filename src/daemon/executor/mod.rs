@@ -119,6 +119,10 @@ struct ApprovalRequest<'a> {
     /// `run_terminal_command`: the panel titles it differently and the text
     /// must never reach the gate as an auto-approvable command.
     is_send_input: bool,
+    /// The command leaves the chat sandbox for a shell on the host while
+    /// chat sandboxing is on: it is asked through the `sandbox_escape` floor
+    /// gate.
+    escape: bool,
 }
 
 /// The outcome of a single tool call execution.
@@ -667,6 +671,7 @@ mod approval_oversize_tests {
             session_id: None,
             sudo: None,
             is_send_input: false,
+            escape: false,
         };
         let mut rx = tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(
             tokio::io::repeat(b'a'),

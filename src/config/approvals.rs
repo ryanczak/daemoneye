@@ -38,7 +38,8 @@ pub struct ApprovalsConfig {
     /// A command to an unconfigured destination.
     #[serde(default = "default_gate_ask")]
     pub new_hosts: GateSetting,
-    /// A ghost reaching outside its sandbox.
+    /// A ghost reaching outside its sandbox, or a chat command in a host
+    /// shell while chat sandboxing is on.
     #[serde(default = "default_gate_ask")]
     pub sandbox_escape: GateSetting,
     /// `edit_file` (every operation, local or `host`), not sudo, not config.

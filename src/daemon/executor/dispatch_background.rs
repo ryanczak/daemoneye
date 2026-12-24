@@ -42,6 +42,7 @@ where
                         shell_label: None,
                         sudo: None,
                         is_send_input: false,
+                        escape: false,
                         session_id,
                     },
                     ghost_policy.as_ref(),

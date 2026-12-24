@@ -110,6 +110,23 @@ pub fn command_panel(
     (title, where_label, lines)
 }
 
+/// A call's classification: the user's own shell first (always asked),
+/// then a command leaving the chat sandbox (`sandbox_escape`), then the
+/// destination and origin rule. Pure.
+pub(super) fn classify_request(
+    req: &ApprovalRequest<'_>,
+    is_ghost: bool,
+    known_hosts: &[String],
+) -> Classification {
+    match req.user_shell {
+        Some(shell) => Classification::UserShell {
+            shell: shell.to_string(),
+        },
+        None if req.escape => Classification::EscapeHatch,
+        None => crate::ipc::classify(req.host, is_ghost, known_hosts),
+    }
+}
+
 /// Ask the gate about one non-ghost call. The ghost decisions have already
 /// been made (or there is no ghost); `human` is the turn's no-human signal.
 pub(super) async fn ask_command_gate<C: ToolClient>(
@@ -121,12 +138,7 @@ pub(super) async fn ask_command_gate<C: ToolClient>(
     client: &mut C,
 ) -> anyhow::Result<Result<usize, super::ToolCallOutcome>> {
     use super::ToolCallOutcome;
-    let class = match req.user_shell {
-        Some(shell) => Classification::UserShell {
-            shell: shell.to_string(),
-        },
-        None => crate::ipc::classify(req.host, is_ghost, known_hosts),
-    };
+    let class = classify_request(req, is_ghost, known_hosts);
     let is_sudo = req
         .sudo
         .unwrap_or_else(|| crate::daemon::utils::command_has_sudo(req.cmd));

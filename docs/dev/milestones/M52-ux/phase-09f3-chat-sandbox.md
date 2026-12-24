@@ -1,7 +1,7 @@
 # Phase 09f3: chat-sandbox
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** done
 **Depends on:** 09f1
 **Estimated diff:** ~400 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -110,3 +110,50 @@ The live check (a chat with the sandbox on: foreground and `wait: false` in one 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### 2026-12-24 — takeover by the architect
+
+The executor's run hard-failed (NoProgressStall: 100 read-only turns, no
+edit). The architect took the phase over.
+
+- Steps 1–4 (commit 3a96bf7a): `[sandbox] chat` and `chat_profile` (both
+  live, applied by reload), the built-in `chat` profile through
+  `SandboxConfig::profile_or_default`, `chat_sandbox_enabled = enabled &&
+  chat`, the chat sandbox and its `wait: false` shells built from
+  `chat_profile`; a cloud chat profile is an Error, an undefined one a
+  Warning. The chat config went to a new `config/sandbox_chat.rs`, and
+  `SandboxLimits` moved to `sandbox_limits.rs`, so `sandbox.rs` stays at its
+  allowlisted 981.
+- Step 5: `dispatch_foreground_chat.rs` (a child of `dispatch_foreground.rs`)
+  picks a local chat call's shell in `de-chat-<session>`, spawns a new one
+  there after approval (never on the host), and marks a host shell named by
+  id as leaving the sandbox. `ApprovalRequest.escape` is classified
+  `EscapeHatch` by `command_gate::classify_request`, so the call goes through
+  `Gate::SandboxEscape`. The two existing `ensure_chat_sandbox` tests now
+  expect the built-in profile's proxy plan.
+- One sentence in `base.md` (17,910 bytes), the CLAUDE.md sandbox bullet, and
+  the `sandbox_escape` doc line; the reference re-blessed.
+
+Evidence:
+
+```
+criterion count: 8
+grep -c chat_profile config-reference.md: 1
+mutation 1 (chat_sandbox_enabled = cfg.enabled): test result: FAILED. 0 passed; 1 failed (chat_sandbox_follows_the_chat_key)
+mutation 2 (built-in profile network None): test result: FAILED. 0 passed; 1 failed (the_builtin_chat_profile_uses_the_proxy)
+mutation 3 (chat_sandbox_for never boxes): test result: FAILED. 0 passed; 1 failed (a_foreground_command_runs_in_the_chat_sandbox)
+mutation 4 (no escape arm in classify_request): test result: FAILED. 0 passed; 1 failed (a_host_shell_command_asks_through_sandbox_escape)
+gates: fmt 0, build 0, clippy 0, test 0 (lib 5029 passed)
+real HOME against marker09f3: nothing newer
+```
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** none
+- **Executor:** Claude Code (direct), after GLM-5.3-Flash stalled
+- **Scope deviations:** the step-5 tests drive the pick, spawn and gate
+  helpers directly instead of a whole `dispatch` call. A new sandbox shell's
+  panel label is `sandbox:<chat_profile>:new` until 09f2 relabels it.
+- **Calibration:** the third read-paralysis stall in a row on a multi-file
+  sandbox phase (09f1 second run, 09f3).

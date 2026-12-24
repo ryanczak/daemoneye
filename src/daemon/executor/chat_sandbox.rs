@@ -271,7 +271,10 @@ mod tests {
                 sbx::ls_args(),
                 sbx::create_args(
                     &name,
-                    &NetworkPlan::None,
+                    &NetworkPlan::Proxy {
+                        allow: Vec::new(),
+                        deny: Vec::new()
+                    },
                     &CreateShape::Local {
                         memory: "1g".to_string(),
                         cpus: 2.0
@@ -281,7 +284,7 @@ mod tests {
                     &Default::default(),
                 ),
             ],
-            "preflight's two probes, then the create with the default network-none plan"
+            "preflight's two probes, then the create with the built-in chat profile's proxy plan"
         );
         assert_eq!(
             last_used().lock().expect("last_used").get(&name).copied(),
@@ -615,7 +618,10 @@ mod tests {
                 sbx::ls_args(),
                 sbx::create_args(
                     &name,
-                    &NetworkPlan::None,
+                    &NetworkPlan::Proxy {
+                        allow: Vec::new(),
+                        deny: Vec::new()
+                    },
                     &CreateShape::Local {
                         memory: "1g".to_string(),
                         cpus: 2.0

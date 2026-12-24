@@ -157,6 +157,7 @@ where
                         &knowledge::sudo_decision_text(text, keys),
                     )),
                     is_send_input: true,
+                    escape: false,
                     session_id,
                 },
                 None,

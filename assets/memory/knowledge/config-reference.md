@@ -81,7 +81,7 @@ takes only `"ask"` or `"deny"`.
 | `approvals.safe_commands.add` | array of string | `[]` | reload | Commands (one or more words each) that are safe with any arguments, on top of the built-in table. Default: none. |
 | `approvals.safe_commands.remove` | array of string | `[]` | reload | Commands or `command subcommand` prefixes taken out of the safe set; `remove` wins over `add` and over the built-in table. Default: none. |
 | `approvals.sandbox_changes` | `GateSetting` | `ask` | reload | `publish_port`, `unpublish_port`, `save_template`. |
-| `approvals.sandbox_escape` | `GateSetting` | `ask` | reload | A ghost reaching outside its sandbox. |
+| `approvals.sandbox_escape` | `GateSetting` | `ask` | reload | A ghost reaching outside its sandbox, or a chat command in a host shell while chat sandboxing is on. |
 | `approvals.sandbox_runs` | `GateSetting` | `ask` | reload | `run_sandbox`. |
 | `approvals.sandbox_shells` | `GateSetting` | `ask` | reload | `open_shell` with `sandbox`. |
 | `approvals.schedules` | `GateSetting` | `ask` | reload | `schedule_command`, `update_schedule`, `cancel_schedule`, `delete_schedule`. |
