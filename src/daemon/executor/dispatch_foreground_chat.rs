@@ -59,13 +59,7 @@ pub(super) async fn pick_and_label(
     };
     let escape = leaves_chat_sandbox(chat_box, shells, picked.as_ref());
     let label = match (chat_box, &picked) {
-        (Some(_), None) => super::shell_label::sandbox_where_label(
-            cfg.profile
-                .get(&cfg.chat_profile)
-                .and_then(|p| p.user.as_deref()),
-            &cfg.chat_profile,
-            None,
-        ),
+        (Some(_), None) => super::shell_label::profile_sandbox_label(cfg, &cfg.chat_profile, None),
         _ => super::build_shell_label(shells, host, picked.as_ref()),
     };
     Ok(Pick {
@@ -479,5 +473,41 @@ mod tests {
             vec![name],
             "once no shell holds it the idle sandbox is reaped"
         );
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    /// A call with no shell picked in the chat sandbox is titled as a new
+    /// shell there, naming the chat profile's user as the shell's own label
+    /// will once it exists.
+    #[tokio::test]
+    async fn a_new_chat_sandbox_shell_reads_like_a_host() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let local = crate::host::HostId::Local;
+        let mut cfg = crate::config::SandboxConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let pick = pick_and_label(&reg, &local, None, Some("sess"), "true", &cfg)
+            .await
+            .expect("the chat sandbox pick");
+        assert!(pick.in_chat_sandbox && pick.picked.is_none());
+        assert_eq!(pick.label, "agent@sbx-chat:new");
+
+        cfg.profile.insert(
+            "chat".to_string(),
+            crate::config::SandboxProfile {
+                user: Some("dev".to_string()),
+                ..Default::default()
+            },
+        );
+        let pick = pick_and_label(&reg, &local, None, Some("sess"), "true", &cfg)
+            .await
+            .expect("the chat sandbox pick");
+        assert_eq!(pick.label, "dev@sbx-chat:new", "the chat profile's user");
     }
 }

@@ -133,26 +133,27 @@ fn pinned_shell(picked: Option<&crate::shell::ShellId>) -> String {
 /// The label the approval panel is titled with: where the command runs and
 /// which shell the approved run is pinned to (`user@host:sN`, `host:sN`
 /// without a user, `…:new` when nothing was picked; a picked sandbox shell
-/// reads `user@sbx-<profile>:sN`). `build_shell_label` is the one caller of
-/// `shell_label_for`: the facts come from the record and the running config.
+/// reads `user@sbx-<profile>:sN`), through `shell_label_for`: the facts are
+/// copied from the record under the registry lock, and the label (which may
+/// read the passwd database) is built after it.
 fn build_shell_label(
     shells: &crate::shell::ShellRegistry,
     host: &crate::host::HostId,
     picked: Option<&crate::shell::ShellId>,
 ) -> String {
     if let Some(id) = picked {
-        let from_record = crate::shell::with_shells(shells, |store| {
-            store.get(id.as_str()).map(|r| {
-                super::shell_label::shell_label_for(
-                    &r.host,
-                    r.sandbox.as_deref(),
-                    r.profile.as_deref(),
-                    Some(id.as_str()),
-                )
-            })
+        let facts = crate::shell::with_shells(shells, |store| {
+            store
+                .get(id.as_str())
+                .map(|r| (r.host.clone(), r.sandbox.clone(), r.profile.clone()))
         });
-        if let Some(label) = from_record {
-            return label;
+        if let Some((record_host, sandbox, profile)) = facts {
+            return super::shell_label::shell_label_for(
+                &record_host,
+                sandbox.as_deref(),
+                profile.as_deref(),
+                Some(id.as_str()),
+            );
         }
     }
     super::shell_label::shell_label_for(host, None, None, picked.map(|s| s.as_str()))
@@ -1261,6 +1262,32 @@ mod approved_path_tests {
             build_shell_label(&reg, &local, Some(&chat)),
             format!("agent@sbx-chat:{}", chat.as_str()),
             "no profile in a de-chat-* sandbox: the chat profile's name"
+        );
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "[sandbox.profile.chat]\nuser = \"dev\"\n",
+        )
+        .expect("write config.toml");
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&chat)),
+            format!("dev@sbx-chat:{}", chat.as_str()),
+            "a de-chat-* shell names the chat profile's user, as its :new label does"
+        );
+
+        let bare = crate::shell::spawn_for_in_sandbox(
+            &reg,
+            Owner::User,
+            5,
+            "de-run-0123456789ab".to_string(),
+            false,
+            |_id| async { Ok(()) },
+        )
+        .await
+        .expect("the run sandbox shell registers");
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&bare)),
+            format!("agent@sbx-de-run-0123456789ab:{}", bare.as_str()),
+            "no profile outside a chat sandbox: the sandbox's own name"
         );
     }
 

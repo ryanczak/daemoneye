@@ -36,10 +36,10 @@ where
                         id,
                         cmd,
                         background: true,
-                        host: host.as_deref(),
+                        host: None,
                         user_shell: None,
                         interactive: false,
-                        shell_label: Some(background_gate_label(host.as_deref())),
+                        shell_label: Some(background_gate_label()),
                         sudo: None,
                         is_send_input: false,
                         escape: false,
@@ -87,27 +87,16 @@ where
 }
 
 /// The label the background command's approval panel is titled with, sent on
-/// the gate call so a `wait: false` command names where it will run: a
-/// configured host's label with `:new` when one is named, else the chat
-/// sandbox's label (`agent@sbx-<chat_profile>:new`) when the chat sandbox is
-/// on, else the local label with `:new`.
-fn background_gate_label(host: Option<&str>) -> String {
+/// the gate call so a `wait: false` command names where it will run: the
+/// chat sandbox's label (`agent@sbx-<chat_profile>:new`) when the chat
+/// sandbox is on, else the local label with `:new`. A chat `wait: false`
+/// always runs on the daemon host (`collect_terminal_tool_call` drops its
+/// `host`, and `start_approved` takes none), so there is no host label.
+fn background_gate_label() -> String {
     let shell = Some("new");
-    if let Some(name) = host {
-        let ssh = crate::shell::host_entry_or_bare(name)
-            .map(|entry| entry.ssh.clone())
-            .unwrap_or_else(|_| name.to_string());
-        return super::shell_label::named_host_where_label(name, &ssh, shell);
-    }
     let cfg = crate::config::current().sandbox.clone();
     if super::chat_sandbox::chat_sandbox_enabled(&cfg) {
-        return super::shell_label::sandbox_where_label(
-            cfg.profile
-                .get(&cfg.chat_profile)
-                .and_then(|p| p.user.as_deref()),
-            &cfg.chat_profile,
-            shell,
-        );
+        return super::shell_label::profile_sandbox_label(&cfg, &cfg.chat_profile, shell);
     }
     super::shell_label::shell_where_label(
         Some(&super::shell_label::local_username()),
@@ -299,6 +288,17 @@ mod tests {
         line.into_bytes()
     }
 
+    /// A refusal of the `bg-ka` call: the gate frame is sent, nothing starts.
+    fn denied_reply() -> Vec<u8> {
+        let mut line = serde_json::to_string(&Request::ApprovalResponse {
+            id: "bg-ka".to_string(),
+            answer: crate::ipc::ApprovalAnswer::Deny,
+        })
+        .expect("ApprovalResponse serialises");
+        line.push('\n');
+        line.into_bytes()
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_background_start_waiting_on_the_gate_sends_keepalives() {
         let (_home, _dir) = crate::test_home();
@@ -431,7 +431,7 @@ mod tests {
             write_config(cfg);
             let call = call_of(None);
             let mut out: Vec<u8> = Vec::new();
-            let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(approved_reply()));
+            let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(denied_reply()));
             let mut client = StreamClient::new(&mut out, &mut reader);
             let ctx = SessionCtx {
                 session_id: Some("bg-ka"),
@@ -453,6 +453,17 @@ mod tests {
         assert!(
             label.starts_with("agent@sbx-chat:new"),
             "the chat sandbox's label with `[sandbox] chat` on: {label}"
+        );
+
+        let label = label_of(
+            run("[sandbox]\nenabled = true\n\n[sandbox.profile.chat]\nuser = \"dev\"\n")
+                .await
+                .as_bytes(),
+        )
+        .expect("the gate frame is sent");
+        assert_eq!(
+            label, "dev@sbx-chat:new",
+            "the chat profile's user names the chat sandbox's label"
         );
 
         let label = label_of(

@@ -36,7 +36,9 @@ where
 
     // Collected under the lock — no I/O in the closure, only field copies —
     // then the per-shell log reads happen outside it.
-    let mut infos: Vec<(ShellInfo, Option<(String, u64)>)> = with_shells(reg, |store| {
+    type LabelFacts = (crate::host::HostId, Option<String>, Option<String>);
+    type Row = (ShellInfo, Option<(String, u64)>, LabelFacts);
+    let rows: Vec<Row> = with_shells(reg, |store| {
         store
             .values()
             .map(|record| {
@@ -63,17 +65,31 @@ where
                         .collect(),
                     sandbox: record.sandbox.clone(),
                     profile: record.profile.clone(),
-                    where_label: Some(super::super::executor::shell_label::shell_label_for(
-                        &record.host,
-                        record.sandbox.as_deref(),
-                        record.profile.as_deref(),
-                        Some(record.id.as_str()),
-                    )),
+                    where_label: None,
                 };
-                (info, record.last_launch.clone())
+                let facts = (
+                    record.host.clone(),
+                    record.sandbox.clone(),
+                    record.profile.clone(),
+                );
+                (info, record.last_launch.clone(), facts)
             })
             .collect()
     });
+    // The labels may read the passwd database, so they are built after the
+    // lock is released.
+    let mut infos: Vec<(ShellInfo, Option<(String, u64)>)> = rows
+        .into_iter()
+        .map(|(mut info, launch, (host, sandbox, profile))| {
+            info.where_label = Some(super::super::executor::shell_label::shell_label_for(
+                &host,
+                sandbox.as_deref(),
+                profile.as_deref(),
+                Some(&info.id),
+            ));
+            (info, launch)
+        })
+        .collect();
     infos.sort_by_key(|(info, _)| shell_index(&info.id));
     // The log reads are blocking IO; a dropped join keeps the rows, without
     // their log fields (a launch still shows), rather than failing the list.

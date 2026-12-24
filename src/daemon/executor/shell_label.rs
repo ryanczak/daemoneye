@@ -167,21 +167,15 @@ pub fn shell_label_for(
     shell: Option<&str>,
 ) -> String {
     if let Some(sandbox) = record_sandbox {
+        let cfg = crate::config::current().sandbox.clone();
         let place = record_profile.map(str::to_string).unwrap_or_else(|| {
             if sandbox.starts_with("de-chat-") {
-                crate::config::current().sandbox.chat_profile.clone()
+                cfg.chat_profile.clone()
             } else {
                 sandbox.to_string()
             }
         });
-        let user = record_profile.and_then(|p| {
-            crate::config::current()
-                .sandbox
-                .profile
-                .get(p)
-                .and_then(|profile| profile.user.clone())
-        });
-        return sandbox_where_label(user.as_deref(), &place, shell);
+        return profile_sandbox_label(&cfg, &place, shell);
     }
     match record_host {
         crate::host::HostId::Local => shell_where_label(
@@ -196,6 +190,20 @@ pub fn shell_label_for(
             named_host_where_label(name, &ssh, shell)
         }
     }
+}
+
+/// A sandbox shell's label for a profile: [`sandbox_where_label`] with the
+/// user the profile `place` sets in `cfg` (none, or no such profile, reads
+/// `agent`). The chat sandbox's `:new` labels and [`shell_label_for`] all
+/// name their user through this, so a chat shell reads the same before and
+/// after it exists.
+pub fn profile_sandbox_label(
+    cfg: &crate::config::SandboxConfig,
+    place: &str,
+    shell: Option<&str>,
+) -> String {
+    let user = cfg.profile.get(place).and_then(|p| p.user.as_deref());
+    sandbox_where_label(user, place, shell)
 }
 
 #[cfg(test)]
