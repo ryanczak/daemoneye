@@ -87,8 +87,8 @@ fn a_create_over_the_budget_is_refused() {
         "the refusal names the budget: {refusal}"
     );
     assert!(
-        refusal.contains("2GiB of 2"),
-        "the refusal names the memory in use and the sandbox count: {refusal}"
+        refusal.contains("2GiB is full") && refusal.contains("2147483648 of the 2147483648"),
+        "the refusal names the budget and the memory in use: {refusal}"
     );
     assert!(
         refusal.contains("de-ghost-a (1GiB)") && refusal.contains("de-chat-b (1GiB)"),
@@ -129,4 +129,25 @@ fn create_memory_takes_the_profile_over_the_limits() {
     let profiled: crate::config::SandboxProfile =
         toml::from_str("memory = \"2GiB\"\n").expect("a profiled profile");
     assert_eq!(create_memory(&limits, &profiled), 2 * 1024 * 1024 * 1024);
+}
+
+#[test]
+fn the_refusal_names_the_budget_once() {
+    let budget = 2 * 1024 * 1024 * 1024u64;
+    let gib = 1024 * 1024 * 1024u64;
+    let running = vec![("de-ghost-a".to_string(), gib)];
+    let refusal = check_budget(budget, &running, 2 * gib).expect_err("over the budget");
+    assert_eq!(
+        refusal.matches("sandbox unavailable:").count(),
+        1,
+        "the prefix appears once, so a caller's wrap cannot double it: {refusal}"
+    );
+    assert!(
+        refusal.matches("[sandbox] max_memory").count() == 1,
+        "the budget is named once: {refusal}"
+    );
+    assert!(
+        refusal.contains("list_sandboxes"),
+        "the refusal names the tool that shows what is running: {refusal}"
+    );
 }

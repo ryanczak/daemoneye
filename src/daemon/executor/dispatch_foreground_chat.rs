@@ -356,6 +356,11 @@ mod tests {
             "wait: false lands in the same sandbox"
         );
         assert_eq!(creates(&calls), 1, "and no second create reaches sbx");
+        test_sandboxes()
+            .memory
+            .lock()
+            .expect("memory")
+            .remove(&name);
     }
 
     #[tokio::test]

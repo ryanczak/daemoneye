@@ -20,28 +20,45 @@ pub fn create_memory(limits_memory: &ByteSize, profile: &crate::config::SandboxP
 }
 
 /// The running local sandboxes and the memory each holds, as the budget
-/// check reads them: every name in `created`, with the memory `state`
-/// recorded at its create, or `[sandbox.limits] memory` for a name the
-/// daemon holds but never recorded (one adopted at startup). Cloud names
-/// take none. Sorted by name.
-pub fn running_memory(state: &SandboxState, limits_memory: &ByteSize) -> Vec<(String, u64)> {
-    let created = state.created.lock().unwrap_or_log();
-    let recorded = state.memory.lock().unwrap_or_log();
-    let mut out: Vec<(String, u64)> = created
+/// check reads them: the state's memory records — one per local sandbox
+/// this daemon created, adopted or answered "already exists" for — dropped
+/// when the sandbox is stopped or removed. A `de-cloud-*` name holds no
+/// local memory and never appears. Sorted by name.
+pub fn running_memory(state: &SandboxState) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = state
+        .memory
+        .lock()
+        .unwrap_or_log()
         .iter()
-        .filter(|name| !is_cloud_sandbox(name))
-        .map(|name| {
-            (
-                name.clone(),
-                recorded
-                    .get(name)
-                    .copied()
-                    .unwrap_or_else(|| limits_memory.get()),
-            )
-        })
+        .filter(|(name, _)| !is_cloud_sandbox(name))
+        .map(|(name, bytes)| (name.clone(), *bytes))
         .collect();
     out.sort();
     out
+}
+
+/// Record `name` as holding `bytes` of local sandbox memory, beside its
+/// entry in the created set: the write side of [`running_memory`].
+pub fn record_created(state: &SandboxState, name: &str, bytes: u64) {
+    state
+        .memory
+        .lock()
+        .unwrap_or_log()
+        .insert(name.to_string(), bytes);
+}
+
+/// Drop `name`'s memory record: a stopped or removed sandbox frees its
+/// memory, so the next create can take the budget it released.
+pub fn forget_record(state: &SandboxState, name: &str) {
+    state.memory.lock().unwrap_or_log().remove(name);
+}
+
+/// The budget mutex's guard, taken across check → create → record on every
+/// local create path (`ensure_sandbox`, the trial create): two creates
+/// cannot both pass on the same headroom, because the second reads the
+/// running set only after the first has recorded its own memory.
+pub async fn budget_gate(state: &SandboxState) -> tokio::sync::MutexGuard<'_, ()> {
+    state.budget.lock().await
 }
 
 /// The budget in bytes: a sized key is its size, `auto` is half of
@@ -78,10 +95,11 @@ fn mem_total_bytes(meminfo_text: &str) -> Option<u64> {
     None
 }
 
-/// The refusal when the budget cannot hold one more sandbox: the budget, the
-/// memory already in use, each running sandbox with its size, and the two
-/// tools that free memory. Starts `sandbox unavailable:` — the reason is
-/// handed to the model, never raised. Pure.
+/// The refusal when the budget cannot hold one more sandbox: the budget,
+/// the memory in use, each running sandbox with its size, and the tools
+/// that free memory or show what is running. Starts
+/// `sandbox unavailable:` — the reason is handed to the model, never
+/// raised, and never wrapped again by a caller. Pure.
 fn refusal(budget: u64, running: &[(String, u64)]) -> String {
     let in_use: u64 = running.iter().map(|(_, bytes)| bytes).sum();
     let rows: Vec<String> = running
@@ -89,12 +107,11 @@ fn refusal(budget: u64, running: &[(String, u64)]) -> String {
         .map(|(name, bytes)| format!("{name} ({})", ByteSize::from_bytes(*bytes)))
         .collect();
     format!(
-        "sandbox unavailable: the sandbox memory budget [sandbox] max_memory = {} \
-         cannot hold another sandbox: {} of {} in use by {} — stop one with \
-         stop_sandbox or remove one with remove_sandbox to make room",
+        "sandbox unavailable: the sandbox memory budget [sandbox] max_memory = {} is \
+         full: {in_use} of the {budget} budget is in use by {} — free some with \
+         stop_sandbox (list_sandboxes shows what is running) or remove one with \
+         remove_sandbox to make room",
         ByteSize::from_bytes(budget),
-        ByteSize::from_bytes(in_use),
-        running.len(),
         rows.join(", "),
     )
 }
@@ -118,50 +135,11 @@ pub fn meminfo() -> Option<String> {
     std::fs::read_to_string("/proc/meminfo").ok()
 }
 
-/// The sandbox state a create reads its running set from: in a unit test,
-/// the shared state the test helpers reach (standing in for the daemon's
-/// `DaemonState.sandboxes`, which a test cannot install); in a daemon, the
-/// state `run_daemon` created.
-pub(crate) fn state_default() -> &'static SandboxState {
-    #[cfg(test)]
-    return super::ghost_sandbox::test_sandboxes();
-    #[cfg(not(test))]
-    {
-        static STATE: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::new();
-        STATE.get_or_init(SandboxState::default)
-    }
-}
-
-/// The running set from the process-wide sandbox state: the shared state the
-/// unit tests reach, standing in for the daemon's `DaemonState.sandboxes`.
-pub(crate) fn running_from_default(cfg: &crate::config::SandboxConfig) -> Vec<(String, u64)> {
-    running_memory(state_default(), &cfg.limits.memory)
-}
-
-/// The one-call form `create_with` uses: reads the meminfo text and the
-/// process-wide running set itself, and answers `Err(reason)` when the
-/// budget refuses the create.
-pub(crate) fn refuse_over_budget(
-    cfg: &crate::config::SandboxConfig,
-    name: &str,
-    profile: &crate::config::SandboxProfile,
-) -> Result<(), anyhow::Error> {
-    match create_refusal(
-        cfg,
-        name,
-        profile,
-        meminfo().as_deref(),
-        &running_from_default(cfg),
-    ) {
-        Some(reason) => Err(anyhow::Error::msg(reason)),
-        None => Ok(()),
-    }
-}
-
-/// The check a local create runs: `None` means the create may proceed (the
-/// budget holds, or the create is not the budget's concern — a `de-cloud-*`
-/// name or a cloud profile). `Some(reason)` is the refusal, handed to the
-/// caller before any sbx call. Pure.
+/// The budget check a local create runs, against the running set the
+/// caller's own `SandboxState` holds: `None` means the create may proceed
+/// (the budget holds, or the create is not the budget's concern — a
+/// `de-cloud-*` name or a cloud profile); `Some(reason)` is the refusal.
+/// Pure over `running`; the caller reads the state under the budget gate.
 pub fn create_refusal(
     cfg: &crate::config::SandboxConfig,
     name: &str,

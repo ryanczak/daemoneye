@@ -187,26 +187,6 @@ impl<'de> serde::Deserialize<'de> for ConfigDuration {
     }
 }
 
-/// The largest unit that divides the value exactly, in sbx-style
-/// `<digits><unit>` form: `5MiB`, `1536KiB`, `0B`.
-pub(crate) fn display_form(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0B".to_string();
-    }
-    const UNITS: [(u64, &str); 4] = [
-        (1024 * 1024 * 1024 * 1024, "TiB"),
-        (1024 * 1024 * 1024, "GiB"),
-        (1024 * 1024, "MiB"),
-        (1024, "KiB"),
-    ];
-    for (factor, unit) in UNITS {
-        if bytes.is_multiple_of(factor) {
-            return format!("{}{unit}", bytes / factor);
-        }
-    }
-    format!("{bytes}B")
-}
-
 /// A byte size parsed from a config string such as `"5MiB"` or `"1GiB"`.
 /// Holds a `u64` byte count; [`ByteSize::get`] reads it. The units are
 /// `B`, `KiB`, `MiB`, `GiB` and `TiB` (powers of 1024), case-sensitive.
@@ -223,11 +203,31 @@ impl ByteSize {
     pub fn from_bytes(bytes: u64) -> Self {
         ByteSize(bytes)
     }
+
+    /// The largest unit that divides the value exactly, in sbx-style
+    /// `<digits><unit>` form: `5MiB`, `1536KiB`, `0B`.
+    fn display_form(bytes: u64) -> String {
+        if bytes == 0 {
+            return "0B".to_string();
+        }
+        const UNITS: [(u64, &str); 4] = [
+            (1024 * 1024 * 1024 * 1024, "TiB"),
+            (1024 * 1024 * 1024, "GiB"),
+            (1024 * 1024, "MiB"),
+            (1024, "KiB"),
+        ];
+        for (factor, unit) in UNITS {
+            if bytes.is_multiple_of(factor) {
+                return format!("{}{unit}", bytes / factor);
+            }
+        }
+        format!("{bytes}B")
+    }
 }
 
 impl std::fmt::Display for ByteSize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&display_form(self.0))
+        f.write_str(&Self::display_form(self.0))
     }
 }
 

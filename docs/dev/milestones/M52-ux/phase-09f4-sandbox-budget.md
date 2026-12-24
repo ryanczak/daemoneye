@@ -108,6 +108,33 @@ The live check (a small `max_memory` refusing a second sandbox with the reason, 
 
 ## Update Log
 
+### Update — 2026-12-24 09:10 (started, bounce 2)
+
+**Breakdown of the steps** (from bug-09f4-1's constraints):
+1. `src/config/units.rs`: revert to `aa729a71` (`display_form` back inside
+   `ByteSize`; nothing uses the free function).
+2. `sbx_budget.rs`: delete `state_default` / `running_from_default` /
+   `refuse_over_budget`; `running_memory` reads the state's **memory
+   records** (the counted set), not `created`; a new gate function — takes
+   the state's budget mutex, reads that caller's state, hands back the
+   guard to hold across the create and its record, or the refusal; the
+   refusal text read once, naming the budget, the memory in use, the
+   running sandboxes with sizes, `list_sandboxes` and `stop_sandbox`.
+3. `SandboxState` gains the budget mutex; `adopt_created` records the
+   limits memory (the profile is unknown at adoption); `ensure_sandbox`
+   takes the gate before its create, records on "already exists" too.
+4. `create_with`'s check line goes (the check now sits in
+   `ensure_sandbox`, which the bug doc authorizes; `sbx_lifecycle.rs`
+   stays at its 818 allowlist count).
+5. `sbx_trial`: the trial create takes the same gate, records its memory,
+   and every trial teardown drops the record.
+6. Tests: the five bug tests (`a_create_reads_the_callers_sandbox_state`,
+   `a_stopped_sandbox_frees_its_memory`,
+   `two_creates_cannot_pass_on_the_same_headroom`,
+   `a_fit_trial_counts_against_the_budget`,
+   `the_refusal_names_the_budget_once`) plus the budget tests moved onto
+   fresh `SandboxState`s; CLAUDE.md's rows and the Sandbox bullet.
+
 <!-- entries appended below this line -->
 
 ### Notes for executor — bounce 1 (2026-12-24)

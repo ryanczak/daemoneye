@@ -435,7 +435,6 @@ pub async fn create_with(
     workload: &str,
     mixins: &[String],
 ) -> anyhow::Result<Created> {
-    super::sbx_budget::refuse_over_budget(cfg, name, profile)?;
     let plan = sbx::network_plan(profile).map_err(anyhow::Error::msg)?;
     let shape = sbx::CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, profile)
         .map_err(anyhow::Error::msg)?;

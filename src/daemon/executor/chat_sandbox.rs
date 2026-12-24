@@ -294,6 +294,11 @@ mod tests {
 
         last_used().lock().expect("last_used").remove(&name);
         CreatedSet::from_name(&name).forget();
+        test_sandboxes()
+            .memory
+            .lock()
+            .expect("memory")
+            .remove(&name);
     }
 
     #[tokio::test]
@@ -639,6 +644,11 @@ mod tests {
             "the stamp is written once the lock is held"
         );
         last_used().lock().expect("last_used").remove(&name);
+        test_sandboxes()
+            .memory
+            .lock()
+            .expect("memory")
+            .remove(&name);
     }
 
     #[tokio::test]

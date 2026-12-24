@@ -412,6 +412,7 @@ async fn local_ensure_records_nothing() {
             .exists(),
         "a local sandbox never writes the ledger"
     );
+    test_sandboxes().memory.lock().unwrap().remove(&name);
 }
 
 #[tokio::test]

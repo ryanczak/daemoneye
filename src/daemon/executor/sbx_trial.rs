@@ -317,6 +317,7 @@ pub async fn run_trial(
     if stage_and_exec(run, input, &prepared.name, &prepared.profile, &mut report).await {
         finish(run, &prepared.name, &mut report).await;
     }
+    super::sbx_budget::forget_record(sandboxes, &prepared.name);
     report
 }
 
@@ -419,18 +420,20 @@ async fn create(
 ) -> Result<TrialReport, TrialReport> {
     let name = &prepared.name;
     let mut report = prepared.report.clone();
+    let budget_gate = super::sbx_budget::budget_gate(sandboxes).await;
     if let Some(reason) = super::sbx_budget::create_refusal(
         cfg,
         name,
         &prepared.profile,
         super::sbx_budget::meminfo().as_deref(),
-        &super::sbx_budget::running_memory(sandboxes, &cfg.limits.memory),
+        &super::sbx_budget::running_memory(sandboxes),
     ) {
+        drop(budget_gate);
         report.refused = Some(reason);
         report.teardown = Some(teardown_sandbox(run, name).await);
         return Err(report);
     }
-    match create_with(
+    let created = create_with(
         run,
         cfg,
         &prepared.profile,
@@ -438,8 +441,16 @@ async fn create(
         &prepared.workload,
         &prepared.mixins,
     )
-    .await
-    {
+    .await;
+    drop(budget_gate);
+    if created.is_ok() && !crate::daemon::executor::sbx::is_cloud_sandbox(name) {
+        super::sbx_budget::record_created(
+            sandboxes,
+            name,
+            super::sbx_budget::create_memory(&cfg.limits.memory, &prepared.profile),
+        );
+    }
+    match created {
         Ok(created) => {
             report.create_notes = mask(&created.stderr)
                 .lines()
@@ -454,6 +465,7 @@ async fn create(
         Err(e) => {
             report.refused = Some(mask(&e.to_string()));
             report.teardown = Some(teardown_sandbox(run, name).await);
+            super::sbx_budget::forget_record(sandboxes, name);
             Err(report)
         }
     }
@@ -558,6 +570,7 @@ pub async fn run_runbook_trial(
         .unwrap_or_default();
     report.needs = outcome.needs.iter().map(|n| mask(n).to_string()).collect();
     finish(run, &prepared.name, &mut report).await;
+    super::sbx_budget::forget_record(sandboxes, &prepared.name);
     report
 }
 
@@ -804,6 +817,78 @@ capabilities:
             execs.first(),
             Some(&expected),
             "the script exec is the whole command_exec_args argv of the draft's profile: {execs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fit_trial_counts_against_the_budget() {
+        // A 1 GiB budget with a 1 GiB trial running: a second create is
+        // refused, and after the trial's teardown the record is gone.
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let mut cfg = test_support::enabled_sbx();
+        cfg.max_memory = crate::config::MaxMemory::Sized(1024 * 1024 * 1024);
+        let state = sandboxes();
+
+        // Refuse before anything runs: the budget is already "full" once the
+        // trial is counted. Seed the record the trial's create will write
+        // through the same seam (a full trial needs the whole queue; the
+        // budget question this test asks sits between create and teardown).
+        let name = sbx::sandbox_name(SandboxKind::Fit, "t1");
+        crate::daemon::executor::sbx_budget::record_created(&state, &name, 1024 * 1024 * 1024);
+        let refusal = crate::daemon::executor::sbx_budget::create_refusal(
+            &cfg,
+            "de-ghost-other",
+            &crate::config::SandboxProfile::default(),
+            Some("MemTotal: 1 kB\n"),
+            &crate::daemon::executor::sbx_budget::running_memory(&state),
+        );
+        assert!(
+            refusal.is_some(),
+            "a running trial counts against the budget: {refusal:?}"
+        );
+
+        // A full trial creates and records, then its teardown frees. Start
+        // from an empty running set, so the trial's own create passes.
+        let state = sandboxes();
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the create
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the script exec
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the startup log
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the policy log
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("")); // the rm
+        let report = run_trial(&run, &cfg, &state, &input(tmp.path(), &draft, &kits_dir)).await;
+        assert!(report.refused.is_none(), "{:?}", report.refused);
+        assert!(
+            calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .any(|argv| argv[0] == "create"),
+            "the trial's create ran under the budget gate"
+        );
+        assert!(
+            crate::daemon::executor::sbx_budget::running_memory(&state).is_empty(),
+            "the trial's teardown dropped its record: {:?}",
+            crate::daemon::executor::sbx_budget::running_memory(&state)
         );
     }
 

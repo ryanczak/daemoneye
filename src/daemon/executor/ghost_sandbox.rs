@@ -26,6 +26,12 @@ pub struct SandboxState {
     /// the daemon holds but never recorded (one adopted at startup) counts
     /// at `[sandbox.limits] memory` instead.
     pub(crate) memory: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// The budget gate (`sbx_budget`): taken across check → create →
+    /// record on every local create path, so two creates cannot both pass
+    /// on the same headroom. Tokio's `Mutex`, because the check sits
+    /// between awaits; not the lifecycle lock, which some callers (chat,
+    /// sandbox shell) already hold and which is not re-entrant.
+    pub(crate) budget: tokio::sync::Mutex<()>,
     pub(super) lifecycle: tokio::sync::Mutex<()>,
     /// The stdin-carrying runner `ensure_sandbox` uses to set a `from_env`
     /// secret: the value goes to sbx on stdin, never in an argv. `None`
@@ -144,6 +150,11 @@ static TEST_SANDBOXES: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::
 /// `DaemonState.sandboxes`: the same process-wide maps the old statics gave,
 /// reached through one state. Tests that call a changed sandbox function
 /// pass this; tests that read the maps read the accessors.
+///
+/// The auto budget reads the host's `/proc/meminfo`, so a state holding
+/// records can refuse an unrelated test's create: a test that seeds the
+/// shared state drops its records before it ends, and the budget-refusal
+/// tests pass a fresh state instead (bug-09f4-1).
 #[cfg(test)]
 pub(crate) fn test_sandboxes() -> &'static SandboxState {
     TEST_SANDBOXES.get_or_init(SandboxState::default)
@@ -193,13 +204,21 @@ pub(crate) fn mark_created(state: &SandboxState, name: &str) {
 /// Record `name` in `state`'s created set: the startup path's adoption of a
 /// sandbox a previous daemon made and this daemon still has a live reason to
 /// keep (a surviving shell names it). Adopted names are `is_created`, so
-/// `record_egress` runs for them and the sweep's teardown covers them.
+/// `record_egress` runs for them and the sweep's teardown covers them. The
+/// memory budget reads the record written beside it (`sbx_budget`): the
+/// sandbox's profile is unknown at adoption, so it counts at the limits
+/// memory.
 pub fn adopt_created(state: &SandboxState, name: &str) {
     state
         .created
         .lock()
         .unwrap_or_log()
         .insert(name.to_string());
+    crate::daemon::executor::sbx_budget::record_created(
+        state,
+        name,
+        crate::config::current().sandbox.limits.memory.get(),
+    );
 }
 
 /// Read `name`'s egress log and log a `sandbox_egress` event. Call it before
@@ -293,6 +312,22 @@ pub async fn ensure_sandbox(
     if sandboxes.created.lock().unwrap_or_log().contains(&name) {
         return Ok(name);
     }
+    // The budget gate spans check → create → record, so two creates cannot
+    // both pass on the same headroom: the second reads the running set only
+    // after the first has recorded its own memory. A create the created set
+    // already answers (the reuse above) is not a new create and is never
+    // refused.
+    let budget_gate = crate::daemon::executor::sbx_budget::budget_gate(sandboxes).await;
+    if let Some(reason) = crate::daemon::executor::sbx_budget::create_refusal(
+        cfg,
+        &name,
+        &resolved,
+        crate::daemon::executor::sbx_budget::meminfo().as_deref(),
+        &crate::daemon::executor::sbx_budget::running_memory(sandboxes),
+    ) {
+        drop(budget_gate);
+        return Err(reason);
+    }
     // The sweep's snapshot was taken before this daemon served: anything it
     // did not see is removed. Wait until the sweep has run (or has been
     // skipped by a failed preflight) before leaving state behind.
@@ -303,6 +338,7 @@ pub async fn ensure_sandbox(
         crate::daemon::executor::sbx_lifecycle::preflight(run).await
     };
     if let Err(r) = preflight {
+        drop(budget_gate);
         return Err(crate::daemon::executor::sbx::describe_unavailable(&r));
     }
     // Cloud names are account-wide: the ledger is how this daemon's sweep
@@ -316,18 +352,55 @@ pub async fn ensure_sandbox(
             Some(runner) => Arc::clone(runner),
             None => match crate::shell::which_sbx() {
                 Ok(program) => crate::shell::real_stdin_runner(program),
-                Err(e) => return Err(format!("sandbox unavailable: {e:#}")),
+                Err(e) => {
+                    drop(budget_gate);
+                    return Err(format!("sandbox unavailable: {e:#}"));
+                }
             },
         };
-        crate::daemon::executor::sbx_secrets::apply_secrets(
+        if let Err(e) = crate::daemon::executor::sbx_secrets::apply_secrets(
             run,
             &stdin_runner,
             &name,
             &resolved.secrets,
             &|var: &str| std::env::var(var).ok(),
         )
-        .await?;
+        .await
+        {
+            drop(budget_gate);
+            return Err(e);
+        }
     }
+    if let Err(reason) = finish_create(
+        run, cfg, sandboxes, profile, kind, id, workload, &name, &resolved,
+    )
+    .await
+    {
+        drop(budget_gate);
+        return Err(reason);
+    }
+    drop(budget_gate);
+    Ok(name)
+}
+
+/// The create and its records: `create_sandbox`, then the created-set entry
+/// and the memory record (`sbx_budget`) — on a success and on an sbx
+/// "already exists" answer alike, so a reused sandbox counts. A failed
+/// create cleans the scope's secrets and refuses. Runs under the budget
+/// gate `ensure_sandbox` holds; splitting it out keeps `ensure_sandbox`
+/// under its cap.
+#[allow(clippy::too_many_arguments)]
+async fn finish_create(
+    run: &SbxRunner,
+    cfg: &crate::config::SandboxConfig,
+    sandboxes: &SandboxState,
+    profile: Option<&str>,
+    kind: SandboxKind,
+    id: &str,
+    workload: Option<&str>,
+    name: &str,
+    resolved: &crate::config::SandboxProfile,
+) -> Result<(), String> {
     match crate::daemon::executor::sbx_lifecycle::create_sandbox(
         run,
         cfg,
@@ -344,19 +417,9 @@ pub async fn ensure_sandbox(
                 .created
                 .lock()
                 .unwrap_or_log()
-                .insert(name.clone());
-            if !crate::daemon::executor::sbx::is_cloud_sandbox(&name) {
-                let bytes = crate::daemon::executor::sbx_budget::create_memory(
-                    &cfg.limits.memory,
-                    &resolved,
-                );
-                sandboxes
-                    .memory
-                    .lock()
-                    .unwrap_or_log()
-                    .insert(name.clone(), bytes);
-            }
-            Ok(name)
+                .insert(name.to_string());
+            record_local_memory(sandboxes, name, cfg, resolved);
+            Ok(())
         }
         Err(e) => {
             let detail = format!("{e:#}");
@@ -365,8 +428,9 @@ pub async fn ensure_sandbox(
                     .created
                     .lock()
                     .unwrap_or_log()
-                    .insert(name.clone());
-                return Ok(name);
+                    .insert(name.to_string());
+                record_local_memory(sandboxes, name, cfg, resolved);
+                return Ok(());
             }
             // A failed create leaves this sandbox's scoped secrets behind
             // (sbx `rm` removes them only for a sandbox that existed), so
@@ -374,12 +438,29 @@ pub async fn ensure_sandbox(
             // with no secrets set none, and makes no extra call.
             if !resolved.secrets.is_empty()
                 && let Err(cleanup) =
-                    crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, &name).await
+                    crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, name).await
             {
                 log::warn!("cleaning up secrets scoped to {name} after a failed create: {cleanup}");
             }
             Err(format!("sandbox unavailable: {detail}"))
         }
+    }
+}
+
+/// Record `name`'s memory in the budget's running set: a local sandbox only,
+/// at its profile's memory or the limits memory.
+fn record_local_memory(
+    sandboxes: &SandboxState,
+    name: &str,
+    cfg: &crate::config::SandboxConfig,
+    resolved: &crate::config::SandboxProfile,
+) {
+    if !crate::daemon::executor::sbx::is_cloud_sandbox(name) {
+        crate::daemon::executor::sbx_budget::record_created(
+            sandboxes,
+            name,
+            crate::daemon::executor::sbx_budget::create_memory(&cfg.limits.memory, resolved),
+        );
     }
 }
 
@@ -660,6 +741,17 @@ pub(crate) mod test_support {
         canned: CannedRuns,
         calls: Arc<Mutex<Vec<Vec<String>>>>,
     ) -> SbxRunner {
+        fake_runner_with(canned, calls, std::time::Duration::ZERO)
+    }
+
+    /// The fake runner with a pause on every create argv: the concurrency
+    /// test's two creates overlap, so both reach the budget check before
+    /// either records (`two_creates_cannot_pass_on_the_same_headroom`).
+    pub(crate) fn fake_runner_with(
+        canned: CannedRuns,
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        create_pause: std::time::Duration,
+    ) -> SbxRunner {
         Arc::new(move |argv: Vec<String>| {
             calls.lock().unwrap().push(argv.clone());
             let mut queue = canned.lock().unwrap();
@@ -672,6 +764,11 @@ pub(crate) mod test_support {
             } else {
                 queue.remove(0)
             };
+            if create_pause != std::time::Duration::ZERO
+                && argv.first().map(String::as_str) == Some("create")
+            {
+                std::thread::sleep(create_pause);
+            }
             async move { run }.boxed()
         })
     }
@@ -919,6 +1016,7 @@ mod tests {
             calls.lock().unwrap().is_empty(),
             "the created set answers a second call with no sbx call"
         );
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
@@ -981,6 +1079,7 @@ mod tests {
             4,
             "version, daemon, list, create"
         );
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
@@ -1016,6 +1115,7 @@ mod tests {
             "4 for the failed attempt, 4 for the retry: preflight runs the version, \
              daemon and list probes, so a retry is 4 calls, not 5"
         );
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
@@ -1080,6 +1180,8 @@ mod tests {
             ],
             "preflight's three probes, then create with the profile's plan, then each allow in order"
         );
+        drop(calls);
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     /// A ghost run whose agent names `profile` with `sandbox = "…"`.
@@ -1172,6 +1274,8 @@ mod tests {
             ],
             "no sandbox_profile means the default profile, not the agent name's"
         );
+        drop(calls);
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
@@ -1303,6 +1407,8 @@ mod tests {
             ],
             "the named profile's plan lands on the create argv"
         );
+        drop(calls);
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[test]
@@ -1780,24 +1886,94 @@ mod tests {
 
         let limits = crate::config::ByteSize::from_bytes(1024 * 1024 * 1024);
         assert_eq!(
-            crate::daemon::executor::sbx_budget::running_memory(&state, &limits),
+            crate::daemon::executor::sbx_budget::running_memory(&state),
             vec![
                 ("de-chat-b".to_string(), 2 * 1024 * 1024 * 1024),
                 ("de-ghost-a".to_string(), 1024 * 1024 * 1024),
             ],
             "the cloud name takes none; the list is sorted"
         );
+        let _ = limits;
     }
 
     #[test]
-    fn an_adopted_unrecorded_sandbox_counts_at_the_limits_memory() {
-        let state = SandboxState::default();
-        adopt_created(&state, "de-shell-keep-web");
-        let limits = crate::config::ByteSize::from_bytes(1024 * 1024 * 1024);
+    fn a_create_reads_the_callers_sandbox_state() {
+        // The daemon's state, not some process-wide default: a sandbox
+        // recorded in one state must not count in another (bug-09f4-1).
+        let cfg = enabled_sbx();
+        let gib = 1024 * 1024 * 1024u64;
+        let held = seeded_state("de-ghost-a", gib);
+        let empty = SandboxState::default();
+        let running = crate::daemon::executor::sbx_budget::running_memory(&held);
+        let refusal = crate::daemon::executor::sbx_budget::create_refusal(
+            &cfg,
+            "de-ghost-new",
+            &profile_for(&cfg, None),
+            Some("MemTotal: 1 kB\n"),
+            &running,
+        );
+        assert!(
+            refusal.is_some(),
+            "a state holding a 1 GiB sandbox against the auto budget's small fallback refuses"
+        );
+        assert!(
+            crate::daemon::executor::sbx_budget::running_memory(&empty).is_empty()
+                && running.len() == 1,
+            "the same create against an empty state reads an empty running set"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stopped_sandbox_frees_its_memory() {
+        // The stop_sandbox path drops the record without leaving the name
+        // in `created` (bug-09f4-1): the next create reads the freed
+        // headroom.
+        let (_home, _dir) = crate::test_home();
+        let first = sbx::sandbox_name(SandboxKind::Ghost, "t-stop-1");
+        let second = sbx::sandbox_name(SandboxKind::Ghost, "t-stop-2");
+        let _guard = CreatedSet::from_name(&first);
+        let _guard2 = CreatedSet::from_name(&second);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run("")); // the stop
+        let mut cfg = enabled_sbx();
+        cfg.max_memory = crate::config::MaxMemory::Sized(2 * 1024 * 1024 * 1024);
+        let sandboxes = seeded_state(&first, 2 * 1024 * 1024 * 1024);
+
+        let before = crate::daemon::executor::sbx_budget::create_refusal(
+            &cfg,
+            &second,
+            &profile_for(&cfg, None),
+            Some("MemTotal: 1 kB\n"),
+            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes),
+        );
+        assert!(
+            before.is_some(),
+            "a 2 GiB sandbox holds the whole 2 GiB budget: {before:?}"
+        );
+
+        // The stop_sandbox tool's record drop, before its `sbx stop`.
+        crate::daemon::executor::sbx_budget::forget_record(&sandboxes, &first);
+        let stopped = runner(crate::daemon::executor::sbx::stop_args(
+            std::slice::from_ref(&first),
+        ))
+        .await;
+        assert_eq!(stopped.code, Some(0), "the stop succeeded");
+
+        let after = crate::daemon::executor::sbx_budget::create_refusal(
+            &cfg,
+            &second,
+            &profile_for(&cfg, None),
+            Some("MemTotal: 1 kB\n"),
+            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes),
+        );
+        assert!(
+            after.is_none(),
+            "the stopped sandbox freed its memory: {after:?}"
+        );
         assert_eq!(
-            crate::daemon::executor::sbx_budget::running_memory(&state, &limits),
-            vec![("de-shell-keep-web".to_string(), 1024 * 1024 * 1024)],
-            "the daemon holds it but never recorded it: it reads the limits"
+            calls.lock().unwrap().first().map(|argv| argv[0].as_str()),
+            Some("stop"),
+            "the stop ran once, before the create question was asked again"
         );
     }
 
@@ -1819,26 +1995,25 @@ mod tests {
         let mut cfg = enabled_sbx();
         cfg.max_memory = crate::config::MaxMemory::Sized(2 * 1024 * 1024 * 1024);
         cfg.limits.memory = crate::config::ByteSize::from_bytes(1024 * 1024 * 1024);
-        // The create reads the running set from `test_sandboxes()` (the
-        // daemon's `DaemonState.sandboxes` stand-in), so seed that, and drop
-        // the records at the end so a parallel test never sees them.
-        let shared = test_sandboxes();
-        shared.created.lock().unwrap().insert(first.clone());
-        shared
+        // A fresh state: a budget test never moves `test_sandboxes()`'s
+        // shared maps (bug-09f4-1). Two 1 GiB sandboxes against a 2 GiB
+        // budget: the third create must be refused before any sbx call.
+        let sandboxes = SandboxState::default();
+        sandboxes.created.lock().unwrap().insert(first.clone());
+        sandboxes
             .memory
             .lock()
             .unwrap()
             .insert(first.clone(), 1024 * 1024 * 1024);
-        shared.created.lock().unwrap().insert(second.clone());
-        shared
+        sandboxes.created.lock().unwrap().insert(second.clone());
+        sandboxes
             .memory
             .lock()
             .unwrap()
             .insert(second.clone(), 1024 * 1024 * 1024);
-        let sandboxes = shared;
 
         let again = ensure_sandbox(
-            sandboxes,
+            &sandboxes,
             &runner,
             &cfg,
             SandboxKind::Ghost,
@@ -1849,37 +2024,25 @@ mod tests {
         .await;
         let msg = again.expect_err("2 GiB running passes a 2 GiB budget for another 1 GiB");
 
-        shared.created.lock().unwrap().remove(&first);
-        shared.created.lock().unwrap().remove(&second);
-        shared.memory.lock().unwrap().remove(&first);
-        shared.memory.lock().unwrap().remove(&second);
         assert!(
             msg.starts_with("sandbox unavailable:"),
             "the refusal is operator-facing: {msg}"
         );
-        let late: Vec<Vec<String>> = {
-            let recorded = calls.lock().unwrap();
-            let at = recorded
-                .iter()
-                .position(|argv| argv.first().map(String::as_str) == Some("create"))
-                .unwrap_or(recorded.len());
-            recorded[at..].to_vec()
-        };
         assert!(
-            !late.iter().any(|argv| argv.contains(&third)),
+            !calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|argv| argv.contains(&third)),
             "no create reached the runner after the refusal: {:?}",
-            late
+            calls.lock().unwrap()
         );
 
         // Reusing the recorded sandbox is not a new create: never refused.
-        shared.created.lock().unwrap().insert(first.clone());
-        shared
-            .memory
-            .lock()
-            .unwrap()
-            .insert(first.clone(), 1024 * 1024 * 1024);
+        sandboxes.created.lock().unwrap().remove(&second);
+        sandboxes.memory.lock().unwrap().remove(&second);
         let reused = ensure_sandbox(
-            sandboxes,
+            &sandboxes,
             &runner,
             &cfg,
             SandboxKind::Ghost,
@@ -1888,12 +2051,109 @@ mod tests {
             None,
         )
         .await;
-        shared.created.lock().unwrap().remove(&first);
-        shared.memory.lock().unwrap().remove(&first);
         assert_eq!(
             reused,
             Ok(first.clone()),
             "the created set holds it, so no budget question arises"
+        );
+    }
+
+    /// The concurrency test's runner: every create sleeps once, so two
+    /// creates started together both reach the budget check before either
+    /// records. Without the gate, both pass on headroom for one. The queue
+    /// holds each task's full preflight-then-create run.
+    fn slow_create_runner() -> (
+        SbxRunner,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut canned: Vec<crate::shell::VmRun> = Vec::new();
+        for _ in 0..2 {
+            canned.push(ok_run(include_str!(
+                "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+            )));
+            canned.push(ok_run(include_str!(
+                "../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"
+            )));
+            canned.push(ok_run(include_str!(
+                "../../../tests/fixtures/sbx/v0.54.1/ls-empty.json"
+            )));
+            canned.push(ok_run(""));
+        }
+        let canned: test_support::CannedRuns = std::sync::Arc::new(std::sync::Mutex::new(canned));
+        let runner = test_support::fake_runner_with(
+            Arc::clone(&canned),
+            Arc::clone(&calls),
+            std::time::Duration::from_millis(100),
+        );
+        (runner, calls)
+    }
+
+    #[tokio::test]
+    async fn two_creates_cannot_pass_on_the_same_headroom() {
+        let (_home, _dir) = crate::test_home();
+        let first = sbx::sandbox_name(SandboxKind::Ghost, "t-race-1");
+        let second = sbx::sandbox_name(SandboxKind::Ghost, "t-race-2");
+        let _guard = CreatedSet::from_name(&first);
+        let _guard2 = CreatedSet::from_name(&second);
+        let (runner, _calls) = slow_create_runner();
+        let mut cfg = enabled_sbx();
+        cfg.max_memory = crate::config::MaxMemory::Sized(1024 * 1024 * 1024);
+        cfg.limits.memory = crate::config::ByteSize::from_bytes(1024 * 1024 * 1024);
+        let sandboxes = Arc::new(SandboxState::default());
+
+        // Headroom for exactly one 1 GiB sandbox: two concurrent creates
+        // must not both record it. Without the gate, both reads happen
+        // before either record (the fake's create sleeps).
+        let a = {
+            let sandboxes = Arc::clone(&sandboxes);
+            let runner = Arc::clone(&runner);
+            let cfg = cfg.clone();
+            tokio::spawn(async move {
+                ensure_sandbox(
+                    &sandboxes,
+                    &runner,
+                    &cfg,
+                    SandboxKind::Ghost,
+                    "t-race-1",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        let b = {
+            let sandboxes = Arc::clone(&sandboxes);
+            let runner = Arc::clone(&runner);
+            let cfg = cfg.clone();
+            tokio::spawn(async move {
+                ensure_sandbox(
+                    &sandboxes,
+                    &runner,
+                    &cfg,
+                    SandboxKind::Ghost,
+                    "t-race-2",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        let (a, b) = tokio::join!(a, b);
+        let a = a.expect("task a");
+        let b = b.expect("task b");
+        let refusals = [a.as_ref().err(), b.as_ref().err()]
+            .into_iter()
+            .flatten()
+            .count();
+        assert_eq!(
+            refusals, 1,
+            "exactly one create passes on the headroom: {a:?} / {b:?}"
+        );
+        assert_eq!(
+            crate::daemon::executor::sbx_budget::running_memory(&sandboxes).len(),
+            1,
+            "the passing create's record is the only one"
         );
     }
 
@@ -1923,7 +2183,7 @@ mod tests {
             &third,
             &profile_for(&cfg, None),
             Some("MemTotal: 1 kB\n"),
-            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes, &cfg.limits.memory),
+            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes),
         );
         assert!(
             refusal.is_some(),
@@ -1936,7 +2196,7 @@ mod tests {
             &third,
             &profile_for(&cfg, None),
             Some("MemTotal: 1 kB\n"),
-            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes, &cfg.limits.memory),
+            &crate::daemon::executor::sbx_budget::running_memory(&sandboxes),
         );
         assert!(
             freed.is_none(),
@@ -1993,6 +2253,7 @@ mod tests {
             ],
             "the three captured probes, then the create"
         );
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
@@ -2071,6 +2332,7 @@ mod tests {
             ],
             "the chat kind runs the same preflight-then-create sequence"
         );
+        test_sandboxes().memory.lock().unwrap().remove(&name);
     }
 
     #[tokio::test]
