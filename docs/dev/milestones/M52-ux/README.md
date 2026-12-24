@@ -179,7 +179,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09d1 | top-live ([phase-09d1-top-live.md](phase-09d1-top-live.md)): the live screen on the page, selection across sections by target, Enter on a shell or a run, the old panels removed | done (review fixes by the architect; escalated) |
 | 09d2 | top-drilldown ([phase-09d2-top-drilldown.md](phase-09d2-top-drilldown.md)): `… N more` opens the full section; Enter on an alert, a job or a chat; idle shells reachable and a blocked program in NEEDS YOU | done (review fixes by the architect; escalated) |
 | 09e | status-refresh ([phase-09e-status-refresh.md](phase-09e-status-refresh.md)): `daemoneye status` on `top`'s data and rendering, problems first, zero counters hidden, lifetime counters under `--all` | done (review fixes by the architect; escalated) |
-| 09f1 | chat-fixes ([phase-09f1-chat-fixes.md](phase-09f1-chat-fixes.md)): the running line's red-bracketed white duration, `[sandbox] chat_background`, `/shells` live only, background lines live during a turn with a `bg:` prefix (PE testing, 2026-12-24) | in-progress |
+| 09f1 | chat-fixes ([phase-09f1-chat-fixes.md](phase-09f1-chat-fixes.md)): the running line's red-bracketed white duration, `/shells` live only, background lines live during a turn with a `bg:` prefix (PE testing, 2026-12-24) | in-progress |
 | 09f2 | shell-where ([phase-09f2-shell-where.md](phase-09f2-shell-where.md)): sandbox shells labelled `<user>@sbx-<profile>:sN` in chat history, and `top` naming where every shell runs (PE testing, 2026-12-24) | todo |
 | 10 | docs: README, CLAUDE.md and `docs/architecture.md` (PE-approved wording) | todo |
 | 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
