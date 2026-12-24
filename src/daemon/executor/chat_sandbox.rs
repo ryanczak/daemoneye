@@ -270,9 +270,11 @@ mod tests {
             ),
         ]
         .into_iter()
-        .chain(crate::config::BUILTIN_CHAT_ALLOW.iter().map(|h| {
-            sbx::policy_allow_args(name, h)
-        }))
+        .chain(
+            crate::config::BUILTIN_CHAT_ALLOW
+                .iter()
+                .map(|h| sbx::policy_allow_args(name, h)),
+        )
         .collect()
     }
 
@@ -493,10 +495,7 @@ mod tests {
         );
         assert_eq!(
             *calls.lock().expect("calls"),
-            vec![
-                sbx::policy_log_args(&name),
-                sbx::rm_args(&[name.clone()]),
-            ],
+            vec![sbx::policy_log_args(&name), sbx::rm_args(&[name.clone()]),],
             "the retry reads the log again, then rm"
         );
         assert!(

@@ -164,10 +164,16 @@ fn the_builtin_chat_profile_allows_its_hosts() {
     };
     assert_eq!(
         rules.allow,
-        crate::config::BUILTIN_CHAT_ALLOW
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
+        [
+            "deb.debian.org",
+            "dhi.io",
+            "github.com",
+            "**.github.com",
+            "**.githubusercontent.com",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>(),
         "the allow list is exactly the five built-in hosts, in order: {:?}",
         rules.allow
     );
@@ -177,11 +183,7 @@ fn the_builtin_chat_profile_allows_its_hosts() {
         panic!("a proxy profile plans a proxy network");
     };
     assert_eq!(
-        allow,
-        crate::config::BUILTIN_CHAT_ALLOW
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
+        allow, rules.allow,
         "sbx's network plan carries the same allow list: {allow:?}"
     );
     assert!(deny.is_empty(), "the plan denies nothing: {deny:?}");
