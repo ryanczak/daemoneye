@@ -1,0 +1,101 @@
+# Phase 09f4: sandbox-budget
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** 09f3
+**Estimated diff:** ~300 lines
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+Each sbx sandbox is a microVM that holds its memory limit while it runs (the profile's `memory`, else `[sandbox.limits] memory`, default 1 GiB). Nothing stops the daemon from creating more sandboxes than the host can hold. The PE decided (2026-12-24) that DaemonEye must not launch more sandboxes than the host can support:
+- `[sandbox] max_memory`: the total memory the daemon's running local sandboxes may hold. Either `"auto"` (the default: half the host's RAM, from `/proc/meminfo`'s `MemTotal`) or a size such as `"8GiB"`.
+- Before creating any **local** sandbox (chat, shell, run, ghost, scheduled script, fit trial), the daemon adds the new sandbox's memory to what its running sandboxes hold, and refuses the create if the total would pass the budget. Cloud sandboxes do not count.
+- A refusal fails closed: the work never falls back to the host. The reason starts `sandbox unavailable:` and names the budget, the memory in use, the running sandboxes with their sizes, and `list_sandboxes` / `stop_sandbox`.
+
+## Design
+
+1. **The key.** `max_memory` on `SandboxConfig` (`src/config/sandbox.rs`), a small type that reads `"auto"` or a `ByteSize` string (anything else is a load error naming both forms), with a doc comment. It is **live** (applied by a reload, as `sandbox.script_profile` is). Re-bless the config reference: `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`, then that test once more without the variable.
+2. **The budget.** A pure function turns the key and the text of `/proc/meminfo` into bytes: `auto` is half of `MemTotal`. When `/proc/meminfo` cannot be read or parsed (not Linux), `auto` is four times `[sandbox.limits] memory`. The caller reads the file; the function only parses.
+3. **What is running.** `SandboxState` (`ghost_sandbox.rs`) records each local sandbox's memory when its create succeeds, and drops the entry when the sandbox is removed or stopped (`sbx_lifecycle::teardown_sandbox`, the stop path `forget_and_teardown` takes for a kept sandbox, `stop_sandbox` / `remove_sandbox`, the idle reaper and the startup sweep all end there or beside it). A sandbox the daemon holds but did not record (one adopted at startup) counts at `[sandbox.limits] memory`.
+4. **The check.** One pure decision, `(budget, running: &[(name, bytes)], new: bytes) -> Result<(), String>`, called at the two places a local create happens, before any `sbx create` argv reaches the runner:
+   - `sbx_lifecycle::create_with`, under `ensure_sandbox`;
+   - `sbx_trial`'s trial create.
+
+   The check runs under the lifecycle lock that already serialises creates, so two creates cannot both pass on the same headroom. A create for a sandbox that already exists (`ensure_sandbox` reusing one) is not a new create and is never refused.
+
+## Facts
+
+1. `create_with` is the common bottom of `create_sandbox` (`sbx_lifecycle.rs`); `sbx_trial.rs` calls it for trials too. Cloud creates go through `cloud_plan` / the cloud path. Skip the check for a `de-cloud-*` name and for any cloud profile.
+2. **No test may reach the real `sbx`.** Use the fake runners the `ghost_sandbox.rs` and `sbx_trial.rs` tests use, and assert on the argv the runner recorded (no `create` after a refusal).
+3. `ByteSize` (`src/config/units.rs`) parses and prints sizes. Reuse it; do not write a second size parser.
+4. Tests are pure. **Never run the daemoneye binary, `cargo run` included, without `HOME=<a temp dir>` on the same command line.** The real `~/.daemoneye` must not change. Config tests take the crate's test-home guard once.
+5. Production code is capped at 800 lines per file, and test code at 2000. Run `cargo test --test hygiene` after each step. A file over its cap gets an allowlist line with a reason. Do not touch `src/cli/status_bar_tests.rs`.
+
+**Closed file list:**
+- `src/config/sandbox.rs`, `config/handle.rs`, `config/schema.rs`, `assets/memory/knowledge/config-reference.md` (blessed);
+- `src/daemon/executor/ghost_sandbox.rs`, `sbx_lifecycle.rs`, `sbx_trial.rs`, `chat_sandbox.rs`, and their tests files;
+- one new module for the budget (for example `src/daemon/executor/sbx_budget.rs`) and its tests;
+- `CLAUDE.md`: a row for the new module and one line in the Sandbox section;
+- `tests/hygiene_allowlist.txt`, only if the gate says so;
+- this phase doc.
+
+Widen the list only if a gate demands it, and log why.
+
+You have 1200 turns (max_turns). Use them efficiently. **Make your first edit within your first 15 turns**: the budget function in the new module, with `auto_is_half_the_host_memory`. Edit order:
+1. the budget function;
+2. the decision;
+3. the key, reload and re-bless;
+4. the memory record in `SandboxState`;
+5. the checks at the two creates;
+6. CLAUDE.md.
+
+Commit after each step that builds.
+
+## Spec
+
+1. **Break down** — read this doc and the files it names; list the steps in your Update Log.
+2. **Implement** — the Design above, in the edit order given.
+3. **DoD** — the four gates green; the acceptance criteria below pass.
+4. **Evidence** — paste the mutation runs below into the Update Log, as output, not prose.
+
+## Test plan
+
+- `auto_is_half_the_host_memory`: a meminfo text with `MemTotal:       27262976 kB` gives half of that in bytes. An empty or unparseable text gives four times the limits memory. A sized key gives its size whatever the text.
+- `max_memory_reads_auto_or_a_size`: absent and `"auto"` load as auto; `"8GiB"` loads as 8 GiB; `"lots"` is a load error.
+- `a_create_over_the_budget_is_refused`: budget 2 GiB, one 1 GiB sandbox running, a new 1 GiB create passes; with two running, it is refused. The reason starts `sandbox unavailable:`, names the budget, the memory in use and both sandboxes, and names `stop_sandbox`.
+- `ensure_sandbox_refuses_over_budget_before_create`: with a small sized budget and the fake runner, the second create is refused and the runner recorded no second `create`. Reusing the first sandbox is not refused.
+- `a_removed_sandbox_frees_its_memory`: after the first sandbox's teardown, the second create passes.
+- `a_cloud_create_is_not_counted`: a cloud profile's create is never refused by the budget, and never counts against it.
+- `max_memory_is_applied_by_reload`.
+
+## Acceptance criteria
+
+- [ ] `cargo test --lib --bins -- auto_is_half_the_host_memory max_memory_reads_auto_or_a_size a_create_over_the_budget_is_refused ensure_sandbox_refuses_over_budget_before_create a_removed_sandbox_frees_its_memory a_cloud_create_is_not_counted max_memory_is_applied_by_reload 2>&1 | grep -E 'test result: ok. [1-9]' | awk '{s+=$4} END {print s}'` prints `7`. Run it once.
+- [ ] `grep -c 'max_memory' assets/memory/knowledge/config-reference.md` prints a number greater than `0`.
+- [ ] All four gates are green: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test`.
+
+## Mutations
+
+Run each one, paste the failing `test result:` line, then restore the file and check it with `git diff --stat`:
+1. Compare with `<=` swapped for `<` (or the reverse) so an exact fit is judged wrongly: `a_create_over_the_budget_is_refused` fails.
+2. Skip the check in `create_with`: `ensure_sandbox_refuses_over_budget_before_create` fails.
+3. Never drop the record at teardown: `a_removed_sandbox_frees_its_memory` fails.
+
+## End-to-end verification
+
+The live check (a small `max_memory` refusing a second sandbox with the reason, and freeing after `stop_sandbox`) is in phase 11.
+
+## Authorizations
+
+- The `[sandbox] max_memory` key and the refusal before a local create.
+- Reading `/proc/meminfo`.
+
+## Out of scope
+
+- Showing the budget in `sandbox status` or `doctor`.
+- Stopping idle sandboxes to make room.
+
+## Update Log
+
+<!-- entries appended below this line -->

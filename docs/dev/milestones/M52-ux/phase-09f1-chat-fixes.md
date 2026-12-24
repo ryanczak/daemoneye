@@ -1,7 +1,7 @@
 # Phase 09f1: chat-fixes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** done
 **Depends on:** 09e
 **Estimated diff:** ~350 lines
 **Tags:** language=rust, kind=fix, size=m
@@ -120,3 +120,32 @@ Work on 09f1 has begun. Breakdown of steps, in the doc's edit order:
 ### Update — 2026-12-24 01:10 (architect: run stopped, item 2 moved out)
 
 The PE stopped the first run at turn 65 to redesign the chat sandbox default (one sandbox shared by foreground and background commands, a configurable `chat` profile, and a cap on how many sandboxes the host runs). That work moves to a later phase. Its key, tests and criterion are taken out of this doc. Steps 1 and 2 are committed. Continue at step 3: the running line, then the in-turn pushes.
+
+### Update — 2026-12-24 02:20 (takeover, architect)
+
+The second run hard-failed after 100 read-only turns, with no edits: the read-paralysis pattern. The architect took the last two steps over.
+- **The running line.** `RunningTool::live_styled` returns the styled line: the name and ` (` / `)` in `palette.red()` (bold), the elapsed time `Color::White`. `live_parts` keeps the cut rule: the name is cut with `…`, and the bracketed time never is. `live_line` (the text) is test-only now. `RatatuiRenderer::draw_spinner_line` draws the spinner frame and then the line, through the same row drawer as `draw_spinner`. The existing tests now expect `(<elapsed>)`.
+- **In-turn pushes.**
+  - `PushQueue` (`chat_presence.rs`) wraps the presence receiver, with a held queue. `recv` returns a held push first. `drain_in_turn` takes every waiting push and applies it through `apply_in_turn`: counters and alerts update the model; text, wake and approvals are held.
+  - Approvals are held rather than applied, a deviation from the Design. The prompt commits a YOLO notice with them, which must not land mid-turn, and the bar's grants are pushed again after each turn.
+  - `ParkedPresence::pushes` returns the queue. `ChatTurnIo` and `RatatuiQueryCtx` carry it (`None` for `ask` and the greeting turn). `ask_with_session_ratatui` drains it at the top of every pass of its loop.
+- **`/shells`.** With every shell exited, it says `no live shells — the agent opens one when it runs a command`.
+- **CLAUDE.md.** The `background_lines.rs` row now says `bg:`, and that the lines follow the daemon's counters during a turn.
+
+Mutations, each run and then restored. Each named test failed:
+1. Drop `bg: ` from the overflow line: `background_lines_start_with_bg` (`test result: FAILED. 0 passed; 1 failed`).
+2. `apply_in_turn` ignores a counters push: `a_turn_applies_counters_and_holds_a_wake` (same).
+3. The elapsed span drawn red: `live_line_colours_the_duration_white_in_red_brackets` (same).
+4. `PushQueue::recv` pops the newest held push: `a_turn_applies_counters_and_holds_a_wake` (same).
+
+Checks:
+- The criterion prints `4`.
+- All four gates are green (lib 5022).
+- The real HOME is unchanged since `marker09f1`.
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** none. One run was stopped by the PE for the redesign, and one hard-failed (`NoProgressStall`); the architect took over.
+- **Executor:** GLM-5.3-Flash for `bg:` and `/shells`; Claude Code (direct) for the rest.
+- **Scope deviations:** the chat sandbox default moved out to 09f3 (PE). Approvals pushes are held in a turn, not applied.

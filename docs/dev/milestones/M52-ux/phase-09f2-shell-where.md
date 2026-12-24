@@ -2,7 +2,7 @@
 
 **Milestone:** M52 — UX and quality of life
 **Status:** todo
-**Depends on:** 09f1
+**Depends on:** 09f4
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=fix, size=m
 
@@ -18,7 +18,7 @@ The PE decided that a sandbox shell reads like a remote host, `<user>@sbx-<profi
 
 1. **One label function.** In `src/daemon/executor/shell_label.rs`, add `sandbox_where_label(user, place, shell)`, which returns `<user>@sbx-<place>:<shell>`, or `…:new` when no shell is picked, as `shell_where_label` does. The parts are:
    - **user**: the sandbox profile's `user` key when it sets one, else `agent` (sbx's default user);
-   - **place**: the profile name the shell was opened from. A chat sandbox (`de-chat-*`) is `chat`. A sandbox with no known profile uses its sandbox name.
+   - **place**: the profile name the shell was opened from. A chat sandbox (`de-chat-*`) is the `[sandbox] chat_profile` name (default `chat`). A sandbox with no known profile uses its sandbox name.
 
    Then add one function that builds a shell's label from its registry record and the running config:
    - a sandbox shell, through `sandbox_where_label`;
@@ -28,7 +28,7 @@ The PE decided that a sandbox shell reads like a remote host, `<user>@sbx-<profi
    Both callers below use that one function, and nothing else builds a shell label.
 2. **Chat history.**
    - `build_shell_label` (`dispatch_foreground.rs`) uses the function, so a foreground command in a sandbox shell is titled `agent@sbx-dev:s5`, never `sandbox:…`.
-   - `dispatch_background.rs` sends a label on its gate call: `agent@sbx-chat:new` when the command runs in the chat sandbox (`chat_sandbox_enabled`, which since 09f1 honours `[sandbox] chat_background`), else the local label with `:new`. A `wait: false` on a configured host uses that host's label with `:new`.
+   - `dispatch_background.rs` sends a label on its gate call: `agent@sbx-chat:new` when the command runs in the chat sandbox (`chat_sandbox_enabled`, which since 09f3 honours `[sandbox] chat`), else the local label with `:new`. A `wait: false` on a configured host uses that host's label with `:new`.
 3. **The shell list.** `ShellInfo` (`src/ipc_types.rs`) gains `where_label: Option<String>`, with `#[serde(default)]` (a defaulted field, so no protocol bump). `handle_shell_list` (`daemon/server/shells.rs`) fills it from the same function. An exited shell still gets its label.
 4. **`top`.** Every shell row in `top_screen.rs` leads with `where_label` in place of the bare id, falling back to the id when the label is `None` (an older daemon):
    - the Working rows: busy, idle, and the program line;
@@ -77,7 +77,7 @@ Commit after each step that builds.
 
 - `sandbox_where_label_reads_like_a_host`: no user and place `dev` with `s20` gives `agent@sbx-dev:s20`; user `dev` gives `dev@sbx-dev:s20`; no shell gives `agent@sbx-dev:new`.
 - `a_sandbox_shell_label_names_the_sandbox` (existing, changed): a sandbox shell with profile `dev` is titled `agent@sbx-dev:<id>`. One with no profile in a `de-chat-*` sandbox is `agent@sbx-chat:<id>`. A profile with `user = "dev"` gives `dev@sbx-…`.
-- `a_background_command_panel_names_where_it_runs`: the `wait: false` gate frame's `where_label` is `agent@sbx-chat:new` with the sandbox enabled and `chat_background` on. With `chat_background = false`, it ends `:new` and has no `sbx-`.
+- `a_background_command_panel_names_where_it_runs`: the `wait: false` gate frame's `where_label` is `agent@sbx-chat:new` with the sandbox enabled and `[sandbox] chat` on. With `chat = false`, it ends `:new` and has no `sbx-`.
 - `shell_list_names_where_each_shell_runs`: `handle_shell_list`'s rows carry `where_label`. A local shell's contains `@` and ends `:<id>`. A sandbox shell with profile `dev` is `agent@sbx-dev:<id>`.
 - `top_rows_name_where_a_shell_runs`: a busy local shell and an idle sandbox shell. Their Working rows contain their `where_label`s. A shell with `where_label: None` leads with its id. A blocked program's NEEDS YOU item names the label. Every target is still `Target::Shell(<id>)`.
 
