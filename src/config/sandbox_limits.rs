@@ -25,7 +25,7 @@ impl<'de> Deserialize<'de> for MaxMemory {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         const EXPECTING: &str = "expected \"auto\" or a size such as \"8GiB\"";
         struct Visitor;
-        impl<'de> serde::de::Visitor<'_> for Visitor {
+        impl serde::de::Visitor<'_> for Visitor {
             type Value = MaxMemory;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(EXPECTING)

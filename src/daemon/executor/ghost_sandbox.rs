@@ -1857,19 +1857,18 @@ mod tests {
             msg.starts_with("sandbox unavailable:"),
             "the refusal is operator-facing: {msg}"
         );
-        let create_at = calls
-            .lock()
-            .unwrap()
-            .iter()
-            .position(|argv| argv.first().map(String::as_str) == Some("create"));
-        let recorded = calls.lock().unwrap();
-        let create_at = create_at.unwrap_or(recorded.len());
-        assert!(
-            !recorded[create_at..]
+        let late: Vec<Vec<String>> = {
+            let recorded = calls.lock().unwrap();
+            let at = recorded
                 .iter()
-                .any(|argv| argv.contains(&third)),
+                .position(|argv| argv.first().map(String::as_str) == Some("create"))
+                .unwrap_or(recorded.len());
+            recorded[at..].to_vec()
+        };
+        assert!(
+            !late.iter().any(|argv| argv.contains(&third)),
             "no create reached the runner after the refusal: {:?}",
-            recorded
+            late
         );
 
         // Reusing the recorded sandbox is not a new create: never refused.

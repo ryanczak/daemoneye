@@ -1009,6 +1009,37 @@ mod tests {
     }
 
     #[test]
+    fn max_memory_is_applied_by_reload() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n");
+        let start = Config::load().expect("start config");
+        assert_eq!(
+            start.sandbox.max_memory,
+            crate::config::MaxMemory::Auto,
+            "the key starts at its auto default"
+        );
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+        write_config("[sandbox]\nenabled = false\nmax_memory = \"8GiB\"\n");
+        let report = handle.reload();
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert!(
+            report.applied.contains(&"sandbox.max_memory".to_string()),
+            "`sandbox.max_memory` is applied: {:?}",
+            report.applied
+        );
+        assert!(
+            report.restart_required.is_empty(),
+            "a live key never asks for a restart: {:?}",
+            report.restart_required
+        );
+        assert_eq!(
+            handle.current().sandbox.max_memory,
+            crate::config::MaxMemory::Sized(8 * 1024 * 1024 * 1024),
+            "the budget followed the swap"
+        );
+    }
+
+    #[test]
     fn reload_live_profile_applies_without_restart() {
         let (_guard, _home) = crate::test_home();
         write_config("[sandbox]\nenabled = false\n");
