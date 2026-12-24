@@ -1,7 +1,7 @@
 # Phase 09f1: chat-fixes
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09e
 **Estimated diff:** ~350 lines
 **Tags:** language=rust, kind=fix, size=m
@@ -114,3 +114,14 @@ The live check (a `wait: false` started mid-turn shows its `bg:` line while a fo
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 00:54 (started)
+
+Work on 09f1 has begun. Breakdown of steps, in the doc's edit order:
+
+1. `bg: ` prefix on `background_lines` (`src/cli/background_lines.rs`), prefix never cut, tests updated.
+2. `/shells` shows only live shells (`render_shell_list` in `slash.rs`); exited rows and the `exited … ago` state text go.
+3. `RunningTool::live_line` returns a styled `Line<'static>`: red name, red ` (`, white elapsed, red `)`.
+4. `[sandbox] chat_background` (`bool`, default `true`, serde default fn, hand-written `Default`), wired through `chat_sandbox_enabled`, live on reload; config reference re-blessed.
+5. In-turn presence handling: `ChatTurnIo` carries the presence receiver; the ask loop selects on it; a pure in-turn function applies `Counters`/`Alerts`/`Approvals` to the status model and holds `Text`/`Wake` for the prompt.
+6. CLAUDE.md: `background_lines.rs` row and the Sandbox section's "Chat `wait: false`" bullet.
