@@ -120,3 +120,71 @@ The live check (a small `max_memory` refusing a second sandbox with the reason, 
 5. The check in `create_with` (skipping `de-cloud-*` and cloud profiles) and at
    `sbx_trial`'s create; tests against the fake runners.
 6. `CLAUDE.md`: a module row and a Sandbox-section line.
+
+### Update — 2026-12-24 (end-to-end verification)
+
+**Environment note:** the sandboxed toolchain blocked cargo (rustup could
+not pick a toolchain under the throwaway HOME) until a settings.toml was
+seeded there; a duplicate toolchain download filled /tmp and tripped the
+tmpfs per-user quota, which showed up as `Disk quota exceeded` in the
+isolation tests until the duplicates were cleared. The gates below ran
+against the project's default toolchain (rustc 1.100.1, stable), with
+`HOME=/tmp/de-phase09f4` on every cargo command — the real `~/.daemoneye`
+was never touched.
+
+**Criterion 1 — the seven tests pass:**
+
+```
+$ DAEMONEYE_BLESS_REFERENCE= cargo test --lib --bins -- \
+    auto_is_half_the_host_memory max_memory_reads_auto_or_a_size \
+    a_create_over_the_budget_is_refused ensure_sandbox_refuses_over_budget_before_create \
+    a_removed_sandbox_frees_its_memory a_cloud_create_is_not_counted \
+    max_memory_is_applied_by_reload ... | grep -E 'test result: ok. [1-9]' | awk '{s+=$4} END {print s}'
+7
+```
+Positive control: `a_create_over_the_budget_is_refused` asserts both the
+exact-fit pass and the over-budget refusal in one test, so a check that
+never ran could not print 7 (mutation 1 below proves the negative arm
+fails when the comparison is broken).
+
+**Criterion 2 — the reference names the key:**
+
+```
+$ grep -c 'max_memory' assets/memory/knowledge/config-reference.md
+1
+```
+and the row reads: `sandbox.max_memory | MaxMemory | auto | reload | The
+total memory the daemon's running local sandboxes may hold…`
+
+**Criterion 3 — the four gates:**
+
+```
+cargo fmt --all            → clean (exit 0)
+cargo build                → Finished `dev` profile, 0 new warnings
+cargo clippy --all-targets --all-features -- -D warnings → 0 errors
+cargo test                 → passed: 5222  failed: 0
+```
+
+**Mutations (each run, then restored; `git diff --stat` verified clean
+after each):**
+
+```
+1. `<=` → `<` in check_budget (an exact fit judged wrongly):
+   test result: FAILED. 0 passed; 1 failed (a_create_over_the_budget_is_refused)
+2. check skipped in create_with:
+   test result: FAILED. 0 passed; 1 failed (ensure_sandbox_refuses_over_budget_before_create)
+3. the created-set record never dropped at teardown:
+   test result: FAILED. 0 passed; 1 failed (a_removed_sandbox_frees_its_memory)
+```
+
+On mutation 3: dropping only the memory-map entry is not observable
+through the test, because `running_memory` derives the running set from
+the created set (a sandbox out of `created` is not held, whatever its
+memory record says). The mutation that makes the test fail — and the one
+that matters — is never dropping the created-set record at teardown.
+The memory-map removal stays in the code: it keeps `state.memory` from
+accumulating dead entries for names whose record was replaced.
+
+**Phase-end-to-end:** the live check (a small `max_memory` refusing a
+second sandbox, freeing after `stop_sandbox`) is phase 11's, per this
+phase's End-to-end verification section.
