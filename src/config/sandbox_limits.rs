@@ -7,6 +7,68 @@ use crate::config::ByteSize;
 use crate::config::diagnostic::Severity;
 use serde::{Deserialize, Serialize};
 
+/// The sandbox memory budget (`[sandbox] max_memory`, M52 09f4): the total
+/// memory the daemon's running local sandboxes may hold. `"auto"` — the
+/// default — is half the host's RAM (`/proc/meminfo`'s `MemTotal`); a size
+/// such as `"8GiB"` pins it. Anything else is a load error naming both
+/// forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MaxMemory {
+    /// Half the host's RAM, read at each create.
+    #[default]
+    Auto,
+    /// A fixed budget, in bytes.
+    Sized(u64),
+}
+
+impl<'de> Deserialize<'de> for MaxMemory {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        const EXPECTING: &str = "expected \"auto\" or a size such as \"8GiB\"";
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'_> for Visitor {
+            type Value = MaxMemory;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(EXPECTING)
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                if text == "auto" {
+                    return Ok(MaxMemory::Auto);
+                }
+                text.parse::<ByteSize>()
+                    .map(|size| MaxMemory::Sized(size.get()))
+                    .map_err(|_| E::custom(format!("`{text}`: {EXPECTING}")))
+            }
+        }
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
+impl Serialize for MaxMemory {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            MaxMemory::Auto => serializer.serialize_str("auto"),
+            MaxMemory::Sized(bytes) => {
+                serializer.serialize_str(&ByteSize::from_bytes(*bytes).to_string())
+            }
+        }
+    }
+}
+
+impl schemars::JsonSchema for MaxMemory {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "MaxMemory".into()
+    }
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "The total memory the daemon's running local sandboxes \
+                            may hold: \"auto\" (half the host's RAM) or a size \
+                            such as \"8GiB\"",
+            "type": "string",
+            "pattern": "^(auto|[0-9]+(B|KiB|MiB|GiB|TiB))$"
+        })
+    }
+}
+
 /// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]

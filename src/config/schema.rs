@@ -707,6 +707,7 @@ secret = { env = "DE_SCHEMA_W" }
             "sandbox.script_profile",
             "sandbox.chat",
             "sandbox.chat_profile",
+            "sandbox.max_memory",
             "ai.role",
             "models.default.api_key",
             "limits.total_tool_calls_per_turn",

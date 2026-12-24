@@ -1,7 +1,7 @@
 # Phase 09f4: sandbox-budget
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09f3
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -101,3 +101,22 @@ The live check (a small `max_memory` refusing a second sandbox with the reason, 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 03:20 (started)
+
+**Breakdown of the steps** (edit order from the Design):
+1. `src/daemon/executor/sbx_budget.rs`: the budget function (`auto` = half of
+   `MemTotal` from the meminfo text; unreadable text = 4 × `[sandbox.limits] memory`),
+   the pure check, and the memory amount of a local create from profile/limits.
+2. `src/config/sandbox_limits.rs`: the `MaxMemory` key type (`"auto"` or a size;
+   anything else is a load error naming both forms) with its doc comment.
+3. `src/config/sandbox.rs`: the `max_memory` field only (file is at its 981
+   allowlist count, offset by moving the doc comment out); `Default` in
+   `sandbox_chat.rs`; the live-override arm in `handle.rs` and the two key-list
+   tests; re-bless `config-reference.md`.
+4. `SandboxState` (`ghost_sandbox.rs`) records each local sandbox's memory at
+   create, drops it on teardown; adopted-but-unrecorded sandboxes count at
+   `[sandbox.limits] memory`.
+5. The check in `create_with` (skipping `de-cloud-*` and cloud profiles) and at
+   `sbx_trial`'s create; tests against the fake runners.
+6. `CLAUDE.md`: a module row and a Sandbox-section line.

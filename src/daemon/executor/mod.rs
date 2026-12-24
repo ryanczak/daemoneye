@@ -38,6 +38,7 @@ pub(crate) mod knowledge;
 mod mutation_events_tests;
 mod route;
 pub mod sbx;
+pub mod sbx_budget;
 pub mod sbx_clone;
 pub mod sbx_cloud_ledger;
 pub mod sbx_fit;

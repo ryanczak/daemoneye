@@ -349,6 +349,7 @@ fn apply_live_override(path: &str, held: &mut Config, fresh: &Config) -> bool {
         }
         "sandbox.chat" => held.sandbox.chat = fresh.sandbox.chat,
         "sandbox.chat_profile" => held.sandbox.chat_profile = fresh.sandbox.chat_profile.clone(),
+        "sandbox.max_memory" => held.sandbox.max_memory = fresh.sandbox.max_memory,
         _ => return false,
     }
     true
@@ -948,6 +949,7 @@ mod tests {
             vec![
                 "sandbox.chat".to_string(),
                 "sandbox.chat_profile".to_string(),
+                "sandbox.max_memory".to_string(),
                 "sandbox.profile".to_string(),
                 "sandbox.script_profile".to_string(),
                 "webhook.secret".to_string(),

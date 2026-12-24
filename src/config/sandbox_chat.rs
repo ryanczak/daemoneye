@@ -36,6 +36,7 @@ impl Default for SandboxConfig {
             script_profile: None,
             chat: default_chat(),
             chat_profile: default_chat_profile(),
+            max_memory: Default::default(),
         }
     }
 }
