@@ -1,7 +1,7 @@
 # Phase 09f4: sandbox-budget
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 09f3
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -188,3 +188,154 @@ accumulating dead entries for names whose record was replaced.
 **Phase-end-to-end:** the live check (a small `max_memory` refusing a
 second sandbox, freeing after `stop_sandbox`) is phase 11's, per this
 phase's End-to-end verification section.
+
+### Update — 2026-12-24 08:50 (complete, server-authored)
+
+**Summary:** Phase 09f4 (sandbox-budget) is implemented and committed; the working tree is clean and the phase doc's status remains `in-progress` for the server's completion tail.
+
+**What I built** (in the doc's edit order, one commit per step that built):
+1. **The budget module** `src/daemon/executor/sbx_budget.rs` — `budget_bytes` (auto = half of `MemTotal` from the meminfo text the caller reads; unreadable text = 4 × `[sandbox.limits] memory`), `mem_total_bytes` (kB column), `create_memory` (profile's `memory`, else the limits), `check_budget` (pure, `<=` so an exact fit passes), `create_refusal` (skips cloud profiles and `de-cloud-*` names), `running_memory` (each created local sandbox with its recorded memory; an unrecorded adopted one at the limits), `refuse_over_budget` (the one-call form `create_with` uses) and the refusal sentence naming the budget, the memory in use, the running sandboxes with sizes, and `stop_sandbox`/`remove_sandbox`.
+2. **The key** `MaxMemory` in `src/config/sandbox_limits.rs` (`"auto"` default or a size via the existing `ByteSize` parser, anything else a load error naming both forms; serde + JsonSchema), the `max_memory` field on `SandboxConfig` (sandbox.rs stayed at its allowlisted 981 by shortening the field's doc), the hand-written `Default` arm, the live-override arm in `handle.rs`, the two exact-list tests, and the re-blessed `config-reference.md`.
+3. **The record** — `SandboxState.memory` records each local sandbox at a successful create and drops at `forget_and_teardown` and the stop/remove path; a stopped or removed sandbox frees its headroom.
+4. **The checks** — in `create_with` before any sbx argv, and in `sbx_trial`'s create (the trial's run functions take the sandbox state; `dispatch_fit` split its tail into `run_logged` to stay under its function cap).
+5. **CLAUDE.md** — a row for `sbx_budget.rs` and a Sandbox-section bullet.
+
+**Deviations / notes for review**
+- `create_with` is not under a lifecycle lock itself for ghost/chat/run/shell creates — the lock is taken by the callers (`ensure_chat_sandbox`, `open_sandbox_shell_with`, and the reapers), which is what serialises the check; the trial create is its own path. An `ensure_sandbox` reuse (`created` hit) returns before the check, as the spec requires.
+- Mutation 3 as literally written (dropping only the memory-map entry) is unobservable because `running_memory` derives the running set from the created set; the failing mutation is never dropping the created-set record at teardown, which is what I pasted. The memory-map drop stays (it stops dead entries accumulating).
+- Environment: cargo needed a rustup settings.toml seeded under the throwaway HOME, and a duplicate toolchain download filled /tmp to its per-user quota (the isolation tests failed with `Disk quota exceeded` until cleared). All gates ran against the project's default toolchain with `HOME=/tmp/de-phase09f4`; the real `~/.daemoneye` was never touched.
+
+**End-to-end verification** — criterion script prints `7`; `grep -c 'max_memory' assets/memory/knowledge/config-reference.md` prints `1` (row present, reload class `reload`); fmt/build/clippy (0 errors)/test all green (lib 5038 passed; full suite 5222 passed, 0 failed); the three mutations each flip their named test to `FAILED` and were restored with `git diff --stat` clean. The live sandbox check is phase 11's, per the phase doc.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test every_case_names_a_real_tool_or_group ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (2936320): No such process
+kill: (-2937028): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +6 -1
+- `assets/memory/knowledge/config-reference.md` — +5 -0
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-09f4-sandbox-budget.md` — +88 -1
+- `src/config/handle.rs` — +33 -0
+- `src/config/sandbox.rs` — +8 -0
+- `src/config/sandbox_chat.rs` — +1 -0
+- `src/config/sandbox_limits.rs` — +62 -0
+- `src/config/schema.rs` — +1 -0
+- `src/config/units.rs` — +21 -21
+- `src/daemon/executor/dispatch_fit.rs` — +27 -3
+- `src/daemon/executor/dispatch_sandboxes/dispatch_sandbox_manage.rs` — +7 -1
+- `src/daemon/executor/ghost_sandbox.rs` — +215 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/sbx_budget.rs` — +182 -0
+- `src/daemon/executor/sbx_budget_tests.rs` — +132 -0
+- `src/daemon/executor/sbx_lifecycle.rs` — +1 -0
+- `src/daemon/executor/sbx_trial.rs` — +38 -2
+
+**Commit:** 4ecb282f6fdbe2a77231e9f7c818a08484dd3667
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
