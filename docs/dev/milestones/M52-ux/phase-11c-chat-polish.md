@@ -1,7 +1,7 @@
 # Phase 11c: chat-polish
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 11b (done)
 **Estimated diff:** ~120 lines
 **Tags:** language=rust, kind=fix, size=s
@@ -98,3 +98,132 @@ the production line it pins is broken, so a green run means the line is live.
   profile … in 23.16s`.
 - `cargo test` → `total passed: 5249 failed: 0` (18 suites, all `ok`; includes
   `tests/hygiene.rs` line-cap checks).
+
+### Update — 2026-12-24 21:23 (complete, server-authored)
+
+**Summary:** Both findings are fixed. `run_greeting_turn` now calls `sb.begin_turn`/`sb.end_turn` exactly as an ordinary turn does (via the same `StatusModel` seam, no `turn` bump — the daemon counts the greeting), so the bar reads Working during the greeting and Idle (or DaemonDown on a failed ask) afterwards. The banner subtitle is now `AI AGENCY, ON YOUR TERMS, AT SCALE` (a `TAGLINE` const in `chat.rs`), left out entirely when the pane is too narrow for the padded line, and the README title is `# DaemonEye: AI agency, on your terms, at scale`. `grep -rn 'AGENTIC OPERATOR\|Agentic Operator' src README.md` finds nothing.
+
+**Notes for review:**
+- The state test pins the greeting through a small `greet_turn_bar` helper in `chat_loop.rs` that wraps the same `begin_turn`/`end_turn` pair the production path calls inline (returning mid/end state so it's observable without a socket); `run_greeting_turn` still drives the pair directly, so deleting its `begin_turn` leaves the test as the only guard. Flagging this in case you'd rather the production path call the helper itself.
+- One deviation from a naive reading of the design: the failed-ask greeting now prints "Could not reach the daemon" without the error detail (the error string is consumed to compute `reached_daemon`), matching the shape of an ordinary turn's error path.
+- End-to-end verification is in the phase doc's Update Log: per-test mutations each failed with the expected output, the pinned-literal greps are quoted, and all four gates passed (`cargo test`: 5249 passed, 0 failed, including `tests/hygiene.rs`). Phase doc status left at `in-progress`; no `(complete)` entry written. Commit `cc9b90dd`, tree clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.24s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+rror ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 5 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (60506): No such process
+kill: (-61200): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-11c-chat-polish.md` — +48 -1
+- `src/cli/commands/chat.rs` — +52 -7
+- `src/cli/commands/chat_loop.rs` — +68 -10
+
+**Commit:** cc9b90ddbe39c56d59dbd2dc15383d4d4769e7fd
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
