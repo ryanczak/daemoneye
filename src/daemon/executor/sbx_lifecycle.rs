@@ -190,9 +190,7 @@ pub fn profile_for(
     cfg: &crate::config::SandboxConfig,
     name: Option<&str>,
 ) -> crate::config::SandboxProfile {
-    name.and_then(|n| cfg.profile.get(n))
-        .cloned()
-        .unwrap_or_default()
+    cfg.profile_or_default(name)
 }
 
 /// Is `sbx` usable here? Runs the probes in order — the version probe, then

@@ -24,6 +24,7 @@ pub mod reference;
 pub mod roles;
 mod runtime_tree;
 mod sandbox;
+mod sandbox_chat;
 pub mod sandbox_env;
 pub mod sandbox_limits;
 pub mod sandbox_mount;
@@ -61,6 +62,7 @@ pub use roles::{
 };
 pub use runtime_tree::*;
 pub use sandbox::*;
+pub use sandbox_chat::*;
 pub use sandbox_mount::*;
 pub use schema::config_schema;
 pub use secret::Secret;

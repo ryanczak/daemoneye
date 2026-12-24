@@ -152,6 +152,30 @@ async fn read_egress_is_none_on_failure() {
 }
 
 #[test]
+fn the_builtin_chat_profile_uses_the_proxy() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    assert!(
+        matches!(
+            profile_for(&cfg, Some("chat")).network,
+            crate::config::SandboxNetwork::Proxy(_)
+        ),
+        "with no [sandbox.profile.chat], the built-in reaches the network through the proxy"
+    );
+    assert_eq!(
+        profile_for(&cfg, Some("other")).network,
+        crate::config::SandboxNetwork::None,
+        "an undefined other name is still the default profile"
+    );
+    cfg.profile
+        .insert("chat".to_string(), crate::config::SandboxProfile::default());
+    assert_eq!(
+        profile_for(&cfg, Some("chat")).network,
+        crate::config::SandboxNetwork::None,
+        "a defined [sandbox.profile.chat] replaces the built-in whole"
+    );
+}
+
+#[test]
 fn profile_for_defaults_to_no_egress() {
     let cfg = default_config();
     assert_eq!(

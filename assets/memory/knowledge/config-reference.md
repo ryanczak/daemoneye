@@ -350,6 +350,8 @@ a refused set refuses the sandbox.
 
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
+| `sandbox.chat` | boolean | `true` | reload | Whether a chat session's commands run in its one chat sandbox: foreground commands in a shell inside it, `wait: false` commands in a dedicated shell inside the same sandbox. `false` runs both on the host. Default: true. Live. Used only while `enabled` is on. |
+| `sandbox.chat_profile` | string | `chat` | reload | The `[sandbox.profile.<name>]` a chat sandbox is built from. Default: "chat" — with no `[sandbox.profile.chat]` defined, a built-in profile applies (the default profile with `network = "proxy"`). A cloud profile is an error: chat sandboxes are always local. Live. |
 | `sandbox.enabled` | boolean | `false` | restart | Master feature flag. Default: false — behaviour is unchanged until set. |
 | `sandbox.limits.cpus` | number | `2.0` | restart | CPU quota (`--cpus`). Default: 2.0. |
 | `sandbox.limits.memory` | `ByteSize` | `1GiB` | restart | Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create. Default: "1GiB". |

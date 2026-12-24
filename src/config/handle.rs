@@ -347,6 +347,8 @@ fn apply_live_override(path: &str, held: &mut Config, fresh: &Config) -> bool {
         "sandbox.script_profile" => {
             held.sandbox.script_profile = fresh.sandbox.script_profile.clone()
         }
+        "sandbox.chat" => held.sandbox.chat = fresh.sandbox.chat,
+        "sandbox.chat_profile" => held.sandbox.chat_profile = fresh.sandbox.chat_profile.clone(),
         _ => return false,
     }
     true
@@ -944,6 +946,8 @@ mod tests {
         assert_eq!(
             live_overrides(),
             vec![
+                "sandbox.chat".to_string(),
+                "sandbox.chat_profile".to_string(),
                 "sandbox.profile".to_string(),
                 "sandbox.script_profile".to_string(),
                 "webhook.secret".to_string(),
@@ -970,6 +974,35 @@ mod tests {
         assert!(
             !hold_section("ai", &mut held.clone(), &Config::default()),
             "`ai` is live, not held"
+        );
+    }
+
+    #[test]
+    fn chat_keys_are_applied_by_reload() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n");
+        let start = Config::load().expect("start config");
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+        write_config("[sandbox]\nenabled = false\nchat = false\nchat_profile = \"work\"\n");
+        let report = handle.reload();
+        assert!(report.error.is_none(), "{:?}", report.error);
+        for key in ["sandbox.chat", "sandbox.chat_profile"] {
+            assert!(
+                report.applied.contains(&key.to_string()),
+                "`{key}` is applied: {:?}",
+                report.applied
+            );
+        }
+        assert!(
+            report.restart_required.is_empty(),
+            "{:?}",
+            report.restart_required
+        );
+        let now = handle.current();
+        assert!(!now.sandbox.chat, "chat followed the swap");
+        assert_eq!(
+            now.sandbox.chat_profile, "work",
+            "chat_profile followed the swap"
         );
     }
 

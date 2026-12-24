@@ -28,9 +28,10 @@ fn last_used() -> &'static std::sync::Mutex<HashMap<String, u64>> {
     &super::ghost_sandbox::test_sandboxes().last_used
 }
 
-/// True when `[sandbox]` is enabled.
+/// True when a chat's commands run in its chat sandbox: `[sandbox]` is
+/// enabled and `[sandbox] chat` is on.
 pub fn chat_sandbox_enabled(cfg: &crate::config::SandboxConfig) -> bool {
-    cfg.enabled
+    cfg.enabled && cfg.chat
 }
 
 /// Make sure the chat session's sandbox exists and stamp it as just used.
@@ -53,7 +54,7 @@ pub async fn ensure_chat_sandbox(
         cfg,
         super::sbx::SandboxKind::Chat,
         session,
-        None,
+        Some(cfg.chat_profile.as_str()),
         None,
     )
     .await?;
@@ -193,22 +194,30 @@ mod tests {
     }
 
     #[test]
-    fn chat_sandbox_enabled_only_for_enabled_sbx() {
-        let enabled_sbx = crate::config::SandboxConfig {
+    fn chat_sandbox_follows_the_chat_key() {
+        let on = crate::config::SandboxConfig {
             enabled: true,
             ..Default::default()
         };
         assert!(
-            chat_sandbox_enabled(&enabled_sbx),
-            "enabled is the gate for the sandboxed chat background path"
+            chat_sandbox_enabled(&on),
+            "enabled alone sandboxes the chat"
         );
-
-        let disabled_sbx = crate::config::SandboxConfig {
+        let off = crate::config::SandboxConfig {
+            enabled: true,
+            chat: false,
+            ..Default::default()
+        };
+        assert!(
+            !chat_sandbox_enabled(&off),
+            "chat = false keeps the chat on the host"
+        );
+        let disabled = crate::config::SandboxConfig {
             enabled: false,
             ..Default::default()
         };
         assert!(
-            !chat_sandbox_enabled(&disabled_sbx),
+            !chat_sandbox_enabled(&disabled),
             "sandbox disabled means every command stays on the host"
         );
     }

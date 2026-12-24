@@ -194,7 +194,7 @@ pub(super) async fn start_background_sandboxed(
         |shell_id| {
             let (rows, cols) = crate::shell::spawn_size();
             let s = sandbox.clone();
-            let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg, None);
+            let exec = crate::shell::sbx::ExecOpts::for_profile_name(&cfg, Some(&cfg.chat_profile));
             async move { crate::shell::spawn_sbx_host(shell_id, &s, None, &exec, rows, cols).await }
         },
     )

@@ -3,7 +3,40 @@
 //! checks the lifecycle keys. Each problem is one message plus its
 //! severity; the caller decides what to do with it. Pure.
 
+use crate::config::ByteSize;
 use crate::config::diagnostic::Severity;
+use serde::{Deserialize, Serialize};
+
+/// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxLimits {
+    /// Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number
+    /// of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create.
+    /// Default: "1GiB".
+    #[serde(default = "default_sandbox_limits_memory")]
+    pub memory: ByteSize,
+    /// CPU quota (`--cpus`). Default: 2.0.
+    #[serde(default = "default_sandbox_limits_cpus")]
+    pub cpus: f64,
+}
+
+fn default_sandbox_limits_memory() -> ByteSize {
+    ByteSize::from_bytes(1024 * 1024 * 1024)
+}
+
+fn default_sandbox_limits_cpus() -> f64 {
+    2.0
+}
+
+impl Default for SandboxLimits {
+    fn default() -> Self {
+        Self {
+            memory: default_sandbox_limits_memory(),
+            cpus: default_sandbox_limits_cpus(),
+        }
+    }
+}
 
 /// One profile's limit problems, as `(key, message, severity)` triples in
 /// `memory`, `cpus` order. Both are Errors: a bad value would fail the

@@ -2,38 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ByteSize, ConfigDuration};
-
-/// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxLimits {
-    /// Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number
-    /// of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create.
-    /// Default: "1GiB".
-    #[serde(default = "default_sandbox_limits_memory")]
-    pub memory: ByteSize,
-    /// CPU quota (`--cpus`). Default: 2.0.
-    #[serde(default = "default_sandbox_limits_cpus")]
-    pub cpus: f64,
-}
-
-fn default_sandbox_limits_memory() -> ByteSize {
-    ByteSize::from_bytes(1024 * 1024 * 1024)
-}
-
-fn default_sandbox_limits_cpus() -> f64 {
-    2.0
-}
-
-impl Default for SandboxLimits {
-    fn default() -> Self {
-        Self {
-            memory: default_sandbox_limits_memory(),
-            cpus: default_sandbox_limits_cpus(),
-        }
-    }
-}
+use super::ConfigDuration;
+pub use super::sandbox_limits::SandboxLimits;
 
 /// How a profile's sandbox may reach the network (`network`). `None` (the
 /// default) denies all egress; `Proxy` narrows the operator's global sbx
@@ -574,7 +544,7 @@ fn env_name_is_valid(name: &str) -> bool {
 /// `source`; a `cloud = { … }` table runs the profile in the Docker cloud.
 /// Set secrets with `--sandbox <name>` before `create`; a missing env var or
 /// a refused set refuses the sandbox.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxConfig {
     /// Master feature flag. Default: false — behaviour is unchanged until set.
@@ -598,6 +568,22 @@ pub struct SandboxConfig {
     #[schemars(extend("x-reload" = "live"))]
     #[schemars(extend("x-depends-on" = ["sandbox.profile.<name>", "sandbox.enabled"]))]
     pub script_profile: Option<String>,
+    /// Whether a chat session's commands run in its one chat sandbox:
+    /// foreground commands in a shell inside it, `wait: false` commands in a
+    /// dedicated shell inside the same sandbox. `false` runs both on the
+    /// host. Default: true. Live. Used only while `enabled` is on.
+    #[serde(default = "crate::config::sandbox_chat::default_chat")]
+    #[schemars(extend("x-reload" = "live"))]
+    #[schemars(extend("x-depends-on" = ["sandbox.enabled"]))]
+    pub chat: bool,
+    /// The `[sandbox.profile.<name>]` a chat sandbox is built from. Default:
+    /// "chat" — with no `[sandbox.profile.chat]` defined, a built-in profile
+    /// applies (the default profile with `network = "proxy"`). A cloud
+    /// profile is an error: chat sandboxes are always local. Live.
+    #[serde(default = "crate::config::sandbox_chat::default_chat_profile")]
+    #[schemars(extend("x-reload" = "live"))]
+    #[schemars(extend("x-depends-on" = ["sandbox.profile.<name>", "sandbox.enabled"]))]
+    pub chat_profile: String,
 }
 
 impl SandboxConfig {
@@ -681,6 +667,8 @@ impl SandboxConfig {
                 }
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
+                } else if message.contains("chat_profile") {
+                    KeyPath::new().key("sandbox").key("chat_profile")
                 } else if message.contains("limits.memory") {
                     KeyPath::new().key("sandbox").key("limits").key("memory")
                 } else if message.contains("cloud.ttl") {
@@ -700,6 +688,7 @@ impl SandboxConfig {
                 // Warning (mount and publish problems were handled above).
                 let severity = if message.contains("limits.memory")
                     || message.contains("a cloud sandbox needs a deadline")
+                    || message.contains("chat sandboxes are always local")
                     || publish_problems.iter().any(|(_, m)| *m == message)
                 {
                     Severity::Error
@@ -877,6 +866,7 @@ impl SandboxConfig {
                  scheduled scripts run on the default (local) profile"
             ));
         }
+        out.extend(self.chat_profile_warnings());
         let mut names: Vec<&String> = self.profile.keys().collect();
         names.sort();
         for name in names {
@@ -2037,4 +2027,48 @@ fn a_cloud_profile_with_a_user_is_a_config_error() {
         )],
         "the whole diagnostic list: {diagnostics:?}"
     );
+}
+
+#[test]
+fn chat_keys_default_on_and_chat() {
+    let built = SandboxConfig::default();
+    assert!(built.chat, "chat sandboxing is on by default");
+    assert_eq!(built.chat_profile, "chat");
+    let loaded: SandboxConfig = toml::from_str("enabled = true\n").expect("a minimal [sandbox]");
+    assert!(loaded.chat, "an absent key loads as on");
+    assert_eq!(loaded.chat_profile, "chat", "an absent key loads as chat");
+}
+
+#[test]
+fn a_cloud_chat_profile_is_an_error() {
+    let mut cfg = SandboxConfig {
+        chat_profile: "remote".into(),
+        ..Default::default()
+    };
+    cfg.profile.insert(
+        "remote".into(),
+        SandboxProfile {
+            cloud: Some(crate::config::CloudProfile::default()),
+            ..Default::default()
+        },
+    );
+    let at_key = |cfg: &SandboxConfig| {
+        cfg.diagnostics("config.toml")
+            .into_iter()
+            .find(|d| d.path.to_string() == "sandbox.chat_profile")
+            .map(|d| d.severity)
+    };
+    assert_eq!(
+        at_key(&cfg),
+        Some(crate::config::Severity::Error),
+        "a cloud chat profile"
+    );
+    cfg.chat_profile = "work".into();
+    assert_eq!(
+        at_key(&cfg),
+        Some(crate::config::Severity::Warning),
+        "an undefined chat profile falls back to the built-in"
+    );
+    cfg.chat_profile = "chat".into();
+    assert_eq!(at_key(&cfg), None, "the built-in name needs no definition");
 }
