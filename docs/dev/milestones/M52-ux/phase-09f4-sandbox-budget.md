@@ -1,7 +1,7 @@
 # Phase 09f4: sandbox-budget
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** in-progress (bounced: [bug-09f4-1](bugs/bug-09f4-1.md))
 **Depends on:** 09f3
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -75,6 +75,9 @@ Commit after each step that builds.
 
 - [ ] `cargo test --lib --bins -- auto_is_half_the_host_memory max_memory_reads_auto_or_a_size a_create_over_the_budget_is_refused ensure_sandbox_refuses_over_budget_before_create a_removed_sandbox_frees_its_memory a_cloud_create_is_not_counted max_memory_is_applied_by_reload 2>&1 | grep -E 'test result: ok. [1-9]' | awk '{s+=$4} END {print s}'` prints `7`. Run it once.
 - [ ] `grep -c 'max_memory' assets/memory/knowledge/config-reference.md` prints a number greater than `0`.
+- [ ] **Bug 09f4-1:** `cargo test --lib --bins -- a_create_reads_the_callers_sandbox_state a_stopped_sandbox_frees_its_memory two_creates_cannot_pass_on_the_same_headroom a_fit_trial_counts_against_the_budget the_refusal_names_the_budget_once 2>&1 | grep -E 'test result: ok. [1-9]' | awk '{s+=$4} END {print s}'` prints `5`. Run it once.
+- [ ] **Bug 09f4-1:** `grep -c 'state_default\|running_from_default' src/daemon/executor/sbx_budget.rs` prints `0`.
+- [ ] **Bug 09f4-1:** `git diff aa729a71 -- src/config/units.rs | wc -l` prints `0`.
 - [ ] All four gates are green: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test`.
 
 ## Mutations
@@ -83,6 +86,11 @@ Run each one, paste the failing `test result:` line, then restore the file and c
 1. Compare with `<=` swapped for `<` (or the reverse) so an exact fit is judged wrongly: `a_create_over_the_budget_is_refused` fails.
 2. Skip the check in `create_with`: `ensure_sandbox_refuses_over_budget_before_create` fails.
 3. Never drop the record at teardown: `a_removed_sandbox_frees_its_memory` fails.
+
+Bug 09f4-1 mutations (run each, paste the failing `test result:` line, restore):
+4. Make the check read an empty running set: `a_create_reads_the_callers_sandbox_state` fails.
+5. Keep the memory record on stop: `a_stopped_sandbox_frees_its_memory` fails.
+6. Skip the budget mutex on one create path: `two_creates_cannot_pass_on_the_same_headroom` fails (its fake runner's create sleeps, so both calls reach the check before either records).
 
 ## End-to-end verification
 
@@ -101,6 +109,10 @@ The live check (a small `max_memory` refusing a second sandbox with the reason, 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Notes for executor — bounce 1 (2026-12-24)
+
+Read [bug-09f4-1](bugs/bug-09f4-1.md) first: it names what is wrong, the constraints, and its DoD, which the acceptance criteria above now carry. The key, the budget function, the decision and the teardown drops you built stay. The work is: the check against the caller's `SandboxState` (delete `state_default` / `running_from_default`), the counted set as the memory records (stop drops; reuse, "already exists" and adoption record), a budget mutex across check → create → record on every local create path (not the lifecycle lock), trial records, the refusal text, the `units.rs` revert, and the five new tests. Make your first edit within 15 turns: delete `state_default` and let the compiler name every caller. Fix CLAUDE.md's stop sentence if it no longer holds.
 
 ### Update — 2026-12-24 03:20 (started)
 
