@@ -244,6 +244,38 @@ mod tests {
         );
     }
 
+    fn policy_allow_calls(name: &str) -> Vec<Vec<String>> {
+        crate::config::BUILTIN_CHAT_ALLOW
+            .iter()
+            .map(|h| sbx::policy_allow_args(name, h))
+            .collect()
+    }
+
+    fn expected_calls(name: &str) -> Vec<Vec<String>> {
+        [
+            sbx::version_args(),
+            sbx::daemon_status_args(),
+            sbx::ls_args(),
+            sbx::create_args(
+                name,
+                &crate::shell::sbx::network_plan(&crate::config::builtin_chat_profile())
+                    .expect("the built-in chat profile plans"),
+                &CreateShape::Local {
+                    memory: "1g".to_string(),
+                    cpus: 2.0,
+                },
+                "shell",
+                &daemoneye_mixin(),
+                &Default::default(),
+            ),
+        ]
+        .into_iter()
+        .chain(crate::config::BUILTIN_CHAT_ALLOW.iter().map(|h| {
+            sbx::policy_allow_args(name, h)
+        }))
+        .collect()
+    }
+
     #[tokio::test]
     async fn ensure_chat_sandbox_stamps_last_used() {
         let (_home, _dir) = crate::test_home();
@@ -265,25 +297,7 @@ mod tests {
         );
         assert_eq!(
             *calls.lock().expect("calls"),
-            vec![
-                sbx::version_args(),
-                sbx::daemon_status_args(),
-                sbx::ls_args(),
-                sbx::create_args(
-                    &name,
-                    &NetworkPlan::Proxy {
-                        allow: Vec::new(),
-                        deny: Vec::new()
-                    },
-                    &CreateShape::Local {
-                        memory: "1g".to_string(),
-                        cpus: 2.0
-                    },
-                    "shell",
-                    &daemoneye_mixin(),
-                    &Default::default(),
-                ),
-            ],
+            expected_calls(&name),
             "preflight's two probes, then the create with the built-in chat profile's proxy plan"
         );
         assert_eq!(
@@ -451,8 +465,8 @@ mod tests {
             *calls.lock().expect("calls"),
             vec![
                 sbx::policy_log_args(&name),
-                sbx::rm_args(std::slice::from_ref(&name)),
-                sbx::stop_args(std::slice::from_ref(&name)),
+                sbx::rm_args(&[name.clone()]),
+                sbx::stop_args(&[name.clone()]),
             ],
             "the log is read, then rm, then stop"
         );
@@ -481,7 +495,7 @@ mod tests {
             *calls.lock().expect("calls"),
             vec![
                 sbx::policy_log_args(&name),
-                sbx::rm_args(std::slice::from_ref(&name)),
+                sbx::rm_args(&[name.clone()]),
             ],
             "the retry reads the log again, then rm"
         );
@@ -617,25 +631,7 @@ mod tests {
         assert_eq!(got, name);
         assert_eq!(
             *calls.lock().expect("calls"),
-            vec![
-                sbx::version_args(),
-                sbx::daemon_status_args(),
-                sbx::ls_args(),
-                sbx::create_args(
-                    &name,
-                    &NetworkPlan::Proxy {
-                        allow: Vec::new(),
-                        deny: Vec::new()
-                    },
-                    &CreateShape::Local {
-                        memory: "1g".to_string(),
-                        cpus: 2.0
-                    },
-                    "shell",
-                    &daemoneye_mixin(),
-                    &Default::default(),
-                ),
-            ],
+            expected_calls(&name),
             "the create ran only after the lock was dropped"
         );
         assert_eq!(
