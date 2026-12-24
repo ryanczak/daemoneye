@@ -408,7 +408,7 @@ pub async fn await_agent_result(
             match crate::agents::mailbox::read_mailbox(agent_name, job_id) {
                 Ok(Some(entry)) => {
                     if entry.status != crate::agents::mailbox::MailboxStatus::Pending {
-                        return Ok((entry, None));
+                        return Ok((entry, None::<String>));
                     }
                 }
                 Ok(None) => {}
