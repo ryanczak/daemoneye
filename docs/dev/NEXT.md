@@ -27,7 +27,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 10 docs, to be drafted. It needs the PE's approval of the `docs/architecture.md` wording; the auto loop paused here at the PE's request (2026-12-24).
+**Active phase:** M52 phase 09f1 chat-fixes
+([`phase-09f1-chat-fixes.md`](milestones/M52-ux/phase-09f1-chat-fixes.md)),
+todo. Then 09f2 shell-where, then phase 10 docs (stop for the PE's approval of the `docs/architecture.md` wording).
 Phase 09e status-refresh
 ([`phase-09e-status-refresh.md`](milestones/M52-ux/phase-09e-status-refresh.md))
 done 2026-12-24 (review fixes by the architect; escalated): `status` on `top`'s page, lifetime counters under `--all`.
