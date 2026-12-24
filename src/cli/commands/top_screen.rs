@@ -210,7 +210,7 @@ pub fn needs_you(
                             vec![Span::styled(glyph.to_string(), Style::default())],
                             rank::GLYPH,
                         )],
-                        vec![plain(lead(&shell.id, width), rank::NAME)],
+                        vec![plain(shell_lead(shell, width), rank::NAME)],
                         vec![plain(clip_to_width(&one_line(&line), 60), rank::SUBJECT)],
                     ],
                     width,
@@ -352,6 +352,13 @@ pub fn working(
     items
 }
 
+/// A shell row's lead: its where-label, falling back to the bare id when an
+/// older daemon sent none.
+fn shell_lead(shell: &ShellInfo, width: u16) -> String {
+    let name = shell.where_label.as_deref().unwrap_or(&shell.id);
+    lead(name, width)
+}
+
 /// A shell's `Working` row: its id, its owner, what it holds, its age.
 fn shell_slots(
     shell: &ShellInfo,
@@ -360,7 +367,7 @@ fn shell_slots(
     width: u16,
 ) -> Vec<Vec<TwoFormPart>> {
     vec![
-        vec![plain(lead(&shell.id, width), rank::NAME)],
+        vec![plain(shell_lead(shell, width), rank::NAME)],
         vec![plain(
             one_line(&super::short_owner(&shell.owner)),
             rank::SUBJECT,

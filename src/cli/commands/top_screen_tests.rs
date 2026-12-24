@@ -626,6 +626,107 @@ fn a_failure_keeps_its_subject_and_one_summary_line() {
     );
 }
 
+/// A shell row leads with its where-label: a busy local shell's row names
+/// its label, an idle sandbox shell's row names its label, and a shell with
+/// no label (an older daemon) falls back to the bare id. The target stays
+/// the shell id, so Enter still opens the attach view. A blocked program's
+/// NEEDS YOU item names the label too.
+#[test]
+fn top_rows_name_where_a_shell_runs() {
+    let now_unix = 1_800_000_000;
+    let mk = |id: &str,
+              owner: &str,
+              foreground: Option<&str>,
+              label: Option<&str>,
+              programs: Vec<String>| ShellInfo {
+        id: id.to_string(),
+        host: "local".to_string(),
+        owner: owner.to_string(),
+        started_unix: now_unix - 60,
+        dedicated: false,
+        exited_unix: None,
+        last_command: None,
+        foreground: foreground.map(str::to_string),
+        last_line: None,
+        programs,
+        sandbox: None,
+        profile: None,
+        where_label: label.map(str::to_string),
+    };
+    let busy = mk(
+        "s1",
+        "chat:abcd1234",
+        Some("running cargo test"),
+        Some("matt@bender:s1"),
+        Vec::new(),
+    );
+    let idle = mk(
+        "s2",
+        "chat:abcd1234",
+        Some("shell prompt"),
+        Some("agent@sbx-dev:s2"),
+        Vec::new(),
+    );
+    let unlabelled = mk(
+        "s3",
+        "chat:abcd1234",
+        Some("shell prompt"),
+        None,
+        Vec::new(),
+    );
+    let shells = ShellsPanel::Rows(vec![busy, idle, unlabelled]);
+    let items = working(&[], &shells, now_unix, 120);
+    assert_eq!(items.len(), 3, "all three shells are listed: {items:?}");
+    let texts: Vec<String> = items.iter().map(|i| text_of(&i.line)).collect();
+    assert!(
+        texts[0].contains("matt@bender:s1"),
+        "the busy local shell leads with its label: {texts:?}"
+    );
+    assert!(
+        texts[1].contains("agent@sbx-dev:s2") && texts[1].contains("idle"),
+        "the idle sandbox shell leads with its label: {texts:?}"
+    );
+    assert!(
+        texts[2].contains("s3"),
+        "a shell with no label falls back to its id: {texts:?}"
+    );
+    for (i, id) in items.iter().zip(["s1", "s2", "s3"]) {
+        assert_eq!(
+            i.target,
+            Some(Target::Shell(id.to_string())),
+            "the target stays the shell id: {items:?}"
+        );
+    }
+
+    let blocked = mk(
+        "s4",
+        "chat:abcd1234",
+        Some("running cargo test"),
+        Some("agent@sbx-dev:s4"),
+        vec!["Program claude (blocked (permission)) title: approve?".to_string()],
+    );
+    let shells = ShellsPanel::Rows(vec![blocked]);
+    let items = needs_you(
+        &AlertsPanel::Rows(vec![]),
+        &shells,
+        &[],
+        glyphs("emoji"),
+        now_unix,
+        120,
+    );
+    assert_eq!(items.len(), 1, "one blocked item: {items:?}");
+    let line = text_of(&items[0].line);
+    assert!(
+        line.contains("agent@sbx-dev:s4") && line.contains("blocked"),
+        "the NEEDS YOU item names the label and the program line: {line:?}"
+    );
+    assert_eq!(
+        items[0].target,
+        Some(Target::Shell("s4".to_string())),
+        "Enter still opens the shell"
+    );
+}
+
 /// A shell at its prompt reads idle, Dim, and comes last in `Working`; an
 /// exited shell never appears.
 #[test]
