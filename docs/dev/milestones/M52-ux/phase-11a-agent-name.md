@@ -1,7 +1,7 @@
 # Phase 11a: agent-name
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** phase 11's live close (finding 1)
 **Estimated diff:** ~150 lines, most of them tests
 **Tags:** language=rust, kind=fix, size=s
@@ -262,3 +262,11 @@ kill: (-3974396): No such process
 **Commit:** 883844c937122c035a87fae1e9a4a761ae03affd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `assets/prompts/ghost-shell.txt` (outside the closed list): the delegation paragraph now says to pass the agent name the spawn result reported. Accepted: it is the same wording fix the tool description got, and a ghost coordinator reads that paragraph.
+- **Calibration:** the live-session lookup was dropped for the mailbox scan alone. That is sound, because `write_mailbox_on_exit` writes the file whatever happens to the session. Nit left in: `start_spawn_session` keeps an unused `_agent_name` parameter. Independent re-run: fmt 0, build 0, clippy clean, `cargo test` all ok (lib 5053 passed). No executor writes under the real `~/.daemoneye`: the files changed there at 11:33–11:36 came from the PE's install and daemon restart.
