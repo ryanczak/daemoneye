@@ -187,6 +187,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 11a | agent-name ([phase-11a-agent-name.md](phase-11a-agent-name.md)): the spawn result names the runbook's agent, and `await_agent_result` finds a job's result under the agent it ran as (live-close finding 1) | done        |
 | 11b | top-and-status ([phase-11b-top-and-status.md](phase-11b-top-and-status.md)): one turn number, detached chats read detached, no disabled webhook line, finished agents idle, readable RECENT notice rows (findings 2–6) | done |
 | 11c | chat-polish ([phase-11c-chat-polish.md](phase-11c-chat-polish.md)): the bar working during the greeting, the conductor tagline in the banner and README title (findings 7–8) | done      |
+| 11d | localhost-shell ([phase-11d-localhost-shell.md](phase-11d-localhost-shell.md)): `open_shell(host: "localhost")` opens a plain PTY on the daemon host, `localhost` is a local spelling everywhere, `[hosts.local]`/`[hosts.localhost]` are load errors, and the model is told how to leave the chat sandbox (PE 2026-12-24) | todo |
 | 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | in-progress |
 
 ## Notes
