@@ -1,7 +1,7 @@
 # Phase 09e: status-refresh
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09d2
 **Estimated diff:** ~600 lines, much of it the old section renderers removed
 **Tags:** language=rust, kind=refactor, size=m
@@ -384,3 +384,66 @@ kill: (-2263864): No such process
 **Commit:** bcd397293a26996a7383427171b4b91ea781f597
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-24 00:15 (review fixes, architect)
+
+The executor finished `complete` in 431 turns, and the gates were green
+(lib 5015). The Opus review asked for fixes, and the architect made them:
+- **No colours on a terminal.** The page was always printed as plain
+  text. New `rows_to_ansi` (`top_page.rs`) writes each span's style over
+  its line's (the tone colour and a heading's bold live on the line) as
+  one SGR sequence, with the span's text through `escape_controls`.
+  `run_status` uses it on a terminal and keeps plain text for a pipe.
+- **No trailing newline.** It was `print!`; now `println!`, as `top --once`.
+- **A vacuous test.** `an_all_zero_family_is_absent_from_lifetime` checked
+  `starts_with` on indented rows, so it could never fail. It now trims
+  first.
+- **The `main.rs` allowlist line.** `--all`'s doc comment moved into
+  `#[arg(help = …)]`, so `main.rs` is back at 800 lines and the
+  allowlist line is gone.
+- **Release mismatch.** A daemon on another release with the same protocol
+  is now a `Warn` item.
+- **Facts the old status had.** `NOW` counts the memories (the sum of the
+  memory breakdown). `LIFETIME`'s `session` line names the turns beside
+  the compactions.
+- **Visibility.** `rank`, `shell_program_needs_you` and `item` are
+  private again; status uses none of them.
+- **New tests:**
+  - `status_warns_on_a_version_mismatch_and_a_restarting_server` (it also
+    covers the restarting-server branch that `mcp_section`'s tests had);
+  - `status_colours_a_problem_on_a_terminal`;
+  - `rows_to_ansi_escapes_a_raw_span`;
+  - `status_counts_memories_now`.
+
+Mutations, each run and then restored. Each named test failed:
+1. Show a zero script count: `status_hides_zero_counters`.
+2. Keep an all-zero family: `an_all_zero_family_is_absent_from_lifetime`.
+3. Build LIFETIME without `--all`: `status_keeps_lifetime_counters_under_all`.
+4. Drop the span escape in `rows_to_ansi`: `rows_to_ansi_escapes_a_raw_span`.
+
+Mutation 4 survived against `status_colours_a_problem_on_a_terminal`,
+because the builders already escape outside text. That is why the
+direct test was added.
+
+**Real HOME.** `~/.daemoneye/var/run/shells/s40.lock` was written at
+15:20 local, during the executor run. It was mode 0664, its PID was dead,
+and no `.sock` or `.owner` file sat beside it. The architect removed it.
+Neither of the architect's two full test runs recreated it, so it came
+from an intermediate test run, not from the committed tree.
+
+Checks:
+- Criteria: 7 named tests pass; the old-renderer grep prints 0.
+- `HOME=<tmp> daemoneye status` prints the down line and exits 1.
+- All four gates are green (lib 5019).
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** one review round. The architect made the fixes, with no
+  bug doc and no re-dispatch.
+- **Executor:** GLM-5.3-Flash. Claude Code (direct) for the review fixes.
+- **Scope deviations:** none.
+- **Carried to phase 10:** README lines about the old status are stale,
+  for example under Redactions: "All built-in types are always shown".
+- **Not shown any more:** the MCP `disabled` count, the compaction ratio,
+  and the context percentage's colour.
