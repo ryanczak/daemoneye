@@ -2,7 +2,7 @@
 
 **Milestone:** M52 — UX and quality of life
 **Status:** todo
-**Depends on:** 11b
+**Depends on:** 11b (done)
 **Estimated diff:** ~120 lines
 **Tags:** language=rust, kind=fix, size=s
 
@@ -17,6 +17,13 @@ Two things phase 11's live close found in the chat (findings 7 and 8):
 
 1. The greeting turn sets the bar's state exactly as an ordinary turn does while it streams (working, with its thinking time), and leaves it idle when it ends, cancelled or failed included. Reuse what an ordinary turn does; do not copy it. The OSC 7501 report follows the same state, as for any turn.
 2. The banner subtitle reads `AI AGENCY, ON YOUR TERMS, AT SCALE`, centred as today; on a pane too narrow for it, it is left out rather than wrapped or cut. The README title reads `# DaemonEye: AI agency, on your terms, at scale`.
+
+## Where things are (checked 2026-12-24, so you need not search)
+
+- An ordinary turn starts the bar with `sb.begin_turn(Instant::now())`, called from `echo_user_turn` (`chat_loop.rs`) and `start_auto_turn` (`chat_turn.rs`), and ends it with `sb.end_turn(Instant::now(), reached_daemon)` in `run_chat_turn` (`chat_turn.rs`). `run_greeting_turn` (`chat_loop.rs`) calls neither, and only calls `sb.set_daemon_up`. `begin_turn` and `end_turn` live on `StatusModel` in `src/cli/status_bar.rs`.
+- Do not bump `sb.turn` in the greeting: phase 11b made the bar take the daemon's count from `SessionInfo`, and the daemon counts the greeting.
+- `banner_lines(chat_width, palette)` (`src/cli/commands/chat.rs`) holds `let subtitle = "AGENTIC OPERATOR";` and centres it with the logo's padding. It has no tests yet: add a `#[cfg(test)]` module in `chat.rs`, or a `chat_tests.rs` child file if `chat.rs` nears its test-line cap.
+- Make your first edit within 10 turns: the subtitle line.
 
 ## Spec
 
