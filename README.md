@@ -1,6 +1,6 @@
 # DaemonEye: Agentic Operator
 
-DaemonEye is a Linux daemon that puts an AI systems, software, and security operator beside your terminal. Ask it something from any terminal and it investigates the way you would: it runs commands on this host, or on your configured remote hosts over SSH, in shells the daemon owns. Every byte of those shells is recorded, and every action waits at an approval gate you control. When an alert fires at 3 a.m. it can work the problem on its own. **Ghost Shells** run unattended remediation under a policy you wrote. **Named Agents** give them persistent specialist identities, each with its own model, memory and tool policy. A **coordinator agent** fans the work out to specialists in parallel. **Docker Sandboxes** microVMs keep agent work off your host. Webhooks wire it into Prometheus, Grafana, and any service that can POST JSON.
+DaemonEye is a conductor: **AI agency, on your terms, at scale.** It is a Linux daemon that puts an AI agent beside your terminal: it runs shells, drives other agentic harnesses such as Claude Code and Codex inside them, and takes on the role the work needs through roles and skills. Ask it something from any terminal and it investigates the way you would: it runs commands on this host, or on your configured remote hosts over SSH, in shells the daemon owns. Every byte of those shells is recorded, and every action waits at an approval gate you control. When an alert fires at 3 a.m. it can work the problem on its own. **Ghost Shells** run unattended remediation under a policy you wrote. **Named Agents** give them persistent specialist identities, each with its own model, memory and tool policy. A **coordinator agent** fans the work out to specialists in parallel. **Docker Sandboxes** microVMs keep agent work off your host. Webhooks wire it into Prometheus, Grafana, and any service that can POST JSON.
 
 I wrote DaemonEye after discovering OpenClaw and being completely blown away by its agency and power — and then turning it off because I was afraid of it running amok. DaemonEye is the result of wanting that power with boundaries I trust. It limits command execution to what is explicitly allowed, provides mechanisms to make complex tasks autonomous (even those requiring root access), and tracks exactly what it spends on your behalf.
 
@@ -16,7 +16,7 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 - **Daemon-owned PTY shells.** Commands run in PTY shells hosted by detached `shell-host` processes, so they survive a daemon restart. A marker protocol reports each command's real exit code. Every shell is recorded byte for byte as an asciicast v2 log that you or the agent can replay later. See [PTY Shells & Remote Hosts](#-pty-shells--remote-hosts).
 - **Remote hosts as first-class targets.** Declare a host once in `[hosts.<name>]`. The AI can then open a shell there and run commands, read files and edit files on it with `host: "<name>"`. Connections reuse one SSH ControlMaster per host. Password, passphrase and remote `sudo` prompts are asked in the chat and never reach a log.
 - **Multi-agent orchestration.** A coordinator ghost can spawn specialist agents in parallel, on this host or on a remote one, and collect their results with `await_agent_result`. The daemon enforces each agent's model, memory namespace and tool policy, and caps delegation at two levels. See [Named Agents](#-named-agents--multi-agent-orchestration).
-- **Docker Sandboxes isolation.** With `[sandbox] enabled = true`, agent work runs in `sbx` microVMs — a ghost run in its own sandbox, chat background commands in the session's sandbox, a scheduled script in its job's, each from a configurable profile of kits, network policy and secrets, locally or in Docker's cloud. Sandboxes fail closed, and their egress is audited. See [Sandboxed Agents](#-sandboxed-agents--docker-sandboxes-opt-in).
+- **Docker Sandboxes isolation.** With `[sandbox] enabled = true`, agent work runs in `sbx` microVMs — a ghost run in its own sandbox, a chat's commands in the session's sandbox, a scheduled script in its job's, each from a configurable profile of kits, network policy and secrets, locally or in Docker's cloud. Sandboxes fail closed, and their egress is audited. See [Sandboxed Agents](#-sandboxed-agents--docker-sandboxes-opt-in).
 - **One run model.** A chat turn, a ghost, a scheduled job and a delegated agent are all *runs*. Each run has its own turn log, a structured result and a briefing. Cancel any run with `daemoneye stop <run-id>` or `/stop`. Resume a finished ghost with new instructions using `daemoneye run resume`.
 - **Watch and join your agents.** `/shells` and `/tail` follow any shell live. `/agents` attaches to a running ghost so you can pause it, resume it, interrupt it, or type into it. `/logs` and `/log` replay finished recordings. `/hosts` lists the configured hosts, and `/shell` opens a shell of your own.
 - **Shell tools for the AI.** New tools: `list_shells`, `read_shell`, `find_in_shells`, `open_shell`, `close_shell`, `watch_shell` and `send_input`. There is also a deferred `history` group, `list_shell_logs` and `read_shell_log`, for reading past shell recordings.
@@ -129,6 +129,14 @@ Full walkthrough: [Ghost Shells & Autonomous Remediation](#ghost-shells--autonom
 
 ---
 
+### 🎭 Roles: one base prompt, any role
+
+Every system prompt is a built-in **base** — the tools, the rules and the slash commands, compiled into the binary and checked by a test against the tools and commands that exist — with a **role** in front of it. A role is plain text that says who DaemonEye is for you, kept in `~/.daemoneye/etc/prompts/<name>.md`. The default role is `daemoneye`, the conductor; `sre` also ships, and you can write your own. `[ai] role` picks the default, `/prompt <name>` switches a chat, and a named agent's `prompt` is its ghosts' role.
+
+Manage roles with `daemoneye prompts` (`list`, `show`, `create`, `edit`, `delete`, `diff`, `export`), with `/prompt` in chat, or by asking the agent (the `roles` tools; a write is asked first, with a diff). A shipped role you have not edited is upgraded with DaemonEye; one you edited is kept, and `diff` shows how it differs from the shipped text.
+
+---
+
 ### 🤖 Named Agents & Multi-Agent Orchestration
 
 Named Agents give ghost shells a persistent executor identity. Where a runbook defines *what* to do, an agent defines *who does it* — the role, the model, the memory namespace, and the tool policy that carry across every separate invocation.
@@ -150,6 +158,10 @@ allow = ["read_file", "read_memory", "list_memories", "search_repository", "run_
 
 Manage them from the CLI with `daemoneye agent list|show|create|delete|briefing`, or from chat with the `create_agent` / `read_agent` / `list_agents` / `delete_agent` tools.
 
+**Two example agents ship.** `architect` (design reviews, planning and high-level technical decisions) and `reviewer` (an independent check of finished work against its spec and the project's gates) are written to `~/.daemoneye/agents/` once and kept as you edit them. Both name the `opus` model and run on the default model until a `[models.opus]` entry exists.
+
+**An agent's prompt is its role.** It takes the place of the configured `[ai] role` ahead of the built-in base prompt, so its ghosts keep every tool and rule the base carries.
+
 **Persistent briefing state.** After each clean ghost exit, the daemon asks the model to summarise what it found, what it did, and what to watch for next time. This briefing is written to `~/.daemoneye/agents/<name>/briefing.md` (masked before write) and injected as context on the next invocation. A `postgres-dba` agent accumulates six months of port mappings, slow-query patterns, and incident history — and brings all of it to every new alert automatically.
 
 **Memory namespacing.** Each agent writes to and reads from its own scoped memory pool. Security findings don't bleed into the database agent's namespace. Global memories remain accessible to all agents; agent-scoped memories stay private. The main interactive session always reads from global only.
@@ -165,7 +177,7 @@ security-coordinator  (depth 0)
 ```
 
 **Composability rules** when a runbook specifies an agent:
-1. Agent system prompt takes precedence; the runbook task is injected as the first user turn.
+1. The agent's prompt is the ghost's role, before the built-in base; the runbook task is injected as the first user turn.
 2. Runbook-level `model:` beats agent default.
 3. Tool policy is the intersection — deny wins; an agent cannot expand `GhostPolicy`.
 4. Memory queries search agent namespace → global namespace in that order.
@@ -214,13 +226,13 @@ A command that hides `sudo` from a naive word scan therefore gets the `sudo` gat
 | `remote_commands` / `remote_sudo` | The same on a configured `[hosts.<name>]` host |
 | `user_shell` | A command or `send_input` into your own `/shell` shell |
 | `new_hosts` | A command to a destination `[hosts]` does not configure (floor) |
-| `sandbox_escape` | A ghost reaching outside its sandbox (floor) |
+| `sandbox_escape` | A command leaving its sandbox: a ghost reaching outside it, or a chat command aimed at a host shell while the chat sandbox is on (floor) |
 | `file_edits` / `sudo_file_edits` | `edit_file`, without and with `sudo` |
 | `scripts`, `runbooks`, `agents`, `deletes` | The script, runbook and agent writers, and their deletes |
 | `schedules` | `schedule_command`, `update_schedule`, `cancel_schedule`, `delete_schedule` |
 | `ghost_spawn` | `spawn_ghost_shell` from chat |
 | `mcp` | MCP tool calls |
-| `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit` | Sandbox shells, `run_sandbox`, ports and templates, and sandbox fitting |
+| `sandbox_shells`, `sandbox_runs`, `sandbox_changes`, `fit` | Sandbox shells, `run_sandbox`, ports, templates and `stop_sandbox` / `remove_sandbox`, and sandbox fitting |
 | `skills`, `kits`, `config` | The skill, kit and config writers |
 | `restart` | `restart_daemon` (floor) |
 | `prompts` | The role prompts: `write_role` and `delete_role` |
@@ -325,10 +337,29 @@ With it:
     sandbox create, no restart. A ghost's sandbox uses the profile its agent names with
   `sandbox = "<profile>"` (none = the default profile; a profile that
   is not configured refuses the run); a
-  scheduled script uses `[sandbox] script_profile`; chat uses the
-  default. `host` is not a profile: a runbook's `profile: host` (or an
+  scheduled script uses `[sandbox] script_profile`; chat uses
+  `[sandbox] chat_profile` (below). `host` is not a profile: a runbook's `profile: host` (or an
   agent's `sandbox = "host"`) runs the ghost on the daemon host,
   unsandboxed. Check what is live with `daemoneye sandbox status`.
+- **The chat sandbox.** With `[sandbox] chat` on (the default once the
+  sandbox is enabled), a chat's commands — foreground and `wait: false`
+  alike — share one sandbox per session, built from `[sandbox]
+  chat_profile` (default `chat`). Without a `[sandbox.profile.chat]` of
+  your own, the built-in one uses the proxy network and allows exactly
+  `deb.debian.org`, `dhi.io`, `github.com`, `**.github.com` and
+  `**.githubusercontent.com`. A command aimed at a host shell leaves the
+  sandbox only through the `sandbox_escape` gate, which is always asked.
+  Shells are labelled where they run: `<user>@sbx-<profile>:sN` in a
+  sandbox, `user@host:sN` on a host — in the approval panel, the chat
+  history and `top`. A sandbox no shell has used for 600 s is removed.
+- **Memory budget.** `[sandbox] max_memory` (`"auto"`, half your RAM, or
+  a size such as `"16GiB"`) caps what the daemon's running local
+  sandboxes hold. A sandbox that would pass it is refused before it is
+  created, and the refusal names the running sandboxes and their sizes. The
+  agent lists the daemon's own sandboxes with `list_sandboxes` (no
+  approval) and stops or removes one with `stop_sandbox` /
+  `remove_sandbox` (asked every time); it never touches a sandbox
+  DaemonEye did not create.
 - **Sandbox shells.** Ask the agent to run `claude`, `codex` or a script
   in a sandbox, and it opens a shell inside a fresh sandbox built from a
   profile (`open_shell` with `sandbox`, and optionally `agent`).
@@ -432,8 +463,8 @@ With it:
   (`sandbox`), a deeper `sbx diagnose` check, every kit a profile names
   (`kits`), and your declared secrets (`secrets`).
 
-Foreground commands — the ones run in your session's PTY shell — stay on the
-host by design: they are visible, approved, and run in your shell.
+With `[sandbox] chat = false`, a chat's commands run on the host, in your
+session's PTY shell, as they did before 2.24.0.
 Commands on a configured `[hosts.<name>]` host run there, not in a sandbox.
 MCP servers are not sandboxed either: a `stdio` server runs on the daemon host as you, and an `http` server runs wherever its URL points.
 
@@ -489,6 +520,7 @@ The chat client is built on a `ratatui` inline viewport that treats your termina
 - **Two-press interrupt that actually stops the work** — While the agent is streaming, press ESC or Ctrl+C once to warn, twice to abort. The second press sends a cancel to the daemon over a fresh connection, so the daemon aborts the in-flight provider stream instead of billing it to completion; the partial response is kept in history with a `⊘ cancelled` marker.
 - **No infinite spinner** — The daemon signals liveness at least every 15 s for the whole turn, including during long tool runs. The client holds it to that: 90 s of silence before any output, or 120 s mid-response, ends the wait with an error that says which happened and what to check, rather than spinning forever against a wedged daemon.
 - **Live output** — While a command runs, the last lines of its output show under the running tool's spinner row, in the input box's place; typing brings the box back, and the final output panel takes the lines' place when the command ends.
+- **Background commands in view** — While `wait: false` commands run, dim lines above the prompt name each one: `bg: s5 cargo build 3m12s`, at most three, the third reading `bg: … 2 more running` past that. They follow the daemon during a turn too, so a command started or finished mid-turn shows at once.
 - **Program status for your terminal (OSC 7501)** — On by default, the chat client reports its own state to the terminal that runs it, so a 7501-aware terminal (Ghostty, Rex, a DaemonEye shell) can show at a glance that DaemonEye is working or waiting on you. The states are `working` (a turn is streaming), `blocked` while an approval, credential or pane-choice prompt waits, and `idle` between turns; on exit the report is cleared. A report is written only when the state changes, carries nothing from the conversation, and is written only to a terminal — piped `ask` output gets no escape sequences. Inside tmux each report rides the passthrough envelope, and the client sets `allow-passthrough on` for its own pane for its lifetime, unsetting it again on exit so your window and global settings are untouched.
 - **A vanished client never loses the turn** — If the chat client disappears mid-turn (network drop, closed window), the turn still completes on the daemon: every tool call is persisted with its result, a warning is logged, and the run log records why the turn ended. `chat --resume` then sends a valid history instead of resuming into a hole.
 - **Silent conditions are surfaced** — Response truncation at `max_tokens`, a provider refusal or content filter, a dropped unknown-tool call, malformed provider frames, and an entirely empty reply each produce a visible `⚠` notice. Previously these only reached `daemon.log` while the chat showed a short or blank answer. The provider stream itself is robust against the same class of failure: SSE lines are decoded whole, so a UTF-8 character split across network chunks survives, and a malformed tool-argument frame becomes a tool result the model can correct rather than a silently dropped call.
@@ -521,7 +553,7 @@ Keys are listed in [Transcript viewer keys](#transcript-viewer-keys).
 
 ### 🧰 On-Demand Tool Loading
 
-DaemonEye's AI tools are split into a **core** set (sent with every request) and **deferred** groups that are omitted by default to keep each request's context small. When the model needs a deferred capability it pulls the group in with a single `load_tools` call, and those tool schemas appear on subsequent turns; the `load_tools` description lists the groups and when to load each. The `config` and sandbox tools are core and always available. This is a context-budget optimization and is independent of the `ToolPolicy` / `GhostPolicy` gates, which restrict tools at execution time.
+DaemonEye's AI tools are split into a **core** set (sent with every request) and **deferred** groups that are omitted by default to keep each request's context small. When the model needs a deferred capability it pulls the group in with a single `load_tools` call, and those tool schemas appear on subsequent turns; the `load_tools` description lists the groups and when to load each. The `config` and sandbox tools are core and always available, and each turn's context carries a `[CAPABILITIES]` block — whether the sandbox is on, its profiles, and the connected MCP servers — so the model knows what it can reach without being told. This is a context-budget optimization and is independent of the `ToolPolicy` / `GhostPolicy` gates, which restrict tools at execution time.
 
 See [AI tools](#ai-tools) for the full inventory.
 
@@ -598,7 +630,7 @@ DaemonEye uses the **Agent Skills** format that Claude Code, Hermes, OpenClaw an
 DaemonEye tracks the dollar cost of every AI call — interactive sessions, ghost shells, named agents, scheduled jobs — and surfaces it where you need it.
 
 - **Per-turn cost records** — every completed turn writes an `ai_cost` record (agent, provider, model, token buckets, cost) to the dated event segment, which is what `daemoneye status`, `daemoneye costs` and the catch-up brief read. The status bar shows the model and the context budget; read spend from the commands below rather than the bar.
-- **`daemoneye status`**: daemon-wide "Cost (today)" section shows total spend broken down by provider and by agent. Hidden when total is $0.
+- **`daemoneye status`** and **`daemoneye top`**: today's spend in the header and a SPEND section (by-hour sparkline, by kind); `status --all` adds the cost breakdown by provider and by agent.
 - **`daemoneye costs`**: reads `events.jsonl` directly (no daemon required, works when the daemon is down). Supports `--since`, `--until`, `--by day|agent|provider|model|session`, `--agent <name>`, `--json` for integration with external tooling.
 - **Catch-up brief**: AI spend during a detach window is included alongside event summaries. If only local providers ran: `$0.00 (local providers only)`. If no AI calls occurred, the cost line is omitted entirely.
 - **Local models free unless you set rates** — `ollama` and `lmstudio` providers cost $0 by default; set `*_cost_per_mtok` on a `[models.<name>]` block to price a self-hosted model (`PricingSource::UserConfig`), and costs are never guessed for unknown models (flagged with `+` instead).
@@ -609,7 +641,18 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 
 **`daemoneye profile <model>`** shows one model from the same segments: its scorecard rows (the strengths table, the scorecard's columns without `MODEL`) and its failure classes ranked by count, each marked `(not the model)` when the class is one the model could not have avoided — an outage (`backend_error`) or a stop is not a weakness. Takes the same `--since`/`--until`/`--by`/`--json`; with no runs for the model it names the other models that do have runs and exits 0.
 
-**`daemoneye top --once`** prints one dashboard frame — five sections, each headed by its name on its own line, with control characters in run output escaped so a frame pastes cleanly: **Runs** (up to 20 rows, running runs first then the rest newest first, each with id, kind, SUBJECT — what the run is: `chat:<8>`, `<runbook> ← <trigger>`, `job:<job>` or `<agent> ← <8>`, cut to 32 characters — state, turns, age and liveness — `live` when a running run's turn log was touched in the last 30 s, `stale` when it has gone quiet, `done` when finished), **Budget** (today's local-day `ai_cost` spend, the `[budget] max_cost_per_day` cap and the percentage of it when a cap is set or `no cap` when not, today's tokens, the token rate over the last minute labelled `rate (60 s)`, and `refused today: N`), **Shells** (one row per live PTY shell — id, owner (`chat:<8>`, `ghost:<runbook>`, or the raw key), what holds its foreground and its last line of output, masked and cut to 120 characters; the rows come from the daemon's read-only `ShellList`, so the section reads `daemon not running` when the daemon is down and `none` when it is up with no shells), **Alerts** (one row per firing alert the daemon holds — severity, name, `firing <age>` since it was first seen and `seen <age> ago` since its last re-fire, worst severity first, both words escaped so a webhook payload cannot carry a raw escape byte; the rows come from the daemon's read-only `AlertList`, so the section reads `daemon not running` when the daemon is down and `none` when it is up with none firing) and **Activity** (the day's last 50 events, oldest first, each a local time (`HH:MM:SS`, the same clock the rest of the CLI prints), the event name and a shaped one-line summary — tokens per turn, alert name, session, job — with consecutive repeats collapsed to one row `×N` carrying the last time). `--filter <name>` keeps only the activity rows whose event name contains the name. Without `--once` the same five panels become a full-screen live view (a terminal is required; a non-terminal stdout exits 2 naming `--once`): a one-line header names the daemon — `daemoneye · pid <pid> · up <uptime> · <provider>/<model> · <host> · HH:MM:SS`, or `daemon not running` when no daemon answered — under it the panels redraw every 500 ms, re-reading the disk panels only when the runs or events changed (and at least every 5 s, so ages and liveness stay honest) and re-asking the daemon for its shells, alerts and status every 2 s. At 120 columns or wider Runs and Budget sit side by side (Budget 40 columns on the right); below that they stack. Runs, Shells and Alerts are sized to their content up to a cap (12, 6 and 6 body lines; an Alerts panel with more firing than the cap shows the first alerts in order and a final `+N more` line) and Activity takes the rest. The Alerts panel is not focusable and its severity word is coloured — `critical` red, `warning` yellow, everything else gray. The Budget panel draws a `[█░… NN%]` bar of today's spend against the cap, yellow from 80 % and red from 100 %; a finished run dims after five minutes of age. One panel has the focus — `Tab` and `Shift-Tab` cycle it, `1`–`4` jump to Runs, Budget, Shells and Activity, and the focused panel's border and title are cyan, with the footer naming `focus: <panel>` and `enter attach` while the focused Shells panel has rows (a failed attach names its error in the footer until the next key). The scroll keys (`↑↓`, `k`/`j`, `PageUp`/`PageDown`, `Home`/`End`) act on the focused panel only: Runs moves the selection, Shells moves a selected shell row and the panel's window follows it (its list is cut at the 6-line cap, so moving down reveals the rest), Budget ignores them, and Activity scrolls its day of events. Activity tails the newest rows until you scroll it — `↑`, `PageUp` or `Home` pins the window while new rows arrive, and scrolling back to the bottom (or `End`) resumes tailing, named `tailing` or `activity scrolled` in the footer. `f` resumes Runs follow and Activity tailing together, `/` edits the Activity filter (`Enter` keeps it, `Esc` clears it) and `q` quits. With Runs focused, `Enter` opens the selected run's detail in place of the panels — the heading (id, kind, subject, state, age), the `run` record's fields when the run has finished (`status`, `failure` — the failure class, marked `(not the model)` when the model could not have avoided it — `model` as `<provider>/<model>`, `turns`, `tool calls` and their success rate, `parse failures`, the four token buckets, `cost`, `wall clock`), or `no run record yet` and the turns the log shows when it is still running; then how the run ended — a hard fail's or a budget run's `goal`/`blocker`/`budget left`, a cancel's stage and turns — and the turn log's last 200 records oldest first, notes masked. `↑↓`/`k`·`j`/`PageUp`/`PageDown`/`Home`/`End` scroll it and `Esc` goes back to the panels exactly as they were. The detail reloads on every disk refresh and keeps its scroll. `top --once --run <id>` prints the same detail text for one run and exits 0 (`run <id> not found` and exit 1 when the id has no turn log on disk). With Shells focused and a shell selected, `Enter` or `a` opens it read-only: the shell's own terminal takes the screen (`tail <id>` and its size on the status line), frames keep arriving while it runs, and the tail keys work — `↑↓`/`PageUp`/`PageDown`/`Home`/`End` scroll, `f` follows the newest output, `/` searches (`n`/`N` older/newer) — while `q`, `Esc` or `Ctrl-O` return to the panels exactly as they were (focus, selections and offsets). The view sends nothing to the shell: no input, no signal, no resize. When the shell exits or the daemon goes away the view says `exited` and stays until closed. `Ctrl-C` quits `top` in every mode. The screen is read-only — stopping a run stays with `/stop` and `daemoneye stop`.
+**`daemoneye top`** answers four questions on one screen: is anything wrong, what is running now, what ran and what runs next, and what it costs. It draws in the chat status bar's style and glyph set (`[chat] glyphs`), through the bar's own code. A header row names the daemon (its state glyph, uptime, model, today's cost, chats and ghosts), then six sections follow, each a bold heading over indented rows:
+
+- **NEEDS YOU** — firing alerts (worst first), shells whose program reports itself `blocked` or in `error`, then today's failures: hard fails, budget refusals and dead runs (a running run whose process is gone and whose log has gone quiet).
+- **CHATS** — one row per chat session with its status-bar facts (state, context, cost, turn, model), shrinking and dropping parts as the bar does.
+- **WORKING** — busy shells with their running command, each led by where it runs (`user@host:sN` or `<user>@sbx-<profile>:sN`), then the shells idle at their prompt, dimmed.
+- **JOBS** — each scheduled job with its next run, or `overdue`, and its last eight runs as marks, so routine successes fold into one row.
+- **SPEND** — today's cost as a by-hour sparkline and by kind.
+- **RECENT** — the day's newest events, with repeats collapsed.
+
+Critical alerts, failures and dead runs read red; warnings, stale runs, blocked programs and late or failing jobs read yellow. The live view fits the screen: every section first gets its heading and one row, then the sections grow in order while rows remain, and a section that cannot show everything ends with `… N more`. `↑↓` (or `k`/`j`) select a row, `Home`/`End` jump, and `Enter` opens it: a run's detail (its `run` record and the turn log's tail), an alert's, a job's (its next run, last error, history spelled out and the day's runs) or a chat's (with the `daemoneye chat --resume` line), or a `… N more` row's whole section, unfolded. `Enter` or `a` on a shell opens it read-only in its own terminal, with the tail keys. `Esc` goes back, `/` filters the RECENT rows, and `q` or `Ctrl-C` quits. The screen redraws every 500 ms, re-reads the disk when runs or events change (at least every 5 s) and asks the daemon for its shells every 2 s; a finished run log is read once. The screen is read-only: stopping a run stays with `/stop` and `daemoneye stop`. `top --once` prints one frame as plain text (width 100 into a pipe), `--filter <name>` keeps the RECENT rows whose event name contains the name, and `--run <id>` opens one run's detail (`run <id> not found` and exit 1 when it has no turn log).
+
+**`daemoneye status`** shares `top`'s look, data and code: the same header, then **NEEDS YOU** (`top`'s problems plus its own — a protocol mismatch, an MCP server restarting or invalid, a sandbox runtime that is not ready), **DAEMON** (version and protocol, pid, socket, webhook), **NOW** (sessions, attached chats, active ghosts, MCP servers, schedules, runbooks, scripts, running sandboxes — zero counts left out) and **SPEND**. `status --all` adds the lifetime counters, the redaction counts, the limits, the defined agents and the cost breakdown. Into a pipe it prints plain text at width 100.
 
 ---
 
@@ -633,7 +676,8 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye skill update <name> [--ref R] [--force] [--yes]` | Bring an installed skill up to date with the source it was installed from; `--force` replaces local modifications |
 | `daemoneye skill remove <name> [--yes]` | Remove an installed skill: its directory and its lock entry |
 | `daemoneye ping` | Check whether the daemon is running |
-| `daemoneye status` | Daemon status: uptime, sessions, ghost shells, cost today, redactions, circuit state |
+| `daemoneye status` | The daemon's page in `top`'s style: NEEDS YOU first, then DAEMON, NOW (zero counts hidden) and SPEND; plain text into a pipe |
+| `daemoneye status --all` | The same, plus the lifetime counters, redactions, limits, agents and the cost breakdown |
 | `daemoneye logs` | Tail `daemon.log` |
 | `daemoneye chat` | Start an interactive multi-turn chat session |
 | `daemoneye ask <query>` | Send a single question to the AI |
@@ -666,11 +710,11 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye scorecard --since DATE --until DATE --by tag --min-runs 3` | Filter and bucket the scorecard; `--by kind|agent|tag`, `--json` also available |
 | `daemoneye profile <model>` | One model's scorecard rows and its failure classes ranked, `(not the model)` marked on classes the model could not have avoided (no daemon required) |
 | `daemoneye profile <model> --since DATE --until DATE --by tag --json` | Filter the profile's window and bucketing; `--by kind|agent|tag`, `--json` also available |
-| `daemoneye top --once` | One dashboard frame — Runs (running first, then newest, with a SUBJECT column and liveness), today's Budget (spend, cap, tokens, `rate (60 s)`, refusals), the daemon's live Shells (id, short owner, foreground, last line; `daemon not running` when it is down), the daemon's firing Alerts (severity, name, firing age, last-seen age; `daemon not running` when it is down, `none` when none fire) and the day's last Activity lines (local time, shaped summaries, repeats collapsed `×N`) |
-| `daemoneye top` | The live full-screen view of the same five panels: 500 ms poll, a focused panel (Tab / Shift-Tab / `1`–`4`) that the scroll keys move (Alerts is never focused), Activity tailing until scrolled (`f` resumes follow and tailing), `/` filters Activity, `Enter`/`a` on a selected shell opens it read-only (`q`/`Esc`/`Ctrl-O` back), `q` quits |
-| `daemoneye top --once --filter ai_cost` | Keep only the Activity rows whose event name contains the filter |
+| `daemoneye top` | The live screen: a header, then NEEDS YOU, CHATS, WORKING, JOBS, SPEND and RECENT, fitted to the terminal; `↑↓` select, `Enter` opens a run, alert, job, chat or whole section, `Enter`/`a` on a shell opens it read-only, `Esc` back, `/` filters RECENT, `q` quits |
+| `daemoneye top --once` | One frame of the same page as plain text (width 100 into a pipe) |
+| `daemoneye top --once --filter ai_cost` | Keep only the RECENT rows whose event name contains the filter |
 | `daemoneye top --once --run <id>` | One run's detail — the `run` record's fields (status, failure class, model, turns, tool calls and rate, tokens, cost, wall clock) or the running state, how it ended (briefing or cancel), and the turn log's tail; `run <id> not found` and exit 1 when the id has no turn log |
-| `daemoneye top --run <id>` | The live view opened on that run's detail: `Enter` on a run in Runs opens the same view, `Esc` returns to the panels |
+| `daemoneye top --run <id>` | The live view opened on that run's detail; `Esc` returns to the page |
 | `daemoneye install-sudoers <script>` | Copy `~/.daemoneye/scripts/<script>` to a root-owned `/usr/local/libexec/daemoneye/<uid>/<script>` and write a NOPASSWD sudoers drop-in for that copy. Re-run it after every edit to the script |
 | `daemoneye reindex` | Rebuild the search index from the files on disk (memories, runbooks, scripts and skills); reports rows before and after |
 | `daemoneye reload` | Ask the running daemon to re-read `config.toml`; prints the keys that changed and the keys that wait for a restart, and exits non-zero when the file is refused |
@@ -700,7 +744,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/approvals` | List every approval gate with its mode, where the mode came from, and the session's grants, then YOLO; `<gate> on\|ask\|off` overrides one gate for the session, `revoke <gate>` / `revoke all` (also `reset`) forgets grants and overrides, `yolo on\|off` turns YOLO on or off (alias: `/approval`) |
 | `/limits` | Show active limits and live session counters |
 | `/session` | `save`/`load`/`list`/`delete`/`rename` (alias: `/sessions`) |
-| `/shells` | The PTY shells the daemon runs: id, host, owner (`this session`, `user`, `ghost:…`), live or exited, age and last command |
+| `/shells` | The live PTY shells the daemon runs: id, host, owner (`this session`, `user`, `ghost:…`), age and last command |
 | `/hosts` | `local`, then each configured `[hosts.<name>]` with its ssh destination, ControlMaster state (`master:up`/`down`) and live-shell count |
 | `/tail <id>` | A live, read-only view of one shell in the alternate screen, with follow mode, scrollback and search (alias: `/watch`) |
 | `/logs` | Past shell recordings, newest first: `/logs [host] [--owner chat\|ghost\|adopted] [--since 2h]` |
@@ -899,7 +943,7 @@ On first run all seeded files (binary, memories, prompt) are written automatical
       daemoneye.md        ← built-in conductor role (recreated only if missing)
       sre.md              ← built-in SRE role (recreated only if missing)
   lib/                    ← shared SDK modules or Python helpers (on first use)
-  agents/                 ← named agent profiles
+  agents/                 ← named agent profiles; architect/ and reviewer/ are seeded once
     <name>/
       config.toml         ← AgentConfig: prompt, model, tool policy, memory namespace
       briefing.md         ← rolling summary of last invocation (generated by daemon, masked)
@@ -999,7 +1043,7 @@ model    = "claude-sonnet-4-6"
 # model    = "gpt-4o"
 
 # [ai]
-# role                     = "sre"  # role in etc/prompts/ (without .md) or a built-in (daemoneye, sre)
+# role                = "daemoneye"  # a role in etc/prompts/ (without .md); built-ins: daemoneye (default), sre
 # first_token_timeout = "10m"        # max wait for the first token (retried, bounded)
 # stream_idle_timeout = "4m"         # max gap between chunks mid-stream (never retried)
 # connect_timeout     = "30s"        # TCP/TLS connect budget; there is no total request timeout
@@ -1246,7 +1290,7 @@ A legacy boolean still loads, with a warning naming the string to write: `true` 
 
 The listener also enforces a per-IP rate limit of 30 requests per 60-second window (a compile-time constant, not configurable). A bind failure at startup is fatal — it is treated as a duplicate-instance signal, not a transient error.
 
-Every alert the webhook accepts is recorded in the daemon's active-alert registry (keyed by fingerprint, entries expiring after 6 hours without a re-fire) at every severity — the registry is not gated by the routing defaults, which route webhook alerts at `warning` and above. A chat client receives the registry as an `AlertState` frame when it attaches, and `daemoneye top` shows it in its Alerts panel. On daemon start the registry is rebuilt from the last 6 hours of the event log, so a restart does not forget an alert that is still firing.
+Every alert the webhook accepts is recorded in the daemon's active-alert registry (keyed by fingerprint, entries expiring after 6 hours without a re-fire) at every severity — the registry is not gated by the routing defaults, which route webhook alerts at `warning` and above. A chat client receives the registry as an `AlertState` frame when it attaches, and `daemoneye top` and `daemoneye status` list it under NEEDS YOU. On daemon start the registry is rebuilt from the last 6 hours of the event log, so a restart does not forget an alert that is still firing.
 
 #### Prometheus Alertmanager integration
 
@@ -1729,24 +1773,7 @@ grep "ghost\|webhook_analysis\|command_approval\|ai_cost" ~/.daemoneye/var/log/e
 
 ### Monitoring active ghost shells
 
-```bash
-daemoneye status
-```
-
-The `Ghost Shells` section of the status output shows:
-
-```
-Ghost Shells
-  Active:    1
-  Launched:  3
-  Completed: 2
-  Failed:    0
-
-Cost (today)
-  Total:     $0.47
-  By agent:  ghost-anonymous $0.28 · nginx-responder $0.19
-  By provider: anthropic $0.47
-```
+`daemoneye top` shows each running ghost in WORKING (its shell, led by where it runs) and a failed one in NEEDS YOU; the header counts the active ghosts. `daemoneye status` counts them under NOW, and `daemoneye status --all` adds the lifetime ghost counters (launched, completed, failed) and today's cost by agent.
 
 List the ghost shells currently open with `/shells` in `daemoneye chat`
 (owner `ghost:…`).

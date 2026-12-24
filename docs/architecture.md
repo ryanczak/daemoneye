@@ -11,13 +11,17 @@
 > requirements see [`PRODUCT_DEFINITION.md`](PRODUCT_DEFINITION.md),
 > [`REQUIREMENTS.md`](REQUIREMENTS.md), and [`ROADMAP.md`](ROADMAP.md).
 
-DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It
-runs in the background, reads the terminal context around the user, and lets the
-user converse with an LLM that can *see* that context and *act* on it by running
-commands in daemon-owned PTY shells, editing files, scheduling jobs, and
-delegating to autonomous "ghost shells." The daemon reads no tmux
-state and runs nothing through tmux; a chat client inside tmux uses it only as
-its terminal.
+DaemonEye is a conductor:
+**AI agency, on your terms, at scale.**
+It is a Rust daemon that runs an AI agent beside your terminal. It runs in the background,
+reads the terminal context around the user, and lets the user converse with an
+LLM that can *see* that context and *act* on it: it runs commands in
+daemon-owned PTY shells, on this host, on configured remote hosts and in
+sandboxes; it drives other programs in those shells, other agentic harnesses
+included; it edits files, schedules jobs, and delegates to autonomous "ghost
+shells." Skills and roles adapt it to the work in hand. The daemon reads no
+tmux state and runs nothing through tmux; a chat client inside tmux uses it
+only as its terminal.
 
 Its organizing principle is a **trust spectrum**: autonomy is not binary. The
 same engine operates across four levels of earned trust —
@@ -92,6 +96,20 @@ The brain: turns a `Request::Ask` into an AI conversation that can act.
 - **`prompt.rs`** / **`memory_prompt.rs`** — system-prompt assembly via
   `PromptCtx`; tiered memory injection (stable ambient block + dynamic
   turn-relevant block).
+- **Prompts are a built-in base plus a role** (M52). The base
+  (`assets/prompts/base.md`, compiled in) carries what every session needs:
+  the core tools, the rules, the slash commands; a test holds it to the tools
+  and commands that exist. A role is text only — who DaemonEye is for this
+  user — in `etc/prompts/<name>.md`, placed before the base. `[ai] role`
+  names it; the default is `daemoneye`, the conductor role, and `sre` also
+  ships. A built-in role's file is reseeded when it is unmodified and stale
+  and kept when the user edited it. A chat switches role with `/prompt
+  <name>`, and a named agent's `prompt` is its ghosts' role. Roles are
+  listed, shown, created, edited, deleted and diffed with `daemoneye
+  prompts`, `/prompt` and the `roles` tool group, whose writes are asked
+  through the `prompts` gate. Each turn's context carries a
+  `[CAPABILITIES]` block beside `[HOSTS]` — the sandbox state and profiles
+  and the connected MCP servers — so the model knows what it can reach.
 - **`executor/`** — tool-call dispatch and the approval gate (`ToolCallOutcome`);
   coordinates PTY-shell execution routes; `ArtifactCtx` stamps session-origin
   onto created artifacts.
@@ -344,12 +362,14 @@ its own trust design for unattended callers.
 ### 2.6 Agent sandboxes (sbx)
 
 With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes
-microVMs through the `sbx` CLI. A ghost run gets its own sandbox; a
-chat session's `wait: false` commands share the session's sandbox; a
-scheduled script runs in its job's. A sandbox shell is a live PTY shell
-inside a sandbox, driven by the agent and the user together, and
-`run_sandbox` runs one command in a fresh sandbox. Foreground commands,
-`[hosts.*]` commands and MCP servers are not sandboxed. A runbook's `profile: host`,
+microVMs through the `sbx` CLI. A ghost run gets its own sandbox; with
+`[sandbox] chat` on (the default), a chat session's foreground and
+`wait: false` commands share the session's sandbox, built from
+`[sandbox] chat_profile`; a scheduled script runs in its job's. A sandbox
+shell is a live PTY shell inside a sandbox, driven by the agent and the user
+together, and `run_sandbox` runs one command in a fresh sandbox.
+`[hosts.*]` commands and MCP servers are not sandboxed, nor are a chat's
+commands with `[sandbox] chat` off. A runbook's `profile: host`,
 or an agent's `sandbox = "host"`, runs that ghost on the daemon host,
 unsandboxed, by the operator's choice; sbx on a remote host is a future
 improvement.
@@ -438,7 +458,9 @@ improvement.
   - the working directory and user commands run with (`workdir`,
     `user`);
   - its base image (`template`, `pull`);
-  - ports published at create (`publish`).
+  - ports published at create (`publish`);
+  - its own memory and CPU count (`memory`, `cpus`), falling back to
+    `[sandbox.limits]`, applied at the next create with no restart.
 
   Each option maps to one sbx flag. One that the sandbox's location does
   not take is a config error.
@@ -462,6 +484,24 @@ improvement.
   writes the kit, the profile, the job's `sandbox` or the runbook's
   `profile:`, and the credential binding all together or not at all,
   then reloads. Ghosts are refused both tools.
+- **The chat sandbox (M52).** With `[sandbox] chat` on, a chat's commands
+  run in one `de-chat-<session>` sandbox built from `[sandbox]
+  chat_profile` (default `chat`). With no such profile configured, a
+  built-in one uses the proxy network allowing exactly `deb.debian.org`,
+  `dhi.io`, `github.com`, `**.github.com` and
+  `**.githubusercontent.com`. A command aimed at a host shell leaves the
+  sandbox only through the `sandbox_escape` floor gate. Shells are labelled
+  where they run, `<user>@sbx-<profile>:sN` for a sandbox and
+  `user@host:sN` for a host, in the approval panel, the chat history and
+  `top`.
+- **Memory budget (M52).** `[sandbox] max_memory` (`"auto"`, half the
+  host's RAM, or a size) bounds what the daemon's running local sandboxes
+  hold. A create that would pass it is refused before any sbx call, naming
+  the running sandboxes and their sizes; a stopped or removed sandbox frees
+  its share. The agent lists DaemonEye's own sandboxes with
+  `list_sandboxes` (no approval) and stops or removes one with
+  `stop_sandbox` / `remove_sandbox` (asked every time), never a sandbox
+  it did not create.
 - **Lifecycle.** Sandboxes are created on first use and torn down on
   every exit path. A chat sandbox idle for 600 s is reaped. At
   startup the daemon adopts sandbox shells that are still alive and
@@ -497,7 +537,7 @@ validated edit path (`docs/design/m46-config.md`, M46).
     the same report.
   - The workspace check adds the files that name config entities:
     agents (their model and sandbox profile), runbook frontmatter (its
-    agent and hosts) and the prompt `[ai] prompt` names. It only
+    agent and hosts) and the role `[ai] role` names. It only
     reports, and never refuses start or reload. `Error` marks a
     reference the run time will refuse, and `Warning` one it falls back
     from.
@@ -653,8 +693,9 @@ What DaemonEye explicitly does **not** do:
 - **No provider lock-in.** The three backends sit behind one trait; no provider's
   wire format leaks above `src/ai/backends/`.
 - **No secret exfiltration surface.** The masking filter runs on all captured
-  output and artifact content; `read_file` is blocked from the credential files
-  (`etc/config.toml`, `etc/prompts/sre.toml`) and `edit_file` from `~/.daemoneye/`.
+  output and artifact content; `read_file` reads `etc/config.toml` only with its
+  secrets masked and is blocked from `etc/secrets/`, and `edit_file` from
+  `~/.daemoneye/`.
 - **No DaemonEye agent on the far side, and no remote artifact storage.** A
   single daemon serves the chat clients on its host; it acts on remote hosts by
   routing *execution* there (a configured `[hosts.*]` host, or a ghost

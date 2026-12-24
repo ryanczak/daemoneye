@@ -456,7 +456,7 @@ in 2.17.0: a config holding one refuses to load.
     account policy, the create-time `--allow-network` has no effect. A
     cloud profile's `proxy_allow` hosts do not resolve, and the cloud
     live contract fails at its egress step.
-- **Not sandboxed:** foreground commands, `[hosts.*]` commands,
+- **Not sandboxed:** a chat's commands with `[sandbox] chat` off, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon
   host as the user). Local daemon sandboxes are created `--static-mcp
   none`, so no server registered with `sbx mcp add` can be loaded into a

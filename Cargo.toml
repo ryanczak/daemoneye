@@ -2,11 +2,11 @@
 name = "daemoneye"
 version = "2.23.0"
 edition = "2024"
-description = "An AI-powered terminal assistant that embeds into tmux — streams responses, runs commands, watches panes, and operates autonomously via ghost shells"
+description = "A conductor for AI agents: AI agency, on your terms, at scale — an AI agent beside your terminal that runs and drives shells, sandboxes and other agentic harnesses, behind approval gates you control"
 license = "MIT"
 authors = ["Matt Ryanczak <matt@ryanczak.org>"]
 repository = "https://github.com/ryanczak/daemoneye"
-keywords = ["tmux", "ai", "automation", "assistant", "sre"]
+keywords = ["ai", "agent", "automation", "terminal", "sandbox"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
