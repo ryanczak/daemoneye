@@ -140,9 +140,91 @@ pub fn named_host_where_label(name: &str, ssh: &str, shell: Option<&str>) -> Str
     shell_where_label(user.as_deref(), name, shell)
 }
 
+/// The sandbox shell's label: it reads like a remote host so a sandboxed
+/// shell cannot be mistaken for a local one — `<user>@sbx-<place>:<shell>`,
+/// e.g. `agent@sbx-dev:s20`, or `…:new` when no shell is picked. The user is
+/// the profile's `user` key when it sets one, else `agent` (sbx's default
+/// user); the place is the profile name the shell was opened from.
+pub fn sandbox_where_label(user: Option<&str>, place: &str, shell: Option<&str>) -> String {
+    let who = match user {
+        Some(u) if !u.is_empty() => u.to_string(),
+        _ => "agent".to_string(),
+    };
+    shell_where_label(Some(&who), &format!("sbx-{place}"), shell)
+}
+
+/// One shell's label, from its registry record and the running config: a
+/// sandbox shell through [`sandbox_where_label`] (the place is the profile
+/// name, or the sandbox's own name when no profile is known — a chat
+/// sandbox `de-chat-*` reads as its `[sandbox] chat_profile`), a shell on
+/// the daemon host through [`shell_where_label`], and a shell on a
+/// configured host through [`named_host_where_label`]. Every caller labels
+/// a shell through this.
+pub fn shell_label_for(
+    record_host: &crate::host::HostId,
+    record_sandbox: Option<&str>,
+    record_profile: Option<&str>,
+    shell: Option<&str>,
+) -> String {
+    if let Some(sandbox) = record_sandbox {
+        let place = record_profile.map(str::to_string).unwrap_or_else(|| {
+            if sandbox.starts_with("de-chat-") {
+                crate::config::current().sandbox.chat_profile.clone()
+            } else {
+                sandbox.to_string()
+            }
+        });
+        let user = record_profile.and_then(|p| {
+            crate::config::current()
+                .sandbox
+                .profile
+                .get(p)
+                .and_then(|profile| profile.user.clone())
+        });
+        return sandbox_where_label(user.as_deref(), &place, shell);
+    }
+    match record_host {
+        crate::host::HostId::Local => shell_where_label(
+            Some(&local_username()),
+            &crate::daemon::utils::daemon_hostname(),
+            shell,
+        ),
+        crate::host::HostId::Named(name) => {
+            let ssh = crate::shell::host_entry_or_bare(name)
+                .map(|entry| entry.ssh)
+                .unwrap_or_else(|_| name.clone());
+            named_host_where_label(name, &ssh, shell)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_where_label_reads_like_a_host() {
+        assert_eq!(
+            sandbox_where_label(None, "dev", Some("s20")),
+            "agent@sbx-dev:s20",
+            "no user: sbx's default agent"
+        );
+        assert_eq!(
+            sandbox_where_label(Some("dev"), "dev", Some("s20")),
+            "dev@sbx-dev:s20",
+            "the profile's user is named"
+        );
+        assert_eq!(
+            sandbox_where_label(None, "dev", None),
+            "agent@sbx-dev:new",
+            "no shell picked yet: new"
+        );
+        assert_eq!(
+            sandbox_where_label(Some(""), "dev", Some("s1")),
+            "agent@sbx-dev:s1",
+            "an empty user is no user"
+        );
+    }
 
     #[test]
     fn ssh_user_host_splits_the_target() {

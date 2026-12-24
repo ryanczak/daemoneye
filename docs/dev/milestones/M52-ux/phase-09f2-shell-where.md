@@ -1,7 +1,7 @@
 # Phase 09f2: shell-where
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 09f4
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=fix, size=m
@@ -117,3 +117,17 @@ The live check (a sandbox shell's panel title in chat history, and `top` naming 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 13:55
+
+Started. Steps, from the Design and edit order:
+
+1. `sandbox_where_label` in `shell_label.rs`, plus a one label function over the registry record and the running config.
+2. `build_shell_label` (`dispatch_foreground.rs`) routes through it; `pick_and_label` (`dispatch_foreground_chat.rs`) labels a new chat-sandbox shell `agent@sbx-<chat_profile>:new`.
+3. `dispatch_background.rs` sends `shell_label` on its gate call (chat sandbox → `agent@sbx-<chat_profile>:new`, else the local label with `:new`; a configured host's label with `:new`).
+4. `ShellInfo.where_label` (`#[serde(default)]`), filled by `handle_shell_list` for live and exited shells.
+5. `top_screen.rs`: Working rows and NEEDS YOU program items lead with `where_label`, falling back to the id; targets stay `Target::Shell(id)`.
+6. `builtin_chat_profile()` allow list: the five hosts in order; deny empty.
+7. CLAUDE.md: the `shell_label.rs` and `top_screen.rs` rows and the chat-sandbox bullet.
+
+Test plan: the six named tests, then the four gates, then the four mutations.

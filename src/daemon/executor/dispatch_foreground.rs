@@ -132,42 +132,30 @@ fn pinned_shell(picked: Option<&crate::shell::ShellId>) -> String {
 
 /// The label the approval panel is titled with: where the command runs and
 /// which shell the approved run is pinned to (`user@host:sN`, `host:sN`
-/// without a user, `…:new` when nothing was picked). A picked sandbox shell
-/// is titled `sandbox:<profile-or-name>:sN` instead — the command runs
-/// inside a VM, so a daemon host name would say where its host process
-/// lives, not where the command runs.
+/// without a user, `…:new` when nothing was picked; a picked sandbox shell
+/// reads `user@sbx-<profile>:sN`). `build_shell_label` is the one caller of
+/// `shell_label_for`: the facts come from the record and the running config.
 fn build_shell_label(
     shells: &crate::shell::ShellRegistry,
     host: &crate::host::HostId,
     picked: Option<&crate::shell::ShellId>,
 ) -> String {
     if let Some(id) = picked {
-        let sandbox = crate::shell::with_shells(shells, |store| {
-            store.get(id.as_str()).and_then(|r| {
-                r.sandbox.clone().map(|sb| match &r.profile {
-                    Some(p) => format!("sandbox:{p}"),
-                    None => format!("sandbox:{sb}"),
-                })
+        let from_record = crate::shell::with_shells(shells, |store| {
+            store.get(id.as_str()).map(|r| {
+                super::shell_label::shell_label_for(
+                    &r.host,
+                    r.sandbox.as_deref(),
+                    r.profile.as_deref(),
+                    Some(id.as_str()),
+                )
             })
         });
-        if let Some(where_part) = sandbox {
-            return format!("{where_part}:{}", id.as_str());
+        if let Some(label) = from_record {
+            return label;
         }
     }
-    use super::shell_label::{local_username, shell_where_label};
-    match host {
-        crate::host::HostId::Local => shell_where_label(
-            Some(&local_username()),
-            &crate::daemon::utils::daemon_hostname(),
-            picked.map(|s| s.as_str()),
-        ),
-        crate::host::HostId::Named(name) => {
-            let ssh = crate::shell::host_entry_or_bare(name)
-                .map(|entry| entry.ssh)
-                .unwrap_or_else(|_| name.clone());
-            super::shell_label::named_host_where_label(name, &ssh, picked.map(|s| s.as_str()))
-        }
-    }
+    super::shell_label::shell_label_for(host, None, None, picked.map(|s| s.as_str()))
 }
 
 /// Refuse the call before anything runs: the `ToolResult` frame carrying
@@ -1222,8 +1210,9 @@ mod approved_path_tests {
         assert_eq!(pinned_shell(Some(&id)), "s4", "a picked id pins itself");
     }
 
-    /// A sandbox shell is titled by its sandbox, never by the daemon host:
-    /// the command runs inside the VM.
+    /// A sandbox shell reads like a remote host: `<user>@sbx-<place>:<id>`.
+    /// A chat sandbox with no profile names its `[sandbox] chat_profile`; a
+    /// profile with a `user` names it.
     #[tokio::test]
     async fn a_sandbox_shell_label_names_the_sandbox() {
         let (_home, _dir) = crate::test_home();
@@ -1239,16 +1228,39 @@ mod approved_path_tests {
         .await
         .expect("the sandbox shell registers");
         let local = crate::host::HostId::Local;
-        assert_eq!(
-            build_shell_label(&reg, &local, Some(&id)),
-            format!("sandbox:de-shell-0123456789ab:{}", id.as_str())
-        );
         crate::shell::with_shells(&reg, |store| {
             store.get_mut(id.as_str()).unwrap().profile = Some("dev".to_string());
         });
         assert_eq!(
             build_shell_label(&reg, &local, Some(&id)),
-            format!("sandbox:dev:{}", id.as_str())
+            format!("agent@sbx-dev:{}", id.as_str())
+        );
+        crate::config::Config::ensure_dirs().ok();
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "[sandbox.profile.dev]\nuser = \"dev\"\n",
+        )
+        .expect("write config.toml");
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&id)),
+            format!("dev@sbx-dev:{}", id.as_str())
+        );
+
+        let chat = crate::shell::spawn_for_in_sandbox(
+            &reg,
+            Owner::User,
+            5,
+            crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Chat, "sess")
+                .to_string(),
+            false,
+            |_id| async { Ok(()) },
+        )
+        .await
+        .expect("the chat sandbox shell registers");
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&chat)),
+            format!("agent@sbx-chat:{}", chat.as_str()),
+            "no profile in a de-chat-* sandbox: the chat profile's name"
         );
     }
 
