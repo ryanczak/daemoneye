@@ -145,3 +145,54 @@ reads the `ApprovalPrompt` frame's `where_label` from the written frames.
 Adaptation: the `host` field on the background `ApprovalRequest` is now sent
 too (`command_panel` falls back to it when `shell_label` is `None`, so the
 `on configured host …` body line keeps working).
+
+### Update — 2026-12-24 14:45 (mutation runs)
+
+Each mutation was applied, the named test run, then the file restored
+(`git diff --stat` clean after every restore; the pinned-list mutation also
+tightened the test to name the five hosts literally, committed as 5c40af11).
+
+1. `sandbox_where_label` ignoring the profile's user (always `agent`):
+```
+thread 'daemon::executor::dispatch_foreground::approved_path_tests::a_sandbox_shell_label_names_the_sandbox' panicked:
+assertion `left == right` failed
+  left: "agent@sbx-dev:s0"
+ right: "dev@sbx-dev:s0"
+test result: FAILED. 0 passed; 1 failed
+```
+2. `shell_label: None` from the background gate again:
+```
+thread 'daemon::executor::dispatch_background::tests::a_background_command_panel_names_where_it_runs' panicked
+test result: FAILED. 0 passed; 1 failed
+```
+3. `top`'s Working rows leading with the id again:
+```
+the busy local shell leads with its label: ["s1 · chat:abcd1234 · cargo test · 1m", "s2 · chat:abcd1234 · idle · 1m", "s3 · chat:abcd1234 · idle · 1m"]
+test result: FAILED. 0 passed; 1 failed
+```
+4. `"dhi.io"` dropped from the built-in allow list:
+```
+assertion `left == right` failed: the allow list is exactly the five built-in hosts, in order:
+  left: ["deb.debian.org", "github.com", "**.github.com", "**.githubusercontent.com"]
+ right: ["deb.debian.org", "dhi.io", "github.com", "**.github.com", "**.githubusercontent.com"]
+```
+
+### Update — 2026-12-24 14:50 (gate + acceptance capture)
+
+```
+cargo fmt --all -- --check  → FMT-OK
+cargo build                 → Finished `dev` profile … (zero warnings)
+cargo clippy --all-targets --all-features -- -D warnings → Finished … (clean)
+cargo test                  → lib: 5048 passed, 0 failed, 10 ignored; every
+                              integration suite ok (hygiene 16 ok, layering 13 ok)
+
+cargo test --lib --bins -- sandbox_where_label_reads_like_a_host
+  a_sandbox_shell_label_names_the_sandbox a_background_command_panel_names_where_it_runs
+  shell_list_names_where_each_shell_runs top_rows_name_where_a_shell_runs
+  the_builtin_chat_profile_allows_its_hosts | grep -E 'test result: ok. [1-9]' | awk '{s+=$4} END {print s}'
+→ 6
+
+cat src/daemon/executor/dispatch_foreground.rs src/daemon/executor/dispatch_foreground_chat.rs \
+  | grep -c 'format!("sandbox:{'
+→ 0
+```
