@@ -130,34 +130,29 @@ fn apply_model_switch(
 /// The longest last command a `/shells` row shows before eliding it.
 const SHELL_COMMAND_WIDTH: usize = 40;
 
-/// Render the `/shells` panel body: one row per shell, in the order the
-/// daemon sent them (shell index order). `session_id` marks this chat's own
-/// shells. Pure so it can be tested without a daemon.
+/// Render the `/shells` panel body: one row per live shell, in the order the
+/// daemon sent them (shell index order); exited shells are left out. When
+/// nothing is left, it says so. `session_id` marks this chat's own shells.
+/// Pure so it can be tested without a daemon.
 pub(super) fn render_shell_list(
     shells: &[crate::ipc::ShellInfo],
     session_id: &str,
     now_unix: u64,
 ) -> Vec<String> {
-    if shells.is_empty() {
+    let live: Vec<&crate::ipc::ShellInfo> =
+        shells.iter().filter(|s| s.exited_unix.is_none()).collect();
+    if live.is_empty() {
         return vec!["no shells yet — the agent opens them when it runs a command".to_string()];
     }
     let mine = format!("chat:{session_id}");
-    shells
-        .iter()
+    live.iter()
         .map(|s| {
             let owner = if s.owner == mine {
                 "this session".to_string()
             } else {
                 s.owner.clone()
             };
-            let mut state = match s.exited_unix {
-                Some(t) if now_unix >= t => format!(
-                    "exited {} ago",
-                    crate::shell::status::format_age(now_unix - t)
-                ),
-                Some(_) => "exited".to_string(),
-                None => "live".to_string(),
-            };
+            let mut state = "live".to_string();
             if s.dedicated {
                 state.push_str(", dedicated");
             }
@@ -664,13 +659,15 @@ mod tests {
     }
 
     #[test]
-    fn render_shell_list_shows_each_shells_fields() {
+    fn shell_list_shows_only_live_shells() {
         let mut live = shell("s0", "local", "chat:other", NOW - 300);
         live.last_command = Some("cargo build".to_string());
         let mut gone = shell("s2", "pinky", "ghost:job7", NOW - 7200);
         gone.exited_unix = Some(NOW - 120);
-        let rows = render_shell_list(&[live, gone], "mine", NOW);
-        assert_eq!(rows.len(), 2, "one row per shell: {rows:?}");
+        let mut future = shell("s3", "pinky", "ghost:job8", NOW - 60);
+        future.exited_unix = Some(NOW + 120);
+        let rows = render_shell_list(&[live, gone.clone(), future.clone()], "mine", NOW);
+        assert_eq!(rows.len(), 1, "only the live shell is listed: {rows:?}");
         for want in [
             "s0",
             "host:local",
@@ -681,20 +678,25 @@ mod tests {
         ] {
             assert!(rows[0].contains(want), "row 0 has {want:?}: {}", rows[0]);
         }
-        for want in [
-            "s2",
-            "host:pinky",
-            "owner:ghost:job7",
-            "exited 2m ago",
-            "age:2h0m",
-            "last:—",
-        ] {
-            assert!(rows[1].contains(want), "row 1 has {want:?}: {}", rows[1]);
-        }
         assert!(
             !rows[0].contains("exited"),
             "a live shell is not exited: {}",
             rows[0]
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("s2") || r.contains("s3")),
+            "no exited shell is listed: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("exited")),
+            "no row says exited: {rows:?}"
+        );
+        let all_gone = render_shell_list(&[gone, future], "mine", NOW);
+        assert_eq!(all_gone.len(), 1, "{all_gone:?}");
+        assert!(
+            all_gone[0].contains("no shells"),
+            "all exited gives the empty sentence: {}",
+            all_gone[0]
         );
     }
 
