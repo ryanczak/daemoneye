@@ -109,14 +109,9 @@ fn report_seeded_memories_and_agents(dir: &Path, overwrite_memory: bool) {
             "Anthropic Opus — design reviews and planning",
         ),
         (
-            "researcher",
-            "gemini-pro",
-            "Gemini Pro — deep investigation and research",
-        ),
-        (
-            "sysadmin",
-            "lmstudio",
-            "LM Studio (Qwen3-27B) — local infrastructure tasks",
+            "reviewer",
+            "opus",
+            "Anthropic Opus — independent review against the spec and the gates",
         ),
     ];
     println!("Seeded agents (written once, preserved on upgrade):");

@@ -111,8 +111,7 @@ impl Config {
 
         // Seed example named agents if they don't already exist.
         seed_agent("architect", AGENT_ARCHITECT)?;
-        seed_agent("researcher", AGENT_RESEARCHER)?;
-        seed_agent("sysadmin", AGENT_SYSADMIN)?;
+        seed_agent("reviewer", AGENT_REVIEWER)?;
 
         Ok(())
     }
@@ -374,8 +373,7 @@ const UNICODE_DECORATION_PREF_MEMORY: &str =
 // ---------------------------------------------------------------------------
 
 const AGENT_ARCHITECT: &str = include_str!("../../assets/agents/architect/config.toml");
-const AGENT_RESEARCHER: &str = include_str!("../../assets/agents/researcher/config.toml");
-const AGENT_SYSADMIN: &str = include_str!("../../assets/agents/sysadmin/config.toml");
+const AGENT_REVIEWER: &str = include_str!("../../assets/agents/reviewer/config.toml");
 
 #[cfg(test)]
 mod tests {
@@ -422,6 +420,30 @@ mod tests {
             "the model table is named `default`: {:?}",
             cfg.models
         );
+    }
+
+    /// `ensure_dirs` seeds exactly the two example agents, `architect` and
+    /// `reviewer`, each of which parses as an agent config.
+    #[test]
+    fn ensure_dirs_seeds_the_architect_and_reviewer_agents() {
+        let (guard, dir) = crate::test_home();
+        let _keep = (guard, dir);
+        let agents = crate::config::config_dir().join("agents");
+        let mut names: Vec<String> = std::fs::read_dir(&agents)
+            .expect("read the agents directory")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["architect", "reviewer"], "the seeded agents");
+        for name in &names {
+            let text = std::fs::read_to_string(agents.join(name).join("config.toml"))
+                .expect("read a seeded agent");
+            let cfg: crate::agents::AgentConfig =
+                toml::from_str(&text).expect("a seeded agent parses");
+            assert_eq!(&cfg.name, name, "the agent names itself");
+            crate::agents::validate_agent_name(&cfg.name).expect("a valid agent name");
+        }
     }
 
     /// `ensure_dirs` writes `etc/config.schema.json` when absent or stale,

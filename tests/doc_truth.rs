@@ -748,14 +748,10 @@ fn e2e_seeded_asset_tool_hygiene() {
         "{ASSETS_DIR}/memory/knowledge/tmux-pane-toolkit.md"
     ))
     .exists();
-    let sysadmin_config =
-        std::fs::read_to_string(format!("{ASSETS_DIR}/agents/sysadmin/config.toml"))
-            .expect("read sysadmin agent config");
-    let sysadmin_watch_pane = sysadmin_config.matches("watch_pane").count();
 
     println!(
         "PASTE MATCH >>>\nretired_in_assets={retired_in_assets} asset_files_scanned={scanned} \
-         toolkit_memory_gone={toolkit_memory_gone} sysadmin_watch_pane={sysadmin_watch_pane}\n<<<"
+         toolkit_memory_gone={toolkit_memory_gone}\n<<<"
     );
 
     assert_eq!(
@@ -764,7 +760,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          seeded_assets_name_no_retired_tools for the file-by-file list"
     );
     assert_eq!(
-        scanned, 18,
+        scanned, 17,
         "the asset walk saw a different file count than pinned; if this is a new \
          asset, update the assertion deliberately — do not let a silently-skipped \
          directory change it"
@@ -773,18 +769,13 @@ fn e2e_seeded_asset_tool_hygiene() {
         toolkit_memory_gone,
         "the pane-toolkit memory was retired and must not come back as an asset"
     );
-    assert_eq!(
-        sysadmin_watch_pane, 0,
-        "sysadmin config still tells its agent to call watch_pane"
-    );
 
     let printed = format!(
         "retired_in_assets={retired_in_assets} asset_files_scanned={scanned} \
-         toolkit_memory_gone={toolkit_memory_gone} sysadmin_watch_pane={sysadmin_watch_pane}"
+         toolkit_memory_gone={toolkit_memory_gone}"
     );
     assert_eq!(
-        printed,
-        "retired_in_assets=0 asset_files_scanned=18 toolkit_memory_gone=true sysadmin_watch_pane=0",
+        printed, "retired_in_assets=0 asset_files_scanned=17 toolkit_memory_gone=true",
         "capture drifted from the pinned line"
     );
 }
