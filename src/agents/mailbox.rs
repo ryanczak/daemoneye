@@ -92,6 +92,42 @@ pub fn read_mailbox(agent_name: &str, job_id: &str) -> Result<Option<MailboxResu
     Ok(Some(entry))
 }
 
+/// Which agent's mailbox holds a result for `job_id`, searched across every
+/// agent directory. A job's mailbox file is written under the agent the
+/// ghost actually ran as (`write_mailbox_on_exit`), which the awaiting
+/// coordinator may not know. The file's own `agent` field is the answer;
+/// it is validated before being returned, so a hand-edited file cannot
+/// name a path outside `agents/`. `None` when no agent holds the job.
+pub fn find_job_agent(job_id: &str) -> Result<Option<String>> {
+    let dir = crate::config::agents_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(None);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if validate_agent_dir_name(name).is_err() {
+            continue;
+        }
+        if mailbox_path(name, job_id).exists() {
+            return Ok(Some(name.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// The same component rule `validate_agent_name` applies, without the
+/// agent's slug grammar: a mailbox directory exists under whatever name a
+/// config once validated, so the scan only needs path safety.
+fn validate_agent_dir_name(name: &str) -> Result<()> {
+    validate_component(name)
+}
+
 /// Whether `name` is exactly one safe path component — the rule
 /// `validate_agent_name` already applies. Checks are shared so the two
 /// validators cannot drift.

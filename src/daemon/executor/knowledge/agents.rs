@@ -408,7 +408,7 @@ pub async fn await_agent_result(
             match crate::agents::mailbox::read_mailbox(agent_name, job_id) {
                 Ok(Some(entry)) => {
                     if entry.status != crate::agents::mailbox::MailboxStatus::Pending {
-                        return Ok(entry);
+                        return Ok((entry, None));
                     }
                 }
                 Ok(None) => {}
@@ -416,22 +416,61 @@ pub async fn await_agent_result(
                     return Err(format!("Error reading mailbox: {}", e));
                 }
             }
+            // The named agent's mailbox may not be the one the job wrote:
+            // a runbook's `agent:` frontmatter wins over the tool argument,
+            // so the ghost ran as another agent. Find the agent whose
+            // mailbox holds the job's file (`write_mailbox_on_exit` writes
+            // it there on exit, session live or evicted) and read it under
+            // that name.
+            if let Some(found) = crate::agents::mailbox::find_job_agent(job_id)
+                .ok()
+                .flatten()
+                .filter(|found| found != agent_name)
+                && let Some(entry) = read_under_job_agent(&found, job_id)
+            {
+                return Ok((entry, Some(found)));
+            }
             tokio::time::sleep(poll_interval).await;
         }
     })
     .await;
 
     match result {
-        Ok(Ok(entry)) => Ok(ToolCallOutcome::Result(
-            serde_json::to_string_pretty(&entry).unwrap_or_else(|_| {
+        Ok(Ok((entry, holder))) => {
+            let mut text = serde_json::to_string_pretty(&entry).unwrap_or_else(|_| {
                 format!("job_id: {}, status: {:?}", entry.job_id, entry.status)
-            }),
-        )),
+            });
+            if let Some(agent) = holder {
+                text = format!(
+                    "Note: the result was found in agent '{agent}'s mailbox, not '{agent_name}'s.\n{text}"
+                );
+            }
+            Ok(ToolCallOutcome::Result(text))
+        }
         Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {}", e))),
         Err(_) => Ok(ToolCallOutcome::Result(format!(
             "Error: await_agent_result timed out after {} seconds for job_id: {}",
             capped_secs, job_id
         ))),
+    }
+}
+
+/// Read a job's mailbox entry under the agent it actually ran as. The
+/// agent name is validated before any path is built, so a name read from
+/// a session or a directory cannot leave `agents/`. Pending entries stay
+/// unread — the loop keeps polling until the ghost finishes.
+fn read_under_job_agent(
+    agent: &str,
+    job_id: &str,
+) -> Option<crate::agents::mailbox::MailboxResult> {
+    if crate::agents::validate_agent_name(agent).is_err() {
+        return None;
+    }
+    match crate::agents::mailbox::read_mailbox(agent, job_id) {
+        Ok(Some(entry)) if entry.status != crate::agents::mailbox::MailboxStatus::Pending => {
+            Some(entry)
+        }
+        _ => None,
     }
 }
 
