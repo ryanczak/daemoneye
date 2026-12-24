@@ -27,7 +27,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 10 docs, todo — waiting for the PE's approval of the `docs/architecture.md` wording.
+**Active phase:** M52 phase 11 live-close, todo — the live session, the prompt eval against the baseline, and the 2.24.0 release.
+Phase 10 docs done 2026-12-24 (Claude Code direct, a docs phase): the conductor wording, base plus role, the new `top` and `status`, the chat sandbox and memory budget in the README and `docs/architecture.md`; the shipped agents are `architect` and `reviewer`.
 Phase 09f2 shell-where done 2026-12-24 (takeover for bug-09f2-1; escalated; the run's test leaked into the real `config.toml`, reported to the PE).
 Phase 09f4 sandbox-budget done 2026-12-24 (bounced once, then a takeover for bug-09f4-2; escalated).
 Phase 09f3 chat-sandbox done 2026-12-24 (takeover after a stall; escalated).
