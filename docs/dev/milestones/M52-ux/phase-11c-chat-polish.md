@@ -1,7 +1,7 @@
 # Phase 11c: chat-polish
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11b (done)
 **Estimated diff:** ~120 lines
 **Tags:** language=rust, kind=fix, size=s
@@ -227,3 +227,20 @@ kill: (-61200): No such process
 **Commit:** cc9b90ddbe39c56d59dbd2dc15383d4d4769e7fd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review fix — 2026-12-24 (Claude Code, direct)
+
+Two review findings, both small enough to fix directly:
+
+1. **The state test guarded only itself.** `greet_turn_bar` was a test-only copy of the `begin_turn`/`end_turn` pair behind `#[cfg_attr(not(test), allow(dead_code))]`, a lint shim the DoD forbids. Deleting `run_greeting_turn`'s own `begin_turn` left every test green. It is replaced by `begin_greeting` and `end_greeting`, which `run_greeting_turn` calls and the tests drive.
+2. **The failure lost its error.** The failed-greeting message had dropped the ask's error text. `end_greeting` returns the lines to print, the first naming the error (`Could not reach the daemon: <error>`).
+
+Mutations: `begin_greeting` emptied → `the_greeting_turn_reads_working` FAILED (chat_loop.rs:908); `{e}` dropped → `the_greeting_turn_ends_daemon_down_when_the_ask_fails` FAILED (chat_loop.rs:935). Gates: fmt 0, clippy clean, `cargo test` all ok (lib 5066 passed), no FAILED line. `grep -rn 'AGENTIC OPERATOR\|Agentic Operator\|allow(dead_code)' src/cli/commands/chat.rs src/cli/commands/chat_loop.rs README.md` prints nothing. Real-home writes during the phase (`scripts/config-backup.sh`, one knowledge memory) came from the PE's own chat session (`write_script` and `memory_write` events), not from a test.
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** approved_after_1
+- **Bounces:** one review fix, taken over directly rather than re-dispatched (a test-only helper with a dead_code allow, and a dropped error detail)
+- **Executor:** GLM-5.3-Flash; review fix by Claude Code (direct)
+- **Scope deviations:** none
+- **Calibration:** GLM flagged its own helper in its notes ("flagging this in case you'd rather the production path call the helper itself"). When a spec asks for a testable seam, it should say the production path must call that seam.
