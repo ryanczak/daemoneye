@@ -233,9 +233,11 @@ async fn remove_approved(
 }
 
 /// Forget `name` from `SandboxState`'s created set, as `remove_approved`
-/// does before the teardown.
+/// does before the teardown. Its memory record goes too: a stopped sandbox
+/// holds no budget headroom.
 fn forget_created(sandboxes: &SandboxState, name: &str) {
     sandboxes.created.lock().unwrap_or_log().remove(name);
+    sandboxes.memory.lock().unwrap_or_log().remove(name);
 }
 
 /// `stop_sandbox` (M52 07b2): fetches the owner, the runner, the registry

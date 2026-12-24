@@ -20,6 +20,12 @@ use crate::util::UnpoisonExt;
 pub struct SandboxState {
     pub(super) created: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(super) last_used: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// The memory each local sandbox this daemon created holds, in bytes,
+    /// recorded when its create succeeds and dropped when it is torn down:
+    /// the running set the memory budget reads (`sbx_budget`). A sandbox
+    /// the daemon holds but never recorded (one adopted at startup) counts
+    /// at `[sandbox.limits] memory` instead.
+    pub(super) memory: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     pub(super) lifecycle: tokio::sync::Mutex<()>,
     /// The stdin-carrying runner `ensure_sandbox` uses to set a `from_env`
     /// secret: the value goes to sbx on stdin, never in an argv. `None`
@@ -339,6 +345,17 @@ pub async fn ensure_sandbox(
                 .lock()
                 .unwrap_or_log()
                 .insert(name.clone());
+            if !crate::daemon::executor::sbx::is_cloud_sandbox(&name) {
+                let bytes = crate::daemon::executor::sbx_budget::create_memory(
+                    &cfg.limits.memory,
+                    &resolved,
+                );
+                sandboxes
+                    .memory
+                    .lock()
+                    .unwrap_or_log()
+                    .insert(name.clone(), bytes);
+            }
             Ok(name)
         }
         Err(e) => {
@@ -447,6 +464,7 @@ pub async fn forget_and_teardown(
     name: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
     sandboxes.created.lock().unwrap_or_log().remove(name);
+    sandboxes.memory.lock().unwrap_or_log().remove(name);
     if crate::daemon::executor::sbx::is_kept_sandbox(name) {
         let stopped = run(crate::daemon::executor::sbx::stop_args(&[name.to_string()])).await;
         return match stopped.code {
