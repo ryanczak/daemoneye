@@ -184,7 +184,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 09f4 | sandbox-budget ([phase-09f4-sandbox-budget.md](phase-09f4-sandbox-budget.md)): `[sandbox] max_memory` (auto = half the host's RAM) refusing a local sandbox create that would pass it (PE, 2026-12-24) | done                              |
 | 09f2 | shell-where ([phase-09f2-shell-where.md](phase-09f2-shell-where.md)): sandbox shells labelled `<user>@sbx-<profile>:sN` in chat history, and `top` naming where every shell runs (PE testing, 2026-12-24) | done        |
 | 10 | docs ([phase-10-docs.md](phase-10-docs.md)): README, CLAUDE.md and `docs/architecture.md` (PE-approved wording); the shipped example agents become `architect` (unchanged) and `reviewer`, replacing `researcher` and `sysadmin` (PE, 2026-12-24) | done |
-| 11 | live-close: the live session, the eval against the baseline, and the 2.24.0 release | todo |
+| 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | in-progress |
 
 ## Notes
 
