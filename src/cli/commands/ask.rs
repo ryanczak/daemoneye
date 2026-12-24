@@ -52,6 +52,7 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
             typeahead: &mut typeahead,
             status: &emit_status,
             sb: &mut Default::default(),
+            pushes: None,
         },
     )
     .await

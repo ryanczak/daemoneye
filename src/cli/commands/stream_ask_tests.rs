@@ -623,7 +623,7 @@ fn the_running_line_fits_every_width() {
                 "width {width}: no separator: {line:?}"
             );
             assert!(
-                line.ends_with(" 0s"),
+                line.ends_with(" (0s)"),
                 "width {width}: the line ends with the elapsed time: {line:?}"
             );
         }
@@ -640,12 +640,12 @@ fn the_clock_restarts_when_the_user_answers() {
     started_ago(&mut h, 60);
     h.frame(&mut r, approval_prompt("tc1", "make install"));
     let row = live_row(&mut r, &mut h);
-    assert!(row.ends_with("1m00s"), "the prompt is no answer: {row:?}");
+    assert!(row.ends_with("(1m00s)"), "the prompt is no answer: {row:?}");
     assert!(!row.contains(" · "), "no separator: {row:?}");
 
     prompt_answered(&mut h.running, std::time::Instant::now());
     let row = live_row(&mut r, &mut h);
-    assert!(row.ends_with(" 0s"), "the answer restarts it: {row:?}");
+    assert!(row.ends_with(" (0s)"), "the answer restarts it: {row:?}");
 }
 
 /// The row as drawn, spinner included: a name too long for it is cut with
@@ -665,7 +665,7 @@ fn the_live_row_keeps_its_elapsed_time_when_cut() {
                 let row = live_row(&mut r, &mut h);
                 assert!(row.contains('…'), "width {width}: cut: {row:?}");
                 assert!(
-                    row.ends_with(elapsed),
+                    row.ends_with(&format!("({elapsed})")),
                     "width {width}: ends {elapsed:?}: {row:?}"
                 );
                 assert!(!row.contains(" · "), "width {width}: no separator: {row:?}");

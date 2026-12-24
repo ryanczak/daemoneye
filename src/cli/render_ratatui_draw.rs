@@ -136,8 +136,6 @@ impl<B: Backend> RatatuiRenderer<B> {
         typeahead_text: &str,
         status: &StatusModel,
     ) -> Result<(), B::Error> {
-        let palette = self.palette;
-
         let blood_red = Style::default()
             .fg(self.palette.red())
             .add_modifier(Modifier::BOLD);
@@ -156,7 +154,51 @@ impl<B: Backend> RatatuiRenderer<B> {
             Span::styled(format!(" {verb}"), blood_red),
             Span::styled(".".repeat(dot_count), bright_yellow),
         ]);
+        self.draw_spinner_row(spinner_line, typeahead_text, status)
+    }
 
+    /// Draw the spinner row with `line` after the spinner frame and a space:
+    /// a running tool's styled line in place of the verb.
+    pub fn draw_spinner_line(
+        &mut self,
+        spinner_frame: &str,
+        line: Line<'static>,
+        typeahead_text: &str,
+        status: &StatusModel,
+    ) -> Result<(), B::Error> {
+        let blood_red = Style::default()
+            .fg(self.palette.red())
+            .add_modifier(Modifier::BOLD);
+        let bright_yellow = Style::default().fg(self.palette.yellow());
+        let (open, center, close) =
+            if spinner_frame.starts_with('(') && spinner_frame.ends_with(')') {
+                let inner = &spinner_frame[1..spinner_frame.len() - 1];
+                ("(", inner.to_string(), ")")
+            } else {
+                ("", spinner_frame.to_string(), "")
+            };
+        let mut spans = vec![
+            Span::styled(open, blood_red),
+            Span::styled(center, bright_yellow),
+            Span::styled(close, blood_red),
+            Span::raw(" "),
+        ];
+        spans.extend(line.spans);
+        self.draw_spinner_row(Line::from(spans), typeahead_text, status)
+    }
+
+    /// The palette the renderer draws in.
+    pub fn palette(&self) -> crate::cli::palette::Palette {
+        self.palette
+    }
+
+    fn draw_spinner_row(
+        &mut self,
+        spinner_line: Line<'static>,
+        typeahead_text: &str,
+        status: &StatusModel,
+    ) -> Result<(), B::Error> {
+        let palette = self.palette;
         let _completed = self.terminal.draw(|f| {
             let area = f.area();
             render_spinner_region(

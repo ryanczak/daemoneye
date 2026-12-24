@@ -142,7 +142,7 @@ pub(super) fn render_shell_list(
     let live: Vec<&crate::ipc::ShellInfo> =
         shells.iter().filter(|s| s.exited_unix.is_none()).collect();
     if live.is_empty() {
-        return vec!["no shells yet — the agent opens them when it runs a command".to_string()];
+        return vec!["no live shells — the agent opens one when it runs a command".to_string()];
     }
     let mine = format!("chat:{session_id}");
     live.iter()
@@ -694,7 +694,7 @@ mod tests {
         let all_gone = render_shell_list(&[gone, future], "mine", NOW);
         assert_eq!(all_gone.len(), 1, "{all_gone:?}");
         assert!(
-            all_gone[0].contains("no shells"),
+            all_gone[0].contains("no live shells"),
             "all exited gives the empty sentence: {}",
             all_gone[0]
         );
@@ -725,7 +725,7 @@ mod tests {
     fn render_shell_list_says_when_there_are_none() {
         let rows = render_shell_list(&[], "mine", NOW);
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].contains("no shells"), "{}", rows[0]);
+        assert!(rows[0].contains("no live shells"), "{}", rows[0]);
     }
 
     #[test]

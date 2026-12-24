@@ -110,6 +110,10 @@ pub(super) struct RatatuiQueryCtx<'a> {
     /// The status-bar model this turn updates in place (M37 02a): the same
     /// one the chat loop owns, so the bar stays coherent across the turn.
     pub(super) sb: &'a mut crate::cli::status_bar::StatusModel,
+    /// The chat's presence pushes (M52 09f1): drained on every pass of the
+    /// turn's loop, so the background lines follow the daemon's counters
+    /// mid-turn. `None` for a one-shot `ask` and the greeting turn.
+    pub(super) pushes: Option<&'a mut super::chat_presence::PushQueue>,
 }
 
 #[path = "stream_ask.rs"]

@@ -112,20 +112,51 @@ impl RunningTool {
     }
 
     /// The live region's spinner-row text while the call runs:
-    /// `<tool> <elapsed>` — the tool's name and the time since the call's
-    /// clock started, for example `run_terminal_command 3m12s`. Cut to
-    /// `width` with `…` on the name; the elapsed time is never cut.
+    /// `<tool> (<elapsed>)` — the tool's name and the time since the call's
+    /// clock started, for example `run_terminal_command (3m12s)`. Cut to
+    /// `width` with `…` on the name; the bracketed time is never cut.
+    /// The tests read the text; the spinner row draws [`Self::live_styled`].
+    #[cfg(test)]
     pub(super) fn live_line(&self, now: Instant, width: usize) -> String {
+        let (head, elapsed) = self.live_parts(now, width);
+        format!("{head} ({elapsed})")
+    }
+
+    /// [`Self::live_line`] styled for the spinner row: the name and the
+    /// brackets in the blood red, the elapsed time white.
+    pub(super) fn live_styled(
+        &self,
+        now: Instant,
+        width: usize,
+        palette: &crate::cli::palette::Palette,
+    ) -> ratatui::text::Line<'static> {
+        use ratatui::style::{Color, Modifier, Style};
+        use ratatui::text::{Line, Span};
+        let (head, elapsed) = self.live_parts(now, width);
+        let red = Style::default()
+            .fg(palette.red())
+            .add_modifier(Modifier::BOLD);
+        Line::from(vec![
+            Span::styled(head, red),
+            Span::styled(" (", red),
+            Span::styled(elapsed, Style::default().fg(Color::White)),
+            Span::styled(")", red),
+        ])
+    }
+
+    /// The running line's name (cut with `…` when the line would not fit
+    /// `width`) and its elapsed time, which is never cut.
+    fn live_parts(&self, now: Instant, width: usize) -> (String, String) {
         let ran = now.saturating_duration_since(self.started_at);
         let elapsed = crate::cli::status_bar::words::elapsed_str(ran.as_secs());
-        let full = format!("{} {}", self.tool, elapsed);
-        if crate::cli::render_ratatui::display_width(&full) <= width {
-            return full;
+        // " (" and ")" around the time.
+        let tail = crate::cli::render_ratatui::display_width(&elapsed) + 3;
+        if crate::cli::render_ratatui::display_width(&self.tool) + tail <= width {
+            return (self.tool.clone(), elapsed);
         }
-        let elapsed_width = crate::cli::render_ratatui::display_width(&elapsed);
-        let head_width = width.saturating_sub(elapsed_width + 2).max(1);
+        let head_width = width.saturating_sub(tail + 1).max(1);
         let head = crate::cli::render_ratatui::take_width(&self.tool, head_width);
-        format!("{head}… {elapsed}")
+        (format!("{head}…"), elapsed)
     }
 }
 
@@ -186,8 +217,8 @@ mod tests {
         );
         t.lines = vec!["make install".to_string(), "[sudo] password:".to_string()];
         for (secs, want) in [
-            (12, "run_terminal_command 12s"),
-            (192, "run_terminal_command 3m12s"),
+            (12, "run_terminal_command (12s)"),
+            (192, "run_terminal_command (3m12s)"),
         ] {
             let now = t.started_at + std::time::Duration::from_secs(secs);
             let line = t.live_line(now, 80);
@@ -204,13 +235,13 @@ mod tests {
             "run_terminal_command".to_string(),
             String::new(),
         );
-        for width in [8usize, 12, 20] {
+        for width in [10usize, 12, 20] {
             let now = t.started_at + std::time::Duration::from_secs(3900);
             let line = t.live_line(now, width);
             let w = crate::cli::render_ratatui::display_width(&line);
             assert!(w <= width, "width {width}: the line is {w} wide: {line:?}");
             assert!(
-                line.ends_with(" 1h05m"),
+                line.ends_with(" (1h05m)"),
                 "width {width}: it ends with the elapsed time: {line:?}"
             );
             assert!(
@@ -218,5 +249,44 @@ mod tests {
                 "width {width}: the name is cut: {line:?}"
             );
         }
+    }
+
+    #[test]
+    fn live_line_colours_the_duration_white_in_red_brackets() {
+        use ratatui::style::Color;
+        let palette =
+            crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Truecolor);
+        let t = RunningTool::new(
+            "tc1".to_string(),
+            "run_terminal_command".to_string(),
+            String::new(),
+        );
+        let now = t.started_at + std::time::Duration::from_secs(192);
+        let line = t.live_styled(now, 80, &palette);
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "run_terminal_command (3m12s)");
+        let colour = |content: &str| {
+            line.spans
+                .iter()
+                .find(|s| s.content == content)
+                .and_then(|s| s.style.fg)
+        };
+        assert_eq!(
+            colour("run_terminal_command"),
+            Some(palette.red()),
+            "the name"
+        );
+        assert_eq!(colour(" ("), Some(palette.red()), "the open bracket");
+        assert_eq!(colour("3m12s"), Some(Color::White), "the elapsed time");
+        assert_eq!(colour(")"), Some(palette.red()), "the close bracket");
+
+        let narrow = t.live_styled(now, 14, &palette);
+        let text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.ends_with("(3m12s)"), "{text:?}");
+        assert!(text.contains('…'), "{text:?}");
+        assert!(
+            crate::cli::render_ratatui::display_width(&text) <= 14,
+            "{text:?}"
+        );
     }
 }

@@ -44,13 +44,8 @@ fn draw_spinner_tick<B: crate::cli::render_ratatui::Rebuild>(
             // The spinner and a space come first in the row.
             let prefix = crate::cli::render_ratatui::display_width(frame) + 1;
             let width = renderer.width().saturating_sub(prefix);
-            let _ = renderer.draw_spinner(
-                frame,
-                &tool.live_line(std::time::Instant::now(), width),
-                0,
-                typeahead_text,
-                sb,
-            );
+            let line = tool.live_styled(std::time::Instant::now(), width, &renderer.palette());
+            let _ = renderer.draw_spinner_line(frame, line, typeahead_text, sb);
         }
         None => {
             let _ = renderer.draw_spinner(frame, verb, dot_count, typeahead_text, sb);
@@ -450,6 +445,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
         typeahead,
         status,
         sb,
+        mut pushes,
         ..
     } = ctx;
 
@@ -478,6 +474,9 @@ pub(in super::super) async fn ask_with_session_ratatui(
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
 
     loop {
+        if let Some(queue) = pushes.as_deref_mut() {
+            queue.drain_in_turn(sb);
+        }
         let budget = silence_budget(response_started);
         let outcome = select_stream(
             stdin,

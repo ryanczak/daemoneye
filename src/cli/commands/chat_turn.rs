@@ -43,6 +43,8 @@ pub(super) struct ChatTurnIo<'a> {
     pub(super) sb: &'a mut crate::cli::status_bar::StatusModel,
     pub(super) input_state: &'a mut InputState,
     pub(super) queued_message: &'a mut Option<String>,
+    /// The chat's presence pushes, read during the turn (M52 09f1).
+    pub(super) pushes: &'a mut super::chat_presence::PushQueue,
 }
 
 /// Echo the turn (auto or typed), run it through the daemon, then settle
@@ -66,6 +68,7 @@ pub(super) async fn run_chat_turn(turn: ChatTurn<'_>, io: ChatTurnIo<'_>) {
         sb,
         input_state,
         queued_message,
+        pushes,
     } = io;
     if is_auto {
         let line = start_auto_turn(query, transcript, sb);
@@ -90,6 +93,7 @@ pub(super) async fn run_chat_turn(turn: ChatTurn<'_>, io: ChatTurnIo<'_>) {
             typeahead: &mut typeahead,
             status: emit_status,
             sb,
+            pushes: Some(pushes),
         },
     )
     .await;

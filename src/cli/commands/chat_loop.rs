@@ -292,6 +292,7 @@ async fn run_greeting_turn(
             typeahead: &mut typeahead,
             status: emit_status,
             sb,
+            pushes: None,
         },
     )
     .await
@@ -449,6 +450,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             sb: &mut sb,
             input_state,
             queued_message: &mut queued_message,
+            pushes: held_presence.pushes(),
         };
         run_chat_turn(turn, io).await;
     }
@@ -481,7 +483,7 @@ struct RatatuiInputCtx<'a> {
     sb: &'a mut crate::cli::status_bar::StatusModel,
     last_ctrl_c: &'a mut Option<std::time::Instant>,
     transcript: &'a crate::cli::transcript::Transcript,
-    pushes: &'a mut super::chat_presence::PresenceReceiver,
+    pushes: &'a mut super::chat_presence::PushQueue,
 }
 
 #[allow(clippy::too_many_arguments)]

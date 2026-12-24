@@ -41,6 +41,75 @@ pub(crate) enum PresencePush {
 /// The channel the parked task forwards [`PresencePush`]es onto.
 pub(crate) type PresenceReceiver = tokio::sync::mpsc::UnboundedReceiver<PresencePush>;
 
+/// The chat's pushes as the prompt and a turn both read them (M52 09f1). The
+/// prompt's input wait reads [`PushQueue::recv`]; a turn drains the channel
+/// on its spinner ticks through [`PushQueue::drain_in_turn`], which applies
+/// the status-model pushes at once and holds the rest. A held push is what
+/// `recv` returns first, in arrival order, so the prompt handles it after
+/// the turn exactly as it would have without the drain.
+pub(crate) struct PushQueue {
+    rx: PresenceReceiver,
+    held: std::collections::VecDeque<PresencePush>,
+}
+
+impl PushQueue {
+    pub(crate) fn new(rx: PresenceReceiver) -> Self {
+        Self {
+            rx,
+            held: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// The next push: a held one first, else the channel's next.
+    /// Cancel-safe in a `select!`: a held push resolves on the first poll,
+    /// and the channel's `recv` is cancel-safe.
+    pub(crate) async fn recv(&mut self) -> Option<PresencePush> {
+        if let Some(push) = self.held.pop_front() {
+            return Some(push);
+        }
+        self.rx.recv().await
+    }
+
+    /// Mid-turn: take every push waiting on the channel, apply the ones that
+    /// only update the status model, and hold the rest for the prompt.
+    pub(crate) fn drain_in_turn(&mut self, sb: &mut crate::cli::status_bar::StatusModel) {
+        while let Ok(push) = self.rx.try_recv() {
+            if let Some(held) = apply_in_turn(sb, push) {
+                self.held.push_back(held);
+            }
+        }
+    }
+}
+
+/// One push during a turn: the session counters (the background lines read
+/// them) and the alerts update the status model, as the prompt does; a text
+/// notice, a wake and an approvals push are returned to be held — the prompt
+/// handles them after the turn, where it commits their text.
+pub(crate) fn apply_in_turn(
+    sb: &mut crate::cli::status_bar::StatusModel,
+    push: PresencePush,
+) -> Option<PresencePush> {
+    match push {
+        PresencePush::Counters {
+            background,
+            ghosts,
+            shells,
+            sandboxes,
+            running,
+        } => {
+            sb.set_session_counters(background, ghosts, shells, sandboxes, running);
+            None
+        }
+        PresencePush::Alerts(alerts) => {
+            sb.set_alerts(alerts, std::time::Instant::now());
+            None
+        }
+        held @ (PresencePush::Text(_) | PresencePush::Wake(_) | PresencePush::Approvals(_)) => {
+            Some(held)
+        }
+    }
+}
+
 /// The reply a `ChatAttach` gets: zero or one `Response::SystemMsg` (the
 /// catch-up brief) and then `Response::Ok`. Returns the brief, if any.
 ///
@@ -236,7 +305,7 @@ impl HeldPresence {
         ParkedPresence {
             done_tx: Some(done_tx),
             task: Some(task),
-            pushes: push_rx,
+            pushes: PushQueue::new(push_rx),
         }
     }
 
@@ -257,14 +326,14 @@ impl HeldPresence {
 pub(crate) struct ParkedPresence {
     done_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
-    pushes: PresenceReceiver,
+    pushes: PushQueue,
 }
 
 impl ParkedPresence {
     /// The channel the parked task forwards pushed `SystemMsg`s onto, for the
     /// chat loop to select on. Borrowed, not taken: the hold must stay owned
     /// by `self` for the loop's lifetime, since dropping `self` ends it.
-    pub(crate) fn pushes(&mut self) -> &mut PresenceReceiver {
+    pub(crate) fn pushes(&mut self) -> &mut PushQueue {
         &mut self.pushes
     }
 
@@ -276,7 +345,7 @@ impl ParkedPresence {
         Self {
             done_tx: None,
             task: None,
-            pushes: rx,
+            pushes: PushQueue::new(rx),
         }
     }
 
@@ -751,6 +820,75 @@ mod tests {
         assert!(
             parked.holds_presence(),
             "the guard is still live after the frame"
+        );
+    }
+
+    /// Mid-turn, a counters push reaches the status model at once (the
+    /// background lines read it) and a wake, a text notice and an approvals
+    /// push are held; the prompt's `recv` then returns the held ones first,
+    /// in arrival order, before anything newer.
+    #[tokio::test]
+    async fn a_turn_applies_counters_and_holds_a_wake() {
+        let run = crate::ipc::BackgroundRun {
+            shell: "s5".to_string(),
+            command: "cargo build".to_string(),
+            started_unix: 1_700_000_000,
+        };
+        let mut sb = crate::cli::status_bar::StatusModel::default();
+        assert_eq!(
+            apply_in_turn(
+                &mut sb,
+                PresencePush::Counters {
+                    background: 1,
+                    ghosts: 0,
+                    shells: 1,
+                    sandboxes: 0,
+                    running: vec![run.clone()],
+                },
+            ),
+            None,
+            "a counters push is applied, not held"
+        );
+        assert_eq!(
+            sb.running,
+            vec![run.clone()],
+            "the running command is in the model"
+        );
+
+        let before = sb.running.clone();
+        let wake = PresencePush::Wake("continue".to_string());
+        let text = PresencePush::Text("reconnected".to_string());
+        assert_eq!(apply_in_turn(&mut sb, wake.clone()), Some(wake.clone()));
+        assert_eq!(apply_in_turn(&mut sb, text.clone()), Some(text.clone()));
+        assert_eq!(
+            sb.running, before,
+            "a held push changes nothing in the model"
+        );
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<PresencePush>();
+        let mut queue = PushQueue::new(rx);
+        tx.send(wake.clone()).unwrap();
+        tx.send(PresencePush::Counters {
+            background: 0,
+            ghosts: 0,
+            shells: 1,
+            sandboxes: 0,
+            running: Vec::new(),
+        })
+        .unwrap();
+        tx.send(text.clone()).unwrap();
+        queue.drain_in_turn(&mut sb);
+        assert!(
+            sb.running.is_empty(),
+            "the drained counters emptied the lines"
+        );
+        tx.send(PresencePush::Text("newer".to_string())).unwrap();
+        assert_eq!(queue.recv().await, Some(wake), "the held wake comes first");
+        assert_eq!(queue.recv().await, Some(text), "then the held text");
+        assert_eq!(
+            queue.recv().await,
+            Some(PresencePush::Text("newer".to_string())),
+            "then what arrived after the turn"
         );
     }
 }
