@@ -95,9 +95,9 @@ pub fn read_mailbox(agent_name: &str, job_id: &str) -> Result<Option<MailboxResu
 /// Which agent's mailbox holds a result for `job_id`, searched across every
 /// agent directory. A job's mailbox file is written under the agent the
 /// ghost actually ran as (`write_mailbox_on_exit`), which the awaiting
-/// coordinator may not know. The file's own `agent` field is the answer;
-/// it is validated before being returned, so a hand-edited file cannot
-/// name a path outside `agents/`. `None` when no agent holds the job.
+/// coordinator may not know. Directory names are validated before any path
+/// is built, so a stray directory cannot widen the scan past `agents/`;
+/// `None` when no agent holds the job.
 pub fn find_job_agent(job_id: &str) -> Result<Option<String>> {
     let dir = crate::config::agents_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {

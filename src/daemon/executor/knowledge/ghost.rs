@@ -924,4 +924,84 @@ mod ghost_host_tests {
             "the Started notice names the real job id {job_id}: {started:?}"
         );
     }
+
+    /// A runbook that names `agent: reviewer` in its frontmatter runs as
+    /// that agent even when the spawn passes no `agent` argument — and the
+    /// spawn result must say so, because the model passes the reported name
+    /// to `await_agent_result`. Reporting `(default)` there sent the model
+    /// to a mailbox that would never receive the result.
+    #[test]
+    fn spawn_result_names_the_runbook_agent() {
+        let (_guard, _home) = crate::test_home();
+        crate::agents::save_agent(&crate::agents::AgentConfig {
+            name: "reviewer".to_string(),
+            description: String::new(),
+            prompt: String::new(),
+            model: None,
+            sandbox: None,
+            memory_namespace: String::new(),
+            max_turns: None,
+            auto_approve_read_only: false,
+            auto_approve_scripts: Vec::new(),
+            read_namespaces: Vec::new(),
+            skills: Vec::new(),
+            tools: None,
+        })
+        .expect("save the reviewer agent");
+        std::fs::write(
+            crate::config::runbooks_dir().join("rb11a-agent.md"),
+            "---\nenabled: true\nagent: reviewer\n---\n# Runbook: rb11a-agent\n\n## Alert Criteria\n- x\n",
+        )
+        .expect("write runbook");
+
+        let sessions = crate::daemon::session::SessionStore::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build runtime");
+        let outcome = rt
+            .block_on(crate::daemon::executor::knowledge::spawn_ghost(
+                "rb11a-agent",
+                "task",
+                None,
+                None,
+                None,
+                None,
+                &sessions,
+                crate::bus::global(),
+                0,
+                None,
+            ))
+            .expect("spawn_ghost");
+        let crate::daemon::executor::ToolCallOutcome::SpawnGhostSession {
+            job_id,
+            tool_result,
+            ..
+        } = outcome
+        else {
+            panic!("expected a SpawnGhostSession outcome");
+        };
+
+        assert!(
+            tool_result.contains("agent: reviewer"),
+            "the result must name the agent the ghost runs as: {tool_result}"
+        );
+        assert!(
+            !tool_result.contains("(default)"),
+            "the runbook's agent is not the default: {tool_result}"
+        );
+
+        // The reported name is the one the mailbox is written under: the
+        // live session's GhostConfig.agent is `reviewer`.
+        let agent = with_sessions(&sessions, |store| {
+            store
+                .get(&job_id)
+                .and_then(|e| e.ghost_config().and_then(|g| g.agent.clone()))
+        });
+        assert_eq!(
+            agent.as_deref(),
+            Some("reviewer"),
+            "the ghost session runs as the runbook's agent"
+        );
+    }
 }
