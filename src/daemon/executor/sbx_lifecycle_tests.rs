@@ -152,20 +152,45 @@ async fn read_egress_is_none_on_failure() {
 }
 
 #[test]
-fn the_builtin_chat_profile_uses_the_proxy() {
-    let mut cfg = crate::config::SandboxConfig::default();
+fn the_builtin_chat_profile_allows_its_hosts() {
+    let cfg = crate::config::SandboxConfig::default();
+    let profile = profile_for(&cfg, Some("chat"));
     assert!(
-        matches!(
-            profile_for(&cfg, Some("chat")).network,
-            crate::config::SandboxNetwork::Proxy(_)
-        ),
+        matches!(profile.network, crate::config::SandboxNetwork::Proxy(_)),
         "with no [sandbox.profile.chat], the built-in reaches the network through the proxy"
     );
+    let crate::config::SandboxNetwork::Proxy(rules) = &profile.network else {
+        panic!("the built-in profile is a proxy profile");
+    };
+    assert_eq!(
+        rules.allow,
+        crate::config::BUILTIN_CHAT_ALLOW
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+        "the allow list is exactly the five built-in hosts, in order: {:?}",
+        rules.allow
+    );
+    assert!(rules.deny.is_empty(), "deny stays empty: {:?}", rules.deny);
+    let plan = crate::shell::sbx::network_plan(&profile).expect("the plan builds");
+    let crate::shell::sbx::NetworkPlan::Proxy { allow, deny } = plan else {
+        panic!("a proxy profile plans a proxy network");
+    };
+    assert_eq!(
+        allow,
+        crate::config::BUILTIN_CHAT_ALLOW
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+        "sbx's network plan carries the same allow list: {allow:?}"
+    );
+    assert!(deny.is_empty(), "the plan denies nothing: {deny:?}");
     assert_eq!(
         profile_for(&cfg, Some("other")).network,
         crate::config::SandboxNetwork::None,
         "an undefined other name is still the default profile"
     );
+    let mut cfg = crate::config::SandboxConfig::default();
     cfg.profile
         .insert("chat".to_string(), crate::config::SandboxProfile::default());
     assert_eq!(

@@ -17,12 +17,26 @@ pub(crate) fn default_chat_profile() -> String {
 /// built-in chat profile ([`builtin_chat_profile`]).
 pub const BUILTIN_CHAT_PROFILE: &str = "chat";
 
-/// The built-in chat profile: the default profile with `network = "proxy"`,
-/// so a chat sandbox reaches the network the operator's global sbx policy
-/// allows (a `git pull`, a package install).
+/// The built-in chat profile's allow list, in order — the hosts a chat
+/// sandbox reaches through the operator's proxy by default.
+pub const BUILTIN_CHAT_ALLOW: &[&str] = &[
+    "deb.debian.org",
+    "dhi.io",
+    "github.com",
+    "**.github.com",
+    "**.githubusercontent.com",
+];
+
+/// The built-in chat profile: the default profile with `network = "proxy"`
+/// and the built-in allow list ([`BUILTIN_CHAT_ALLOW`]), so a chat sandbox
+/// reaches the network the operator's global sbx policy allows (a
+/// `git pull`, a package install).
 pub fn builtin_chat_profile() -> SandboxProfile {
     SandboxProfile {
-        network: SandboxNetwork::Proxy(ProxyRules::default()),
+        network: SandboxNetwork::Proxy(ProxyRules {
+            allow: BUILTIN_CHAT_ALLOW.iter().map(|s| s.to_string()).collect(),
+            deny: Vec::new(),
+        }),
         ..Default::default()
     }
 }
