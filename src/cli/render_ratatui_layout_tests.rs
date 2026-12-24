@@ -1380,8 +1380,8 @@ fn the_viewport_grows_by_the_background_lines() {
     r.draw(&input, &status).unwrap();
     let (area, rows) = region_rows(&mut r);
     assert_eq!(area.height, VIEWPORT_ROWS + 2, "{rows:?}");
-    assert!(rows[0].starts_with("s5 cargo build 3m"), "{rows:?}");
-    assert!(rows[1].starts_with("s6 make test 3m"), "{rows:?}");
+    assert!(rows[0].starts_with("bg: s5 cargo build 3m"), "{rows:?}");
+    assert!(rows[1].starts_with("bg: s6 make test 3m"), "{rows:?}");
     let top = corner_row(r.terminal.backend().buffer());
     assert!(
         top >= area.y + 2,
@@ -1449,7 +1449,7 @@ fn committed_text_survives_the_viewport_growing() {
     for (i, line) in above.iter().enumerate() {
         assert_eq!(line, &format!("line {:02}", first + i), "{above:?}");
     }
-    assert!(rows[0].starts_with("s1 sleep 100"), "{rows:?}");
+    assert!(rows[0].starts_with("bg: s1 sleep 100"), "{rows:?}");
 }
 
 /// M52 03d2: a grow with no room below scrolls the screen, and the rows it
