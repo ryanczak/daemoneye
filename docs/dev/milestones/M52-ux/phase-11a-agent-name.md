@@ -79,3 +79,55 @@ modules or their siblings:
 - `spawn_result_names_the_runbook_agent` (`knowledge/ghost.rs`).
 - `await_finds_a_result_under_the_jobs_agent` (`knowledge/agents.rs`).
 - `await_still_refuses_a_traversal_name` (`knowledge/agents.rs`).
+
+### Update — 2026-12-24 19:40 (end-to-end verification)
+
+The four gates and both mutations, captured mechanically in one session.
+
+**Mutation 1 — the spawn result's agent slot put back on the tool argument**
+(`let effective_agent = _agent_name.unwrap_or("(default)")` — the tool's
+raw argument, the old behaviour) →
+`spawn_result_names_the_runbook_agent` goes red on its first assertion:
+
+```
+test daemon::executor::knowledge::ghost::ghost_host_tests::spawn_result_names_the_runbook_agent ... FAILED
+thread '...' panicked at src/daemon/executor/knowledge/ghost.rs:985:9:
+the result must name the agent the ghost runs as: Ghost shell started (session: ghost-rb11a-agent-041600a7c12b46c2a74201d5989af200, job_id: ghost-rb11a-agent-041600a7c12b46c2a74201d5989af200, agent: (default)). It will run autonomously in the background and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. Use the job_id and agent name with await_agent_result(job_id, agent_name) to wait for the result.
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5062 filtered out; finished in 0.05s
+```
+
+Restored; the test is green again (`test result: ok. 1 passed`).
+
+**Mutation 2 — the cross-agent fallback removed** (the
+`find_job_agent` block deleted from the wait loop) →
+`await_finds_a_result_under_the_jobs_agent` goes red on its first
+assertion after the 5 s timeout, exactly the live-close symptom:
+
+```
+test daemon::executor::knowledge::agents::tests::await_finds_a_result_under_the_jobs_agent ... FAILED
+thread '...' panicked at src/daemon/executor/knowledge/agents.rs:1191:21:
+the result under the job's agent is returned: Error: await_agent_result timed out after 5 seconds for job_id: job-11a-1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5062 filtered out; finished in 5.06s
+```
+
+Restored; the test is green again, and
+`await_still_refuses_a_traversal_name` stayed green through both
+mutations (the validators are untouched by either).
+
+**Acceptance grep** — `grep -n 'agent_name.unwrap_or("(default)")'
+src/daemon/executor/knowledge/ghost.rs` prints nothing (exit 1).
+
+**Gate tails** (full `cargo test`: `total passed=5236 failed=0`):
+
+```
+cargo build      → Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.27s
+cargo clippy --all-targets --all-features -- -D warnings
+                 → Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.87s
+cargo fmt --all --check → fmt_exit=0
+cargo test       → total passed=5236 failed=0
+```
+
+The three named tests print `test result: ok. 1 passed` each. The test
+that drives a real spawn goes through `crate::test_home()`; the real
+home's runbook and agents directories were checked before and after the
+suite and gained no 11a fixtures.
