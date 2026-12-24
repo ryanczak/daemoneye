@@ -1,7 +1,7 @@
 # Phase 09f4: sandbox-budget
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09f3
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=feature, size=m
@@ -519,3 +519,38 @@ kill: (-3523643): No such process
 **Commit:** 079d4d43c589e5e28512f87f18eba1a9eafb5c2f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — 2026-12-24 (architect, after bounce 1's review)
+
+The bounce-1 run (079d4d43) fixed the static state, the gate on every create path and the `units.rs` revert, but review found three of the five new tests green with their code broken, re-run under each mutation: the gate removed (`two_creates_cannot_pass_on_the_same_headroom`, the fake's blocking `std::thread::sleep` never yielded), the trial's record removed (`a_fit_trial_counts_against_the_budget`), the stop path's record drop removed (`a_stopped_sandbox_frees_its_memory` called the helper, not the stop). Also: a reused stopped sandbox ran uncounted, the refusal printed raw bytes, and the trial released the gate before recording. Filed as [bug-09f4-2](bugs/bug-09f4-2.md) and taken over rather than re-dispatched.
+
+- The fake runner's create pause is an async `tokio::time::sleep`, so the second create reaches its check while the first is in flight.
+- `ensure_sandbox`'s reuse calls `sbx_budget::record_reused` (a missing record is entered again; a cloud sandbox never).
+- `stop_sandbox` drops the record only after `sbx stop` succeeds, through `forget_record`.
+- The refusal prints `max_memory = 2GiB is full: 2GiB is in use by …`.
+- The trial records before `drop(budget_gate)`.
+- `sbx_config()` in the tests sets an unbounded `max_memory`, so the shared-state tests never depend on host RAM.
+- Tests: `a_create_reads_the_callers_sandbox_state` drives `ensure_sandbox` against a full and an empty state; `a_stopped_sandbox_frees_its_memory` (now in `dispatch_sandbox_manage.rs`) drives the real stop, success and failure; `a_fit_trial_counts_against_the_budget` reads the running set at the script exec; new `a_reused_stopped_sandbox_counts_again`; `ensure_sandbox_refuses_over_budget_before_create` asserts one `sandbox unavailable:` prefix. The budget tests moved to `ghost_sandbox_budget_tests.rs` (`ghost_sandbox.rs` was at 2025 test lines against the 2000 cap).
+
+Mutations, each run once and restored (`git diff --stat` showed only the fix):
+
+```
+gate removed (let budget_gate = ();)            two_creates_cannot_pass_on_the_same_headroom  test result: FAILED. 0 passed; 1 failed
+trial record removed (if false {)               a_fit_trial_counts_against_the_budget         test result: FAILED. 0 passed; 1 failed
+stop forget_record removed                      a_stopped_sandbox_frees_its_memory            test result: FAILED. 0 passed; 1 failed
+reuse record_reused removed                     a_reused_stopped_sandbox_counts_again         test result: FAILED. 0 passed; 1 failed
+ensure_sandbox reads SandboxState::default()    a_create_reads_the_callers_sandbox_state      test result: FAILED. 0 passed; 1 failed
+refusal in_use raw                              a_create_over_the_budget_is_refused           test result: FAILED. 0 passed; 1 failed
+```
+
+Gates: fmt 0, build 0, clippy 0, test 0 (lib 5044 passed). Criteria print 7 and 5; the `state_default` grep prints 0; the `units.rs` diff is empty. Real HOME: nothing newer than the marker.
+
+Known, left as is (minor): `save_template` stops its sandbox without dropping the record (counted until the reaper or a remove); `reuse_kept` records a kept sandbox at `[sandbox.limits] memory` rather than its profile's; `forget_and_teardown` drops the record even when the teardown fails; the budget gate is held across the startup-sweep wait, preflight and `sbx create`, so one slow create delays the next.
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-09f4-1](bugs/bug-09f4-1.md)); [bug-09f4-2](bugs/bug-09f4-2.md) fixed by takeover
+- **Executor:** GLM-5.3-Flash (run 1, bounce 1), then Claude Code (direct)
+- **Scope deviations:** `a_stopped_sandbox_frees_its_memory` lives in `dispatch_sandbox_manage.rs`; the budget tests in `ghost_sandbox_budget_tests.rs`
+- **Calibration:** both runs claimed mutations that did not fail when re-run; a concurrency test's fake must yield (`tokio::time::sleep`), and a "the X path does Y" test must call the X path, not the helper it is meant to use

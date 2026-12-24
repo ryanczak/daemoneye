@@ -27,9 +27,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 09f4 sandbox-budget
-([`phase-09f4-sandbox-budget.md`](milestones/M52-ux/phase-09f4-sandbox-budget.md)),
-todo. Then 09f2 shell-where, then phase 10 docs (stop for the PE's approval of the `docs/architecture.md` wording).
+**Active phase:** M52 phase 09f2 shell-where
+([`phase-09f2-shell-where.md`](milestones/M52-ux/phase-09f2-shell-where.md)),
+todo. Then phase 10 docs (stop for the PE's approval of the `docs/architecture.md` wording).
+Phase 09f4 sandbox-budget done 2026-12-24 (bounced once, then a takeover for bug-09f4-2; escalated).
 Phase 09f3 chat-sandbox done 2026-12-24 (takeover after a stall; escalated).
 Phase 09f1 chat-fixes done 2026-12-24 (takeover after a stall; escalated): the running line's colours, `/shells` live only, `bg:` lines live during a turn.
 Phase 09e status-refresh
