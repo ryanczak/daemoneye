@@ -1168,4 +1168,106 @@ allow = [\"read_agent\"]
             "a refusal writes nothing"
         );
     }
+
+    /// The spawn result can name an agent the coordinator did not pass: a
+    /// runbook's `agent:` frontmatter wins over the tool argument. A wait
+    /// on the name that never receives the file must still find the job's
+    /// result under the agent that actually ran, and say whose mailbox
+    /// held it.
+    #[test]
+    fn await_finds_a_result_under_the_jobs_agent() {
+        let tmp = TmpHome::new();
+        with_home(&tmp, || {
+            let entry = crate::agents::mailbox::MailboxResult {
+                job_id: "job-11a-1".to_string(),
+                agent: "reviewer".to_string(),
+                task: "delegated task".to_string(),
+                status: crate::agents::mailbox::MailboxStatus::Complete,
+                result: Some("the analysis".to_string()),
+                error: None,
+                completed_at: Some(1_000),
+                run: None,
+            };
+            crate::agents::mailbox::write_mailbox("reviewer", &entry).expect("write mailbox");
+
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let out = rt
+                .block_on(async { await_agent_result("job-11a-1", "default", 5, &[]).await })
+                .unwrap();
+            match out {
+                ToolCallOutcome::Result(s) => {
+                    assert!(
+                        s.contains("the analysis"),
+                        "the result under the job's agent is returned: {s}"
+                    );
+                    assert!(
+                        s.contains("reviewer"),
+                        "the result names the agent whose mailbox held it: {s}"
+                    );
+                }
+                ToolCallOutcome::UserMessage(_) => panic!("unexpected UserMessage outcome"),
+                ToolCallOutcome::SpawnGhostSession { .. } => {
+                    panic!("unexpected SpawnGhostSession outcome")
+                }
+            }
+        });
+    }
+
+    /// The fallback that searches other agents' mailboxes goes through the
+    /// same validators as the named-mailbox read: a crafted job id or agent
+    /// name must never build a path outside `agents/`.
+    #[test]
+    fn await_still_refuses_a_traversal_name() {
+        let tmp = TmpHome::new();
+        with_home(&tmp, || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+
+            let out = rt
+                .block_on(async { await_agent_result("../evil-job", "reviewer", 1, &[]).await })
+                .unwrap();
+            match out {
+                ToolCallOutcome::Result(s) => assert!(
+                    s.starts_with("Error: invalid job_id:"),
+                    "a traversal job_id is refused as today: got: {s}"
+                ),
+                ToolCallOutcome::UserMessage(_) => panic!("unexpected UserMessage outcome"),
+                ToolCallOutcome::SpawnGhostSession { .. } => {
+                    panic!("unexpected SpawnGhostSession outcome")
+                }
+            }
+
+            let out = rt
+                .block_on(async { await_agent_result("job-11a-2", "../evil-agent", 1, &[]).await })
+                .unwrap();
+            match out {
+                ToolCallOutcome::Result(s) => assert!(
+                    s.starts_with("Error: invalid agent_name:"),
+                    "a traversal agent_name is refused as today: got: {s}"
+                ),
+                ToolCallOutcome::UserMessage(_) => panic!("unexpected UserMessage outcome"),
+                ToolCallOutcome::SpawnGhostSession { .. } => {
+                    panic!("unexpected SpawnGhostSession outcome")
+                }
+            }
+
+            // The traversal names must not have written anything outside
+            // the mailbox root, and must not have been reached by the
+            // cross-agent scan either.
+            let entry = crate::agents::mailbox::MailboxResult {
+                job_id: "job-11a-2".to_string(),
+                agent: "reviewer".to_string(),
+                task: "t".to_string(),
+                status: crate::agents::mailbox::MailboxStatus::Complete,
+                result: Some("r".to_string()),
+                error: None,
+                completed_at: Some(1_000),
+                run: None,
+            };
+            crate::agents::mailbox::write_mailbox("reviewer", &entry).expect("write mailbox");
+            let found = crate::agents::mailbox::find_job_agent("job-11a-2")
+                .expect("scan runs")
+                .expect("a validated name is found");
+            assert_eq!(found, "reviewer", "the scan reports the validated name");
+        });
+    }
 }
