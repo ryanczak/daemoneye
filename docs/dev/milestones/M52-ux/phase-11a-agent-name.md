@@ -1,7 +1,7 @@
 # Phase 11a: agent-name
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase 11's live close (finding 1)
 **Estimated diff:** ~150 lines, most of them tests
 **Tags:** language=rust, kind=fix, size=s
@@ -47,3 +47,35 @@ When a runbook's frontmatter names an agent (`agent: reviewer`) and the model sp
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 18:56 (progress)
+
+Started phase 11a. Status flipped to in-progress. Read the two functions,
+the mailbox helpers and the call paths, then made these edits (list):
+
+1. **Spawn result (`start_spawn_session`, `knowledge/ghost.rs`).** The
+   `agent:` slot in the result text comes from the effective agent the
+   ghost actually runs as — the `ghost_config.agent` already in scope there
+   (the runbook's `agent:` merged, and the tool's `agent` argument applied
+   on top, exactly the value `write_mailbox_on_exit` later writes the
+   mailbox under) — instead of the tool's raw `agent_name` argument. With
+   no agent at all the text keeps `agent: (default)`.
+2. **`await_agent_result` (`knowledge/agents.rs`).** The wait loop keeps
+   polling the named agent's mailbox first. On a miss it resolves the
+   agent the job actually ran as: the live ghost session's
+   `GhostConfig.agent` for that job id, or — once the session is evicted —
+   the `agent` field of the mailbox file `<job_id>.json` under any agent
+   directory (`mailbox::find_job_agent`). Every candidate agent name and
+   the job id pass the validators as today before any path is built, so a
+   crafted name still cannot leave `agents/`. When the entry is found
+   under another agent the result names the agent's mailbox that held it.
+   The `_namespaces` parameter is unchanged.
+3. **Tool description (`src/ai/tools/defs.rs`).** The
+   `await_agent_result` description and its `agent_name` `ParamDef` say
+   the agent name is the one the spawn result reported.
+
+Tests (names fixed by the spec), all in the two files' existing test
+modules or their siblings:
+- `spawn_result_names_the_runbook_agent` (`knowledge/ghost.rs`).
+- `await_finds_a_result_under_the_jobs_agent` (`knowledge/agents.rs`).
+- `await_still_refuses_a_traversal_name` (`knowledge/agents.rs`).

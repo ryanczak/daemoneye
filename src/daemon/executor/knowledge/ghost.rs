@@ -278,7 +278,7 @@ async fn start_spawn_session(
     sessions: &SessionStore,
     spawn_config: &crate::config::Config,
     rb_name: String,
-    agent_name: Option<&str>,
+    _agent_name: Option<&str>,
     slot: crate::daemon::stats::GhostSlot,
     bus: &crate::bus::Bus,
 ) -> anyhow::Result<ToolCallOutcome> {
@@ -316,13 +316,16 @@ async fn start_spawn_session(
         job_id: job_id.clone(),
     };
     spawn::SpawnNotices::started(&notices, &sid, &started.session_log);
+    // The agent the ghost actually runs as — the runbook's `agent:` and the
+    // tool argument merged — is what `write_mailbox_on_exit` writes the
+    // mailbox under, so it is what the model must pass to
+    // `await_agent_result`. Not the tool's raw argument.
+    let effective_agent = ghost_config.agent.as_deref().unwrap_or("(default)");
     let tool_result = format!(
         "Ghost shell started (session: {}, job_id: {}, agent: {}). It will run autonomously in the background \
          and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. \
          Use the job_id and agent name with await_agent_result(job_id, agent_name) to wait for the result.",
-        sid,
-        job_id,
-        agent_name.unwrap_or("(default)")
+        sid, job_id, effective_agent
     );
     Ok(ToolCallOutcome::SpawnGhostSession {
         session_id: sid,
