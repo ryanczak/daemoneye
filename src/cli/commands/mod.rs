@@ -46,7 +46,7 @@ pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
 pub use skill::{SkillCommands, run_skill};
-pub(crate) use top::page::{PageRow, rows_to_plain_text};
+pub(crate) use top::page::{PageRow, rows_to_ansi, rows_to_plain_text};
 pub(crate) use top::page::{header, heading, indent, shown, tone_line};
 pub use top::screen::{
     ScreenItem, Section, Target, Tone, chats, jobs, needs_you, recent, spend, working,

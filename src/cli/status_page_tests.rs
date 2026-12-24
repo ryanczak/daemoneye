@@ -102,7 +102,7 @@ fn report() -> DaemonStatusReport {
         daemon_spend_today_usd: 0.60,
         daemon_cost_cap_usd: 5.0,
         protocol: crate::ipc::PROTOCOL_VERSION,
-        version: "0.1.0".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
         mcp: Vec::new(),
         exe_replaced: false,
     }
@@ -425,7 +425,9 @@ fn an_all_zero_family_is_absent_from_lifetime() {
         .take_while(|t| t.as_str() != "REDACTIONS")
         .collect();
     assert!(
-        !lifetime.iter().any(|t| t.starts_with("schedules")),
+        !lifetime
+            .iter()
+            .any(|t| t.trim_start().starts_with("schedules")),
         "a zero family is left out: {lifetime:?}"
     );
     assert!(
@@ -514,7 +516,7 @@ fn the_all_sections_show_their_facts() {
 // ── Misc ─────────────────────────────────────────────────────────────────────
 
 /// The daemon section names the version, the protocol, the pid and the
-/// webhook; the socket shows at `~` when it is under HOME.
+/// webhook.
 #[test]
 fn the_daemon_section_names_the_facts() {
     let r = report();
@@ -526,9 +528,10 @@ fn the_daemon_section_names_the_facts() {
         .take_while(|t| t.as_str() != "NOW")
         .collect();
     assert!(
-        daemon
-            .iter()
-            .any(|t| t.contains("version 0.1.0 · protocol 2")),
+        daemon.iter().any(|t| t.contains(&format!(
+            "version {} · protocol 2",
+            env!("CARGO_PKG_VERSION")
+        ))),
         "the version line: {daemon:?}"
     );
     assert!(daemon.iter().any(|t| t.contains("pid 12345")));
@@ -577,4 +580,84 @@ fn needs_you_carries_tops_items() {
         texts.iter().any(|t| t.contains("job:weather")),
         "the failure is a NEEDS YOU item: {texts:?}"
     );
+}
+
+/// A daemon on another release with the same protocol is a warning, and a
+/// restarting MCP server with no detail names its state.
+#[test]
+fn status_warns_on_a_version_mismatch_and_a_restarting_server() {
+    let mut r = report();
+    r.version = "0.0.1".to_string();
+    r.mcp = vec![mcp("slow", "restarting", "")];
+    let snap = snapshot();
+    let ags = agents();
+    let texts = rows_text(&page(&input(&r, &snap, None, &ags, false)));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("daemon is 0.0.1") && t.contains(env!("CARGO_PKG_VERSION"))),
+        "the release mismatch is named: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("slow: restarting")),
+        "a restarting server with no detail names its state: {texts:?}"
+    );
+}
+
+/// On a terminal the tones are coloured and the headings bold, and text from
+/// outside is escaped: no raw OSC survives, only the page's own SGR.
+#[test]
+fn status_colours_a_problem_on_a_terminal() {
+    let mut r = report();
+    r.protocol = 0;
+    let mut snap = snapshot();
+    snap.alerts = crate::cli::commands::AlertsPanel::Rows(vec![crate::ipc::AlertBadge {
+        fingerprint: "fp".to_string(),
+        name: "Evil\x1b]52;c;aGk=\x07".to_string(),
+        severity: "critical".to_string(),
+        first_seen_unix: 1,
+        last_seen_unix: 2,
+    }]);
+    let ags = agents();
+    let rows = page(&input(&r, &snap, None, &ags, false));
+    let ansi = crate::cli::commands::rows_to_ansi(&rows);
+    assert!(ansi.contains("\x1b[1m"), "a heading is bold: {ansi:?}");
+    assert!(
+        ansi.contains("\x1b[31m") || ansi.contains("\x1b[38;"),
+        "a Bad line carries a colour: {ansi:?}"
+    );
+    assert!(!ansi.contains("\x1b]"), "no raw OSC from outside: {ansi:?}");
+    assert!(!ansi.contains('\x07'), "no raw BEL from outside: {ansi:?}");
+}
+
+/// The memory counts are a current count: they show in NOW.
+#[test]
+fn status_counts_memories_now() {
+    let mut r = report();
+    r.memory_breakdown.insert("knowledge".to_string(), 3);
+    r.memory_breakdown.insert("incident".to_string(), 1);
+    let snap = snapshot();
+    let ags = agents();
+    let texts = rows_text(&page(&input(&r, &snap, None, &ags, false)));
+    assert!(
+        texts.iter().any(|t| t.contains("4 memories")),
+        "the memories are counted: {texts:?}"
+    );
+}
+
+/// `rows_to_ansi` escapes a span's own text, whatever built the row: a raw
+/// OSC in a span never reaches the terminal.
+#[test]
+fn rows_to_ansi_escapes_a_raw_span() {
+    let row = crate::cli::commands::PageRow {
+        line: ratatui::text::Line::from(vec![ratatui::text::Span::styled(
+            "ls \x1b]52;c;aGk=\x07",
+            ratatui::style::Style::default().fg(ratatui::style::Color::Red),
+        )]),
+        target: None,
+    };
+    let ansi = crate::cli::commands::rows_to_ansi(&[row]);
+    assert!(ansi.starts_with("\x1b[31m"), "the span's colour: {ansi:?}");
+    assert!(!ansi.contains("\x1b]"), "no raw OSC: {ansi:?}");
+    assert!(!ansi.contains('\x07'), "no raw BEL: {ansi:?}");
 }

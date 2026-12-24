@@ -254,10 +254,16 @@ async fn build_daemon_page(report: crate::ipc::DaemonStatusReport, all: bool) {
         width: page_width(),
     };
     let rows = page::page(&input);
-    print!(
-        "{}",
-        crate::cli::render::escape_controls(&crate::cli::commands::rows_to_plain_text(&rows))
-    );
+    // A terminal gets the tone colours and bold headings; a pipe gets plain
+    // text. Both end with a newline, as `top --once` does.
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        println!("{}", crate::cli::commands::rows_to_ansi(&rows));
+    } else {
+        println!(
+            "{}",
+            crate::cli::render::escape_controls(&crate::cli::commands::rows_to_plain_text(&rows))
+        );
+    }
 }
 
 /// The palette `status` draws in: the process's detected depth.

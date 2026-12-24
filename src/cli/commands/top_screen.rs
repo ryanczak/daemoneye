@@ -24,7 +24,7 @@ use crate::ipc::ShellInfo;
 
 /// The ranks a section line drops through, lowest first. The lead — a row's
 /// name or id — sits at the highest rank, so it is the last part to go.
-pub(crate) mod rank {
+mod rank {
     pub const SUMMARY: u16 = 1;
     pub const NEXT: u16 = 3;
     pub const SUBJECT: u16 = 4;
@@ -408,7 +408,7 @@ fn shell_program_line(shell: &ShellInfo) -> Option<String> {
 /// The shell's program-status lines that need the user, oldest record
 /// last: a live shell whose line reads `(blocked` or `(error` after the app
 /// name. The lines are already masked and escaped by `program_line`.
-pub(crate) fn shell_program_needs_you(shell: &ShellInfo) -> Vec<(String, &'static str)> {
+fn shell_program_needs_you(shell: &ShellInfo) -> Vec<(String, &'static str)> {
     if shell.exited_unix.is_some() {
         return Vec::new();
     }
@@ -616,7 +616,7 @@ pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
 }
 
 /// Fit the slots into one `ScreenItem`, carrying its tone.
-pub(crate) fn item(
+fn item(
     section: Section,
     slots: Vec<Vec<TwoFormPart>>,
     width: u16,

@@ -76,8 +76,7 @@ enum Commands {
     },
     /// Show daemon status (uptime, sessions, provider, circuit breaker)
     Status {
-        /// Show the lifetime counters too
-        #[arg(long)]
+        #[arg(long, help = "Show the lifetime counters too")]
         all: bool,
     },
     /// Report whether this host can run DaemonEye (config, api key, shell, daemon, sandbox, hosts, tmux)

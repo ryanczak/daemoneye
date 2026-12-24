@@ -389,6 +389,64 @@ pub(crate) fn rows_to_plain_text(rows: &[PageRow]) -> String {
         .join("\n")
 }
 
+/// The page's rows with their colours, for a terminal: each span's style
+/// over its line's (the tone colour and a heading's bold live on the line)
+/// as one SGR sequence, its text through `escape_controls` so no control
+/// byte from outside reaches the terminal, and a reset after it.
+pub(crate) fn rows_to_ansi(rows: &[PageRow]) -> String {
+    rows.iter()
+        .map(|row| {
+            let mut out = String::new();
+            for span in &row.line.spans {
+                let text = crate::cli::render::escape_controls(&span.content);
+                let sgr = sgr_of(row.line.style.patch(span.style));
+                if sgr.is_empty() {
+                    out.push_str(&text);
+                } else {
+                    out.push_str(&format!("\x1b[{sgr}m{text}\x1b[0m"));
+                }
+            }
+            out
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
+/// One style's SGR parameters: bold, dim and the foreground colour.
+fn sgr_of(style: Style) -> String {
+    use ratatui::style::{Color, Modifier};
+    let mut codes: Vec<String> = Vec::new();
+    if style.add_modifier.contains(Modifier::BOLD) {
+        codes.push("1".to_string());
+    }
+    if style.add_modifier.contains(Modifier::DIM) {
+        codes.push("2".to_string());
+    }
+    let fg = match style.fg {
+        None | Some(Color::Reset) => None,
+        Some(Color::Black) => Some("30".to_string()),
+        Some(Color::Red) => Some("31".to_string()),
+        Some(Color::Green) => Some("32".to_string()),
+        Some(Color::Yellow) => Some("33".to_string()),
+        Some(Color::Blue) => Some("34".to_string()),
+        Some(Color::Magenta) => Some("35".to_string()),
+        Some(Color::Cyan) => Some("36".to_string()),
+        Some(Color::Gray) => Some("37".to_string()),
+        Some(Color::DarkGray) => Some("90".to_string()),
+        Some(Color::LightRed) => Some("91".to_string()),
+        Some(Color::LightGreen) => Some("92".to_string()),
+        Some(Color::LightYellow) => Some("93".to_string()),
+        Some(Color::LightBlue) => Some("94".to_string()),
+        Some(Color::LightMagenta) => Some("95".to_string()),
+        Some(Color::LightCyan) => Some("96".to_string()),
+        Some(Color::White) => Some("97".to_string()),
+        Some(Color::Rgb(r, g, b)) => Some(format!("38;2;{r};{g};{b}")),
+        Some(Color::Indexed(n)) => Some(format!("38;5;{n}")),
+    };
+    codes.extend(fg);
+    codes.join(";")
+}
+
 /// The `--once` text: the page at `width` with nothing folded but
 /// `Recent`, as plain text, one row per line, no ANSI. The caller escapes
 /// it before printing.

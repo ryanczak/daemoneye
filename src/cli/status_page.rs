@@ -126,6 +126,17 @@ fn own_problems(input: &StatusPage, width: u16) -> Vec<PageRow> {
             )
         };
         rows.push(problem(text, Tone::Bad, width, input.palette));
+    } else if r.version != env!("CARGO_PKG_VERSION") {
+        rows.push(problem(
+            format!(
+                "daemon is {}, this client {}; restart the daemon (daemoneye restart)",
+                r.version,
+                env!("CARGO_PKG_VERSION")
+            ),
+            Tone::Warn,
+            width,
+            input.palette,
+        ));
     }
     for m in &r.mcp {
         if m.state == "restarting" || m.state == "invalid" {
@@ -242,6 +253,11 @@ fn now_rows(input: &StatusPage, width: u16) -> Vec<Line<'static>> {
     if r.script_count > 0 {
         slots.push(vec![plain(plural(r.script_count, "script"), 4)]);
     }
+    let memories: usize = r.memory_breakdown.values().sum();
+    if memories > 0 {
+        let word = if memories == 1 { "memory" } else { "memories" };
+        slots.push(vec![plain(format!("{memories} {word}"), 2)]);
+    }
     if let Some(sbx) = input.sandbox {
         let running = sbx
             .containers
@@ -345,7 +361,10 @@ fn lifetime_rows(r: &DaemonStatusReport, width: u16) -> Vec<Line<'static>> {
                 (r.file_edits_denied, "denied"),
             ],
         ),
-        ("compactions", vec![(r.compactions, "compacted")]),
+        (
+            "session",
+            vec![(r.total_turns, "turns"), (r.compactions, "compactions")],
+        ),
     ];
     families
         .iter()
