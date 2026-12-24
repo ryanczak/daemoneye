@@ -181,7 +181,7 @@ mod tests {
         CreatedSet, fake, ok_run, push_ready, resolved_policy, run,
     };
     use super::*;
-    use crate::daemon::executor::sbx::{self, CreateShape, NetworkPlan, SandboxKind};
+    use crate::daemon::executor::sbx::{self, CreateShape, SandboxKind};
     use crate::daemon::executor::sbx_lifecycle::Teardown;
 
     /// The `daemoneye` mixin reference `create_sandbox` passes: the seeded
@@ -242,13 +242,6 @@ mod tests {
             "d is idle at exactly the grace, c is too recent, b is referenced, \
              and x is not a chat sandbox"
         );
-    }
-
-    fn policy_allow_calls(name: &str) -> Vec<Vec<String>> {
-        crate::config::BUILTIN_CHAT_ALLOW
-            .iter()
-            .map(|h| sbx::policy_allow_args(name, h))
-            .collect()
     }
 
     fn expected_calls(name: &str) -> Vec<Vec<String>> {
@@ -467,8 +460,8 @@ mod tests {
             *calls.lock().expect("calls"),
             vec![
                 sbx::policy_log_args(&name),
-                sbx::rm_args(&[name.clone()]),
-                sbx::stop_args(&[name.clone()]),
+                sbx::rm_args(std::slice::from_ref(&name)),
+                sbx::stop_args(std::slice::from_ref(&name)),
             ],
             "the log is read, then rm, then stop"
         );
@@ -495,7 +488,10 @@ mod tests {
         );
         assert_eq!(
             *calls.lock().expect("calls"),
-            vec![sbx::policy_log_args(&name), sbx::rm_args(&[name.clone()]),],
+            vec![
+                sbx::policy_log_args(&name),
+                sbx::rm_args(std::slice::from_ref(&name)),
+            ],
             "the retry reads the log again, then rm"
         );
         assert!(
