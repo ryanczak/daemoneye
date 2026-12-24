@@ -1,7 +1,7 @@
 # Phase 09f2: shell-where
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 09f4
 **Estimated diff:** ~300 lines
 **Tags:** language=rust, kind=fix, size=m
@@ -343,3 +343,39 @@ kill: (-3751906): No such process
 **Commit:** 68f9d656d5d5ded3f21875c1d1ffd609e865b265
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — 2026-12-24 (architect, bug-09f2-1)
+
+The review found five problems (bug-09f2-1), and the architect fixed them directly:
+- `host: None` on the background gate again, and `background_gate_label()` takes no host.
+- New `profile_sandbox_label` in `shell_label.rs`, used by `shell_label_for` and by both chat `:new` paths.
+- Labels are built outside the registry lock.
+- The background test answers `Deny`.
+- Three new pins: the chat user, the sandbox-name fallback, and the foreground chat `:new` label (the new `a_new_chat_sandbox_shell_reads_like_a_host`).
+
+Mutations (each restored, tree clean):
+
+| Mutation | Test | Result |
+|---|---|---|
+| `sandbox_where_label` always `agent` | `a_sandbox_shell_label_names_the_sandbox` | FAILED |
+| background `shell_label: None` | `a_background_command_panel_names_where_it_runs` | FAILED |
+| `top` leads with the id | `top_rows_name_where_a_shell_runs` | FAILED |
+| `"dhi.io"` dropped | `the_builtin_chat_profile_allows_its_hosts` | FAILED |
+| `profile_sandbox_label` ignores the user | `a_background_command_panel_names_where_it_runs`, `a_sandbox_shell_label_names_the_sandbox` | FAILED, FAILED |
+| no-profile sandbox reads as `chat_profile` | `a_sandbox_shell_label_names_the_sandbox` | FAILED |
+| foreground chat `:new` ignores the user | `a_new_chat_sandbox_shell_reads_like_a_host` | FAILED |
+
+Gates:
+- Full `cargo test` passed on the fix with 5049 lib tests.
+- After `cargo fmt` and a clippy `type_complexity` type alias, fmt and clippy exit 0, the `shell_list` tests pass, and hygiene (16) and layering (13) are ok.
+- Criteria: the test count prints 6 and the `sandbox:` grep prints 0.
+
+**Real HOME leak during the run.** At 14:22:07Z the executor ran `a_background_command_panel_names_where_it_runs` while it took only `test_home_guard()`. That lock does not move HOME, so `write_config` overwrote the real `~/.daemoneye/etc/config.toml` with `[sandbox]\nenabled = true` and the stale schema was rewritten. The executor switched the test to `crate::test_home()` four turns later, and later runs leave the real HOME alone (marker checks). The PE's config needs restoring; this is reported to the PE.
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** none (takeover on the first review)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct)
+- **Scope deviations:** the executor sent `host` on the background gate, which changed the gate's classification. It was reverted.
+- **Calibration:** a spec that adds a config-writing test should name `crate::test_home()` and say `test_home_guard()` alone leaks into the real HOME. This phase's spec forbade running the binary but said nothing about tests; it destroyed the PE's config.
