@@ -585,9 +585,8 @@ pub struct SandboxConfig {
     #[schemars(extend("x-reload" = "live"))]
     #[schemars(extend("x-depends-on" = ["sandbox.profile.<name>", "sandbox.enabled"]))]
     pub chat_profile: String,
-    /// The total memory the daemon's running local sandboxes may hold:
-    /// `"auto"` (default — half the host's RAM) or a size such as `"8GiB"`.
-    /// A create that would pass it is refused. Live. See
+    /// The total memory the running local sandboxes may hold: `"auto"`
+    /// (half the host's RAM) or a size such as `"8GiB"`. See
     /// `daemon/executor/sbx_budget.rs`.
     #[serde(default)]
     #[schemars(extend("x-reload" = "live"))]

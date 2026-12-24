@@ -158,6 +158,10 @@ pub(crate) async fn manage_sandbox_with<C: ToolClient>(
     if remove {
         Ok(remove_approved(reg, sandboxes, run, name, kind, &shells).await)
     } else {
+        // A stopped sandbox holds no memory headroom: drop its record so a
+        // create can take the budget it releases (the tool names
+        // stop_sandbox as the way to make room).
+        sandboxes.memory.lock().unwrap_or_log().remove(name);
         let stop_run = run(stop_args(std::slice::from_ref(&name.to_string()))).await;
         if stop_run.code != Some(0) {
             return Ok(ToolCallOutcome::Result(format!(

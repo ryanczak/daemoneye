@@ -5,7 +5,9 @@
 //! runner or the clock. Pure.
 
 use crate::config::ByteSize;
+use crate::daemon::executor::ghost_sandbox::SandboxState;
 use crate::daemon::executor::sbx::is_cloud_sandbox;
+use crate::util::UnpoisonExt;
 
 /// The memory one local create holds: the profile's `memory`, else
 /// `[sandbox.limits] memory`. A cloud sandbox takes none (its size comes
@@ -15,6 +17,31 @@ pub fn create_memory(limits_memory: &ByteSize, profile: &crate::config::SandboxP
         .memory
         .as_ref()
         .map_or(limits_memory.get(), ByteSize::get)
+}
+
+/// The running local sandboxes and the memory each holds, as the budget
+/// check reads them: every name in `created`, with the memory `state`
+/// recorded at its create, or `[sandbox.limits] memory` for a name the
+/// daemon holds but never recorded (one adopted at startup). Cloud names
+/// take none. Sorted by name.
+pub fn running_memory(state: &SandboxState, limits_memory: &ByteSize) -> Vec<(String, u64)> {
+    let created = state.created.lock().unwrap_or_log();
+    let recorded = state.memory.lock().unwrap_or_log();
+    let mut out: Vec<(String, u64)> = created
+        .iter()
+        .filter(|name| !is_cloud_sandbox(name))
+        .map(|name| {
+            (
+                name.clone(),
+                recorded
+                    .get(name)
+                    .copied()
+                    .unwrap_or_else(|| limits_memory.get()),
+            )
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// The budget in bytes: a sized key is its size, `auto` is half of
@@ -82,6 +109,46 @@ pub fn check_budget(budget: u64, running: &[(String, u64)], new: u64) -> Result<
         return Ok(());
     }
     Err(refusal(budget, running))
+}
+
+/// The text of `/proc/meminfo`, or `None` when it cannot be read (not
+/// Linux, or an unreadable `/proc`). The caller of [`budget_bytes`] reads
+/// the file; this is the one production reader.
+pub fn meminfo() -> Option<String> {
+    std::fs::read_to_string("/proc/meminfo").ok()
+}
+
+/// The daemon's own sandbox state: in a unit test, the shared state the test
+/// helpers reach, standing in for the daemon's `DaemonState.sandboxes`.
+pub(crate) fn state_default() -> &'static SandboxState {
+    static STATE: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::new();
+    STATE.get_or_init(SandboxState::default)
+}
+
+/// The running set from the process-wide sandbox state: the shared state the
+/// unit tests reach, standing in for the daemon's `DaemonState.sandboxes`.
+pub(crate) fn running_from_default(cfg: &crate::config::SandboxConfig) -> Vec<(String, u64)> {
+    running_memory(state_default(), &cfg.limits.memory)
+}
+
+/// The one-call form `create_with` uses: reads the meminfo text and the
+/// process-wide running set itself, and answers `Err(reason)` when the
+/// budget refuses the create.
+pub(crate) fn refuse_over_budget(
+    cfg: &crate::config::SandboxConfig,
+    name: &str,
+    profile: &crate::config::SandboxProfile,
+) -> Result<(), anyhow::Error> {
+    match create_refusal(
+        cfg,
+        name,
+        profile,
+        meminfo().as_deref(),
+        &running_from_default(cfg),
+    ) {
+        Some(reason) => Err(anyhow::Error::msg(reason)),
+        None => Ok(()),
+    }
 }
 
 /// The check a local create runs: `None` means the create may proceed (the

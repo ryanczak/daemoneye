@@ -302,6 +302,7 @@ fn mask(text: &str) -> String {
 pub async fn run_trial(
     run: &SbxRunner,
     cfg: &SandboxConfig,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     input: &TrialInput<'_>,
 ) -> TrialReport {
     let prepared = match prepare(run, input.draft, input.trial_id, input.kits_dir, input.home).await
@@ -309,7 +310,7 @@ pub async fn run_trial(
         Err(report) => return report,
         Ok(prepared) => prepared,
     };
-    let mut report = match create(run, cfg, &prepared).await {
+    let mut report = match create(run, cfg, sandboxes, &prepared).await {
         Err(report) => return report,
         Ok(report) => report,
     };
@@ -413,10 +414,22 @@ struct Prepared {
 async fn create(
     run: &SbxRunner,
     cfg: &SandboxConfig,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     prepared: &Prepared,
 ) -> Result<TrialReport, TrialReport> {
     let name = &prepared.name;
     let mut report = prepared.report.clone();
+    if let Some(reason) = super::sbx_budget::create_refusal(
+        cfg,
+        name,
+        &prepared.profile,
+        super::sbx_budget::meminfo().as_deref(),
+        &super::sbx_budget::running_memory(sandboxes, &cfg.limits.memory),
+    ) {
+        report.refused = Some(reason);
+        report.teardown = Some(teardown_sandbox(run, name).await);
+        return Err(report);
+    }
     match create_with(
         run,
         cfg,
@@ -516,6 +529,7 @@ pub struct RunbookTrialInput<'a> {
 pub async fn run_runbook_trial(
     run: &SbxRunner,
     cfg: &SandboxConfig,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     input: &RunbookTrialInput<'_>,
     ghost: &TrialGhostRunner,
 ) -> TrialReport {
@@ -524,7 +538,7 @@ pub async fn run_runbook_trial(
         Err(report) => return report,
         Ok(prepared) => prepared,
     };
-    let mut report = match create(run, cfg, &prepared).await {
+    let mut report = match create(run, cfg, sandboxes, &prepared).await {
         Err(report) => return report,
         Ok(report) => report,
     };
@@ -558,6 +572,12 @@ mod tests {
     use futures_util::FutureExt;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    /// The sandbox state the trial tests drive: one fresh state per test, so
+    /// a test that sets a budget never moves another test's maps.
+    fn sandboxes() -> crate::daemon::executor::ghost_sandbox::SandboxState {
+        crate::daemon::executor::ghost_sandbox::SandboxState::default()
+    }
 
     const KIT_YAML: &str = r#"schemaVersion: "3"
 kind: mixin
@@ -675,6 +695,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -759,6 +780,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -800,6 +822,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -846,6 +869,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -920,6 +944,7 @@ capabilities:
         let report = run_runbook_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &RunbookTrialInput {
                 draft: &draft,
                 trial_id: "t1",
@@ -992,6 +1017,7 @@ capabilities:
         let report = run_runbook_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &RunbookTrialInput {
                 draft: &draft,
                 trial_id: "t1",
@@ -1028,6 +1054,7 @@ capabilities:
         let report = run_runbook_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &RunbookTrialInput {
                 draft: &draft,
                 trial_id: "t1",
@@ -1068,6 +1095,7 @@ capabilities:
         let report = run_runbook_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &RunbookTrialInput {
                 draft: &draft,
                 trial_id: "t1",
@@ -1100,6 +1128,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1128,6 +1157,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1163,6 +1193,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1212,6 +1243,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1251,6 +1283,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1297,6 +1330,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1354,6 +1388,7 @@ capabilities:
         let report = run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await;
@@ -1401,6 +1436,7 @@ capabilities:
         run_trial(
             &run,
             &test_support::enabled_sbx(),
+            &sandboxes(),
             &input(tmp.path(), &draft, &kits_dir),
         )
         .await

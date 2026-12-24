@@ -180,6 +180,7 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             run_trial(
                 env.run,
                 env.cfg,
+                env.sandboxes,
                 &TrialInput {
                     draft: &draft,
                     trial_id: &trial_id,
@@ -195,6 +196,7 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             run_runbook_trial(
                 env.run,
                 env.cfg,
+                env.sandboxes,
                 &RunbookTrialInput {
                     draft: &draft,
                     trial_id: &trial_id,
@@ -208,6 +210,28 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
         }
     };
 
+    Ok(run_logged(
+        env.sessions,
+        sid,
+        &target,
+        call.target,
+        n,
+        &draft,
+        report,
+    ))
+}
+
+/// Log the trial's event, record its verdict in the session, and render the
+/// answer. Split from `trial_sandbox` so the function stays under its cap.
+fn run_logged(
+    sessions: &SessionStore,
+    sid: &str,
+    target: &FitTarget,
+    target_str: &str,
+    n: u32,
+    draft: &crate::config::fit_drafts::FitDraft,
+    report: crate::daemon::executor::sbx_trial::TrialReport,
+) -> ToolCallOutcome {
     crate::daemon::utils::log_event(
         "fit_trial",
         serde_json::json!({
@@ -231,13 +255,13 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
         }),
     );
 
-    record_verdict(env.sessions, sid, call.target, &draft, report.verdict());
+    record_verdict(sessions, sid, target_str, draft, report.verdict());
 
-    Ok(ToolCallOutcome::Result(mask_sensitive(&format!(
+    ToolCallOutcome::Result(mask_sensitive(&format!(
         "Trial {n} of {TRIAL_CAP_PER_TARGET} for {target} (draft {draft_name}).\n{}",
         report.render(),
         draft_name = draft.name,
-    ))))
+    )))
 }
 
 /// What a trial's verdict leaves in the session (M49 09b3, 10e0): the

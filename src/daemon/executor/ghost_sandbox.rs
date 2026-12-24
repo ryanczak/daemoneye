@@ -25,7 +25,7 @@ pub struct SandboxState {
     /// the running set the memory budget reads (`sbx_budget`). A sandbox
     /// the daemon holds but never recorded (one adopted at startup) counts
     /// at `[sandbox.limits] memory` instead.
-    pub(super) memory: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    pub(crate) memory: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     pub(super) lifecycle: tokio::sync::Mutex<()>,
     /// The stdin-carrying runner `ensure_sandbox` uses to set a `from_env`
     /// secret: the value goes to sbx on stdin, never in an argv. `None`
@@ -72,6 +72,12 @@ impl SandboxState {
     /// The trial-ghost runner the daemon installed, if any.
     pub fn trial_ghost_runner(&self) -> Option<super::fit_trial_ghost::TrialGhostRunner> {
         self.trial_ghost_runner.lock().unwrap_or_log().clone()
+    }
+
+    /// The running local sandboxes and the memory each holds: the running
+    /// set the memory budget reads (`super::sbx_budget::running_memory`).
+    pub(crate) fn running_memory(&self, limits: &crate::config::ByteSize) -> Vec<(String, u64)> {
+        super::sbx_budget::running_memory(self, limits)
     }
 
     /// Install the trial-ghost runner `run`.
