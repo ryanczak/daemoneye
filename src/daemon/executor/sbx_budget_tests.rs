@@ -87,7 +87,7 @@ fn a_create_over_the_budget_is_refused() {
         "the refusal names the budget: {refusal}"
     );
     assert!(
-        refusal.contains("2GiB is full") && refusal.contains("2147483648 of the 2147483648"),
+        refusal.contains("max_memory = 2GiB is full: 2GiB is in use by"),
         "the refusal names the budget and the memory in use: {refusal}"
     );
     assert!(

@@ -442,7 +442,6 @@ async fn create(
         &prepared.mixins,
     )
     .await;
-    drop(budget_gate);
     if created.is_ok() && !crate::daemon::executor::sbx::is_cloud_sandbox(name) {
         super::sbx_budget::record_created(
             sandboxes,
@@ -450,6 +449,8 @@ async fn create(
             super::sbx_budget::create_memory(&cfg.limits.memory, &prepared.profile),
         );
     }
+    // Released only after the record: the next create reads this one.
+    drop(budget_gate);
     match created {
         Ok(created) => {
             report.create_notes = mask(&created.stderr)
@@ -822,68 +823,63 @@ capabilities:
 
     #[tokio::test]
     async fn a_fit_trial_counts_against_the_budget() {
-        // A 1 GiB budget with a 1 GiB trial running: a second create is
-        // refused, and after the trial's teardown the record is gone.
+        // While the trial's script runs, its sandbox holds its memory in the
+        // caller's state, so a second create is refused; after the teardown
+        // the record is gone.
         let tmp = tempfile::tempdir().expect("temp root");
         let draft = write_good_draft(tmp.path());
         let kits_dir = write_kits(tmp.path());
+        let gib = 1024 * 1024 * 1024u64;
         let mut cfg = test_support::enabled_sbx();
-        cfg.max_memory = crate::config::MaxMemory::Sized(1024 * 1024 * 1024);
-        let state = sandboxes();
+        cfg.max_memory = crate::config::MaxMemory::Sized(gib);
+        cfg.limits.memory = crate::config::ByteSize::from_bytes(gib);
+        let state = std::sync::Arc::new(sandboxes());
+        let (inner, _calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        for _ in 0..5 {
+            // the create, the script exec, the startup log, the policy log, the rm
+            canned
+                .lock()
+                .expect("canned")
+                .push(test_support::ok_run(""));
+        }
+        // The runner reads the running set at the script exec, mid-trial.
+        type Snapshots = std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, u64)>>>>;
+        let during: Snapshots = std::sync::Arc::default();
+        let run: SbxRunner = {
+            let state = std::sync::Arc::clone(&state);
+            let during = std::sync::Arc::clone(&during);
+            std::sync::Arc::new(move |argv: Vec<String>| {
+                if argv.first().map(String::as_str) == Some("exec") {
+                    during
+                        .lock()
+                        .expect("during")
+                        .push(crate::daemon::executor::sbx_budget::running_memory(&state));
+                }
+                inner(argv)
+            })
+        };
+        let report = run_trial(&run, &cfg, &state, &input(tmp.path(), &draft, &kits_dir)).await;
+        assert!(report.refused.is_none(), "{:?}", report.refused);
 
-        // Refuse before anything runs: the budget is already "full" once the
-        // trial is counted. Seed the record the trial's create will write
-        // through the same seam (a full trial needs the whole queue; the
-        // budget question this test asks sits between create and teardown).
+        let seen = during.lock().expect("during").first().cloned();
         let name = sbx::sandbox_name(SandboxKind::Fit, "t1");
-        crate::daemon::executor::sbx_budget::record_created(&state, &name, 1024 * 1024 * 1024);
+        assert_eq!(
+            seen.as_deref(),
+            Some(&[(name, gib)][..]),
+            "the running trial holds its memory in the caller's state"
+        );
         let refusal = crate::daemon::executor::sbx_budget::create_refusal(
             &cfg,
             "de-ghost-other",
             &crate::config::SandboxProfile::default(),
-            Some("MemTotal: 1 kB\n"),
-            &crate::daemon::executor::sbx_budget::running_memory(&state),
+            None,
+            &seen.unwrap_or_default(),
         );
         assert!(
             refusal.is_some(),
-            "a running trial counts against the budget: {refusal:?}"
-        );
-
-        // A full trial creates and records, then its teardown frees. Start
-        // from an empty running set, so the trial's own create passes.
-        let state = sandboxes();
-        let (run, calls, canned) = fake();
-        canned.lock().expect("canned").push(valid_json());
-        test_support::push_ready(&canned);
-        canned
-            .lock()
-            .expect("canned")
-            .push(test_support::ok_run("")); // the create
-        canned
-            .lock()
-            .expect("canned")
-            .push(test_support::ok_run("")); // the script exec
-        canned
-            .lock()
-            .expect("canned")
-            .push(test_support::ok_run("")); // the startup log
-        canned
-            .lock()
-            .expect("canned")
-            .push(test_support::ok_run("")); // the policy log
-        canned
-            .lock()
-            .expect("canned")
-            .push(test_support::ok_run("")); // the rm
-        let report = run_trial(&run, &cfg, &state, &input(tmp.path(), &draft, &kits_dir)).await;
-        assert!(report.refused.is_none(), "{:?}", report.refused);
-        assert!(
-            calls
-                .lock()
-                .expect("calls")
-                .iter()
-                .any(|argv| argv[0] == "create"),
-            "the trial's create ran under the budget gate"
+            "a second create during the trial is refused: {refusal:?}"
         );
         assert!(
             crate::daemon::executor::sbx_budget::running_memory(&state).is_empty(),

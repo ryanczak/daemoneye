@@ -47,6 +47,27 @@ pub fn record_created(state: &SandboxState, name: &str, bytes: u64) {
         .insert(name.to_string(), bytes);
 }
 
+/// Count a sandbox the created set already answers for (a reuse, not a
+/// create) when it holds no record: a stopped sandbox dropped its record,
+/// and the exec the reuse leads to starts it again. A record already there
+/// stays as it is; a cloud sandbox takes none.
+pub fn record_reused(
+    state: &SandboxState,
+    cfg: &crate::config::SandboxConfig,
+    name: &str,
+    profile: &crate::config::SandboxProfile,
+) {
+    if profile.cloud.is_some() || is_cloud_sandbox(name) {
+        return;
+    }
+    state
+        .memory
+        .lock()
+        .unwrap_or_log()
+        .entry(name.to_string())
+        .or_insert_with(|| create_memory(&cfg.limits.memory, profile));
+}
+
 /// Drop `name`'s memory record: a stopped or removed sandbox frees its
 /// memory, so the next create can take the budget it released.
 pub fn forget_record(state: &SandboxState, name: &str) {
@@ -108,10 +129,10 @@ fn refusal(budget: u64, running: &[(String, u64)]) -> String {
         .collect();
     format!(
         "sandbox unavailable: the sandbox memory budget [sandbox] max_memory = {} is \
-         full: {in_use} of the {budget} budget is in use by {} — free some with \
-         stop_sandbox (list_sandboxes shows what is running) or remove one with \
-         remove_sandbox to make room",
+         full: {} is in use by {} — free some with stop_sandbox (list_sandboxes \
+         shows what is running) or remove one with remove_sandbox to make room",
         ByteSize::from_bytes(budget),
+        ByteSize::from_bytes(in_use),
         rows.join(", "),
     )
 }

@@ -158,10 +158,6 @@ pub(crate) async fn manage_sandbox_with<C: ToolClient>(
     if remove {
         Ok(remove_approved(reg, sandboxes, run, name, kind, &shells).await)
     } else {
-        // A stopped sandbox holds no memory headroom: drop its record so a
-        // create can take the budget it releases (the tool names
-        // stop_sandbox as the way to make room).
-        sandboxes.memory.lock().unwrap_or_log().remove(name);
         let stop_run = run(stop_args(std::slice::from_ref(&name.to_string()))).await;
         if stop_run.code != Some(0) {
             return Ok(ToolCallOutcome::Result(format!(
@@ -169,6 +165,10 @@ pub(crate) async fn manage_sandbox_with<C: ToolClient>(
                 first_error_line(&stop_run)
             )));
         }
+        // A stopped sandbox holds no memory: drop its record so a create can
+        // take the budget it releases (the refusal names stop_sandbox as the
+        // way to make room). A failed stop keeps it, since the VM still runs.
+        crate::daemon::executor::sbx_budget::forget_record(sandboxes, name);
         stamp_shells_ended_by_stop(reg, name).await;
         let result = format!(
             "stopped sandbox {name} ({kind}, {status})\n{}",
@@ -500,6 +500,48 @@ mod tests {
             "the result names the sandbox: {text:?}"
         );
         assert!(text.contains("s3"), "the result names the shell: {text:?}");
+    }
+
+    #[test]
+    fn a_stopped_sandbox_frees_its_memory() {
+        // The stop_sandbox path itself drops the record once `sbx stop`
+        // succeeds, so the next create can take the budget it released; a
+        // failed stop keeps it (bug-09f4-1).
+        let (_home, _dir) = crate::test_home();
+        let name = "de-shell-m52a".to_string(); // the name LS_ONE_SHELL lists
+        let _guard = CreatedSet::from_name(&name);
+        for (stop_code, freed) in [(Some(0), true), (Some(1), false)] {
+            let reg = registry_with(vec![record(3, Some(name.clone()), false)]);
+            let sandboxes = SandboxState::default();
+            sandboxes.created.lock().unwrap().insert(name.clone());
+            sandboxes
+                .memory
+                .lock()
+                .unwrap()
+                .insert(name.clone(), 1024 * 1024 * 1024);
+            let (runner, _calls, canned) = fake();
+            push_ready(&canned);
+            canned.lock().unwrap().push(run(Some(0), LS_ONE_SHELL, ""));
+            canned
+                .lock()
+                .unwrap()
+                .push(run(stop_code, "", "stop refused"));
+            let _ = tokio_block(run_manage(
+                &reg,
+                &sandboxes,
+                &runner,
+                reply_bytes(true),
+                "stop_sandbox",
+                &name,
+                true,
+                false,
+            ));
+            assert_eq!(
+                crate::daemon::executor::sbx_budget::running_memory(&sandboxes).is_empty(),
+                freed,
+                "stop exit {stop_code:?}: the record is dropped only by a stop that ran"
+            );
+        }
     }
 
     #[test]
