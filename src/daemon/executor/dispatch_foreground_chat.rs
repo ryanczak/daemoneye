@@ -59,7 +59,13 @@ pub(super) async fn pick_and_label(
     };
     let escape = leaves_chat_sandbox(chat_box, shells, picked.as_ref());
     let label = match (chat_box, &picked) {
-        (Some(_), None) => format!("sandbox:{}:new", cfg.chat_profile),
+        (Some(_), None) => super::shell_label::sandbox_where_label(
+            cfg.profile
+                .get(&cfg.chat_profile)
+                .and_then(|p| p.user.as_deref()),
+            &cfg.chat_profile,
+            None,
+        ),
         _ => super::build_shell_label(shells, host, picked.as_ref()),
     };
     Ok(Pick {

@@ -131,3 +131,17 @@ Started. Steps, from the Design and edit order:
 7. CLAUDE.md: the `shell_label.rs` and `top_screen.rs` rows and the chat-sandbox bullet.
 
 Test plan: the six named tests, then the four gates, then the four mutations.
+
+### Update — 2026-12-24 14:10
+
+Steps 1–3 landed: `sandbox_where_label` + `shell_label_for` (the one label
+function) in `shell_label.rs`, `build_shell_label` routed through it, and
+`background_gate_label` in `dispatch_background.rs` sending the label on the
+gate call (host → named-host label with `:new`, chat sandbox on →
+`agent@sbx-<chat_profile>:new`, else the local label with `:new`). The
+`a_background_command_panel_names_where_it_runs` test drives `dispatch` and
+reads the `ApprovalPrompt` frame's `where_label` from the written frames.
+
+Adaptation: the `host` field on the background `ApprovalRequest` is now sent
+too (`command_panel` falls back to it when `shell_label` is `None`, so the
+`on configured host …` body line keeps working).
