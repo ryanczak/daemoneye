@@ -254,10 +254,17 @@ fn apply_frame<B: ratatui::backend::Backend>(
             FrameOutcome::Continue
         }
         Response::SessionInfo {
+            turn_count,
             session_cost_usd,
             has_untracked_cost,
             ..
         } => {
+            // The daemon counts every ask, the greeting included, and the
+            // `top` chats row shows its count: the bar takes the same
+            // number. An older daemon sends 0, and the bar keeps its own.
+            if turn_count > 0 {
+                sb.turn = turn_count;
+            }
             sb.cost_usd = session_cost_usd;
             sb.has_untracked = has_untracked_cost;
             FrameOutcome::Continue

@@ -893,3 +893,67 @@ fn a_blocked_program_needs_you() {
     );
     assert!(items.is_empty(), "an exited shell is left out: {items:?}");
 }
+
+/// A chat row with no client attached reads `detached` and is dim; an
+/// attached one stays plain.
+#[test]
+fn a_detached_chat_row_reads_detached_and_dim() {
+    let row = |attached: bool| crate::ipc::ChatRow {
+        session: "abcdefabcdefabcd".to_string(),
+        model: "glm-5".to_string(),
+        turn: 1,
+        name: None,
+        prompt_tokens: 0,
+        context_window: 0,
+        cost_usd: 0.0,
+        has_untracked: false,
+        busy: false,
+        attached,
+        started_unix: 0,
+        shells: 0,
+        background: 0,
+        sandboxes: 0,
+        approvals: crate::ipc::ApprovalState::default(),
+    };
+    let items = chats(
+        &ChatsPanel::Rows(vec![row(false), row(true)]),
+        glyphs("emoji"),
+        &palette(),
+        std::time::Instant::now(),
+        1_800_000_000,
+        120,
+    );
+    assert_eq!(items[0].tone, Tone::Dim, "the detached row is dim");
+    assert!(
+        text_of(&items[0].line).contains("detached"),
+        "it says detached: {:?}",
+        text_of(&items[0].line)
+    );
+    assert_eq!(items[1].tone, Tone::Plain, "the attached row is plain");
+    assert!(
+        text_of(&items[1].line).contains("idle"),
+        "it says idle: {:?}",
+        text_of(&items[1].line)
+    );
+}
+
+/// A summary longer than the room left is cut, never dropped: the live
+/// close's ghost-start rows showed a time and a name and nothing else.
+#[test]
+fn a_long_recent_summary_is_cut_not_dropped() {
+    let activity = vec![ActivityRow {
+        time: "18:20:00".to_string(),
+        name: "ghost_lifecycle".to_string(),
+        summary: "[Ghost Shell Started] AI-requested ghost shell started for runbook: a-runbook-with-a-long-name and more words".to_string(),
+    }];
+    let items = recent(&activity, 60);
+    let text = text_of(&items[0].line);
+    assert!(
+        text.contains("[Ghost Shell Started]"),
+        "the summary's start is kept: {text:?}"
+    );
+    assert!(
+        unicode_width::UnicodeWidthStr::width(text.as_str()) <= 60,
+        "the line fits: {text:?}"
+    );
+}

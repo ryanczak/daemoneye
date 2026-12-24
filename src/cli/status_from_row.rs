@@ -43,8 +43,10 @@ impl StatusModel {
             session_start_unix: start_unix,
             state: if row.busy {
                 ChatState::Working
-            } else {
+            } else if row.attached {
                 ChatState::Idle
+            } else {
+                ChatState::Detached
             },
             session_name: row.name.clone(),
             background: row.background,
@@ -128,8 +130,23 @@ mod tests {
     #[test]
     fn an_idle_row_draws_idle() {
         let now = Instant::now();
-        let model = StatusModel::from_chat_row(&row(), glyphs("emoji"), now, NOW_UNIX);
+        let mut attached = row();
+        attached.attached = true;
+        let model = StatusModel::from_chat_row(&attached, glyphs("emoji"), now, NOW_UNIX);
         assert_eq!(model.state, ChatState::Idle);
+    }
+
+    /// A session no client is attached to reads `detached`, not `idle`:
+    /// the live close saw an exited chat's row look live.
+    #[test]
+    fn a_detached_row_draws_detached() {
+        let now = Instant::now();
+        let model = StatusModel::from_chat_row(&row(), glyphs("emoji"), now, NOW_UNIX);
+        assert_eq!(model.state, ChatState::Detached);
+        let line = status_bar_line(&model, now, &palette(), 120);
+        let text: String = line.spans.iter().map(|s| s.content.clone()).collect();
+        assert!(text.contains("detached"), "the row says detached: {text:?}");
+        assert!(!text.contains("idle"), "and not idle: {text:?}");
     }
 
     #[test]

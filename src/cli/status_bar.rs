@@ -35,6 +35,8 @@ pub enum ChatState {
     DaemonDown,
     /// The presence connection dropped; a reconnect is under way.
     Reconnecting,
+    /// No chat client is attached to the session (`top`'s chats rows only).
+    Detached,
 }
 
 /// Whether `LANG`, `LC_ALL` or `LC_CTYPE` names a UTF-8 locale (a
@@ -371,6 +373,7 @@ fn state_part(model: &StatusModel, now: Instant, g: &GlyphSet) -> Part {
         ChatState::AwaitingApproval => (g.awaiting_approval, word::APPROVE.to_string()),
         ChatState::DaemonDown => (g.daemon_down, word::DAEMON_DOWN.to_string()),
         ChatState::Reconnecting => (g.reconnecting, word::RECONNECTING.to_string()),
+        ChatState::Detached => (g.idle, word::DETACHED.to_string()),
     };
     Part::new(
         vec![Span::styled(format!("{glyph} {text}"), gray())],

@@ -249,7 +249,13 @@ struct SessionStatusSummary {
     active_agents: Vec<(String, String)>,
 }
 
-fn collect_session_status_summary(sessions: &SessionStore) -> SessionStatusSummary {
+/// `running` names the sessions with a run in flight: a ghost session stays
+/// in the store after its run ends, and only a running one is an active
+/// agent.
+fn collect_session_status_summary(
+    sessions: &SessionStore,
+    running: &[String],
+) -> SessionStatusSummary {
     with_sessions(sessions, |store| {
         let active_sessions = store.len();
         let active_prompt_tokens = store
@@ -267,8 +273,9 @@ fn collect_session_status_summary(sessions: &SessionStore) -> SessionStatusSumma
             .map(|(id, entry)| (id.clone(), entry.ledger.cost_usd))
             .collect();
         let mut active_agents: Vec<(String, String)> = store
-            .values()
-            .filter_map(|entry| {
+            .iter()
+            .filter(|(id, _)| running.contains(id))
+            .filter_map(|(_, entry)| {
                 let g = entry.as_ghost()?;
                 let agent_name = g.config.agent.as_ref()?;
                 let job_id = g
@@ -303,6 +310,15 @@ fn collect_global_memory_breakdown() -> std::collections::HashMap<String, usize>
     memory_breakdown
 }
 
+/// The webhook address `status` shows: empty while the listener is off, so
+/// the page leaves the line out.
+fn status_webhook_url(webhook: &crate::config::WebhookConfig) -> String {
+    if !webhook.enabled {
+        return String::new();
+    }
+    format!("http://{}:{}/webhook", webhook.bind_addr, webhook.port)
+}
+
 /// Every field of `Response::DaemonStatus`, computed off the async workers:
 /// `list_runbooks`, `list_scripts`, `compute_cost_today` (an event-segment
 /// scan on a cache miss) and `collect_global_memory_breakdown` all do
@@ -314,14 +330,12 @@ fn build_daemon_status(
     started_at: std::time::Instant,
     spend: &crate::daemon::spend::SpendLedger,
     mcp: Vec<crate::ipc::McpServerInfo>,
+    running: &[String],
 ) -> Response {
     let uptime_secs = started_at.elapsed().as_secs();
     let pid = std::process::id();
-    let sess = collect_session_status_summary(sessions);
-    let webhook_url = format!(
-        "http://{}:{}/webhook",
-        config.webhook.bind_addr, config.webhook.port
-    );
+    let sess = collect_session_status_summary(sessions, running);
+    let webhook_url = status_webhook_url(&config.webhook);
     let runbook_count = crate::runbook::list_runbooks()
         .map(|v| v.len())
         .unwrap_or(0);
@@ -412,12 +426,28 @@ where
 {
     let schedule_count = state.schedules.list().len();
     let mcp = super::mcp::servers_info(&state.mcp);
+    let running: Vec<String> = state
+        .runs
+        .in_flight()
+        .into_iter()
+        .filter_map(|run| run.session)
+        .collect();
     let status = tokio::task::spawn_blocking({
         let sessions = state.sessions.clone();
         let config = config.clone();
         let started_at = state.started_at;
         let spend = state.spend.clone();
-        move || build_daemon_status(&sessions, schedule_count, &config, started_at, &spend, mcp)
+        move || {
+            build_daemon_status(
+                &sessions,
+                schedule_count,
+                &config,
+                started_at,
+                &spend,
+                mcp,
+                &running,
+            )
+        }
     })
     .await;
     let response = match status {
@@ -698,5 +728,48 @@ mod tests {
             "uptime must come from started_at (5s in the past), got {}",
             status.uptime_secs
         );
+    }
+
+    /// `status` shows the webhook address only while the listener is on:
+    /// the live close printed it with `[webhook] enabled = false`.
+    #[test]
+    fn status_leaves_out_a_disabled_webhook() {
+        let mut webhook = crate::config::WebhookConfig {
+            port: 9393,
+            ..crate::config::WebhookConfig::default()
+        };
+        assert_eq!(status_webhook_url(&webhook), "", "off: no address");
+        webhook.enabled = true;
+        let on = status_webhook_url(&webhook);
+        assert!(on.ends_with(":9393/webhook"), "on: the address: {on:?}");
+    }
+
+    /// A ghost session stays in the store after its run ends; its agent is
+    /// active only while that session has a run in flight.
+    #[test]
+    fn a_finished_ghost_leaves_its_agent_idle() {
+        let sessions = SessionStore::new();
+        let gc = crate::ipc::GhostConfig {
+            agent: Some("reviewer".to_string()),
+            ..crate::ipc::GhostConfig::default()
+        };
+        let entry = crate::daemon::session::SessionEntry::new_ghost(
+            "review",
+            gc,
+            crate::daemon::GhostTrigger::Interactive,
+            Vec::new(),
+        );
+        with_sessions(&sessions, |store| {
+            store.insert("ghost-review-1".to_string(), entry);
+        });
+        let finished = collect_session_status_summary(&sessions, &[]);
+        assert!(
+            finished.active_agents.is_empty(),
+            "a finished ghost's agent is not active: {:?}",
+            finished.active_agents
+        );
+        let running = collect_session_status_summary(&sessions, &["ghost-review-1".to_string()]);
+        assert_eq!(running.active_agents.len(), 1, "a running ghost's agent is");
+        assert_eq!(running.active_agents[0].0, "reviewer");
     }
 }

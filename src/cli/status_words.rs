@@ -17,6 +17,7 @@ pub(super) mod word {
     pub const APPROVE: &str = "approve?";
     pub const DAEMON_DOWN: &str = "daemon down";
     pub const RECONNECTING: &str = "reconnecting";
+    pub const DETACHED: &str = "detached";
 
     pub const CRITICAL: &str = "crit";
     pub const WARNING: &str = "warn";

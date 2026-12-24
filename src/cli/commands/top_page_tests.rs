@@ -523,3 +523,27 @@ fn the_section_view_shows_every_recent_row() {
         "the header, the heading and 25 rows: {texts:?}"
     );
 }
+
+/// The header counts the chats a client is attached to, as `status` does:
+/// a detached session keeps its row but is not counted (the live close
+/// read `2 chats` beside `status`'s one attached chat).
+#[test]
+fn the_header_counts_attached_chats() {
+    let mut snap = full_snapshot();
+    let mut attached = chat_row();
+    attached.attached = true;
+    let mut gone = chat_row();
+    gone.session = "bbbbbbbbbbbbbbbb".to_string();
+    snap.chats = ChatsPanel::Rows(vec![attached, gone]);
+    let text: String = super::page::header(&snap, &EMOJI, 160)
+        .spans
+        .iter()
+        .map(|s| s.content.clone())
+        .collect();
+    assert!(text.contains("1 chat"), "one attached chat: {text:?}");
+    assert!(!text.contains("1 chats"), "singular for one: {text:?}");
+    assert!(
+        !text.contains("2 chats"),
+        "the detached row is not counted: {text:?}"
+    );
+}

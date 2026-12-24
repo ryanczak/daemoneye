@@ -268,7 +268,13 @@ pub fn chats(
                 section: Section::Chats,
                 line: crate::cli::status_bar::status_bar_line(&model, now, palette, width),
                 target: Some(Target::Chat(row.session.clone())),
-                tone: Tone::Plain,
+                // A session no chat client is attached to reads dim, after
+                // the attached ones' bright rows.
+                tone: if row.attached || row.busy {
+                    Tone::Plain
+                } else {
+                    Tone::Dim
+                },
             }
         })
         .collect()
@@ -607,12 +613,24 @@ pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
     activity
         .iter()
         .map(|row| {
+            let time = one_line(&row.time);
+            let name = lead(&row.name, width);
+            // The summary is cut to the room the time and name leave (with
+            // a separator of up to three columns before each), never
+            // dropped: a summary longer than the line used to vanish whole.
+            let used = unicode_width::UnicodeWidthStr::width(time.as_str())
+                + unicode_width::UnicodeWidthStr::width(name.as_str())
+                + 6;
+            let room = (width as usize).saturating_sub(used).max(1);
             item(
                 Section::Recent,
                 vec![
-                    vec![plain(one_line(&row.time), rank::RUN)],
-                    vec![plain(lead(&row.name, width), rank::NAME)],
-                    vec![plain(one_line(&row.summary), rank::SUMMARY)],
+                    vec![plain(time, rank::RUN)],
+                    vec![plain(name, rank::NAME)],
+                    vec![plain(
+                        clip_to_width(&one_line(&row.summary), room),
+                        rank::SUMMARY,
+                    )],
                 ],
                 width,
                 None,

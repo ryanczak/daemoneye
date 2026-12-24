@@ -780,3 +780,27 @@ fn an_approved_edit_shows_only_the_tool() {
         assert!(!row.contains("docs/prod.md"), "{row:?}");
     }
 }
+
+/// The daemon counts every ask, the greeting included; the bar takes its
+/// count from `SessionInfo` so it reads what `top`'s chats row reads
+/// (they differed by the greeting in the live close). An older daemon's 0
+/// leaves the bar's own count alone.
+#[test]
+fn the_bar_takes_the_daemons_turn() {
+    let mut r = renderer(80, 24);
+    let mut h = Harness::new();
+    h.sb.turn = 4;
+    let info = |turn_count| Response::SessionInfo {
+        message_count: 1,
+        turn_count,
+        session_cost_usd: 0.0,
+        has_untracked_cost: false,
+    };
+    h.frame(&mut r, info(6));
+    assert_eq!(h.sb.turn, 6, "the bar shows the daemon's turn");
+    h.frame(&mut r, info(0));
+    assert_eq!(
+        h.sb.turn, 6,
+        "a 0 from an older daemon keeps the bar's count"
+    );
+}

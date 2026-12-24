@@ -470,6 +470,7 @@ fn activity_row_in(value: &serde_json::Value, offset: chrono::FixedOffset) -> Op
             format!("{session} {n} keys")
         }
         "cache_refresh_error" => str_field(value, "error", "-"),
+        "notice" => notice_summary(value),
         _ => generic_summary(value),
     };
     Some(ActivityRow {
@@ -477,6 +478,25 @@ fn activity_row_in(value: &serde_json::Value, offset: chrono::FixedOffset) -> Op
         name: name.to_string(),
         summary,
     })
+}
+
+/// A journaled notice's summary: its title, led by the source when the
+/// title does not already name it (`scheduler: \`deadman-check.py\`
+/// succeeded (exit 0)`; a webhook title already reads `[Webhook Alert] …`).
+/// A notice with no title falls back to its name.
+fn notice_summary(value: &serde_json::Value) -> String {
+    let source = str_field(value, "source", "");
+    let title = str_field(value, "title", "");
+    let title = if title.trim().is_empty() {
+        str_field(value, "name", "-")
+    } else {
+        title
+    };
+    if source.is_empty() || title.to_lowercase().contains(&source.to_lowercase()) {
+        title
+    } else {
+        format!("{source}: {title}")
+    }
 }
 
 /// One Activity row from an event value, in the process's local zone.
@@ -535,14 +555,18 @@ fn ghost_activity_summary(value: &serde_json::Value, name: &str) -> Option<Strin
         }
         "ghost_lifecycle" => {
             let content = str_field(value, "content", "");
-            // The session log path rides after an em-dash separator; the
-            // panel wants the words, not where they are filed.
-            Some(
-                content
-                    .split_once(" — ")
-                    .map(|(head, _)| head.trim().to_string())
-                    .unwrap_or_else(|| content.trim().to_string()),
-            )
+            // The session log path rides after an em-dash separator, and an
+            // AI-requested start ends with `(job_id: …)`; the panel wants
+            // the words, not where they are filed.
+            let head = content
+                .split_once(" — ")
+                .map(|(head, _)| head)
+                .unwrap_or(&content);
+            let head = head
+                .rsplit_once(" (job_id: ")
+                .map(|(words, _)| words)
+                .unwrap_or(head);
+            Some(head.trim().to_string())
         }
         _ => None,
     }
@@ -1780,6 +1804,50 @@ mod tests {
         assert!(
             !text.contains("14:36:20"),
             "the UTC clock does not leak: {text}"
+        );
+    }
+
+    /// A journaled notice reads as its title, led by the source when the
+    /// title does not name it — never `body= fingerprint=… id=…`.
+    #[test]
+    fn a_notice_row_shows_its_title() {
+        let scheduled = serde_json::json!({
+            "ts": "2026-12-24T00:50:01Z", "event": "notice", "pid": 1,
+            "body": "<output>\nDEADMAN OK\n</output>", "fingerprint": "1fc0", "id": "1fc0",
+            "name": "deadman-watchdog", "source": "scheduler", "status": "event",
+            "title": "`deadman-check.py` succeeded (exit 0)",
+        });
+        let row = activity_row_in(&scheduled, chrono::FixedOffset::east_opt(0).unwrap()).unwrap();
+        assert_eq!(
+            row.summary,
+            "scheduler: `deadman-check.py` succeeded (exit 0)"
+        );
+        let alert = serde_json::json!({
+            "ts": "2026-12-24T00:51:31Z", "event": "notice", "pid": 1,
+            "body": "fires continuously", "fingerprint": "4c25", "id": "a58d",
+            "name": "Watchdog", "source": "webhook", "status": "firing",
+            "title": "[Webhook Alert] [FIRING] Watchdog — Watchdog heartbeat",
+        });
+        let row = activity_row_in(&alert, chrono::FixedOffset::east_opt(0).unwrap()).unwrap();
+        assert_eq!(
+            row.summary,
+            "[Webhook Alert] [FIRING] Watchdog — Watchdog heartbeat"
+        );
+        assert!(!row.summary.contains("fingerprint="), "no raw fields");
+    }
+
+    /// An AI-requested start reads as its words, without the job id, and
+    /// is never empty.
+    #[test]
+    fn a_ghost_lifecycle_start_row_has_a_summary() {
+        let start = serde_json::json!({
+            "ts": "2026-12-24T00:50:01Z", "event": "ghost_lifecycle", "pid": 1,
+            "content": "[Ghost Shell Started] AI-requested ghost shell started for runbook: host-down (job_id: ghost-host-down-f612d4b046474be5a34dca752810257e)",
+        });
+        let row = activity_row_in(&start, chrono::FixedOffset::east_opt(0).unwrap()).unwrap();
+        assert_eq!(
+            row.summary,
+            "[Ghost Shell Started] AI-requested ghost shell started for runbook: host-down"
         );
     }
 }

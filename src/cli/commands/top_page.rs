@@ -68,7 +68,9 @@ pub(crate) fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) ->
         g.daemon_down
     };
     let chats = match &snapshot.chats {
-        super::ChatsPanel::Rows(rows) => rows.len(),
+        // The chats a client is attached to, as `status` counts them; a
+        // detached session keeps its row but is not a chat on screen.
+        super::ChatsPanel::Rows(rows) => rows.iter().filter(|r| r.attached).count(),
         super::ChatsPanel::DaemonDown => 0,
     };
     // A ghost still running: live or stale, never a dead run whose state
@@ -90,7 +92,10 @@ pub(crate) fn header(snapshot: &super::TopSnapshot, g: &GlyphSet, width: u16) ->
         header_part(uptime, HEADER_UPTIME_RANK),
         header_part(model_text(snapshot), HEADER_MODEL_RANK),
         header_cost(snapshot.budget.ai_cost, g),
-        header_part(format!("{chats} chats"), HEADER_CHATS_RANK),
+        header_part(
+            format!("{chats} {}", if chats == 1 { "chat" } else { "chats" }),
+            HEADER_CHATS_RANK,
+        ),
         header_part(format!("{ghosts} ghosts"), HEADER_GHOSTS_RANK),
     ];
     fit_slots(slots, width)
