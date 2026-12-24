@@ -63,6 +63,12 @@ where
                         .collect(),
                     sandbox: record.sandbox.clone(),
                     profile: record.profile.clone(),
+                    where_label: Some(super::super::executor::shell_label::shell_label_for(
+                        &record.host,
+                        record.sandbox.as_deref(),
+                        record.profile.as_deref(),
+                        Some(record.id.as_str()),
+                    )),
                 };
                 (info, record.last_launch.clone())
             })

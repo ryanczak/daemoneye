@@ -163,6 +163,11 @@ pub struct ShellInfo {
     /// the record or its sidecar names one.
     #[serde(default)]
     pub profile: Option<String>,
+    /// Where the shell runs, as the daemon labels it: a sandbox shell reads
+    /// `user@sbx-<profile>:sN`, a local shell `user@<host>:sN`, and a shell
+    /// on a configured host the host's label. `None` from an older daemon.
+    #[serde(default)]
+    pub where_label: Option<String>,
 }
 
 /// One shell recording on disk, as `/logs` lists it (M23).

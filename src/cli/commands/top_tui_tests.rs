@@ -107,6 +107,7 @@ pub(super) fn shell(id: &str) -> crate::ipc::ShellInfo {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     }
 }
 

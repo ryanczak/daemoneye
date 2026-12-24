@@ -587,6 +587,7 @@ mod tests {
             programs: Vec::new(),
             sandbox: None,
             profile: None,
+            where_label: None,
         }
     }
 

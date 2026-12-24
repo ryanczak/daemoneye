@@ -265,6 +265,7 @@ fn working_shows_live_runs_and_busy_shells_only() {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     };
     let shells = ShellsPanel::Rows(vec![
         shell("s1", Some("running cargo test"), None),
@@ -432,6 +433,7 @@ fn section_lines_shrink_to_the_width() {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     };
     let shells = ShellsPanel::Rows(vec![shell]);
     let now: DateTime<Utc> = "2026-12-23T12:00:00Z".parse().expect("fixed now");
@@ -642,6 +644,7 @@ fn an_idle_shell_is_listed_last_and_dim() {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     };
     let shells = ShellsPanel::Rows(vec![
         shell("s-idle", Some("shell prompt"), None),
@@ -691,6 +694,7 @@ fn a_blocked_program_needs_you() {
         programs,
         sandbox: None,
         profile: None,
+        where_label: None,
     };
     let blocked = shell(
         "s1",

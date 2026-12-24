@@ -790,6 +790,7 @@ fn shell_ipc_messages_round_trip() {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     }];
     let resp = Response::ShellList {
         shells: shells.clone(),

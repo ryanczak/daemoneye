@@ -1064,6 +1064,57 @@ async fn shell_list_carries_sandbox_and_profile() {
     assert_eq!(find(&host_id), Some((None, None)));
 }
 
+/// Every row names where the shell runs: a local shell's label contains `@`
+/// and ends `:<id>`, a sandbox shell with profile `dev` reads
+/// `agent@sbx-dev:<id>`, and an exited shell is labelled too.
+#[tokio::test]
+async fn shell_list_names_where_each_shell_runs() {
+    let (_guard, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::User;
+    let host_id = crate::shell::spawn_for(&reg, owner.clone(), 5, false, |_id| async { Ok(()) })
+        .await
+        .unwrap();
+    let sbx_id = crate::shell::spawn_for_in_sandbox(
+        &reg,
+        owner,
+        5,
+        "de-shell-0123456789ab".to_string(),
+        false,
+        |_id| async { Ok(()) },
+    )
+    .await
+    .unwrap();
+    with_shells(&reg, |store| {
+        let rec = store.get_mut(sbx_id.as_str()).unwrap();
+        rec.profile = Some("dev".to_string());
+        rec.exited_unix = Some(42);
+    });
+
+    let mut tx: Vec<u8> = Vec::new();
+    handle_shell_list(&mut tx, &reg).await.unwrap();
+    let Response::ShellList { shells } = parse_response(&tx) else {
+        panic!("expected a ShellList response, got {tx:?}");
+    };
+    let label_of = |id: &crate::shell::ShellId| {
+        shells
+            .iter()
+            .find(|s| s.id == id.as_str())
+            .and_then(|s| s.where_label.clone())
+    };
+    let local = label_of(&host_id).expect("the local shell is labelled");
+    assert!(
+        local.contains('@') && local.ends_with(&format!(":{}", host_id.as_str())),
+        "a local shell's label names the user and host: {local}"
+    );
+    let sbx = label_of(&sbx_id).expect("the sandbox shell is labelled");
+    assert_eq!(
+        sbx,
+        format!("agent@sbx-dev:{}", sbx_id.as_str()),
+        "a sandbox shell reads like a remote host, exited shell included: {sbx}"
+    );
+}
+
 #[tokio::test]
 async fn shell_list_carries_each_shells_flags() {
     let (_guard, _dir) = crate::test_home();
@@ -1719,6 +1770,7 @@ fn the_shell_list_row_shows_a_launch_with_no_recording() {
         programs: Vec::new(),
         sandbox: None,
         profile: None,
+        where_label: None,
     };
     let rows = super::fill_last_command_and_line(vec![(info, Some(("htop".to_string(), 50)))]);
     assert_eq!(rows[0].last_command.as_deref(), Some("htop (interactive)"));
