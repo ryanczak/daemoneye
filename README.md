@@ -1,4 +1,4 @@
-# DaemonEye: Agentic Operator
+# DaemonEye: AI agency, on your terms, at scale
 
 DaemonEye is a conductor: **AI agency, on your terms, at scale.** It is a Linux daemon that puts an AI agent beside your terminal: it runs shells, drives other agentic harnesses such as Claude Code and Codex inside them, and takes on the role the work needs through roles and skills. Ask it something from any terminal and it investigates the way you would: it runs commands on this host, or on your configured remote hosts over SSH, in shells the daemon owns. Every byte of those shells is recorded, and every action waits at an approval gate you control. When an alert fires at 3 a.m. it can work the problem on its own. **Ghost Shells** run unattended remediation under a policy you wrote. **Named Agents** give them persistent specialist identities, each with its own model, memory and tool policy. A **coordinator agent** fans the work out to specialists in parallel. **Docker Sandboxes** microVMs keep agent work off your host. Webhooks wire it into Prometheus, Grafana, and any service that can POST JSON.
 

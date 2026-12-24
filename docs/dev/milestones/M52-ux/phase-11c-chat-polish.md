@@ -1,7 +1,7 @@
 # Phase 11c: chat-polish
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11b (done)
 **Estimated diff:** ~120 lines
 **Tags:** language=rust, kind=fix, size=s
@@ -51,3 +51,50 @@ Two things phase 11's live close found in the chat (findings 7 and 8):
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 20:30 (started)
+
+Work has begun on phase 11c: the greeting turn's status-bar state and the
+banner tagline. Breakdown done — `begin_turn`/`end_turn` on `StatusModel`
+(`src/cli/status_bar.rs`) are the ordinary-turn seam, and `banner_lines`
+(`src/cli/commands/chat.rs`) centres the subtitle.
+
+### Update — 2026-12-24 21:10 (end-to-end verification)
+
+**Grep for the pinned literals:**
+- `grep -rn 'AGENTIC OPERATOR\|Agentic Operator' src README.md` → no matches
+  (exit 1), as the acceptance criterion requires.
+- `grep -n "AI AGENCY" src/cli/commands/chat.rs` →
+  `257:const TAGLINE: &str = "AI AGENCY, ON YOUR TERMS, AT SCALE";`
+- `grep -n "AI agency" README.md | head -1` →
+  `1:# DaemonEye: AI agency, on your terms, at scale`
+
+**Mutation per test and its failing output** (each mutation applied to the
+working tree, test run, tree restored; the same file contents were rebuilt and
+re-verified green afterwards):
+
+- `the_banner_carries_the_tagline` — mutation: `let subtitle = "";` →
+  `thread 'cli::commands::chat::tests::the_banner_carries_the_tagline' panicked
+  at src/cli/commands/chat.rs:524:14 … test result: FAILED. 0 passed; 1 failed`
+- `a_narrow_banner_leaves_the_tagline_out` — mutation: the narrowness guard
+  `if sub_width <= chat_width` replaced with `if true` →
+  `thread '…a_narrow_banner_leaves_the_tagline_out' panicked at
+  src/cli/commands/chat.rs:542:17: a narrow banner leaves the tagline out:
+  "AI AGENCY, ON YOUR TERMS, AT SCALE" … FAILED. 0 passed; 1 failed`
+- `the_greeting_turn_reads_working` — mutation: `sb.begin_turn(…)` deleted from
+  `greet_turn_bar` →
+  `thread '…the_greeting_turn_reads_working' panicked at
+  src/cli/commands/chat_loop.rs:900:9: assertion 'left == right' failed: while
+  the greeting streams the bar reads working … FAILED. 1 passed; 1 failed`
+
+**Positive control:** the mutations above are it — each test fails loudly when
+the production line it pins is broken, so a green run means the line is live.
+
+**Gate tails (final run):**
+- `cargo fmt --all` → clean (no output).
+- `cargo build` → `Finished `dev` profile [unoptimized + debuginfo] target(s)
+  in 0.16s` (zero warnings).
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished `dev`
+  profile … in 23.16s`.
+- `cargo test` → `total passed: 5249 failed: 0` (18 suites, all `ok`; includes
+  `tests/hygiene.rs` line-cap checks).

@@ -254,6 +254,8 @@ async fn yolo_panel(session_id: &str) -> super::slash::ApprovalsShown {
     super::slash::approvals_shown(request_once(yolo_request(session_id)).await)
 }
 
+const TAGLINE: &str = "AI AGENCY, ON YOUR TERMS, AT SCALE";
+
 fn banner_lines(chat_width: usize, palette: &crate::cli::palette::Palette) -> Vec<Line<'static>> {
     let logo: &[&str] = &[
         "                        ▄      ▄",
@@ -278,7 +280,7 @@ fn banner_lines(chat_width: usize, palette: &crate::cli::palette::Palette) -> Ve
         "██  ██ ██▀██ ██▄▄  ██▀▄▀██ ██▀██ ███▄██ ██▄▄   ▀███▀ ██▄▄",
         "████▀  ██▀██ ██▄▄▄ ██   ██ ▀███▀ ██ ▀██ ██▄▄▄▄   █   ██▄▄▄",
     ];
-    let subtitle = "AGENTIC OPERATOR";
+    let subtitle = TAGLINE;
 
     let logo_w = logo.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let pad = " ".repeat((chat_width.saturating_sub(logo_w)) / 2);
@@ -338,12 +340,18 @@ fn banner_lines(chat_width: usize, palette: &crate::cli::palette::Palette) -> Ve
         lines.push(Line::from(spans));
     }
 
-    // Subtitle: same block offset as logo lines, then centered within logo_w.
-    let sub_pad = pad.clone() + &" ".repeat(logo_w.saturating_sub(subtitle.chars().count()) / 2);
-    lines.push(Line::from(vec![
-        Span::raw(sub_pad),
-        Span::styled(subtitle, dim),
-    ]));
+    // Subtitle: same block offset as logo lines, then centered within
+    // logo_w. On a pane too narrow for it the line is left out rather than
+    // wrapped or cut.
+    let sub_len = subtitle.chars().count();
+    let sub_width = pad.len() + logo_w.saturating_sub(sub_len) / 2 + sub_len;
+    if sub_width <= chat_width {
+        let sub_pad = pad.clone() + &" ".repeat(logo_w.saturating_sub(sub_len) / 2);
+        lines.push(Line::from(vec![
+            Span::raw(sub_pad),
+            Span::styled(subtitle, dim),
+        ]));
+    }
 
     // Blank line then slash-command hint.
     lines.push(Line::raw(""));
@@ -501,5 +509,42 @@ mod tests {
             turn_budget_label(3, 50_000, 200_000),
             "turn 3 · 50000 / 200000 (25%)"
         );
+    }
+
+    // ── banner_lines ───────────────────────────────────────────────────
+
+    #[test]
+    fn the_banner_carries_the_tagline() {
+        let palette = crate::cli::palette::Palette::from_env();
+        let lines = super::banner_lines(120, &palette);
+        let tagline = super::TAGLINE;
+        let subtitle_line = lines
+            .iter()
+            .find(|l| l.spans.iter().any(|s| s.content.contains(tagline)))
+            .expect("the banner carries the tagline");
+        let plain: String = subtitle_line
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            plain.contains(tagline),
+            "the subtitle line shows the tagline: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_banner_leaves_the_tagline_out() {
+        let palette = crate::cli::palette::Palette::from_env();
+        let lines = super::banner_lines(40, &palette);
+        for line in &lines {
+            for span in &line.spans {
+                assert!(
+                    !span.content.contains(super::TAGLINE),
+                    "a narrow banner leaves the tagline out: {:?}",
+                    span.content
+                );
+            }
+        }
     }
 }
