@@ -235,24 +235,30 @@ async fn dispatch_local_or_slash(
     QueryDispatch::Handled
 }
 
-/// The greeting turn's status-bar bookkeeping, as an ordinary turn does it
-/// (`begin_turn` then `end_turn`): the bar reads working while the greeting
-/// streams and ends idle (or daemon-down) after. Returns the state mid-turn
-/// and at the end so the greeting's behaviour is testable without a socket;
-/// `run_greeting_turn` drives the same pair inline. The greeting never bumps
-/// `sb.turn`, which the daemon counts.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn greet_turn_bar(
-    sb: &mut crate::cli::status_bar::StatusModel,
-    reached_daemon: bool,
-) -> (
-    crate::cli::status_bar::ChatState,
-    crate::cli::status_bar::ChatState,
-) {
+/// Start the greeting turn on the bar the way an ordinary turn starts
+/// (`echo_user_turn`): the bar reads working while the greeting streams,
+/// and the OSC 7501 report follows. The greeting never bumps `sb.turn`: the
+/// daemon counts it and the bar takes its count from `SessionInfo`.
+fn begin_greeting(sb: &mut crate::cli::status_bar::StatusModel) {
     sb.begin_turn(std::time::Instant::now());
-    let mid_state = sb.state;
-    sb.end_turn(std::time::Instant::now(), reached_daemon);
-    (mid_state, sb.state)
+}
+
+/// End the greeting turn the way `run_chat_turn` ends one: idle when the ask
+/// reached the daemon, daemon-down when it did not. Returns the lines to
+/// print for a failed ask, naming its error.
+fn end_greeting(
+    sb: &mut crate::cli::status_bar::StatusModel,
+    outcome: &anyhow::Result<()>,
+) -> Vec<String> {
+    sb.end_turn(std::time::Instant::now(), outcome.is_ok());
+    match outcome {
+        Ok(()) => Vec::new(),
+        Err(e) => vec![
+            format!("\x1b[31m✗\x1b[0m Could not reach the daemon: {e}"),
+            "  Make sure it is running:  \x1b[1mdaemoneye daemon --console\x1b[0m".to_string(),
+            "  \x1b[2mWaiting for your input…\x1b[0m".to_string(),
+        ],
+    }
 }
 
 fn init_chat_status_model(
@@ -296,11 +302,8 @@ async fn run_greeting_turn(
     input_state: &mut InputState,
 ) {
     let mut typeahead = Typeahead::default();
-    // The greeting is a turn like any other: the bar reads working while it
-    // streams (the OSC 7501 report follows the same state) and ends idle or
-    // daemon-down — without bumping `sb.turn`, which the daemon counts.
-    sb.begin_turn(std::time::Instant::now());
-    let reached_daemon = ask_with_session_ratatui(
+    begin_greeting(sb);
+    let outcome = ask_with_session_ratatui(
         QueryArgs {
             query: "Hello!".to_string(),
             prompt_override: current_prompt,
@@ -319,13 +322,9 @@ async fn run_greeting_turn(
             pushes: None,
         },
     )
-    .await
-    .is_ok();
-    sb.end_turn(std::time::Instant::now(), reached_daemon);
-    if !reached_daemon {
-        eprintln!("\x1b[31m✗\x1b[0m Could not reach the daemon");
-        eprintln!("  Make sure it is running:  \x1b[1mdaemoneye daemon --console\x1b[0m");
-        eprintln!("  \x1b[2mWaiting for your input…\x1b[0m");
+    .await;
+    for line in end_greeting(sb, &outcome) {
+        eprintln!("{line}");
     }
     settle_typeahead(&typeahead, queued_message, input_state);
 }
@@ -754,7 +753,8 @@ fn settle_typeahead(typeahead: &Typeahead, queued: &mut Option<String>, input: &
 #[cfg(test)]
 mod tests {
     use super::{
-        WakeAction, greet_turn_bar, resumed_turn, settle_typeahead, wake_action, yolo_notice,
+        WakeAction, begin_greeting, end_greeting, resumed_turn, settle_typeahead, wake_action,
+        yolo_notice,
     };
     use crate::cli::commands::stream::Typeahead;
     use crate::cli::input::{InputState, Key};
@@ -897,7 +897,14 @@ mod tests {
     fn the_greeting_turn_reads_working() {
         let mut sb = crate::cli::status_bar::StatusModel::default();
         let turn_before = sb.turn;
-        let (mid, end) = greet_turn_bar(&mut sb, true);
+        begin_greeting(&mut sb);
+        let mid = sb.state;
+        let printed = end_greeting(&mut sb, &Ok(()));
+        let end = sb.state;
+        assert!(
+            printed.is_empty(),
+            "a greeting that reached the daemon prints nothing"
+        );
         assert_eq!(
             mid,
             crate::cli::status_bar::ChatState::Working,
@@ -918,11 +925,16 @@ mod tests {
     #[test]
     fn the_greeting_turn_ends_daemon_down_when_the_ask_fails() {
         let mut sb = crate::cli::status_bar::StatusModel::default();
-        let (_mid, end) = greet_turn_bar(&mut sb, false);
+        begin_greeting(&mut sb);
+        let printed = end_greeting(&mut sb, &Err(anyhow::anyhow!("connection refused")));
         assert_eq!(
-            end,
+            sb.state,
             crate::cli::status_bar::ChatState::DaemonDown,
             "a failed greeting ends the turn daemon-down, as any failed ask does"
+        );
+        assert!(
+            printed[0].contains("connection refused"),
+            "the failure names its error: {printed:?}"
         );
     }
 
