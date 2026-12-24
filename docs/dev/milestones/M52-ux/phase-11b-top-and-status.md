@@ -1,7 +1,7 @@
 # Phase 11b: top-and-status
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** done
 **Depends on:** 11a
 **Estimated diff:** ~400 lines, about half tests
 **Tags:** language=rust, kind=fix, size=m
@@ -64,3 +64,40 @@ Two real records, as the journal holds them (shapes to pin tests on):
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Takeover — 2026-12-24 (Claude Code, direct)
+
+GLM-5.3-Flash hard-failed with a no-progress stall: 100 read-only turns and no edit, spent tracing item 1's "find why" across the daemon and the client. The spec step did not end anywhere, which is a spec-shape miss. Taken over directly.
+
+Causes and fixes:
+
+1. **Turn numbers.** `bump_turn_count` (`daemon/server/ask.rs`) counts every ask, the greeting included. The client's `sb.turn` counted only typed and auto turns (`echo_user_turn`, `start_auto_turn`), so the greeting was the gap. Fix: the bar takes `Response::SessionInfo.turn_count`, which the daemon already sends before each turn (`stream_ask.rs`). An older daemon's 0 leaves the bar's count alone. `max_turns` and auto-naming are unchanged, and there is no new wire field.
+2. **Detached chats.** A new `ChatState::Detached` (word `detached`, the idle glyph) is set by `StatusModel::from_chat_row` when a row is neither busy nor attached. `top_screen::chats` draws such a row `Tone::Dim`. The `top`/`status` header counts attached rows only, as `1 chat` / `N chats`.
+3. **Webhook line.** `status_webhook_url` (`handlers.rs`) is empty while `[webhook] enabled` is false, so the page's existing check leaves the line out.
+4. **Active agents.** `handle_status` passes the sessions with a run in flight (`RunRegistry::in_flight`) to `collect_session_status_summary`. A ghost whose session has no run in flight is not active.
+5. **RECENT.** A `notice` row's summary is its title, led by `<source>: ` unless the title names the source. The `ghost_lifecycle` start content also drops its `(job_id: …)` tail. The start row's summary was empty because it was longer than the room left, and `fit_slots` drops a slot that does not fit. `recent` now cuts the summary to the room, so it is never dropped.
+
+Tests: `the_bar_takes_the_daemons_turn` (this replaces the spec's `a_chat_row_shows_the_bars_turn`, because the fix is on the bar's side), `a_detached_row_draws_detached`, `a_detached_chat_row_reads_detached_and_dim`, `the_header_counts_attached_chats`, `status_leaves_out_a_disabled_webhook`, `a_finished_ghost_leaves_its_agent_idle`, `a_notice_row_shows_its_title`, `a_ghost_lifecycle_start_row_has_a_summary` and `a_long_recent_summary_is_cut_not_dropped`. `an_idle_row_draws_idle` now sets `attached`.
+
+Mutations: each was applied, its test run, and the file restored.
+
+```
+m1 turn       (sb.turn not set)          the_bar_takes_the_daemons_turn ... FAILED (stream_ask_tests.rs:800)
+m2 detached   (Detached -> Idle)         a_detached_row_draws_detached, a_detached_chat_row_reads_detached_and_dim ... FAILED
+m2b header    (count all rows)           the_header_counts_attached_chats ... FAILED (top_page_tests.rs:543)
+m3 webhook    (enabled check off)        status_leaves_out_a_disabled_webhook ... FAILED (handlers.rs:741)
+m4 agents     (running filter off)       a_finished_ghost_leaves_its_agent_idle ... FAILED (handlers.rs:766)
+m5 notice     (notice arm removed)       a_notice_row_shows_its_title ... FAILED (top.rs:1820)
+m5b job id    (strip removed)            a_ghost_lifecycle_start_row_has_a_summary ... FAILED (top.rs:1842)
+m5c clip      (summary not cut)          a_long_recent_summary_is_cut_not_dropped ... FAILED (top_screen_tests.rs:951)
+```
+
+Gates: `cargo fmt --all -- --check` 0; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` all ok (lib 5062 passed, 10 ignored). Real-home check: the only write under `~/.daemoneye` during the run was `etc/config.toml` at 12:20:40, made by the PE's own chat session (three `config_edit` events for `sandbox.profile.fit-job-505e17e4-…`), not by a test.
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** escalated
+- **Bounces:** none
+- **Executor:** Claude Code (direct), after GLM-5.3-Flash stalled (no_progress_stall, 100 read-only turns)
+- **Scope deviations:** `src/cli/commands/stream_ask.rs` (the bar's side of item 1) and `src/cli/status_words.rs` (the `detached` word), both inside the closed list's "only if" clauses. One test was renamed (see above).
+- **Calibration:** a "find why" step must name where the search ends: the two counters to compare and the one place each is bumped. Without that, GLM traced the whole turn path.
