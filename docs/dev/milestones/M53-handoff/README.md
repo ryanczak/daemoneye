@@ -2,7 +2,7 @@
 
 **Goal:** A chat is never held hostage by a command. Quick commands still answer inline. A command that is still running after a short wait is handed off: it keeps running in its shell, the chat is free at once, and its result comes back on its own. A full-screen program (codex, vim, top, an agent harness) is recognised by its screen and returns as soon as it has drawn. The user can hand off a running command with one key.
 
-**Status:** planning. Scoped 2026-12-25 against `d61e2217` (2.24.0).
+**Status:** active. Behaviour approved by the PE 2026-12-25. Scoped 2026-12-25 against `d61e2217` (2.24.0).
 
 **Release:** 2.25.0
 
@@ -23,7 +23,7 @@
 
 Most commands finish in under a second, and the model needs their output before its next step. As `wait: false`, each one would run in a dedicated shell (losing `cd` and `export`), cost an extra model call and an auto-turn, and count against the auto-turn cap. The hand-off keeps the quick case inline and frees the chat only when a command is actually long.
 
-## Proposed behaviour (for the PE to confirm)
+## Behaviour (approved by the PE, 2026-12-25)
 
 1. **Hand-off after a short wait.** In an interactive chat, a foreground `run_terminal_command` still running at the hand-off point is not interrupted.
    - The call returns at once: `still running in sN after 15s; its result will arrive as a [Background Task Completed] message`, with the output so far (masked, tail-capped).
@@ -35,11 +35,12 @@ Most commands finish in under a second, and the model needs their output before 
 4. **Where it does not apply.** Ghost runs and `daemoneye ask` have no chat to wake, so they keep today's wait-then-Ctrl-C. A turn cancelled before the hand-off still interrupts the command, as today. After the hand-off it belongs to the session like a `wait: false` run, and is stopped with `/stop` or `close_shell`.
 5. **The prompt and descriptions say so.** `base.md` and the `run_terminal_command` description name the hand-off and the completion message, and say not to poll a handed-off command. `wait: false` stays for a command the model knows will be long.
 
-## Phases (to be drafted one at a time after the PE confirms the behaviour)
+## Phases
 
 | Phase | Scope | Status |
 |---|---|---|
-| 01 | handoff-daemon: the hand-off point, the result text, the completion watcher on the same shell, the `running` registry, `[shells] handoff_secs` | todo |
+| 01a | handoff-core ([phase-01a-handoff-core.md](phase-01a-handoff-core.md)): the hand-off point, the result text, the completion watcher on the same shell, `[shells] handoff_secs` | todo |
+| 01b | handoff-visible: a handed-off run as a `bg:` line, in `top` / `status`, stoppable with `/stop`; the sudo and prompt paths | todo |
 | 02 | handoff-tui: alternate-screen detection during a foreground wait, returning as an interactive launch | todo |
 | 03 | handoff-key: Ctrl-B in the chat, the new request, the running line's hint | todo |
 | 04 | prompt-and-docs: `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | todo |
