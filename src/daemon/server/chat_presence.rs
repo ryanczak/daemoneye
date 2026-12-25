@@ -27,6 +27,7 @@ pub(crate) fn attach_brief_for(sessions: &SessionStore, session_id: &str) -> Opt
     let detach = with_sessions(sessions, |store| {
         let i = store.get_mut(session_id)?.as_interactive_mut()?;
         let detach = i.last_detach.map(|d| (d, i.detach_time_utc));
+        i.chat_attached = true;
         i.last_detach = None;
         i.detach_time_utc = None;
         i.messages_at_detach = 0;
@@ -1731,5 +1732,31 @@ mod tests {
             0,
             "the unregister bookkeeping after the hold still runs"
         );
+    }
+
+    /// M53: a chat attach marks the session as having a chat attached, and
+    /// the last detach clears it, so a foreground hand-off is offered only
+    /// while a chat can be woken.
+    #[test]
+    fn a_chat_attach_marks_the_session_and_its_detach_clears_it() {
+        let (_home, _dir) = crate::test_home();
+        let session_id = "ho-attach";
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert(session_id.to_string(), SessionEntry::new_interactive());
+        });
+        let attached = |s: &SessionStore| {
+            with_sessions(s, |store| {
+                store
+                    .get(session_id)
+                    .and_then(|e| e.as_interactive())
+                    .is_some_and(|i| i.chat_attached)
+            })
+        };
+        assert!(!attached(&sessions), "a new session has no chat attached");
+        let _ = attach_brief_for(&sessions, session_id);
+        assert!(attached(&sessions), "an attach marks the chat as attached");
+        crate::daemon::session::record_chat_detach(session_id, &sessions);
+        assert!(!attached(&sessions), "the last detach clears it");
     }
 }

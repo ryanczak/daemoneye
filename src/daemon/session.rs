@@ -46,6 +46,10 @@ pub struct InteractiveSession {
     /// True after the cap stopped a wake and the pause notice went out;
     /// cleared when the user types.
     pub auto_paused: bool,
+    /// A chat client is attached now: set at attach, cleared when its last
+    /// presence connection closes. A `daemoneye ask` turn never attaches,
+    /// so a foreground hand-off (M53) is only offered to a chat.
+    pub chat_attached: bool,
 }
 
 /// Mode-specific state for an autonomous Ghost Shell session.

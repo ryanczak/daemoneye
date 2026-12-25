@@ -80,41 +80,6 @@ pub(super) fn format_for_model(raw: &str) -> String {
     mask_sensitive(&normalize_output(&crate::process::annotate_output(raw)))
 }
 
-/// The plain (no-sudo) foreground run: run to completion, index a run the
-/// Ctrl-C interrupt drove to a real outcome, then map the error. Split out of
-/// `run_in_shell_core` whole.
-#[allow(clippy::too_many_arguments)]
-async fn run_plain(
-    reg: &ShellRegistry,
-    cmd: &str,
-    typed: &str,
-    id: &ShellId,
-    socket: &std::path::Path,
-    marker: &str,
-    applied_timeout: Duration,
-    before: Option<u64>,
-) -> anyhow::Result<(ShellId, ShellRunResult)> {
-    let never_answer = |_: &str| std::future::ready(PromptReply::Wait);
-    let result =
-        run_command_with_prompts(socket, typed, marker, applied_timeout, never_answer).await;
-    match result {
-        Ok(outcome) => return finish_run(reg, cmd, id, &outcome, before).await,
-        Err(e) => {
-            // A timeout that interrupted the command into a real outcome is
-            // indexed like any other completed run — the cast carries both
-            // markers and the real exit code. Nothing is invented for the
-            // `None` case: without the end marker the indexer has no range
-            // to point at.
-            if let Some(timed_out) = e.downcast_ref::<crate::shell::CommandTimedOut>()
-                && let Some(outcome) = &timed_out.interrupted
-            {
-                index_command_output(reg, cmd, id, outcome, before).await;
-            }
-            Err(map_run_command_error(e, applied_timeout, id.as_str()))
-        }
-    }
-}
-
 /// The context a command's failure carries when it reaches `map_err`: a
 /// `ShellExited` in the chain says the shell died, everything else reads as
 /// the command overrunning `applied_timeout`. Named so the mapping is
@@ -219,6 +184,7 @@ where
         prompts,
         host,
         spawn,
+        None,
     )
     .await
 }
@@ -251,6 +217,7 @@ where
         None::<SudoPromptArgs<'_, super::client::NoClient>>,
         host,
         spawn,
+        None,
     )
     .await
 }
@@ -495,7 +462,7 @@ async fn ensure_existing_shell_at_prompt(
 /// The single body of the run path. `prompts: None` is the historical
 /// behaviour; a transport turns the sudo branch on.
 #[allow(clippy::too_many_arguments)]
-async fn run_in_shell_core<'p, C, F, Fut>(
+pub(super) async fn run_in_shell_core<'p, C, F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     cmd: &str,
@@ -506,6 +473,7 @@ async fn run_in_shell_core<'p, C, F, Fut>(
     prompts: Option<SudoPromptArgs<'p, C>>,
     host: crate::host::HostId,
     spawn: F,
+    handoff: Option<super::handoff::HandOff>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
     C: super::client::ToolClient + 'p,
@@ -574,7 +542,7 @@ where
     // `in_flight` spans the whole run — set now, cleared by the guard's Drop
     // on every way the run ends (outcome, timeout, prompt given up, shell
     // exited, error), so an early `?` cannot leave the mark behind.
-    let _in_flight = crate::shell::InFlightGuard::new(reg, id.clone(), cmd, now_unix());
+    let in_flight = crate::shell::InFlightGuard::new(reg, id.clone(), cmd, now_unix());
 
     // What is typed. The index, the logs and `in_flight` keep `cmd` as given.
     let subshell = in_subshell(cmd, &marker);
@@ -586,18 +554,19 @@ where
 
     // A command without sudo takes the plain path.
     let Some(prompts) = prompts else {
-        return run_plain(
+        let plain = super::handoff::PlainRun {
             reg,
             cmd,
             typed,
-            &id,
-            &socket,
-            &marker,
+            id: &id,
+            socket: &socket,
+            marker: &marker,
             applied_timeout,
             before,
-        )
-        .await
-        .map(marked);
+        };
+        return super::handoff::run_plain_or_hand_off(plain, handoff, in_flight)
+            .await
+            .map(marked);
     };
 
     let outcome = run_sudo_command(
@@ -743,7 +712,7 @@ async fn launch_interactive(
 /// the record says so: `last_foreground` is stamped `Prompt` exactly as
 /// `probe_foreground` would have. Nothing is stored when the id is not in
 /// the registry (it exited under the command and was swept).
-async fn finish_run(
+pub(super) async fn finish_run(
     reg: &ShellRegistry,
     cmd: &str,
     id: &ShellId,

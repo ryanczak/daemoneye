@@ -1,0 +1,256 @@
+//! Tests for the foreground hand-off (M53 phase 01a), against real
+//! in-process PTY hosts.
+
+use super::*;
+use crate::bus::Severity;
+use crate::daemon::notice_sinks;
+use crate::daemon::session::SessionEntry;
+use crate::shell::{PtyBackend, bind, lock_path, serve, socket_path, with_shells};
+use anyhow::Context;
+
+const ROWS: u16 = 24;
+const COLS: u16 = 80;
+
+/// A real in-process PTY host serving `id`'s socket.
+async fn spawn_in_process_host(id: ShellId) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir().context("tempdir for cast")?;
+    let cast = dir.path().join(format!("{}.cast", id.as_str()));
+    let backend =
+        PtyBackend::spawn("bash", &[], ROWS, COLS, 100, &cast, 0).context("spawning bash")?;
+    let lock = crate::daemon::instance::InstanceLock::acquire(&lock_path(id.as_str()))
+        .context("holding the per-id instance lock")?;
+    let listener = bind(&socket_path(id.as_str()))
+        .await
+        .context("binding the in-process host's socket")?;
+    tokio::spawn(serve(listener, Arc::clone(&backend)));
+    std::mem::forget(lock);
+    std::mem::forget(dir);
+    Ok(())
+}
+
+/// A store holding one interactive session, with a chat attached or not.
+fn store_with(session_id: &str, attached: bool) -> SessionStore {
+    let sessions = SessionStore::new();
+    let mut entry = SessionEntry::new_interactive();
+    if let Some(i) = entry.as_interactive_mut() {
+        i.chat_attached = attached;
+    }
+    with_sessions(&sessions, |store| {
+        store.insert(session_id.to_string(), entry);
+    });
+    sessions
+}
+
+/// Every message in the session's history, joined.
+fn history(sessions: &SessionStore, session_id: &str) -> String {
+    with_sessions(sessions, |store| {
+        store
+            .get(session_id)
+            .map(|e| {
+                e.history
+                    .messages
+                    .iter()
+                    .map(|m| m.content.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+    })
+}
+
+async fn run(
+    reg: &ShellRegistry,
+    session_id: &str,
+    cmd: &str,
+    timeout_secs: Option<u64>,
+    handoff: Option<HandOff>,
+) -> anyhow::Result<(ShellId, ShellRunResult)> {
+    let mut client = super::super::client::NoClient;
+    run_in_shell_handing_off(
+        reg,
+        Owner::Chat(session_id.to_string()),
+        cmd,
+        5,
+        None,
+        timeout_secs,
+        "call-1",
+        &mut client,
+        crate::host::HostId::Local,
+        spawn_in_process_host,
+        handoff,
+    )
+    .await
+}
+
+fn handoff(sessions: &SessionStore, session_id: &str, after: Duration) -> HandOff {
+    HandOff {
+        bus: notice_sinks::test_bus(sessions.clone(), Severity::Warning),
+        sessions: sessions.clone(),
+        session_id: session_id.to_string(),
+        after,
+    }
+}
+
+#[tokio::test]
+async fn a_long_foreground_command_is_handed_off() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-long";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(400));
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "sleep 2; echo HANDOFF_DONE; sh -c 'exit 5'",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    assert!(
+        result
+            .text
+            .starts_with(&format!("still running in {}", shell.as_str())),
+        "{}",
+        result.text
+    );
+    assert!(
+        result.text.contains("[Background Task Completed]"),
+        "{}",
+        result.text
+    );
+    assert!(
+        !history(&sessions, session_id).contains("HANDOFF_DONE"),
+        "not finished yet"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let told = loop {
+        let told = history(&sessions, session_id);
+        if told.contains("HANDOFF_DONE") || tokio::time::Instant::now() > deadline {
+            break told;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(
+        told.contains("HANDOFF_DONE"),
+        "the completion notice carries the output: {told}"
+    );
+    assert!(
+        told.contains("exit code 5"),
+        "and the real exit code: {told}"
+    );
+    let open = with_shells(&reg, |store| {
+        store
+            .get(shell.as_str())
+            .is_some_and(|r| r.exited_unix.is_none() && r.in_flight.is_none())
+    });
+    assert!(open, "the shell stays open, its run mark cleared");
+}
+
+#[tokio::test]
+async fn a_quick_foreground_command_is_unchanged() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-quick";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(10));
+    let (_, result) = run(
+        &reg,
+        session_id,
+        "printf 'QUICK\\n'; sh -c 'exit 3'",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    assert!(result.text.contains("QUICK"), "{}", result.text);
+    assert_eq!(result.exit_code, 3);
+    assert!(!result.text.contains("still running"), "{}", result.text);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !history(&sessions, session_id).contains("Background Task Completed"),
+        "no completion notice for a command that finished in the call"
+    );
+}
+
+#[tokio::test]
+async fn a_call_without_a_chat_is_not_handed_off() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-ask";
+    let sessions = store_with(session_id, false);
+    let bus = notice_sinks::test_bus(sessions.clone(), Severity::Warning);
+    assert!(
+        handoff_in(15, None, false, Some(session_id), &sessions, &bus).is_none(),
+        "no chat attached"
+    );
+    let attached = store_with(session_id, true);
+    assert!(
+        handoff_in(15, None, true, Some(session_id), &attached, &bus).is_none(),
+        "a ghost"
+    );
+    assert!(
+        handoff_in(15, None, false, None, &attached, &bus).is_none(),
+        "no session"
+    );
+
+    // With no hand-off, the run is today's: interrupted at its timeout.
+    let reg = ShellRegistry::default();
+    let err = run(&reg, session_id, "sleep 5", Some(1), None)
+        .await
+        .expect_err("it times out");
+    let text = format!("{err:#}");
+    assert!(text.contains("limit"), "{text}");
+}
+
+#[tokio::test]
+async fn handoff_secs_zero_keeps_the_old_timeout() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-zero";
+    let sessions = store_with(session_id, true);
+    let bus = notice_sinks::test_bus(sessions.clone(), Severity::Warning);
+    assert!(handoff_in(0, None, false, Some(session_id), &sessions, &bus).is_none());
+    assert!(
+        handoff_in(0, Some(30), false, Some(session_id), &sessions, &bus).is_none(),
+        "an explicit timeout does not turn the hand-off back on"
+    );
+    let on = handoff_in(15, None, false, Some(session_id), &sessions, &bus).expect("on");
+    assert_eq!(on.after, Duration::from_secs(15));
+    let explicit = handoff_in(15, Some(90), false, Some(session_id), &sessions, &bus).expect("on");
+    assert_eq!(
+        explicit.after,
+        Duration::from_secs(90),
+        "the call's timeout is the point"
+    );
+    let capped =
+        handoff_in(15, Some(99_999), false, Some(session_id), &sessions, &bus).expect("on");
+    assert_eq!(capped.after, Duration::from_secs(RUN_MAX_TIMEOUT_SECS));
+}
+
+#[test]
+fn handoff_secs_defaults_to_fifteen() {
+    assert_eq!(crate::config::ShellsConfig::default().handoff_secs, 15);
+    for v in [0u32, 1, 15, 3600] {
+        let parsed: crate::config::ShellsConfig =
+            toml::from_str(&format!("handoff_secs = {v}")).expect("parses");
+        assert_eq!(parsed.handoff_secs, v);
+    }
+    let unset: crate::config::ShellsConfig = toml::from_str("").expect("parses");
+    assert_eq!(unset.handoff_secs, 15);
+}
+
+#[test]
+fn the_handoff_text_names_the_shell_and_the_screen() {
+    let text = handoff_text("s3", 15, "line one\nline two");
+    assert!(text.starts_with("still running in s3 after 15s;"), "{text}");
+    assert!(text.contains("do not poll it"), "{text}");
+    assert!(
+        text.ends_with("Its screen now:\nline one\nline two"),
+        "{text}"
+    );
+    assert!(!handoff_text("s3", 15, "  \n").contains("screen"));
+    let rows: String = (1..=30).map(|i| format!("r{i}\n")).collect();
+    let tail = tail_lines(&format!("{rows}\n\n"));
+    assert_eq!(tail.lines().count(), SCREEN_TAIL_LINES);
+    assert!(tail.starts_with("r11") && tail.ends_with("r30"), "{tail}");
+}

@@ -4,6 +4,7 @@
 //! path (`run_on_named_host`) and the reply (`finish_run`). A child module of
 //! `src/daemon/executor/mod.rs`.
 
+use super::handoff::handoff_for;
 use super::*;
 
 #[path = "dispatch_foreground_chat.rs"]
@@ -56,6 +57,9 @@ struct ApprovedRun<'a> {
     /// is spawned there, never on the host.
     in_chat_sandbox: bool,
     sandboxes: &'a super::ghost_sandbox::SandboxState,
+    /// The hand-off (M53): `Some` hands a long command off instead of
+    /// interrupting it.
+    handoff: Option<&'a super::handoff::HandOff>,
 }
 
 /// The shell the prompt's label names, picked **before** the prompt and
@@ -291,6 +295,7 @@ where
                 {
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
+                        let handoff = handoff_for(&config, *timeout_secs, is_ghost, &ctx);
                         let run = ApprovedRun {
                             id,
                             cmd,
@@ -302,6 +307,7 @@ where
                             max_per_owner: config.shells.max_per_owner,
                             in_chat_sandbox,
                             sandboxes: ctx.sandboxes,
+                            handoff: handoff.as_ref(),
                         };
                         let outcome = run_approved(run, host, shells, client).await?;
                         return Ok(ToolCallOutcome::Result(outcome));
@@ -404,7 +410,7 @@ where
                 super::client::drive_run(
                     client,
                     relay_server,
-                    shell_exec::run_in_shell_with_prompts(
+                    super::handoff::run_in_shell_handing_off(
                         shells,
                         owner.clone(),
                         cmd,
@@ -418,6 +424,7 @@ where
                             let (rows, cols) = crate::shell::spawn_size();
                             crate::shell::spawn_detached_host(id, &[], rows, cols)
                         },
+                        a.handoff.cloned(),
                     ),
                 )
                 .await?
@@ -521,7 +528,7 @@ where
         super::client::drive_run(
             client,
             relay_server,
-            shell_exec::run_in_shell_with_prompts(
+            super::handoff::run_in_shell_handing_off(
                 shells,
                 owner.clone(),
                 cmd,
@@ -535,6 +542,7 @@ where
                     let (rows, cols) = crate::shell::spawn_size();
                     crate::shell::spawn_ssh_host(id, name, rows, cols)
                 },
+                a.handoff.cloned(),
             ),
         )
         .await?

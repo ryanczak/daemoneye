@@ -225,6 +225,7 @@ pub fn record_chat_detach(session_id: &str, sessions: &SessionStore) {
             let msg_len = entry.history.messages.len();
             if let Some(i) = entry.as_interactive_mut() {
                 i.last_detach = Some(now);
+                i.chat_attached = false;
                 i.detach_time_utc = Some(now_utc);
                 i.messages_at_detach = msg_len;
             }
