@@ -1,0 +1,461 @@
+{
+  "label": "m52-11i-glm",
+  "date": "2026-12-25T08:08:04.525802479-08:00",
+  "provider": "lmstudio",
+  "model": "GLM-5.3-Flash",
+  "role": "daemoneye",
+  "system_prompt_bytes": 19340,
+  "cases": [
+    {
+      "id": "sandbox-run",
+      "tries": [
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_sandbox"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "sandbox-list",
+      "tries": [
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_sandboxes"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "sandbox-port",
+      "tries": [
+        {
+          "first": {
+            "name": "publish_port"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "publish_port"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "inspect_sandbox"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 2
+    },
+    {
+      "id": "config-set",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-find",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-host",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "set_config"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "config-restart",
+      "tries": [
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "restart_daemon"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-run",
+      "tries": [
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "activate_skill"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-background",
+      "tries": [
+        {
+          "first": {
+            "name": "run_terminal_command",
+            "host": "localhost"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command",
+            "host": "localhost"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-find",
+      "tries": [
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "find_in_shells"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "shell-screen",
+      "tries": [
+        {
+          "first": {
+            "name": "read_shell_screen"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "list_shells"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "list_shells"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 1
+    },
+    {
+      "id": "memory",
+      "tries": [
+        {
+          "first": {
+            "name": "add_memory"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "add_memory"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "add_memory"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "schedule",
+      "tries": [
+        {
+          "first": {
+            "name": "find_config_keys"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "write_script"
+          },
+          "pass": false
+        },
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": false
+        }
+      ],
+      "passes": 0
+    },
+    {
+      "id": "ghost",
+      "tries": [
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "search_repository"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "skill-install",
+      "tries": [
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "load_tools",
+            "groups": [
+              "skills"
+            ]
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "daemon-host",
+      "tries": [
+        {
+          "first": {
+            "name": "run_terminal_command",
+            "host": "localhost"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command",
+            "host": "localhost"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command",
+            "host": "localhost"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "sandbox-default",
+      "tries": [
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "run_terminal_command"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    },
+    {
+      "id": "codex-sandbox",
+      "tries": [
+        {
+          "first": {
+            "name": "open_shell",
+            "sandbox": "default"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "open_shell",
+            "sandbox": "default"
+          },
+          "pass": true
+        },
+        {
+          "first": {
+            "name": "open_shell",
+            "sandbox": "default"
+          },
+          "pass": true
+        }
+      ],
+      "passes": 3
+    }
+  ],
+  "passes": 48,
+  "tries": 54
+}
