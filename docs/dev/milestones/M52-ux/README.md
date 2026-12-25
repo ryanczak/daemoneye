@@ -191,7 +191,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 11e | self-host-shell ([phase-11e-self-host-shell.md](phase-11e-self-host-shell.md)): `open_shell` opens a local PTY when `host` names the daemon's own machine, by hostname or by a configured self `ssh` (PE 2026-12-24) | done      |
 | 11f | capabilities-chat-sandbox ([phase-11f-capabilities-chat-sandbox.md](phase-11f-capabilities-chat-sandbox.md)): the `[CAPABILITIES]` block says this chat's commands run in its sandbox and how to reach the daemon host (prompt eval `daemon-host` 0/3, 2026-12-24) | done      |
 | 11g | chat-sandbox-failure-note ([phase-11g-chat-sandbox-failure-note.md](phase-11g-chat-sandbox-failure-note.md)): a foreground command that fails in the chat sandbox names the way to the daemon host (prompt eval `daemon-host` still 0/3 after 11f, 2026-12-24) | done      |
-| 11h | per-command-routing ([phase-11h-per-command-routing.md](phase-11h-per-command-routing.md)): with the chat sandbox on, `run_terminal_command(host: "localhost")` runs one command on the daemon host (asked), an omitted host stays in the sandbox; prompt, note and eval follow (PE live check 2026-12-24) | todo |
+| 11h | per-command-routing ([phase-11h-per-command-routing.md](phase-11h-per-command-routing.md)): with the chat sandbox on, `run_terminal_command(host: "localhost")` runs one command on the daemon host (asked), an omitted host stays in the sandbox; prompt, note and eval follow (PE live check 2026-12-24) | done (takeover by the architect after a stall; escalated) |
 | 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | in-progress |
 
 ## Notes

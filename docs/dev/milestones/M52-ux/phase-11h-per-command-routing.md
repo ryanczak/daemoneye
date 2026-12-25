@@ -1,7 +1,7 @@
 # Phase 11h: per-command-routing
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** done
 **Depends on:** 11g (done)
 **Estimated diff:** ~400 lines, about half tests
 **Tags:** language=rust, kind=fix, size=m
@@ -89,3 +89,46 @@ With the chat sandbox off, a local spelling means the daemon host as today, with
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 20:47 (started)
+
+Work on per-command routing has begun. Plan, per the Spec:
+
+1. **Foreground routing** (`dispatch_foreground.rs` / `dispatch_foreground_chat.rs`): thread the raw `host` argument (the omitted-vs-`"localhost"` distinction) into `pick_and_label`; the chat-sandbox decision stays inside it. An explicit local spelling with the chat sandbox on picks an idle **host** shell (never a sandbox shell) or none, `escape` is true, `in_chat_sandbox` false. A shell id naming a shell in a different place than the call's `host` names is refused before any prompt, naming both places and saying `host: "localhost"`.
+2. **Background routing** (`dispatch_background.rs`): thread the local-spelling decision through the same way, one pure decision function; a local-spelling `host` with the chat sandbox on runs a plain dedicated shell on the daemon host, asked through `sandbox_escape`.
+3. **Text the model reads**: `sandbox_line` (capabilities), `SANDBOX_FAILURE_NOTE` (tool_hint), `assets/prompts/base.md` (three spots), `src/ai/tools/defs.rs` (`run_terminal_command`'s `host` description), `CLAUDE.md` (the `run_terminal_command` row).
+4. **Eval** (`tests/prompt_eval.rs`, `tests/fixtures/prompt_eval/cases.toml`): `host`/`sandbox` recording, `route` constraints, `sandbox-default` and `codex-sandbox` cases, count 18, CLAUDE.md "eighteen".
+
+### Update — 2026-12-25 (takeover by the architect)
+
+The executor ended `hard_fail` (NoProgressStall, 100 read-only turns) at turn 122 with no code edits. Taken over directly.
+
+**Routing**
+- `dispatch_foreground_chat.rs`: new `asks_for_daemon_host(cfg, session_id, host_arg)`. `pick_and_label` takes the raw `host_arg`. When it asks for the daemon host, there is no chat box, the pick uses the host reuse rule (`reuse_candidates` already skips sandbox shells), `escape` is true, and a chat-sandbox shell id is refused naming both places.
+- `dispatch_foreground.rs` passes `host_arg`.
+- `conversation_helpers.rs` `collect_terminal_tool_call` now keeps a local-spelling `host` on a `wait: false` call; a named host is still dropped. This file was outside the closed list; it's needed for the background route.
+- `dispatch_background.rs`: `BackgroundPlace` + `background_place(cfg, host_arg)` drive the panel label, `escape`, and `start_approved`'s `sandboxed`.
+
+**Deviation from the spec:** a host-shell id with `host` omitted is **not** refused. It stays the asked escape, as before. Refusing it would break the host shell `open_shell(host: "localhost")` returns, whose result sentence (11d) tells the model to pass its id. Only the self-contradicting case is refused: a chat-sandbox id with `host: "localhost"`. `a_shell_in_another_place_is_refused` pins both halves.
+
+**Text:** the `[CAPABILITIES]` clause, `SANDBOX_FAILURE_NOTE`, the three `base.md` spots, the `defs.rs` host description and the CLAUDE.md row are as written in the Spec.
+
+**Eval:** `FirstCall` records `host` / `sandbox` (`serde(default)`, so old reports parse) and shows them in the case line (`run_terminal_command@localhost`, `open_shell[default]`). `Case.route` is checked by `route_ok` after the tool passes. The `daemon-host` case now accepts `run_terminal_command` or `open_shell` with `route = "daemon-host"`. `sandbox-default` and `codex-sandbox` are added. Count 18; CLAUDE.md says "eighteen".
+
+**Mutations** (each failed; the files were restored after each):
+- omitted host counted as the daemon host → `an_omitted_host_stays_in_the_chat_sandbox` (+3 others) FAILED
+- escape dropped → `an_explicit_localhost_leaves_the_chat_sandbox` FAILED
+- refusal removed → `a_shell_in_another_place_is_refused` FAILED
+- the chat-sandbox check removed from `asks_for_daemon_host` → `localhost_with_the_chat_sandbox_off_is_a_plain_local_run` FAILED
+- the chat box kept for a daemon-host call → `an_explicit_localhost_leaves_the_chat_sandbox` FAILED
+- background decision inverted → `a_background_localhost_command_leaves_the_chat_sandbox` (+2 others) FAILED
+
+**Gates:** fmt 0; build 0 warnings; clippy clean; `cargo test` all ok (lib 5087 passed), zero failure lines. Acceptance greps: `pass its id as` 0 in both files; three `route = ` lines. No writes under the real `~/.daemoneye`.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** escalated
+- **Bounces:** none (hard_fail → takeover)
+- **Executor:** GLM-5.3-Flash (stalled); implemented by Claude Code (direct)
+- **Scope deviations:** `src/daemon/stream/conversation_helpers.rs` (background host kept); the omitted-host refusal dropped (see above).
+- **Calibration:** a 13-file phase spanning routing, prompt text and the eval harness repeated the read-paralysis pattern. Split such phases by layer, or take them over directly.
