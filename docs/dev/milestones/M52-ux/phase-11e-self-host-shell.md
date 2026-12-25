@@ -1,7 +1,7 @@
 # Phase 11e: self-host-shell
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11d (done)
 **Estimated diff:** ~200 lines, about half tests
 **Tags:** language=rust, kind=fix, size=s
@@ -311,3 +311,18 @@ kill: (-371747): No such process
 **Commit:** 9f3e05ede7cfe38fff49247cd2c977be17bb3198
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review fix — 2026-12-25 (Claude Code, direct)
+
+- `open_shell_on_the_daemons_own_name_opens_a_local_shell` passed `"pinky"`, while `open_shell_id` asks `daemon_hostname()`, so the test passed only on this machine. It now passes the machine's own hostname. Mutation `if false && is_self_host(…)` in `open_shell_id` → FAILED (shell_lifecycle_tests.rs:1792).
+- `resolve_host_for_self_open` prefixed parse errors with `Error: `, and its caller adds another. The prefix is dropped, matching `resolve_host`.
+
+Gates: fmt 0, clippy clean, `cargo test` all ok (lib 5076 passed), zero failure lines, no writes under the real `~/.daemoneye`.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** approved_after_1
+- **Bounces:** one review fix, taken over directly (a machine-specific test and a doubled error prefix)
+- **Executor:** GLM-5.3-Flash; review fix by Claude Code (direct)
+- **Scope deviations:** `src/daemon/executor/mod.rs` (re-export of `resolve_host_for_self_open`) and `src/config/tests.rs` (kept under its allowlisted 2030 lines), both outside the closed list and accepted as mechanical. Not done: the result sentence naming the host the call asked for. A self-host shell reads as any daemon-host shell (11d's escape note when the chat sandbox is on); accepted.
+- **Calibration:** the spec said tests pass a fixed hostname, but the open path reads `daemon_hostname()` itself. A spec that fixes test inputs must name a seam that accepts them, or the test pins the machine it ran on.
