@@ -52,7 +52,7 @@ In both cases `open_shell` opens a shell whose record's host is `HostId::Local`.
 ## Acceptance criteria
 
 - The four tests exist and pass; each of the first three fails with its mutation (shown in the Update Log).
-- `grep -n '"pinky"' src/ai/tools/defs.rs` prints nothing.
+- `grep -n 'pinky' src/ai/tools/defs.rs` prints nothing.
 - The four gates pass.
 
 ## Out of scope
