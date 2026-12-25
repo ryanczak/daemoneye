@@ -44,7 +44,7 @@ pub(crate) fn resolve_host_for_self_open(
 ) -> Result<crate::host::HostId, String> {
     let parsed = match host {
         None => Ok(crate::host::HostId::Local),
-        Some(name) => crate::host::HostId::parse(name).map_err(|e| format!("Error: {e}")),
+        Some(name) => crate::host::HostId::parse(name),
     };
     match parsed {
         Ok(crate::host::HostId::Named(name)) => {

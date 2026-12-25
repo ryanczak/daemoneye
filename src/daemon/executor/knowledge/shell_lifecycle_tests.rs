@@ -1778,10 +1778,18 @@ async fn open_shell_on_the_daemons_own_name_opens_a_local_shell() {
     )
     .expect("write config");
     let reg = ShellRegistry::default();
-    let (id, host, _size) =
-        open_shell_id(&reg, &Owner::Chat("self".into()), Some("pinky"), None, None)
-            .await
-            .expect("the daemon host's own name must open a local shell");
+    // The machine's own hostname, whatever it is: `open_shell_id` asks
+    // `daemon_hostname()`, so a fixed name would pass on one machine only.
+    let own = crate::daemon::utils::daemon_hostname();
+    let (id, host, _size) = open_shell_id(
+        &reg,
+        &Owner::Chat("self".into()),
+        Some(own.as_str()),
+        None,
+        None,
+    )
+    .await
+    .expect("the daemon host's own name must open a local shell");
     assert_eq!(
         host,
         crate::host::HostId::Local,
