@@ -4,7 +4,6 @@
 //! command text — the command still runs; this is a note, never a refusal.
 
 use crate::daemon::utils::{ShellWord, is_assignment, read_shell_word};
-use crate::shell::sbx::{SandboxKind, sandbox_name};
 use crate::shell::{ShellId, ShellRegistry};
 
 /// Wrapper commands whose remaining words still name the command being run,
@@ -124,16 +123,8 @@ pub(crate) fn ran_in_chat_sandbox(shells: &ShellRegistry, id: &ShellId) -> bool 
         store
             .get(id.as_str())
             .and_then(|record| record.sandbox.as_deref())
-            .is_some_and(|sandbox| sandbox.starts_with(chat_sandbox_prefix().as_str()))
+            .is_some_and(crate::shell::sbx::is_chat_sandbox)
     })
-}
-
-/// The `de-chat-` prefix `sandbox_name` mints, derived through the mint
-/// itself: an empty id becomes the placeholder `x`, so the minted name is
-/// the prefix plus that one placeholder.
-fn chat_sandbox_prefix() -> String {
-    let minted = sandbox_name(SandboxKind::Chat, "");
-    minted.strip_suffix('x').unwrap_or(&minted).to_string()
 }
 
 /// The failed-chat-sandbox note: `Some` only when the command ran in the

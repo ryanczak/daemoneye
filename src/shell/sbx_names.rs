@@ -90,6 +90,12 @@ pub fn is_shell_sandbox(name: &str) -> bool {
     name.starts_with(SHELL_PREFIX)
 }
 
+/// True only for `de-chat-*` names — a chat session's own sandbox. False
+/// for `de-chatx` (no dash), `de-shell-x` and any embedded `de-chat-`.
+pub fn is_chat_sandbox(name: &str) -> bool {
+    name.starts_with(CHAT_PREFIX)
+}
+
 /// True only for `de-run-*` names — a daemon-minted sandbox run. False for
 /// `de-runx` (no dash), `de-shell-x` and any embedded `de-run-`.
 pub fn is_run_sandbox(name: &str) -> bool {

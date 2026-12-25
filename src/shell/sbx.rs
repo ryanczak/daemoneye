@@ -14,9 +14,9 @@ pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
 pub use super::sbx_names::{
-    BUILTIN_AGENTS, SandboxKind, is_builtin_agent, is_cloud_sandbox, is_daemon_sandbox,
-    is_fit_sandbox, is_kept_sandbox, is_run_sandbox, is_shell_sandbox, kept_sandbox_name,
-    sandbox_name,
+    BUILTIN_AGENTS, SandboxKind, is_builtin_agent, is_chat_sandbox, is_cloud_sandbox,
+    is_daemon_sandbox, is_fit_sandbox, is_kept_sandbox, is_run_sandbox, is_shell_sandbox,
+    kept_sandbox_name, sandbox_name,
 };
 pub use super::sbx_secret::{
     StoredKind, StoredSecret, cloud_secret_ls_all_args, cloud_secret_ls_global_args,
