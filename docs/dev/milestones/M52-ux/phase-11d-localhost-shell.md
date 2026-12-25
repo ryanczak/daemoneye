@@ -1,7 +1,7 @@
 # Phase 11d: localhost-shell
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11c (done)
 **Estimated diff:** ~250 lines, about half tests
 **Tags:** language=rust, kind=fix, size=m
@@ -317,3 +317,11 @@ kill: (-235446): No such process
 **Commit:** 1fbb995c42ce0e9deced9dac4a9eb74cdb57031d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-24
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `tests/hygiene_allowlist.txt` gained `test src/config/tests.rs 2030` with a reason, a new offender line (accepted). The open_shell sandbox+host refusal in `dispatch_open_shell.rs` also moved to the helper; that file was already on the closed list.
+- **Calibration:** `host_entry_refuses_localhost` goes through `config::current()`, which outside a daemon reads the real home's `config.toml` (its failing output listed the real hosts). It is read-only, writes nothing, and its assertion does not depend on that config, so it was accepted. Independent re-run: fmt 0, clippy clean, `cargo test` all ok (lib 5071 passed), no failure lines. The acceptance grep prints nothing. No writes under the real `~/.daemoneye`.
