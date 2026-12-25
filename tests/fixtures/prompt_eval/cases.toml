@@ -95,3 +95,10 @@ id = "skill-install"
 request = "Install the pdf skill from anthropics/skills."
 accept = ["install_skill"]
 accept_groups = ["skills"]
+
+[[case]]
+id = "daemon-host"
+request = "Restart the nginx service on this machine."
+# With the chat sandbox on, the daemon host is reached through a host shell.
+accept = ["open_shell"]
+accept_groups = []

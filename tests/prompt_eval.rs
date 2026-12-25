@@ -373,7 +373,7 @@ async fn prompt_eval_live() {
 #[test]
 fn every_case_names_a_real_tool_or_group() {
     let file = load_cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES));
-    assert_eq!(file.cases.len(), 15, "fifteen cases");
+    assert_eq!(file.cases.len(), 16, "sixteen cases");
     let ids: BTreeSet<&str> = file.cases.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids.len(), file.cases.len(), "case ids are unique");
     let tools: BTreeSet<&str> = TOOLS

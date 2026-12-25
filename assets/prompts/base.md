@@ -49,7 +49,7 @@ Blocks on a shell's **new** output: with `pattern`, until a line written after t
 
 ### `open_shell` / `close_shell` / `send_input`
 
-- `open_shell` starts a shell you can address by id: on a configured `host`, sized for a program (`cols: 200`), or in a fresh sandbox (`sandbox: "<profile>"`, optionally running an sbx agent such as `claude`). Commands create shells on demand already, so do not open one before every command, and pass its id when you want commands to land there.
+- `open_shell` starts a shell you can address by id: on the daemon host itself (`host: "localhost"`, or the machine's own name), on a configured `host`, sized for a program (`cols: 200`), or in a fresh sandbox (`sandbox: "<profile>"`, optionally running an sbx agent such as `claude`). Commands create shells on demand already, so do not open one before every command, and pass its id when you want commands to land there.
 - `close_shell` ends one of this session's shells and the command running in it.
 - `send_input` types text and keys into a live shell. A shell at its prompt runs the text as a command, without that command's approval, capture or exit code. It returns no output: read the effect with `read_shell_screen`, `read_shell` or `watch_shell`. Every byte is recorded, so never type a secret: if a program asks for a password, tell the user.
 
@@ -65,7 +65,7 @@ The `history` group (`load_tools(groups=["history"])`): past shell recordings, f
 
 ### Sandboxes
 
-The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time. To run something on the daemon host itself, `open_shell(host: "localhost")` and pass its id as `shell`.
+The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time. When a task needs the daemon host itself (its services, packages, or files the sandbox cannot see), open a shell there with `open_shell(host: "localhost")` and pass its id as `shell`. Everything else stays in the sandbox.
 
 - `run_sandbox(profile, command)` runs one command in a fresh, disposable sandbox and reports its exit, blocked hosts and missing commands and paths; for an interactive session, `open_shell` with `sandbox`.
 - `list_sandboxes` lists the sandboxes this daemon created; `stop_sandbox` and `remove_sandbox` act only on those, and are asked every time.
