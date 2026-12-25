@@ -1,7 +1,7 @@
 # Phase 01a: handoff-core
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** in-progress
 **Depends on:** M52 (2.24.0)
 **Estimated diff:** ~300 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -32,7 +32,11 @@ This phase covers the plain foreground run (`shell_exec::run_plain` and whatever
 
 ## Spec
 
-1. **Break down**: list the edit sites and the paths covered in the Update Log. Make your first code edit within 20 turns: the failing test `a_long_foreground_command_is_handed_off`.
+1. **Break down**: do the work in this order, committing after each step.
+   - **(a) The config key, first edit by turn 10.** `[shells] handoff_secs` in `src/config/shells.rs` beside the existing keys, plus `handoff_secs_defaults_to_fifteen`. Run `cargo test --lib config` and fix whatever schema or reference test it names. Commit.
+   - **(b) `src/daemon/executor/handoff.rs`**: the pure result text (`handoff_text(shell, secs, screen_tail)`) with a unit test, then the start-then-race function. Commit.
+   - **(c) The call site** in `shell_exec::run_plain` and the threading from `dispatch_foreground.rs`, then the four behaviour tests.
+   Do not read further than the facts below before step (a): each later step names what it needs.
 2. **Implement** the Goal. Tests (names fixed; in-process shell hosts as in `shell_exec_tests.rs` / `bg_shell.rs` tests, a hand-off point of a few hundred ms):
    - `a_long_foreground_command_is_handed_off`: a command that sleeps past the hand-off point returns the still-running result naming its shell. Later the session's completion notice carries the command's real output and exit code, and the shell is still open.
    - `a_quick_foreground_command_is_unchanged` (preservation): a command that ends before the hand-off point returns its output and exit code as today, and no completion notice is published.
@@ -43,6 +47,27 @@ This phase covers the plain foreground run (`shell_exec::run_plain` and whatever
 4. **Evidence**: in the Update Log, one production mutation per test above (the hand-off never firing, the notice never published, the hand-off firing for a non-chat call, the key ignored), each with its failing output. Then the four gate tails.
 
 ## Facts
+
+- **Already checked for you (2026-12-25):**
+  - The start call is `crate::shell::spawn_command` (`src/shell/client.rs`). It returns a `CommandHandle` once the command is running. Signature:
+    ```
+    ///
+    /// The write half moves into the reader task and is dropped only when that
+    /// task ends, so the connection stays open in both directions for as long as
+    /// the outcome can still arrive — the host must not see EOF on its read side
+    /// while the command runs.
+    pub async fn spawn_command(
+        sock: &Path,
+        cmd: &str,
+        shell_name: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<CommandHandle> {
+        let (reader, mut writer, nonce) = start_command(sock, cmd, shell_name).await?;
+    ```
+    `bg_shell::start_dedicated` shows it in use with `BackgroundStart`.
+  - Test helpers in `bg_shell.rs`'s tests: `spawn_in_process_host(id)` starts a real in-process shell host. `store_with_entry(session_id)` gives a `SessionStore` holding `SessionEntry::new_interactive()`. `crate::daemon::notice_sinks::test_bus(sessions, Severity::…)` gives a bus that delivers to that store. Make them `pub(super)` or copy the pattern; don't hunt for others.
+  - "Interactive chat": the session entry's `as_interactive_mut()` / `as_interactive()` is `Some` (as `auto_turn.rs` uses it). A ghost call has `is_ghost` true in `dispatch_foreground::dispatch`. A call with `session_id: None` has no session.
+  - Pass the hand-off as one `Option<…>` value (the bus, the session store, the session id, the duration) from `dispatch_foreground` down to `run_plain`. `None` is today's path, unchanged.
 
 - Never run the `daemoneye` binary without `HOME=<temp dir>` on the same command line. Tests use `crate::test_home()` and never touch the real `~/.daemoneye`.
 - A test that spawns a background task must wait for the notice with a bounded timeout. A timeout kill means a hang: find which lock or sender is held, don't lengthen the timeout.
@@ -63,3 +88,12 @@ This phase covers the plain foreground run (`shell_exec::run_plain` and whatever
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-25 21:55 (started)
+
+Work on the hand-off has begun. Breakdown of edit sites follows; the first
+code edit is the failing test.
+
+### Notes for executor — 2026-12-25 (re-dispatch after a stall)
+
+The first run read for 191 turns and made no code edit (NoProgressStall). The facts it was looking for are now under **Facts**, and the Spec gives a step order whose first edit is the small config key. Begin there.
