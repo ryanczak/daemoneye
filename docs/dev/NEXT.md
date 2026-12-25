@@ -27,7 +27,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M52 phase 11 live-close, in-progress — fix phases 11a–11c done 2026-12-24 (11a approved first try, 11b by takeover, 11c after one review fix). 11d localhost-shell done (approved first try). 11e self-host-shell done (after one review fix). 11f capabilities-chat-sandbox done (after one review fix). 11g chat-sandbox-failure-note done (after one review fix). 11h per-command-routing done (takeover after a stall). Next: phase 11's sandbox checks, the PE's sign-off and the 2.24.0 release.
+**Active phase:** M52 phase 11 live-close, in-progress — fix phases 11a–11c done 2026-12-24 (11a approved first try, 11b by takeover, 11c after one review fix). 11d localhost-shell done (approved first try). 11e self-host-shell done (after one review fix). 11f capabilities-chat-sandbox done (after one review fix). 11g chat-sandbox-failure-note done (after one review fix). 11h per-command-routing done (takeover after a stall). 11i escape-session-grant todo. Then phase 11's sandbox checks, the PE's sign-off and the 2.24.0 release.
 Phase 11 live close run 2026-12-24: eval 41/45 (baseline 21/45); eight findings, fixed in 11a–11c.
 Phase 10 docs done 2026-12-24 (Claude Code direct, a docs phase): the conductor wording, base plus role, the new `top` and `status`, the chat sandbox and memory budget in the README and `docs/architecture.md`; the shipped agents are `architect` and `reviewer`.
 Phase 09f2 shell-where done 2026-12-24 (takeover for bug-09f2-1; escalated; the run's test leaked into the real `config.toml`, reported to the PE).
