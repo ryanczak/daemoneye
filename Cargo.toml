@@ -1,6 +1,6 @@
 [package]
 name = "daemoneye"
-version = "2.23.0"
+version = "2.24.0"
 edition = "2024"
 description = "A conductor for AI agents: AI agency, on your terms, at scale — an AI agent beside your terminal that runs and drives shells, sandboxes and other agentic harnesses, behind approval gates you control"
 license = "MIT"

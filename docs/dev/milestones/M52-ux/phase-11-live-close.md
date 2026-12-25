@@ -1,6 +1,6 @@
 # Phase 11 — live close and the 2.24.0 release
 
-**Status:** in-progress
+**Status:** done
 **Milestone:** M52 — UX and quality of life
 **Executor:** Claude Code (direct) — a live close needs a terminal and the PE
 
@@ -76,3 +76,13 @@ M52's exit criteria are checked live in a throwaway HOME, the prompt eval re-run
 - **Prompt eval on GLM** (`prompt-eval/m52-11i-glm.json`): 48/54 (89%) against 11f's 42/48 (88%). daemon-host went 0/3 → 3/3; the new sandbox-default and codex-sandbox cases are each 3/3. Dips: sandbox-port 2/3 and shell-screen 1/3, both from a look-first call. schedule stays 0/3.
 - **Live sbx contract** (sbx v0.57.0): `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored` → `test result: ok. 2 passed`.
 
+
+- **PE sandbox checks (live, real sbx, 2026-12-25):** all three passed — the `**.` allow-list patterns (`sbx policy log`), the `<user>@sbx-<profile>:sN` labels, and `max_memory` refusing a create.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** Claude Code (direct)
+- **Scope deviations:** the live check's findings became fix phases 11a–11i
+- **Calibration:** see the milestone retrospective

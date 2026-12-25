@@ -6,6 +6,89 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [2.24.0] — 2026-12-25 — M52 UX and quality of life
+
+DaemonEye knows what it can do, says so accurately, and shows its work in
+order. The agent reaches for its sandbox and config tools without being told.
+The default prompt is a built-in base plus an editable role, and the new
+`daemoneye` role describes a conductor that orchestrates shells, sandboxes,
+Ghost Shells and other agents. Chat, `/help`, `top` and `status` were
+rebuilt to be clear to read. The retrospective is in
+`docs/dev/milestones/M52-ux/README.md`.
+
+### Changed (behaviour)
+- **The default role is `daemoneye`, not SRE.** `[ai] role` replaces
+  `[ai] prompt`, and the daemon removes the old key itself. Everyone moves to
+  `daemoneye`, including a config that named `sre`; `sre` still ships as
+  a role, and an old `sre.toml` is left on disk unread.
+- **Chat commands run in a sandbox by default** when `[sandbox] enabled`:
+  one per-session `de-chat-<id>` sandbox (`[sandbox] chat`, default on;
+  `chat_profile`, default `chat`), whose built-in profile uses the proxy
+  network and allows exactly `deb.debian.org`, `dhi.io`, `github.com`,
+  `**.github.com` and `**.githubusercontent.com`.
+  - Routing is per command: an omitted `host` stays in the sandbox;
+    `host: "localhost"` runs that one command on the daemon host, asked
+    through the `sandbox_escape` gate. `[A]` on that prompt grants it for
+    the session; YOLO, overrides and config `allow` still never skip it.
+  - A failed command in the sandbox says how to reach the daemon host.
+- **`config` and `sandboxes` tools are core**, sent with every request.
+  The other deferred groups each say when to load them.
+- **A running tool shows its name and elapsed time** (`run_terminal_command
+  12s`) instead of a live tail; running background commands show one dim
+  `bg:` line each above the prompt.
+- **Sudo and shells are reused.** After one correct password, later sudo
+  commands on that host run without a prompt while sudo's authorization
+  lasts, and a password is typed only when sudo is waiting for one. One
+  command's `set -e`, `exit` or `exec` no longer breaks the next.
+- **`[hosts.local]` and `[hosts.localhost]` are load errors**: both names
+  mean the daemon host. `open_shell` on the daemon's own hostname opens a
+  local shell.
+
+### Added
+- **Text before tools.** In chat, everything the model wrote before a tool
+  call is on screen before anything that call draws, and every tool call
+  shows when it starts, with how an unasked one was approved (`safe`,
+  session, config or YOLO).
+- **Roles.** A built-in base prompt (tools, approvals, safety) under an
+  editable role (identity and working style). `daemoneye prompts`, the chat's
+  `/prompt` and the agent's `list_roles` / `write_role` / `delete_role`
+  (the `prompts` gate, always asked with a diff) list, show, create, edit,
+  delete and diff roles. A role switched mid-chat applies from the next turn.
+  A named agent's `prompt` is now its ghost's role.
+- **`[CAPABILITIES]`** in the context: the sandbox state and profiles, the
+  chat sandbox, hosts and connected MCP servers, following a `reload`.
+- **`/help` and Tab completion** from one command table: commands grouped by
+  purpose, `/help <command>` usage, and completion of commands, shell ids,
+  hosts, models, roles, skills, sessions, profiles and gates.
+- **Sandbox tools:** `list_sandboxes` (read-only), `stop_sandbox` and
+  `remove_sandbox` (always asked), acting only on this daemon's sandboxes.
+  Per-profile `memory` and `cpus`, and `[sandbox] max_memory` (auto = half
+  the host's RAM) refusing a local create that would pass it.
+- **Shells are labelled where they run:** `<user>@sbx-<profile>:sN` in a
+  sandbox, `user@host:sN` on a host, in the approval panel, chat and `top`.
+- **`top` rebuilt.** NEEDS YOU first (firing alerts, failures, blocked
+  programs), then chats in the status bar's style, what is working, jobs with
+  their run history and next run, spend by hour and recent activity. It folds
+  to the terminal, and Enter opens a run, alert, job, chat, a full section or
+  a read-only view of a shell. A run whose process is gone is never shown as
+  running, and a refresh does not re-read finished runs.
+- **`status` rebuilt** on `top`'s data and rendering: problems first, zero
+  counters hidden, plain text into a pipe, lifetime counters under `--all`.
+- **Shipped example agents** are `architect` and `reviewer`.
+- **The live prompt eval** (`tests/prompt_eval.rs`, on demand, bills):
+  eighteen fixed requests, checking the first tool and, where it matters,
+  where the command runs.
+
+### Fixed
+- A sandbox shell's foreground no longer reads `running <remote> (TUI)`
+  (#40); an interactive launch is recorded as the shell's last command (#41);
+  a shell whose host dies is no longer listed as live until the hourly reap
+  (#42).
+- `spawn_ghost_shell` named `agent: (default)` for a runbook's agent, and
+  `await_agent_result` waited on the wrong mailbox.
+- `top` and the chat bar disagreed on the turn number; a detached chat, a
+  disabled webhook and a finished agent read as live.
+
 ## [2.23.0] — 2026-12-19 — M51 One approval gate
 
 Every action DaemonEye asks you about now goes through one daemon-side

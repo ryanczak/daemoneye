@@ -2,7 +2,7 @@
 
 **Goal:** DaemonEye knows what it can do, says so accurately, and shows its work in order. The agent reaches for its own tools without being told, the default prompt describes an agent that orchestrates shells and takes on any role, and chat, `/help` and `top` are clear to read.
 
-**Status:** planning. Scoped 2026-12-20 against `33233eef` (2.23.0).
+**Status:** closed 2026-12-25, released as 2.24.0. Scoped 2026-12-20 against `33233eef` (2.23.0).
 
 **Release:** 2.24.0
 
@@ -193,7 +193,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 11g | chat-sandbox-failure-note ([phase-11g-chat-sandbox-failure-note.md](phase-11g-chat-sandbox-failure-note.md)): a foreground command that fails in the chat sandbox names the way to the daemon host (prompt eval `daemon-host` still 0/3 after 11f, 2026-12-24) | done      |
 | 11h | per-command-routing ([phase-11h-per-command-routing.md](phase-11h-per-command-routing.md)): with the chat sandbox on, `run_terminal_command(host: "localhost")` runs one command on the daemon host (asked), an omitted host stays in the sandbox; prompt, note and eval follow (PE live check 2026-12-24) | done (takeover by the architect after a stall; escalated) |
 | 11i | escape-session-grant ([phase-11i-escape-session-grant.md](phase-11i-escape-session-grant.md)): `[A]pprove for this session` on the sandbox-escape prompt; YOLO, overrides and config `allow` still never skip it (PE 2026-12-25) | done      |
-| 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | in-progress |
+| 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | done |
 
 ## Notes
 
@@ -221,3 +221,36 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
   auto_approve_scripts   = []
   read_namespaces        = ["global"]
   ```
+
+## Retrospective (2026-12-25)
+
+**Outcome.** Every exit criterion was met. One was changed by the PE along the way: the live tail became a running line with the elapsed time (2026-12-22).
+- The live close (phase 11) drove chat order, the running line, `/help`, completion, roles, a named agent, `top` and `status` in a throwaway HOME.
+- The PE checked the chat sandbox live against real sbx (v0.57.0): per-command routing, the escape's session grant, the `**.` allow-list, the labels and `max_memory`. The live sbx contract passed.
+- The prompt eval on GLM-5.3-Flash scored 48/54 (89%). The 2.23.0 baseline was 21/45. `daemon-host` went 0/3 → 3/3 once routing moved into the call (11h).
+
+**Phases.** There were 51, plus 05c and 05e, which were prompt text drafted and measured by the architect.
+- Twelve were approved first try: 01, 03c2, 03d1, 05c, 05d, 05e, 07a, 07b2, 08b2, 11a, 11d and 11i.
+- Four were approved after one review fix: 11c, 11e, 11f and 11g.
+- Thirty-four were escalated. Most were taken over after one small bounce rather than re-dispatched. 11h was a read-paralysis hard fail on a 13-file phase.
+- The live check found nine issues and the PE's own testing found three more. They became fix phases 11a–11i.
+
+**What went well.**
+- Driving `top`, `status` and the chat bar from one rendering path (the bar's own two-form parts and drop loop) kept the three consistent through each later change.
+- One command table now drives `/help`, completion and dispatch, so a missing command is a compile or test failure.
+- The prompt eval made the prompt work measurable. It showed that prompt wording alone could not fix routing (`daemon-host` stayed 0/3 through 11f and 11g), which led to the structural fix in 11h.
+
+**What did not.**
+- The takeover rate was high again (34 of 51). The failure classes were the familiar ones: `missing_spec_test`, fact-heavy multi-file phases stalling GLM, and edits past the closed file list.
+- Two prompt nudges (11d, 11e) over-steered the model into one host shell for everything. The PE caught it live, not the eval: the eval recorded only the first tool, not where the command ran. It now records the route.
+- The live tail (03a, 03b) was built and then removed (03c2) once the PE saw it.
+
+**Calibration to carry.**
+- An eval case about routing must check where the command runs, not only which tool was called.
+- Put a mock-up in front of the PE before building a UI behaviour, as was done for the `top` sketch. 03a/03b would have been caught at the sketch.
+- A phase that spans routing, prompt text and the eval harness should be split by layer.
+
+**Carried forward.**
+- Foreground commands block the chat until they finish or are killed at their timeout. The PE asked for a hand-off: a command still running after a short wait keeps running and reports back later, and full-screen programs are recognised by the screen. This is the next milestone, M53.
+- `schedule` scores 0/3 on every model in the prompt eval.
+- Issues #28, #31, #38 and #39 stay open.
