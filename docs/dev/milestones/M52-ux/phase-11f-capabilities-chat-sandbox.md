@@ -71,3 +71,35 @@ Started.
 3. Tests in the same files per the spec's fixed names.
 
 Then the four gates, mutations, and commits per step.
+
+### Update — 2026-12-25 03:05
+
+All four tasks complete, phase left at `in-progress` for the server's
+completion tail.
+
+End-to-end verification:
+
+```
+grep -n 'open_shell(host: \\"localhost\\")' src/daemon/capabilities.rs
+→ 51:             for the daemon host itself, `open_shell(host: \"localhost\")` \
+  194:        assert!(block.contains("open_shell(host: \"localhost\")"), "{block}");
+
+mutation 1 (clause never added, `in_chat_sandbox && false`):
+  test result: FAILED. 0 passed; 1 failed (capabilities_name_the_chat_sandbox_and_the_way_out)
+  panicked block shows the sandbox line ending at "— not `sbx` in a shell",
+  no chat clause, no open_shell(host: "localhost")
+
+mutation 2 (clause on every turn, `!in_chat_sandbox`):
+  test result: FAILED. 0 passed; 1 failed (a_ghost_turn_has_no_chat_sandbox_clause)
+  panicked ghost block ends with the chat clause and
+  `open_shell(host: "localhost")` — a ghost's turn must not carry it
+
+mutations restored (git diff --stat: 69 insertions, 8 deletions — the
+implementation only), then the three named tests:
+  test result: ok. 3 passed; 0 failed
+```
+
+Gates: `cargo fmt --all` ok; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` 5262 passed, 0 failed (lib + all integration suites).
+Committed 549e446d.
