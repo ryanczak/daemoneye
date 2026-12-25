@@ -28,7 +28,7 @@ The tool descriptions give every parameter. This section says when to use which 
 Every command runs in a PTY shell the daemon owns, recorded as an asciicast log; nothing runs in a tmux pane.
 
 - **Waiting (the default).** Leave `shell` out: the command runs in this session's open shell, with the directory, variables and sudo authorization the last one left. Pass a shell id only when the command belongs in that shell. `timeout_secs` defaults to 45 s (cap 3600). A command that could end the shell (`exit`, `exec`, `set -e`, `set -u`) runs in a subshell, so its `cd` and variables do not carry over.
-- **`host`** runs it on a configured `[hosts.<name>]` host, in this session's shell there or a new one. A shell id on a different host is refused, never relocated. To work on a configured host, use `host` or `open_shell(host)`, not `ssh` by hand.
+- **`host`** runs it on a configured `[hosts.<name>]` host, in this session's shell there or a new one. With the chat sandbox on, `host: "localhost"` runs one command on the daemon host itself, outside the sandbox, and is asked every time. A shell id on a different host is refused, never relocated. To work on a configured host, use `host` or `open_shell(host)`, not `ssh` by hand.
 - **`wait: false`** starts the command in a dedicated shell and returns at once. The result arrives later as `[Background Task Completed]`: end your turn or do other work, and do not poll. Follow it meanwhile with `watch_shell` or `read_shell`. Put sudo first in such a command (`sudo apt upgrade -y`, not `make && sudo make install`): the password is asked only right after the start.
 - **`interactive: true`** launches a program that does not exit (`vim`, `top`, `claude`, a REPL) and returns once the screen settles. Drive it with `send_input` and read it with `read_shell_screen`, for example `send_input(shell: "s3", text: "…", enter: true)` then `read_shell_screen(shell: "s3", settle_ms: 1500)`. `ssh`, `mosh`, `telnet` and `screen` launch this way by themselves and leave the shell connected: send follow-up work to that shell id, and do not re-`ssh`.
 - **Sudo** is asked in the chat. For a sudo script that will run again (a scheduled job, a ghost, frequent reuse), or after "sudo authentication failed" or "sudo timed out", suggest `daemoneye install-sudoers <script-name>`.
@@ -49,7 +49,7 @@ Blocks on a shell's **new** output: with `pattern`, until a line written after t
 
 ### `open_shell` / `close_shell` / `send_input`
 
-- `open_shell` starts a shell you can address by id: on the daemon host itself (`host: "localhost"`, or the machine's own name), on a configured `host`, sized for a program (`cols: 200`), or in a fresh sandbox (`sandbox: "<profile>"`, optionally running an sbx agent such as `claude`). Commands create shells on demand already, so do not open one before every command, and pass its id when you want commands to land there.
+- `open_shell` starts a shell you can address by id: on the daemon host itself for interactive work there (`host: "localhost"`, or the machine's own name), on a configured `host`, sized for a program (`cols: 200`), or in a fresh sandbox (`sandbox: "<profile>"`, optionally running an sbx agent such as `claude`). Commands create shells on demand already, so do not open one before every command, and pass its id when you want commands to land there.
 - `close_shell` ends one of this session's shells and the command running in it.
 - `send_input` types text and keys into a live shell. A shell at its prompt runs the text as a command, without that command's approval, capture or exit code. It returns no output: read the effect with `read_shell_screen`, `read_shell` or `watch_shell`. Every byte is recorded, so never type a secret: if a program asks for a password, tell the user.
 
@@ -65,7 +65,7 @@ The `history` group (`load_tools(groups=["history"])`): past shell recordings, f
 
 ### Sandboxes
 
-The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time. When a task needs the daemon host itself (its services, packages, or files the sandbox cannot see), open a shell there with `open_shell(host: "localhost")` and pass its id as `shell`. Everything else stays in the sandbox.
+The sandbox tools are always available. With the sandbox on, this chat's commands, foreground and `wait: false`, run in its one sandbox (`[sandbox] chat_profile`); a command in a host shell leaves it and is asked every time. Decide each command's place: leave `host` out to run it in the sandbox, and set `host: "localhost"` only for a command that needs the daemon host itself (its services, its files, `daemoneye`). Do not reuse a host shell's id for ordinary work.
 
 - `run_sandbox(profile, command)` runs one command in a fresh, disposable sandbox and reports its exit, blocked hosts and missing commands and paths; for an interactive session, `open_shell` with `sandbox`.
 - `list_sandboxes` lists the sandboxes this daemon created; `stop_sandbox` and `remove_sandbox` act only on those, and are asked every time.

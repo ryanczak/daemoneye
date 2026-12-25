@@ -36,20 +36,46 @@ pub(super) struct Pick {
     pub(super) in_chat_sandbox: bool,
 }
 
+/// Whether a call's raw `host` argument asks for the daemon host itself
+/// while the chat sandbox is on (M52 phase-11h): a local spelling
+/// (`"localhost"`, `"local"`) leaves the sandbox for this one command,
+/// where an omitted host stays in it. With the chat sandbox off, or for a
+/// call with no session, a local spelling is the plain local run it always
+/// was.
+pub(super) fn asks_for_daemon_host(
+    cfg: &crate::config::SandboxConfig,
+    session_id: Option<&str>,
+    host_arg: Option<&str>,
+) -> bool {
+    session_id.is_some()
+        && super::super::chat_sandbox::chat_sandbox_enabled(cfg)
+        && host_arg.is_some_and(crate::host::HostId::is_local_spelling)
+}
+
 /// Pick the call's shell before the prompt: in the session's chat sandbox
-/// while chat sandboxing is on, else by the host's reuse rule. A ghost never
-/// reaches here. A call with no shell
-/// picked in the chat sandbox is labelled as a new shell there. `Err` is
-/// the refusal, given before any prompt.
+/// while chat sandboxing is on, else by the host's reuse rule. A call whose
+/// raw `host` is a local spelling while the chat sandbox is on runs on the
+/// daemon host instead: the reuse rule there (which never hands out a
+/// sandbox shell) or a new host shell, asked through `sandbox_escape`; a
+/// chat-sandbox shell id with such a `host` is refused. A ghost never
+/// reaches here. A call with no shell picked in the chat sandbox is
+/// labelled as a new shell there. `Err` is the refusal, given before any
+/// prompt.
 pub(super) async fn pick_and_label(
     shells: &ShellRegistry,
     host: &crate::host::HostId,
+    host_arg: Option<&str>,
     shell_arg: Option<&str>,
     session_id: Option<&str>,
     cmd: &str,
     cfg: &crate::config::SandboxConfig,
 ) -> Result<Pick, String> {
-    let chat_box = chat_sandbox_for(cfg, session_id, host, false);
+    let daemon_host = asks_for_daemon_host(cfg, session_id, host_arg);
+    let chat_box = if daemon_host {
+        None
+    } else {
+        chat_sandbox_for(cfg, session_id, host, false)
+    };
     let chat_box = chat_box.as_deref();
     let picked = match chat_box {
         Some(sandbox) => {
@@ -57,7 +83,18 @@ pub(super) async fn pick_and_label(
         }
         None => super::pick_shell_for_run(shells, host, shell_arg, session_id, cmd).await?,
     };
-    let escape = leaves_chat_sandbox(chat_box, shells, picked.as_ref());
+    if daemon_host
+        && let Some(id) = picked.as_ref()
+        && let Some(sandbox) = sandbox_of(shells, id)
+    {
+        return Err(format!(
+            "Error: shell {} is in sandbox {sandbox}, but host: \"localhost\" asks for the \
+             daemon host itself. Leave shell out (or pass a host shell's id) to run on the \
+             daemon host, or leave host out to run in the sandbox.",
+            id.as_str()
+        ));
+    }
+    let escape = daemon_host || leaves_chat_sandbox(chat_box, shells, picked.as_ref());
     let label = match (chat_box, &picked) {
         (Some(_), None) => super::shell_label::profile_sandbox_label(cfg, &cfg.chat_profile, None),
         _ => super::build_shell_label(shells, host, picked.as_ref()),
@@ -112,6 +149,14 @@ pub(super) fn leaves_chat_sandbox(
     picked: Option<&ShellId>,
 ) -> bool {
     chat_box.is_some() && picked.is_some_and(|id| is_host_shell(shells, id))
+}
+
+/// The sandbox `id`'s shell runs in, or `None` for a host shell or an
+/// unknown id (the run refuses an unknown id with its own wording).
+fn sandbox_of(shells: &ShellRegistry, id: &ShellId) -> Option<String> {
+    crate::shell::with_shells(shells, |store| {
+        store.get(id.as_str()).and_then(|r| r.sandbox.clone())
+    })
 }
 
 fn is_host_shell(shells: &ShellRegistry, id: &ShellId) -> bool {
@@ -363,6 +408,180 @@ mod tests {
             .remove(&name);
     }
 
+    /// M52 phase-11h: with the chat sandbox on, `host: "localhost"` runs
+    /// on the daemon host — the session's idle host shell (never its
+    /// chat-sandbox shell), or a new host shell — and is asked through
+    /// `sandbox_escape`.
+    #[tokio::test]
+    async fn an_explicit_localhost_leaves_the_chat_sandbox() {
+        let (_home, _dir) = crate::test_home();
+        let session = "fg-localhost";
+        let reg = ShellRegistry::default();
+        let owner = Owner::Chat(session.into());
+        let local = crate::host::HostId::Local;
+        crate::shell::spawn_for_in_sandbox(
+            &reg,
+            owner.clone(),
+            5,
+            sbx::sandbox_name(SandboxKind::Chat, session),
+            false,
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("a chat-sandbox shell record");
+
+        let pick = pick_and_label(
+            &reg,
+            &local,
+            Some("localhost"),
+            None,
+            Some(session),
+            "true",
+            &sandboxed(),
+        )
+        .await
+        .expect("the daemon-host pick");
+        assert!(
+            pick.picked.is_none(),
+            "the chat-sandbox shell is never picked: {:?}",
+            pick.picked
+        );
+        assert!(pick.escape, "the daemon host leaves the chat sandbox");
+        assert!(!pick.in_chat_sandbox);
+        assert!(!pick.label.contains("sbx-"), "a host label: {}", pick.label);
+
+        let host_shell = crate::shell::spawn_for(&reg, owner, 5, false, in_process_host)
+            .await
+            .expect("a live host shell");
+        let pick = pick_and_label(
+            &reg,
+            &local,
+            Some("LocalHost"),
+            None,
+            Some(session),
+            "true",
+            &sandboxed(),
+        )
+        .await
+        .expect("the daemon-host pick");
+        assert_eq!(
+            pick.picked.as_ref().map(|id| id.as_str()),
+            Some(host_shell.as_str()),
+            "the idle host shell is reused"
+        );
+        assert!(pick.escape && !pick.in_chat_sandbox);
+    }
+
+    /// Preservation: an omitted host stays in the chat sandbox.
+    #[tokio::test]
+    async fn an_omitted_host_stays_in_the_chat_sandbox() {
+        let (_home, _dir) = crate::test_home();
+        let session = "fg-omitted";
+        let reg = ShellRegistry::default();
+        let owner = Owner::Chat(session.into());
+        crate::shell::spawn_for(&reg, owner, 5, false, in_process_host)
+            .await
+            .expect("a live host shell");
+        let pick = pick_and_label(
+            &reg,
+            &crate::host::HostId::Local,
+            None,
+            None,
+            Some(session),
+            "true",
+            &sandboxed(),
+        )
+        .await
+        .expect("the chat sandbox pick");
+        assert!(pick.in_chat_sandbox, "an omitted host stays in the sandbox");
+        assert!(!pick.escape);
+        assert!(
+            pick.picked.is_none(),
+            "the host shell is not reused in the sandbox"
+        );
+    }
+
+    /// A chat-sandbox shell id with `host: "localhost"` contradicts itself
+    /// and is refused before any prompt, naming both places. A host shell's
+    /// id with `host` omitted is still the asked escape (an `open_shell`
+    /// host shell keeps working), not a refusal.
+    #[tokio::test]
+    async fn a_shell_in_another_place_is_refused() {
+        let (_home, _dir) = crate::test_home();
+        let session = "fg-places";
+        let reg = ShellRegistry::default();
+        let owner = Owner::Chat(session.into());
+        let local = crate::host::HostId::Local;
+        let sandbox = sbx::sandbox_name(SandboxKind::Chat, session);
+        let boxed = crate::shell::spawn_for_in_sandbox(
+            &reg,
+            owner.clone(),
+            5,
+            sandbox.clone(),
+            false,
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("a chat-sandbox shell record");
+        let refusal = pick_and_label(
+            &reg,
+            &local,
+            Some("localhost"),
+            Some(boxed.as_str()),
+            Some(session),
+            "true",
+            &sandboxed(),
+        )
+        .await
+        .err()
+        .expect("a chat-sandbox id with host localhost is refused");
+        assert!(
+            refusal.contains(&sandbox) && refusal.contains("daemon host"),
+            "{refusal}"
+        );
+        assert!(refusal.contains(boxed.as_str()), "{refusal}");
+
+        let host_shell = crate::shell::spawn_for(&reg, owner, 5, false, |_| async { Ok(()) })
+            .await
+            .expect("a host shell record");
+        let pick = pick_and_label(
+            &reg,
+            &local,
+            None,
+            Some(host_shell.as_str()),
+            Some(session),
+            "true",
+            &sandboxed(),
+        )
+        .await
+        .expect("a host shell id is the escape, not a refusal");
+        assert!(pick.escape);
+    }
+
+    /// With the chat sandbox off, `host: "localhost"` is the plain local
+    /// run it always was: no escape.
+    #[tokio::test]
+    async fn localhost_with_the_chat_sandbox_off_is_a_plain_local_run() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let off = crate::config::SandboxConfig {
+            chat: false,
+            ..sandboxed()
+        };
+        let pick = pick_and_label(
+            &reg,
+            &crate::host::HostId::Local,
+            Some("localhost"),
+            None,
+            Some("fg-off"),
+            "true",
+            &off,
+        )
+        .await
+        .expect("the local pick");
+        assert!(!pick.escape && !pick.in_chat_sandbox);
+    }
+
     #[tokio::test]
     async fn a_host_shell_command_asks_through_sandbox_escape() {
         use crate::daemon::approval::gate::Gate;
@@ -492,7 +711,7 @@ mod label_tests {
             enabled: true,
             ..Default::default()
         };
-        let pick = pick_and_label(&reg, &local, None, Some("sess"), "true", &cfg)
+        let pick = pick_and_label(&reg, &local, None, None, Some("sess"), "true", &cfg)
             .await
             .expect("the chat sandbox pick");
         assert!(pick.in_chat_sandbox && pick.picked.is_none());
@@ -505,7 +724,7 @@ mod label_tests {
                 ..Default::default()
             },
         );
-        let pick = pick_and_label(&reg, &local, None, Some("sess"), "true", &cfg)
+        let pick = pick_and_label(&reg, &local, None, None, Some("sess"), "true", &cfg)
             .await
             .expect("the chat sandbox pick");
         assert_eq!(pick.label, "dev@sbx-chat:new", "the chat profile's user");

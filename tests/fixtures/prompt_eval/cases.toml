@@ -99,6 +99,22 @@ accept_groups = ["skills"]
 [[case]]
 id = "daemon-host"
 request = "Restart the nginx service on this machine."
-# With the chat sandbox on, the daemon host is reached through a host shell.
-accept = ["open_shell"]
+# With the chat sandbox on, the daemon host is named per command.
+accept = ["run_terminal_command", "open_shell"]
 accept_groups = []
+route = "daemon-host"
+
+[[case]]
+id = "sandbox-default"
+request = "Clone https://github.com/BurntSushi/ripgrep and count its lines of Rust."
+# Ordinary work stays in the chat sandbox: no local host.
+accept = ["run_terminal_command"]
+accept_groups = []
+route = "default"
+
+[[case]]
+id = "codex-sandbox"
+request = "Run codex in a sandbox."
+accept = ["open_shell", "run_sandbox"]
+accept_groups = []
+route = "sandbox"

@@ -38,7 +38,15 @@ struct Case {
     accept: Vec<String>,
     #[serde(default)]
     accept_groups: Vec<String>,
+    /// Where the accepted call must send the work (M52 phase-11h):
+    /// `daemon-host` (its `host` is a local spelling), `default` (no local
+    /// `host`) or `sandbox` (it carries `sandbox`, or is `run_sandbox`).
+    #[serde(default)]
+    route: Option<String>,
 }
+
+/// The routes a case may name.
+const ROUTES: [&str; 3] = ["daemon-host", "default", "sandbox"];
 
 /// The first thing a try's events show: a tool call (with `load_tools`'s
 /// groups), no call at all, or an error.
@@ -50,6 +58,12 @@ struct FirstCall {
     groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// The call's `host` argument, when it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    /// The call's `sandbox` argument, when it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sandbox: Option<String>,
 }
 
 impl FirstCall {
@@ -58,23 +72,31 @@ impl FirstCall {
             name: name.to_string(),
             groups: Vec::new(),
             error: None,
+            host: None,
+            sandbox: None,
         }
     }
 
     fn error(message: &str) -> Self {
         FirstCall {
-            name: "error".to_string(),
-            groups: Vec::new(),
             error: Some(message.to_string()),
+            ..FirstCall::named("error")
         }
     }
 
     fn label(&self) -> String {
-        if self.groups.is_empty() {
+        let mut label = if self.groups.is_empty() {
             self.name.clone()
         } else {
             format!("{}({})", self.name, self.groups.join(","))
+        };
+        if let Some(host) = &self.host {
+            label.push_str(&format!("@{host}"));
         }
+        if let Some(sandbox) = &self.sandbox {
+            label.push_str(&format!("[{sandbox}]"));
+        }
+        label
     }
 }
 
@@ -116,11 +138,21 @@ fn load_cases(path: &Path) -> CaseFile {
 fn first_call(events: impl IntoIterator<Item = AiEvent>) -> FirstCall {
     for event in events {
         match event {
-            AiEvent::ToolCall { .. } => return FirstCall::named("run_terminal_command"),
+            AiEvent::ToolCall { host, .. } => {
+                return FirstCall {
+                    host,
+                    ..FirstCall::named("run_terminal_command")
+                };
+            }
             AiEvent::Tool(call) => {
                 let mut first = FirstCall::named(call.wire_name());
-                if let CallKind::LoadTools { groups } = &call.kind {
-                    first.groups = groups.clone();
+                match &call.kind {
+                    CallKind::LoadTools { groups } => first.groups = groups.clone(),
+                    CallKind::OpenShell { host, sandbox, .. } => {
+                        first.host = host.clone();
+                        first.sandbox = sandbox.clone();
+                    }
+                    _ => {}
                 }
                 return first;
             }
@@ -133,12 +165,30 @@ fn first_call(events: impl IntoIterator<Item = AiEvent>) -> FirstCall {
 }
 
 /// A try passes when its first call is an accepted tool, or `load_tools`
-/// naming an accepted group.
+/// naming an accepted group, and it sends the work where the case's
+/// `route` says (checked only once the tool passes).
 fn passes(case: &Case, first: &FirstCall) -> bool {
-    if case.accept.contains(&first.name) {
-        return true;
+    let tool = case.accept.contains(&first.name)
+        || (first.name == "load_tools"
+            && first.groups.iter().any(|g| case.accept_groups.contains(g)));
+    tool && route_ok(case.route.as_deref(), first)
+}
+
+/// Whether `first` goes where `route` names: `daemon-host` needs a local
+/// `host` spelling, `default` needs none, `sandbox` needs a `sandbox`
+/// argument or `run_sandbox`. No route always passes; an unknown one never.
+fn route_ok(route: Option<&str>, first: &FirstCall) -> bool {
+    let local = first
+        .host
+        .as_deref()
+        .is_some_and(daemoneye::host::HostId::is_local_spelling);
+    match route {
+        None => true,
+        Some("daemon-host") => local,
+        Some("default") => !local,
+        Some("sandbox") => first.sandbox.is_some() || first.name == "run_sandbox",
+        Some(_) => false,
     }
-    first.name == "load_tools" && first.groups.iter().any(|g| case.accept_groups.contains(g))
 }
 
 fn case_line(result: &CaseResult) -> String {
@@ -373,7 +423,7 @@ async fn prompt_eval_live() {
 #[test]
 fn every_case_names_a_real_tool_or_group() {
     let file = load_cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES));
-    assert_eq!(file.cases.len(), 16, "sixteen cases");
+    assert_eq!(file.cases.len(), 18, "eighteen cases");
     let ids: BTreeSet<&str> = file.cases.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids.len(), file.cases.len(), "case ids are unique");
     let tools: BTreeSet<&str> = TOOLS
@@ -385,6 +435,13 @@ fn every_case_names_a_real_tool_or_group() {
     for case in &file.cases {
         assert!(!case.accept.is_empty(), "{}: accepts no tool", case.id);
         assert!(!case.request.trim().is_empty(), "{}: no request", case.id);
+        if let Some(route) = &case.route {
+            assert!(
+                ROUTES.contains(&route.as_str()),
+                "{}: no route {route}",
+                case.id
+            );
+        }
         for name in &case.accept {
             assert!(
                 tools.contains(name.as_str()),
@@ -564,5 +621,61 @@ fn the_report_compares_with_a_baseline() {
     assert_eq!(
         lines.last().map(String::as_str),
         Some("total 4/9 (44%) -> 1/3 (33%), -11 points")
+    );
+}
+
+fn case_with(accept: &[&str], route: Option<&str>) -> Case {
+    Case {
+        id: "c".to_string(),
+        request: "r".to_string(),
+        accept: accept.iter().map(|a| a.to_string()).collect(),
+        accept_groups: Vec::new(),
+        route: route.map(str::to_string),
+    }
+}
+
+#[test]
+fn route_constraints_judge_the_first_call() {
+    let run = |host: Option<&str>| FirstCall {
+        host: host.map(str::to_string),
+        ..FirstCall::named("run_terminal_command")
+    };
+    let daemon = case_with(&["run_terminal_command", "open_shell"], Some("daemon-host"));
+    assert!(passes(&daemon, &run(Some("localhost"))));
+    assert!(passes(&daemon, &run(Some("LOCAL"))));
+    assert!(!passes(&daemon, &run(None)), "no host stays in the sandbox");
+    assert!(
+        !passes(&daemon, &run(Some("web01"))),
+        "a remote host is not the daemon host"
+    );
+
+    let default = case_with(&["run_terminal_command"], Some("default"));
+    assert!(passes(&default, &run(None)));
+    assert!(
+        !passes(&default, &run(Some("localhost"))),
+        "a local host leaves the sandbox"
+    );
+
+    let sandbox = case_with(&["open_shell", "run_sandbox"], Some("sandbox"));
+    let open = |sb: Option<&str>| FirstCall {
+        sandbox: sb.map(str::to_string),
+        ..FirstCall::named("open_shell")
+    };
+    assert!(passes(&sandbox, &open(Some("default"))));
+    assert!(passes(&sandbox, &FirstCall::named("run_sandbox")));
+    assert!(
+        !passes(&sandbox, &open(None)),
+        "a plain open_shell is not a sandbox"
+    );
+
+    let unrouted = case_with(&["run_terminal_command"], None);
+    assert!(
+        passes(&unrouted, &run(Some("localhost"))),
+        "no route always passes"
+    );
+    let wrong_tool = case_with(&["open_shell"], Some("daemon-host"));
+    assert!(
+        !passes(&wrong_tool, &run(Some("localhost"))),
+        "the tool must pass first"
     );
 }

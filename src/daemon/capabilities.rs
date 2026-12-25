@@ -47,9 +47,9 @@ fn sandbox_line(config: &crate::config::Config, in_chat_sandbox: bool) -> String
     );
     if in_chat_sandbox {
         line.push_str(&format!(
-            "; this chat's commands run in its sandbox (profile `{}`); \
-             for the daemon host itself, `open_shell(host: \"localhost\")` \
-             and pass its id as `shell`",
+            "; this chat's commands run in its sandbox (profile `{}`); give \
+             `run_terminal_command` `host: \"localhost\"` only for a command \
+             that needs the daemon host itself (asked every time)",
             sandbox.chat_profile
         ));
     }
@@ -193,8 +193,10 @@ mod tests {
             block.contains("this chat's commands run in its sandbox (profile `chat`)"),
             "{block}"
         );
-        assert!(block.contains("open_shell(host: \"localhost\")"), "{block}");
-        assert!(block.contains("pass its id as `shell`"), "{block}");
+        assert!(
+            block.contains("give `run_terminal_command` `host: \"localhost\"` only for a command that needs the daemon host itself (asked every time)"),
+            "{block}"
+        );
     }
 
     #[test]
@@ -206,7 +208,7 @@ mod tests {
         };
         let block = capabilities_block(&config_with(chat), &[], false);
         assert!(!block.contains("this chat's commands"), "{block}");
-        assert!(!block.contains("open_shell(host:"), "{block}");
+        assert!(!block.contains("host: \"localhost\""), "{block}");
 
         let off = SandboxConfig {
             enabled: false,
@@ -214,7 +216,7 @@ mod tests {
         };
         let block = capabilities_block(&config_with(off), &[], false);
         assert!(!block.contains("this chat's commands"), "{block}");
-        assert!(!block.contains("open_shell(host:"), "{block}");
+        assert!(!block.contains("host: \"localhost\""), "{block}");
     }
 
     #[test]
@@ -229,7 +231,7 @@ mod tests {
         );
         let block = capabilities_block(&config_with(sandbox), &[], true);
         assert!(!block.contains("this chat's commands"), "{block}");
-        assert!(!block.contains("open_shell(host:"), "{block}");
+        assert!(!block.contains("host: \"localhost\""), "{block}");
     }
 
     #[test]

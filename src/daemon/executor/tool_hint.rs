@@ -112,7 +112,7 @@ pub(crate) fn tool_hint(cmd: &str) -> Option<&'static str> {
 /// this chat's sandbox, not on the daemon host the prompt was about.
 pub(crate) const SANDBOX_FAILURE_NOTE: &str = "this command ran in this chat's sandbox, \
 not on the daemon host; if it was meant for the daemon host itself, \
-open_shell(host: \"localhost\") and run it there with that shell id";
+run it again with host: \"localhost\"";
 
 /// True when `id`'s shell runs in the chat's own sandbox: its record's
 /// `sandbox` is a `SandboxKind::Chat` name. A host shell (no sandbox), a
@@ -222,7 +222,7 @@ mod tests {
         let note = sandbox_note(true, 1);
         assert_eq!(note, Some(SANDBOX_FAILURE_NOTE));
         assert!(
-            note.unwrap().contains("open_shell(host: \"localhost\")"),
+            note.unwrap().contains("host: \"localhost\""),
             "the note names the escape: {note:?}"
         );
     }

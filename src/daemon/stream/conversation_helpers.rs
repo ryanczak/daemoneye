@@ -159,13 +159,15 @@ pub(super) fn collect_terminal_tool_call(
 ) -> PendingCall {
     if routes_to_background(wait, interactive) {
         // `wait: false` stays on the daemon host; a named host
-        // on a background command is row 08b's surface, so the
-        // value is dropped here (the base prompt promises this).
-        let _ = host;
+        // on a background command is row 08b's surface, so a named
+        // value is dropped here (the base prompt promises this). A local
+        // spelling is kept: with the chat sandbox on it moves the command
+        // out of the sandbox onto the daemon host (M52 phase-11h).
+        let host = host.filter(|h| crate::host::HostId::is_local_spelling(h));
         PendingCall {
             id,
             thought_signature,
-            kind: CallKind::Background { cmd, host: None },
+            kind: CallKind::Background { cmd, host },
         }
     } else {
         PendingCall {

@@ -31,6 +31,7 @@ where
             // substrate shell of its own and sandboxed away from the host)
             // falls through to the refusal, which names the missing route.
             if !is_ghost && session_id.is_some() {
+                let place = background_place(&crate::config::current().sandbox, host.as_deref());
                 match prompt_and_await_approval(
                     ApprovalRequest {
                         id,
@@ -39,10 +40,10 @@ where
                         host: None,
                         user_shell: None,
                         interactive: false,
-                        shell_label: Some(background_gate_label()),
+                        shell_label: Some(background_gate_label(place)),
                         sudo: None,
                         is_send_input: false,
-                        escape: false,
+                        escape: place == BackgroundPlace::DaemonHost { escape: true },
                         session_id,
                     },
                     ghost_policy.as_ref(),
@@ -54,8 +55,10 @@ where
                 {
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
+                        let sandboxed = place == BackgroundPlace::ChatSandbox;
                         return start_approved(
-                            id, cmd, cmd_id, session_id, sessions, shells, sandboxes, bus, client,
+                            id, cmd, cmd_id, session_id, sessions, shells, sandboxes, bus,
+                            sandboxed, client,
                         )
                         .await;
                     }
@@ -86,16 +89,40 @@ where
     }
 }
 
+/// Where a chat's `wait: false` command starts (M52 phase-11h).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackgroundPlace {
+    /// The session's chat sandbox.
+    ChatSandbox,
+    /// A plain dedicated shell on the daemon host; `escape` when it leaves
+    /// the chat sandbox, so it is asked through `sandbox_escape`.
+    DaemonHost { escape: bool },
+}
+
+/// The pure decision: with the chat sandbox off, the daemon host as always;
+/// with it on, the chat sandbox unless the call's `host` is a local
+/// spelling (`"localhost"`, `"local"`), which leaves it for this command.
+fn background_place(cfg: &crate::config::SandboxConfig, host_arg: Option<&str>) -> BackgroundPlace {
+    if !super::chat_sandbox::chat_sandbox_enabled(cfg) {
+        return BackgroundPlace::DaemonHost { escape: false };
+    }
+    if host_arg.is_some_and(crate::host::HostId::is_local_spelling) {
+        BackgroundPlace::DaemonHost { escape: true }
+    } else {
+        BackgroundPlace::ChatSandbox
+    }
+}
+
 /// The label the background command's approval panel is titled with, sent on
 /// the gate call so a `wait: false` command names where it will run: the
-/// chat sandbox's label (`agent@sbx-<chat_profile>:new`) when the chat
-/// sandbox is on, else the local label with `:new`. A chat `wait: false`
-/// always runs on the daemon host (`collect_terminal_tool_call` drops its
-/// `host`, and `start_approved` takes none), so there is no host label.
-fn background_gate_label() -> String {
+/// chat sandbox's label (`agent@sbx-<chat_profile>:new`) in the chat
+/// sandbox, else the local label with `:new`. A chat `wait: false` never
+/// runs on a configured host (`collect_terminal_tool_call` keeps only a
+/// local spelling), so there is no host label.
+fn background_gate_label(place: BackgroundPlace) -> String {
     let shell = Some("new");
     let cfg = crate::config::current().sandbox.clone();
-    if super::chat_sandbox::chat_sandbox_enabled(&cfg) {
+    if place == BackgroundPlace::ChatSandbox {
         return super::shell_label::profile_sandbox_label(&cfg, &cfg.chat_profile, shell);
     }
     super::shell_label::shell_where_label(
@@ -118,6 +145,7 @@ async fn start_approved<C>(
     shells: &crate::shell::ShellRegistry,
     sandboxes: &super::ghost_sandbox::SandboxState,
     bus: &Arc<crate::bus::Bus>,
+    sandboxed: bool,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -125,7 +153,6 @@ where
 {
     let owner = chat_owner(session_id);
     let max_per_owner = crate::config::current().shells.max_per_owner;
-    let sandboxed = chat_sandbox::chat_sandbox_enabled(&crate::config::current().sandbox);
     let started = if sandboxed {
         let r: anyhow::Result<(bg_shell::BackgroundStart, crate::shell::CommandHandle)> =
             super::client::with_keepalive_client(
@@ -256,6 +283,36 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// M52 phase-11h: a chat's `wait: false` with `host: "localhost"`
+    /// leaves the chat sandbox for a plain host shell, asked as an escape;
+    /// with `host` omitted it stays in the sandbox; with the chat sandbox
+    /// off it is the daemon host with no escape either way.
+    #[test]
+    fn a_background_localhost_command_leaves_the_chat_sandbox() {
+        use super::{BackgroundPlace, background_place};
+        let on = crate::config::SandboxConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            background_place(&on, Some("localhost")),
+            BackgroundPlace::DaemonHost { escape: true }
+        );
+        assert_eq!(background_place(&on, None), BackgroundPlace::ChatSandbox);
+        let off = crate::config::SandboxConfig {
+            chat: false,
+            ..on.clone()
+        };
+        assert_eq!(
+            background_place(&off, Some("localhost")),
+            BackgroundPlace::DaemonHost { escape: false }
+        );
+        assert_eq!(
+            background_place(&off, None),
+            BackgroundPlace::DaemonHost { escape: false }
+        );
+    }
+
     use super::*;
     use crate::ai::types::CallKind;
     use crate::config::Config;

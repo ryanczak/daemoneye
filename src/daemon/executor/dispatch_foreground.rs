@@ -222,7 +222,8 @@ where
             // parsed once. An *unconfigured* well-formed name is not refused
             // here; it classifies as `new_host` and is asked (06b), then
             // connects on approval using the bare name (06c).
-            let host = match resolve_host(host.as_deref()) {
+            let host_arg = host.as_deref();
+            let host = match resolve_host(host_arg) {
                 Ok(host) => host,
                 Err(msg) => return refuse_before_prompt(client, id, format!("Error: {msg}")).await,
             };
@@ -253,6 +254,7 @@ where
                 } = match dispatch_foreground_chat::pick_and_label(
                     shells,
                     &host,
+                    host_arg,
                     shell.as_deref(),
                     session_id,
                     cmd,

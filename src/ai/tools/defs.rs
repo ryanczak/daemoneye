@@ -122,8 +122,11 @@ pub static TOOLS: &[ToolDef] = &[
                 ty: ParamTy::Str,
                 required: false,
                 description: "Optional configured host (a [hosts.<name>] key, e.g. \"web01\") \
-                              to run the command on. Omitted or \"local\": the daemon host. \
-                              With host and no shell the command reuses this session's \
+                              to run the command on. Omitted: the chat sandbox when it is on, \
+                              else the daemon host. \"localhost\" or \"local\": the daemon \
+                              host itself, outside any sandbox — with the chat sandbox on it \
+                              is asked every time, so use it only for a command that needs \
+                              the daemon host. With host and no shell the command reuses this session's \
                               lowest-numbered open shell on that host, or opens one there; \
                               a shell id naming a shell on a **different** host is refused \
                               (the refusal names both hosts) rather than relocated — a \
