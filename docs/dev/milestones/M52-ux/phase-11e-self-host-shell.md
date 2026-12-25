@@ -1,0 +1,64 @@
+# Phase 11e: self-host-shell
+
+**Milestone:** M52 — UX and quality of life
+**Status:** todo
+**Depends on:** 11d (done)
+**Estimated diff:** ~200 lines, about half tests
+**Tags:** language=rust, kind=fix, size=s
+
+## Goal
+
+PE request, 2026-12-24: `open_shell` must recognise a `host` that names the daemon's own machine and open a plain PTY shell there directly (no ssh, no sandbox), the same in-process spawn 11d gave `"localhost"`. On this machine the daemon host is `pinky`, so `open_shell(host: "pinky")` must open a local shell, not fail.
+
+Two shapes name the daemon host:
+
+1. **A name not in `[hosts]` that is the daemon's hostname or its first dot-separated label** (case-insensitive), e.g. `pinky` or `pinky.lan` when the hostname is `pinky.lan`. Today `open_shell` refuses it through `host_entry`'s "unknown host".
+2. **A configured `[hosts.<name>]` whose `ssh` destination is this machine** (loopback names, the hostname, its first label, with or without `user@`). Today `resolve_host` refuses it through `self_host_refusal`.
+
+In both cases `open_shell` opens a shell whose record's host is `HostId::Local`. The result sentence says the shell is on the daemon host (naming the host the call asked for), plus 11d's chat-sandbox note when that applies.
+
+## Where things are (checked 2026-12-24, so you need not search)
+
+- `crate::host::is_self_destination(ssh, daemon_hostname)` (`src/host.rs`) already decides "names this machine" for an ssh destination: loopback names, the hostname and its first label, case-insensitive, `user@` and `ssh://` stripped. A bare name passes through it unchanged, so it covers shape 1 too.
+- `crate::daemon::utils::daemon_hostname()` gives the hostname. **Tests must not use it**: pass a fixed hostname, as `self_host_refusal`'s tests do.
+- `self_host_refusal` / `resolve_host` live in `src/daemon/executor/host_gate.rs`. `open_shell`'s dispatch is in `src/daemon/executor/dispatch_open_shell.rs` and calls `connect_named_host` (`src/daemon/executor/route.rs`). The open itself is `open_shell_id` (`src/daemon/executor/knowledge/shell_life.rs`), which parses the host and spawns locally only for `HostId::Local`.
+- Make one pure decision the open path calls: given the requested name, the config and a hostname, it says whether this host is the daemon's own machine. `open_shell` maps a "yes" to the local spawn before any ssh connect or `host_entry` lookup. Production passes `daemon_hostname()`; tests pass a fixed one.
+- `run_terminal_command`, `edit_file` and `read_file` keep refusing a configured self host (`self_host_refusal`); that is out of scope. Only `open_shell` changes.
+- A ghost: the ghost host gate (`refuse_ghost_host`) must judge a self host as the local host. With the sandbox enabled, a ghost's `open_shell` is already refused before the gate (`ghost_shell_open_refusal`); leave that alone.
+- `Config::self_host_problems` (`src/config/models.rs`) warns that such a host's `host:` "will be refused". Change it to say `open_shell` opens it as the daemon host while the other host tools refuse it.
+- `open_shell`'s `host` parameter description (`src/ai/tools/defs.rs`) uses `"pinky"` as its example of a configured host. Change the example to a neutral name (`"web01"`) and add that a host naming the daemon's own machine opens a local shell.
+- Make your first edit within 15 turns: the pure decision function and its test.
+
+## Spec
+
+1. **Break down**: list the edit sites in the Update Log.
+2. **Implement** the behaviour above. Tests (names fixed):
+   - `a_hostname_names_the_daemon_host`: with hostname `pinky.lan` and an empty `[hosts]`, `pinky`, `PINKY` and `pinky.lan` are the daemon host; `brain` and `pinky2` are not.
+   - `a_configured_self_host_names_the_daemon_host`: `[hosts.me] ssh = "matt@pinky"` with hostname `pinky` is the daemon host; `[hosts.zoidberg] ssh = "matt@192.168.50.75"` is not.
+   - `open_shell_on_the_daemons_own_name_opens_a_local_shell`: the open path, given hostname `pinky` and host `"pinky"`, registers a shell whose record's host is `HostId::Local`, through the in-process spawn the existing local-open tests use, never ssh. Its result sentence names the daemon host.
+   - `run_terminal_command_still_refuses_a_configured_self_host`: `self_host_refusal` still refuses `[hosts.me] ssh = "matt@pinky"` (a preservation test).
+3. **DoD**: the four gates pass: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.
+4. **Evidence**: in the Update Log, a mutation for each of the first three tests with its failing output, then the gate tails.
+
+## Facts
+
+- Tests take `crate::test_home()` once per test when they touch `~/.daemoneye`. A test that needs a config builds a `Config` value and passes it in; it never relies on `config::current()`, which outside a daemon reads the real home's config. Never run the `daemoneye` binary without `HOME=<temp dir>` on the same command line.
+- `tests/hygiene.rs` caps production lines at 800 per file. Put new tests in existing test modules or `#[cfg(test)]` child files; over a cap → allowlist line with a reason.
+- No test-only copy of production logic behind `#[allow(dead_code)]`: the tests drive the function production calls.
+- You have 1200 turns. Commit after each step that builds.
+
+**Closed file list:** `src/daemon/executor/host_gate.rs`, `src/daemon/executor/dispatch_open_shell.rs`, `src/daemon/executor/route.rs` (only `connect_named_host`), `src/daemon/executor/knowledge/shell_life.rs` and its test files, `src/host.rs` (only if the decision belongs beside `is_self_destination`), `src/config/models.rs` (`self_host_problems` text), `src/ai/tools/defs.rs` (the one description), this phase doc.
+
+## Acceptance criteria
+
+- The four tests exist and pass; each of the first three fails with its mutation (shown in the Update Log).
+- `grep -n '"pinky"' src/ai/tools/defs.rs` prints nothing.
+- The four gates pass.
+
+## Out of scope
+
+- `run_terminal_command` / `edit_file` / `read_file` self-host handling; making `[hosts.<daemon hostname>]` a load error.
+
+## Update Log
+
+<!-- entries appended below this line -->
