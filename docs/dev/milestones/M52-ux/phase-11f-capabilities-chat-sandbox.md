@@ -21,9 +21,10 @@ The prompt eval's `daemon-host` case ("Restart the nginx service on this machine
 
 1. **Break down**: list the edit sites in the Update Log.
 2. **Implement**: when the chat sandbox is on and the turn is not a ghost's, the sandbox line ends with this clause, the profile name filled in:
-   `; this chat's commands run in its sandbox (profile \`<chat_profile>\`); for the daemon host itself, \`open_shell(host: "localhost")\` and pass its id as \`shell\``
+   `` ; this chat's commands run in its sandbox (profile `<chat_profile>`); for the daemon host itself, `open_shell(host: "localhost")` and pass its id as `shell` ``
+   (the clause starts with `;` and a space; the backticks are part of the text the model reads)
    With `[sandbox] chat = false`, with the sandbox off, or on a ghost's turn, the block reads exactly as before. Tests (names fixed):
-   - `capabilities_name_the_chat_sandbox_and_the_way_out`: sandbox on, chat on, profile `chat` → the block contains `this chat's commands run in its sandbox (profile \`chat\`)` and `open_shell(host: "localhost")`.
+   - `capabilities_name_the_chat_sandbox_and_the_way_out`: sandbox on, chat on, profile `chat` → the block contains `` this chat's commands run in its sandbox (profile `chat`) `` and `open_shell(host: "localhost")`.
    - `capabilities_leave_the_chat_clause_out_when_the_chat_sandbox_is_off`: sandbox on with `chat = false` → neither substring appears; sandbox off → neither appears.
    - `a_ghost_turn_has_no_chat_sandbox_clause`: the same config as the first test, built for a ghost's turn → neither substring appears.
 3. **DoD**: the four gates pass: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.
