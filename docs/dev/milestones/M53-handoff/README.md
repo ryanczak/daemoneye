@@ -40,7 +40,9 @@ Most commands finish in under a second, and the model needs their output before 
 | Phase | Scope | Status |
 |---|---|---|
 | 01a | handoff-core ([phase-01a-handoff-core.md](phase-01a-handoff-core.md)): the hand-off point, the result text, the completion watcher on the same shell, `[shells] handoff_secs` | done (takeover after two stalls; escalated) |
-| 01b | handoff-visible: a handed-off run as a `bg:` line, in `top` / `status`, stoppable with `/stop`; the sudo and prompt paths | todo |
+| 01b1 | handoff-bg-line ([phase-01b1-handoff-bg-line.md](phase-01b1-handoff-bg-line.md)): a handed-off command as a `bg:` line (`InFlight.handed_off`, counted by `counters_for_session`) | todo |
+| 01b2 | handoff-stop: `/stop` on a handed-off command (its run id in the result, a stop watcher that sends Ctrl-C) | todo |
+| 01b3 | handoff-sudo: the sudo and credential-prompt paths hand off after the prompt exchange | todo |
 | 02 | handoff-tui: alternate-screen detection during a foreground wait, returning as an interactive launch | todo |
 | 03 | handoff-key: Ctrl-B in the chat, the new request, the running line's hint | todo |
 | 04 | prompt-and-docs: `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | todo |
