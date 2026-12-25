@@ -1,7 +1,7 @@
 # Phase 11i: escape-session-grant
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11h (done)
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=s
@@ -232,3 +232,11 @@ kill: (-723785): No such process
 **Commit:** 036ae1a574534c5f04e8368bc9f1c7cbf39730b1
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** none. Checked that the production escape request is whole-gate (`command_gate.rs`: `EscapeHatch => (SandboxEscape, None)`), so `[A]` covers the session. Independent re-run: fmt 0, clippy clean, `cargo test` all ok, no failure lines, no writes under the real `~/.daemoneye`.
