@@ -102,8 +102,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
     let capabilities_block = crate::daemon::capabilities::capabilities_block(
         ctx.config,
         ctx.mcp_servers,
-        crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(&ctx.config.sandbox)
-            && ctx.ghost_turn_limit.is_none(),
+        ctx.ghost_turn_limit.is_some(),
     );
 
     format!(
@@ -197,8 +196,7 @@ pub fn build_subsequent_turn_prompt_in(
     let capabilities_block = crate::daemon::capabilities::capabilities_block(
         ctx.config,
         ctx.mcp_servers,
-        crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(&ctx.config.sandbox)
-            && ctx.ghost_turn_limit.is_none(),
+        ctx.ghost_turn_limit.is_some(),
     );
 
     // Build session tags for dynamic memory retrieval.

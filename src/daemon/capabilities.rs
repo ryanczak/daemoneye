@@ -94,14 +94,16 @@ fn mcp_line(servers: &[McpServerStatus]) -> Option<String> {
 }
 
 /// The ambient `[CAPABILITIES]` block: the sandbox line always, the MCP
-/// line when a server is configured and not disabled. `in_chat_sandbox`
-/// is true when the turn's session is a chat with the chat sandbox on —
-/// never for a ghost's turn, whose commands do not use the chat sandbox.
+/// line when a server is configured and not disabled. The sandbox line
+/// names the chat sandbox when it is on and the turn is not a ghost's
+/// (`ghost`): a ghost's commands never use the chat sandbox.
 pub fn capabilities_block(
     config: &crate::config::Config,
     mcp_servers: &[McpServerStatus],
-    in_chat_sandbox: bool,
+    ghost: bool,
 ) -> String {
+    let in_chat_sandbox =
+        crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(&config.sandbox) && !ghost;
     let mut lines = vec![if config.sandbox.enabled {
         sandbox_line(config, in_chat_sandbox)
     } else {
@@ -186,7 +188,7 @@ mod tests {
         };
         assert!(sandbox.chat, "the default chat key is on");
         assert_eq!(sandbox.chat_profile, "chat");
-        let block = capabilities_block(&config_with(sandbox), &[], true);
+        let block = capabilities_block(&config_with(sandbox), &[], false);
         assert!(
             block.contains("this chat's commands run in its sandbox (profile `chat`)"),
             "{block}"
@@ -221,7 +223,11 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        let block = capabilities_block(&config_with(sandbox), &[], false);
+        assert!(
+            sandbox.chat,
+            "the chat sandbox is on: only the ghost flag leaves it out"
+        );
+        let block = capabilities_block(&config_with(sandbox), &[], true);
         assert!(!block.contains("this chat's commands"), "{block}");
         assert!(!block.contains("open_shell(host:"), "{block}");
     }
