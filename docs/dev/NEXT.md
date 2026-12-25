@@ -1,4 +1,7 @@
-**Active milestone:** none (M53 being drafted).
+**Active milestone:** M53 Hand-off
+([`README.md`](milestones/M53-handoff/README.md)), scoped 2026-12-25, target
+`2.25.0`, planning (behaviour awaiting the PE's confirmation). The
+software-factory milestone follows it.
 M52 UX and quality of life
 ([`README.md`](milestones/M52-ux/README.md)) closed 2026-12-25 as
 `2.24.0`.
