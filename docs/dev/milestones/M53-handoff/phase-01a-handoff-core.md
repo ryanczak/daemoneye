@@ -1,7 +1,7 @@
 # Phase 01a: handoff-core
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress
+**Status:** done
 **Depends on:** M52 (2.24.0)
 **Estimated diff:** ~300 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -97,3 +97,40 @@ code edit is the failing test.
 ### Notes for executor — 2026-12-25 (re-dispatch after a stall)
 
 The first run read for 191 turns and made no code edit (NoProgressStall). The facts it was looking for are now under **Facts**, and the Spec gives a step order whose first edit is the small config key. Begin there.
+
+### Update — 2026-12-25 (takeover by the architect)
+
+Both executor runs ended `hard_fail` (NoProgressStall): the first at turn 191 with no code edit, the refined re-dispatch at turn 115 after step (a), the config key (9796f72a, kept). Taken over directly.
+
+**What was built**
+- `src/daemon/executor/handoff.rs` (new):
+  - `HandOff`; `handoff_for` / `handoff_in` (the decision); `handoff_text` and `tail_lines` (pure).
+  - `run_in_shell_handing_off`: `run_in_shell_with_prompts` plus a hand-off.
+  - `run_plain_or_hand_off` (the plain run moved here from `shell_exec`) and the private `run_or_hand_off`, which starts the command with `spawn_command` and races its outcome against `handoff.after`. On the hand-off it hands the `CommandHandle` to `bg_shell::await_and_notify` after a `RunStarted` record, keeps `in_flight` set, and returns the masked last 20 screen rows.
+- `shell_exec.rs`: `run_in_shell_core` takes `handoff: Option<HandOff>` (`None` from the existing wrappers). Its plain branch is one call into `handoff`, and `finish_run` is `pub(super)`. The file fell to 779 lines, so its allowlist line is removed.
+- `dispatch_foreground.rs`: `ApprovedRun.handoff`, built by `handoff_for(&config, timeout_secs, is_ghost, &ctx)`. Both the local run (host or chat sandbox) and the named-host run go through `run_in_shell_handing_off`.
+
+**Paths covered:** the plain foreground run, local, in the chat sandbox and on a configured host. The sudo path and `interactive` are unchanged (01b takes sudo). A turn cancelled before the hand-off drops the run as today.
+
+**Deviation from the closed list:** `src/daemon/session.rs`, `src/daemon/server/chat_presence.rs` and `src/daemon/session/presence.rs` gained `InteractiveSession.chat_attached`. It is set at attach (`attach_brief_for`) and cleared at the last detach (`record_chat_detach`). The session entry could not tell a chat from `daemoneye ask`: both are interactive entries, and the presence registry is not in the executor's `SessionCtx`. The approved behaviour keeps `ask` on today's path, and this flag is what makes that possible.
+
+**Tests:** `a_long_foreground_command_is_handed_off`, `a_quick_foreground_command_is_unchanged`, `a_call_without_a_chat_is_not_handed_off`, `handoff_secs_zero_keeps_the_old_timeout`, `handoff_secs_defaults_to_fifteen`, `the_handoff_text_names_the_shell_and_the_screen` (handoff_tests.rs), and `a_chat_attach_marks_the_session_and_its_detach_clears_it` (chat_presence.rs).
+
+**Mutations** (each failed its test; the file was restored after each):
+- the hand-off never fires (sleep 3600) → `a_long_foreground_command_is_handed_off` FAILED
+- the watcher never polled (`let _ = (await_and_notify(…))`) → `a_long_foreground_command_is_handed_off` FAILED (no notice)
+- the attached check removed → `a_call_without_a_chat_is_not_handed_off` FAILED
+- `handoff_secs == 0` ignored → `handoff_secs_zero_keeps_the_old_timeout` FAILED
+- the attach mark removed → `a_chat_attach_marks_the_session_and_its_detach_clears_it` FAILED
+
+The first and fourth were re-run after the final refactor and still fail.
+
+**Gates:** fmt 0; build 0 warnings; clippy clean; `cargo test` all ok (lib 5098 passed), no failure lines. The files under the real `~/.daemoneye` that changed after the run's marker all date from 13:52–13:59: the PE's 2.24.0 install, the daemon restart and the PE's own chat. None came from the tests.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** escalated
+- **Bounces:** none (two hard fails → takeover)
+- **Executor:** GLM-5.3-Flash (stalled twice; kept its config-key commit); implemented by Claude Code (direct)
+- **Scope deviations:** `chat_attached` on the session (see above)
+- **Calibration:** a phase that threads a new value through an existing call chain (dispatch → shell_exec → client) stalls GLM even with the step order and the facts written out. Take such phases over directly, or split each layer into its own phase with a red test of its own.

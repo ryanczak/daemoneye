@@ -39,7 +39,7 @@ Most commands finish in under a second, and the model needs their output before 
 
 | Phase | Scope | Status |
 |---|---|---|
-| 01a | handoff-core ([phase-01a-handoff-core.md](phase-01a-handoff-core.md)): the hand-off point, the result text, the completion watcher on the same shell, `[shells] handoff_secs` | in-progress |
+| 01a | handoff-core ([phase-01a-handoff-core.md](phase-01a-handoff-core.md)): the hand-off point, the result text, the completion watcher on the same shell, `[shells] handoff_secs` | done (takeover after two stalls; escalated) |
 | 01b | handoff-visible: a handed-off run as a `bg:` line, in `top` / `status`, stoppable with `/stop`; the sudo and prompt paths | todo |
 | 02 | handoff-tui: alternate-screen detection during a foreground wait, returning as an interactive launch | todo |
 | 03 | handoff-key: Ctrl-B in the chat, the new request, the running line's hint | todo |
