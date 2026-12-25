@@ -1,7 +1,7 @@
 # Phase 11i: escape-session-grant
 
 **Milestone:** M52 — UX and quality of life
-**Status:** in-progress
+**Status:** review
 **Depends on:** 11h (done)
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=s
@@ -101,3 +101,134 @@ New rule for `sandbox_escape` only:
 - `cargo build` — `Finished 'dev' profile [unoptimized + debuginfo] target(s)`, no warnings.
 - `cargo clippy --all-targets --all-features -- -D warnings` — `Finished` clean.
 - `cargo test` — lib `test result: ok. 5091 passed; 0 failed; 10 ignored`, every integration binary ok (doc_truth 14, hygiene 16, layering 13, …), `FAILED` count 0.
+
+### Update — 2026-12-25 06:20 (complete, server-authored)
+
+**Summary:** **Summary.** Phase 11i is implemented: a person's `[A]` on a `sandbox_escape` prompt now records a whole-gate session grant that covers later escapes in that session (`decide()` returns `Allow(Session)` via a new `Gate::session_grantable_floor()` predicate — true only for `SandboxEscape` — checked before the floor's ask), while `new_hosts` and `restart` stay ungrantable floor gates, YOLO never skips the escape, `set_override(SandboxEscape, …)` is still refused as `Refusal::Floor`, and `[approvals] sandbox_escape = "allow"` remains a load error. `session_offer()` offers `"this session"` on the escape prompt alone, so the existing `Session`-answer recording path picks it up, and `/approvals revoke sandbox_escape` removes it like any grant. Docs updated in the escape-grant sentences only (README panel/floor/sandbox sections, CLAUDE.md, architecture.md, `YOLO_WARNING`). All four fixed-name tests exist and pass; both mutations were run and restored — disabling the `decide()` branch failed `an_escape_grant_covers_later_escapes` (`left: Ask { floor: true }`, `right: Allow(Session)`) and reverting `session_offer` failed `the_escape_prompt_offers_this_session` (`left: None`, `right: Some("this session")`), both quoted in the phase doc's end-to-end Update Log entry.
+
+**Notes for review.** The four gates pass: `cargo fmt --all` clean, build with zero warnings, clippy `-D warnings` clean, `cargo test` all green (lib 5091 passed / 0 failed / 10 ignored; doc_truth 14, hygiene 16, layering 13). One adaptation beyond the phase doc's edit-site list: the existing `gate_tests` table test `the_floor_is_always_asked` asserted `SandboxEscape` grants are refused — I moved that expectation into the new fixed-name tests and left the preservation assertions for the other two floor gates. Committed as `036ae1a5`; working tree clean; phase doc status left at `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.04s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.23.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.48s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-18fc87e51bdb2e18)
+kill: (723083): No such process
+kill: (-723785): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-cff0f9e5260f922c)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-48c1a192096e7df7)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-095a92576ad26f65)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-03e20ff8c05bea01)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-a03404aa81ef5dc8)
+     Running tests/integration.rs (target/debug/deps/integration-25fdf8b314e603b8)
+     Running tests/isolation.rs (target/debug/deps/isolation-bdf61a054ebc6edb)
+     Running tests/layering.rs (target/debug/deps/layering-bfceaff733606642)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-cb877fd054c8d19e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-8fc12a3552b72f82)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-ca3fac84c9778c79)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d1cb637b23d6cd97)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7380c873c13ca188)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-533b2745b95735d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-d250f94a95f2e5b2)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -2
+- `README.md` — +5 -3
+- `docs/architecture.md` — +2 -1
+- `docs/dev/milestones/M52-ux/README.md` — +1 -1
+- `docs/dev/milestones/M52-ux/phase-11i-escape-session-grant.md` — +44 -1
+- `src/daemon/approval/ask.rs` — +8 -2
+- `src/daemon/approval/ask_tests.rs` — +30 -0
+- `src/daemon/approval/command.rs` — +2 -1
+- `src/daemon/approval/gate.rs` — +35 -17
+- `src/daemon/approval/gate_tests.rs` — +65 -10
+
+**Commit:** 036ae1a574534c5f04e8368bc9f1c7cbf39730b1
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).

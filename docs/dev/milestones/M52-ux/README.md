@@ -192,7 +192,7 @@ The phases are a plan. Each is drafted against the tree its predecessors leave. 
 | 11f | capabilities-chat-sandbox ([phase-11f-capabilities-chat-sandbox.md](phase-11f-capabilities-chat-sandbox.md)): the `[CAPABILITIES]` block says this chat's commands run in its sandbox and how to reach the daemon host (prompt eval `daemon-host` 0/3, 2026-12-24) | done      |
 | 11g | chat-sandbox-failure-note ([phase-11g-chat-sandbox-failure-note.md](phase-11g-chat-sandbox-failure-note.md)): a foreground command that fails in the chat sandbox names the way to the daemon host (prompt eval `daemon-host` still 0/3 after 11f, 2026-12-24) | done      |
 | 11h | per-command-routing ([phase-11h-per-command-routing.md](phase-11h-per-command-routing.md)): with the chat sandbox on, `run_terminal_command(host: "localhost")` runs one command on the daemon host (asked), an omitted host stays in the sandbox; prompt, note and eval follow (PE live check 2026-12-24) | done (takeover by the architect after a stall; escalated) |
-| 11i | escape-session-grant ([phase-11i-escape-session-grant.md](phase-11i-escape-session-grant.md)): `[A]pprove for this session` on the sandbox-escape prompt; YOLO, overrides and config `allow` still never skip it (PE 2026-12-25) | in-progress |
+| 11i | escape-session-grant ([phase-11i-escape-session-grant.md](phase-11i-escape-session-grant.md)): `[A]pprove for this session` on the sandbox-escape prompt; YOLO, overrides and config `allow` still never skip it (PE 2026-12-25) | review      |
 | 11 | live-close ([phase-11-live-close.md](phase-11-live-close.md)): the live session, the eval against the baseline, and the 2.24.0 release | in-progress |
 
 ## Notes
