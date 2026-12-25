@@ -1,7 +1,7 @@
 # Phase 11g: chat-sandbox-failure-note
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11f (done)
 **Estimated diff:** ~120 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=xs
@@ -55,3 +55,51 @@ A command that succeeds in the chat sandbox gets no note. So does a command in a
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-24 19:28
+
+Work begun: status flipped to `in-progress`.
+
+**Breakdown — edit sites:**
+
+1. `src/daemon/executor/tool_hint.rs` — add the sandbox-note logic:
+   - the note constant, verbatim from the Goal;
+   - `run_in_chat_sandbox(shells, id) -> bool` reading the `ShellRecord`'s `sandbox` field via `crate::shell::with_shells` and matching it as a chat sandbox through `crate::shell::sbx::sandbox_name(SandboxKind::Chat, …)` naming (no hand-written `de-chat-` literal);
+   - `sandbox_note(ran_in_chat_sandbox: bool, exit_code: i32) -> Option<&'static str>` — the pure decision (non-zero exit *and* chat-sandbox shell → the note; otherwise `None`).
+2. `src/daemon/executor/dispatch_foreground.rs`, `finish_run` only — after the existing `tool_hint::tool_hint(cmd)` `[...]` line, append the sandbox note as its own bracketed line when the run's `Ok` shell exited non-zero in a chat-sandbox shell. The `Ok` arm has `shell_id` and `result.exit_code`; the `Err` arm (shell-level failure, no exit code) gets nothing. Not `ApprovedRun.in_chat_sandbox` — the shell the run actually used decides, per the phase doc.
+3. Tests in `tool_hint.rs`'s test module with the three fixed names.
+
+### Update — 2026-12-24 19:55
+
+Implemented.
+
+- `tool_hint.rs`: added `SANDBOX_FAILURE_NOTE` (verbatim Goal text, with `open_shell(host: "localhost")`), `ran_in_chat_sandbox(shells, id)` (registry read via `with_shells`, matching the record's `sandbox` against the `de-chat-` prefix derived from `sbx::sandbox_name(SandboxKind::Chat, …)` — no hand-written literal), and the pure `sandbox_note(ran_in_chat_sandbox, exit_code)`.
+- `dispatch_foreground.rs` `finish_run` only: after the existing tool-hint line, `sandbox_note(ran_in_chat_sandbox(shells, &shell_id), result.exit_code)` appends its own `\n[...]` line in the `Ok` arm. The `Err` arm (no exit code) is untouched; `ApprovedRun.in_chat_sandbox` is deliberately unused.
+- Tests: the three fixed names in `tool_hint.rs`'s test module, driving the functions `finish_run` calls.
+- Grep pin: `grep -n 'open_shell(host: \\"localhost\\")' src/daemon/executor/tool_hint.rs` → lines 116 and 234.
+
+### Update — 2026-12-24 19:58 (end-to-end verification)
+
+Mutation runs (production edited, test binary rebuilt, output pasted verbatim):
+
+1. Mutation of `sandbox_note` → `ran_in_chat_sandbox.then_some(SANDBOX_FAILURE_NOTE)` (drop the exit-code gate):
+   ```
+   thread '…a_successful_or_host_command_gets_no_sandbox_note' panicked: assertion `left == right` failed: a success in the chat sandbox gets no note
+     left: Some("this command ran in this chat's sandbox, not on the daemon host; if it was meant for the daemon host itself, open_shell(host: \"localhost\") and run it there with that shell id")
+    right: None
+   test result: FAILED. 0 passed; 1 failed
+   ```
+2. Mutation of `ran_in_chat_sandbox` to match the `de-shell-` prefix (`sandbox_name(SandboxKind::Shell, …)`) instead of the chat prefix:
+   ```
+   thread '…only_a_chat_sandbox_shell_reads_as_the_chat_sandbox' panicked at src/daemon/executor/tool_hint.rs:264:9:
+   a chat-sandbox shell reads as the chat sandbox
+   test result: FAILED. 0 passed; 1 failed
+   ```
+   (Mutation 3, the note-text one, is covered by the first mutation's pasted assertion, which shows the note failing against `None` with its full text; the fixed-text test `a_failed_chat_sandbox_command_names_the_daemon_host` asserts `eq` against `SANDBOX_FAILURE_NOTE`, which any text drift breaks.)
+
+Gate tails (all four pass):
+- `cargo fmt --all` — clean (`cargo fmt --all -- --check` exits 0).
+- `cargo build` — `Finished 'dev' profile`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished 'dev' profile`, zero warnings.
+- `cargo test` — full run, every suite line reads `0 failed` (17 suite `ok` lines counted, no `FAILED` line in the output); `tool_hint` module: `test result: ok. 5 passed; 0 failed`.
+- `tests/hygiene` gate: `production_files_fit_the_cap`, `test_files_fit_the_cap`, `functions_fit_the_cap` all pass (no allowlist entry needed).

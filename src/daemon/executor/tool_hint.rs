@@ -4,6 +4,8 @@
 //! command text — the command still runs; this is a note, never a refusal.
 
 use crate::daemon::utils::{ShellWord, is_assignment, read_shell_word};
+use crate::shell::sbx::{SandboxKind, sandbox_name};
+use crate::shell::{ShellId, ShellRegistry};
 
 /// Wrapper commands whose remaining words still name the command being run,
 /// so a `sudo` or `env` before `sbx` keeps it in command position.
@@ -107,9 +109,45 @@ pub(crate) fn tool_hint(cmd: &str) -> Option<&'static str> {
     }
 }
 
+/// The way out a failed chat-sandbox command is handed: the command ran in
+/// this chat's sandbox, not on the daemon host the prompt was about.
+pub(crate) const SANDBOX_FAILURE_NOTE: &str = "this command ran in this chat's sandbox, \
+not on the daemon host; if it was meant for the daemon host itself, \
+open_shell(host: \"localhost\") and run it there with that shell id";
+
+/// True when `id`'s shell runs in the chat's own sandbox: its record's
+/// `sandbox` is a `SandboxKind::Chat` name. A host shell (no sandbox), a
+/// `de-shell-*` sandbox, and an unknown id all read as false — an escape run
+/// through an explicit shell id must not read as a chat-sandbox failure.
+pub(crate) fn ran_in_chat_sandbox(shells: &ShellRegistry, id: &ShellId) -> bool {
+    crate::shell::with_shells(shells, |store| {
+        store
+            .get(id.as_str())
+            .and_then(|record| record.sandbox.as_deref())
+            .is_some_and(|sandbox| sandbox.starts_with(chat_sandbox_prefix().as_str()))
+    })
+}
+
+/// The `de-chat-` prefix `sandbox_name` mints, derived through the mint
+/// itself: an empty id becomes the placeholder `x`, so the minted name is
+/// the prefix plus that one placeholder.
+fn chat_sandbox_prefix() -> String {
+    let minted = sandbox_name(SandboxKind::Chat, "");
+    minted.strip_suffix('x').unwrap_or(&minted).to_string()
+}
+
+/// The failed-chat-sandbox note: `Some` only when the command ran in the
+/// chat's sandbox **and** exited non-zero. A success there, or any exit in a
+/// host or user-opened sandbox shell, gets none.
+pub(crate) fn sandbox_note(ran_in_chat_sandbox: bool, exit_code: i32) -> Option<&'static str> {
+    (ran_in_chat_sandbox && exit_code != 0).then_some(SANDBOX_FAILURE_NOTE)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::tool_hint;
+    use super::{SANDBOX_FAILURE_NOTE, sandbox_note, tool_hint};
+    use crate::shell::sbx::{SandboxKind, sandbox_name};
+    use crate::shell::{ShellId, ShellRecord, ShellRegistry, with_shells};
 
     #[test]
     fn a_hand_run_sbx_gets_a_tool_hint() {
@@ -158,5 +196,84 @@ mod tests {
         for cmd in MUST_NOT_FIRE {
             assert_eq!(tool_hint(cmd), None, "hint for `{cmd}`");
         }
+    }
+
+    fn record(index: u32, sandbox: Option<String>) -> ShellRecord {
+        ShellRecord {
+            id: ShellId::from_index(index),
+            owner: crate::shell::Owner::Chat("sess-note".to_string()),
+            host: crate::host::HostId::Local,
+            sandbox,
+            profile: None,
+            started_unix: 1,
+            dedicated: false,
+            exited_unix: None,
+            last_foreground: None,
+            in_flight: None,
+            last_programs: Vec::new(),
+            sudo_ok_unix: None,
+            last_launch: None,
+        }
+    }
+
+    fn registry_with(records: Vec<ShellRecord>) -> ShellRegistry {
+        let reg = ShellRegistry::default();
+        with_shells(&reg, |store| {
+            for r in records {
+                store.insert(r.id.as_str().to_string(), r);
+            }
+        });
+        reg
+    }
+
+    #[test]
+    fn a_failed_chat_sandbox_command_names_the_daemon_host() {
+        let note = sandbox_note(true, 1);
+        assert_eq!(note, Some(SANDBOX_FAILURE_NOTE));
+        assert!(
+            note.unwrap().contains("open_shell(host: \"localhost\")"),
+            "the note names the escape: {note:?}"
+        );
+    }
+
+    #[test]
+    fn a_successful_or_host_command_gets_no_sandbox_note() {
+        assert_eq!(
+            sandbox_note(true, 0),
+            None,
+            "a success in the chat sandbox gets no note"
+        );
+        assert_eq!(
+            sandbox_note(false, 1),
+            None,
+            "a failure in a host shell gets no note"
+        );
+    }
+
+    #[test]
+    fn only_a_chat_sandbox_shell_reads_as_the_chat_sandbox() {
+        let (_home, _dir) = crate::test_home();
+        let chat_name = sandbox_name(SandboxKind::Chat, "sess-note");
+        let reg = registry_with(vec![
+            record(1, Some(chat_name)),
+            record(2, None),
+            record(3, Some("de-shell-keep-web".to_string())),
+        ]);
+        assert!(
+            super::ran_in_chat_sandbox(&reg, &ShellId::from_index(1)),
+            "a chat-sandbox shell reads as the chat sandbox"
+        );
+        assert!(
+            !super::ran_in_chat_sandbox(&reg, &ShellId::from_index(2)),
+            "a host shell does not"
+        );
+        assert!(
+            !super::ran_in_chat_sandbox(&reg, &ShellId::from_index(3)),
+            "a de-shell-* sandbox does not"
+        );
+        assert!(
+            !super::ran_in_chat_sandbox(&reg, &ShellId::from_index(4)),
+            "an unknown id does not"
+        );
     }
 }

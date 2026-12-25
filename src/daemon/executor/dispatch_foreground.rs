@@ -567,6 +567,13 @@ where
                 Some(hint) => format!("{text}\n[{hint}]"),
                 None => text,
             };
+            let text = match tool_hint::sandbox_note(
+                tool_hint::ran_in_chat_sandbox(shells, &shell_id),
+                result.exit_code,
+            ) {
+                Some(note) => format!("{text}\n[{note}]"),
+                None => text,
+            };
             let text = with_shell_line(&text, shell_id.as_str(), *interactive);
             crate::daemon::stats::finish_command(cmd_id, result.exit_code);
             client
