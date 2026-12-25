@@ -68,4 +68,11 @@ M52's exit criteria are checked live in a throwaway HOME, the prompt eval re-run
 8. *nit* — the chat banner and the README title still read "Agentic Operator".
 9. *doc, fixed here* — the README's "Live output" bullet still described the tail 03c2 removed; it now describes the timed running row.
 
-**Not checked live** (PE checks, real sbx): the chat sandbox and its `**.` allow-list patterns (`sbx policy log`), `max_memory` refusing a create, the `<user>@sbx-<profile>:sN` labels.
+**Not checked l**Not checked live** (PE checks, real sbx): the chat sandbox and its `**.` allow-list patterns (`sbx policy log`), `max_memory` refusing a create, the `<user>@sbx-<profile>:sN` labels.
+
+### Update — 2026-12-25 (after the fix phases)
+
+- **Routing (PE, live):** after `cargo install` and `daemoneye restart` with 11h and 11i, the PE confirmed that routing works: ordinary commands stay in the chat sandbox, a daemon-host command goes to `host: "localhost"` and is asked through the escape, and `[A]` grants it for the session.
+- **Prompt eval on GLM** (`prompt-eval/m52-11i-glm.json`): 48/54 (89%) against 11f's 42/48 (88%). daemon-host went 0/3 → 3/3; the new sandbox-default and codex-sandbox cases are each 3/3. Dips: sandbox-port 2/3 and shell-screen 1/3, both from a look-first call. schedule stays 0/3.
+- **Live sbx contract** (sbx v0.57.0): `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored` → `test result: ok. 2 passed`.
+
