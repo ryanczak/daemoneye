@@ -1,7 +1,7 @@
 # Phase 11f: capabilities-chat-sandbox
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11e (done)
 **Estimated diff:** ~80 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=xs
@@ -229,3 +229,18 @@ kill: (-469792): No such process
 **Commit:** e065ba53fe4b48ab530ea07057994396500078e5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review fix — 2026-12-25 (Claude Code, direct)
+
+- The decision "chat sandbox on and not a ghost's turn" lived in `prompt.rs`, and two tests passed a literal `false`, so dropping the ghost check or the chat check there passed every test. `capabilities_block` now takes `ghost: bool` and computes `chat_sandbox_enabled(&config.sandbox) && !ghost` itself. Both builders pass `ctx.ghost_turn_limit.is_some()`.
+- Mutations: dropping `&& !ghost` → `a_ghost_turn_has_no_chat_sandbox_clause` FAILED; `config.sandbox.enabled && !ghost` (the chat key ignored) → `capabilities_leave_the_chat_clause_out_when_the_chat_sandbox_is_off` FAILED.
+
+Gates: fmt 0, clippy clean, `cargo test` all ok, zero failure lines, no writes under the real `~/.daemoneye`.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** approved_after_1
+- **Bounces:** one review fix, taken over directly (the decision was untested where it lived)
+- **Executor:** GLM-5.3-Flash; review fix by Claude Code (direct)
+- **Scope deviations:** none
+- **Calibration:** when a spec says "the block stays pure, pass what it needs", say which decision the function owns. Otherwise the decision goes to the caller and the tests pass it as a literal.
