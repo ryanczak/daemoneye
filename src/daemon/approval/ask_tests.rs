@@ -772,3 +772,33 @@ fn no_human_in_a_session_names_the_chat_override() {
         "the chat refusal keeps the config setting: {text}"
     );
 }
+
+/// The escape prompt offers `this session`; the other floor prompts offer
+/// nothing. Pure `session_offer` cases, driven through the same helper the
+/// prompt path calls.
+#[test]
+fn the_escape_prompt_offers_this_session() {
+    let escape = call(Gate::SandboxEscape, None, None, true);
+    assert_eq!(
+        super::session_offer(&escape, true),
+        Some("this session".to_string()),
+        "a floor escape ask offers the session grant"
+    );
+
+    for gate in [Gate::NewHosts, Gate::Restart] {
+        let floor_call = call(gate, None, None, true);
+        assert_eq!(
+            super::session_offer(&floor_call, true),
+            None,
+            "{} still offers nothing",
+            gate.key()
+        );
+    }
+
+    let scoped_escape = call(Gate::SandboxEscape, Some("sbx-1"), None, true);
+    assert_eq!(
+        super::session_offer(&scoped_escape, true),
+        Some("sbx-1".to_string()),
+        "a scoped escape ask offers its scope"
+    );
+}

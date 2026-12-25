@@ -172,9 +172,15 @@ fn deny_text(call: &GateCall) -> String {
 
 /// The `[A]` label the prompt offers: "this session" for a whole-gate
 /// request, else the scope. `None` when the gate offers no grant — not
-/// `grantable()`, or a floor ask.
+/// `grantable()`, a floor ask other than the sandbox escape (whose prompt
+/// offers a session grant), or a floor ask of a gate that is not
+/// grantable at all.
 fn session_offer(call: &GateCall, floor: bool) -> Option<String> {
-    if floor || !call.request.gate.grantable() {
+    let gate = call.request.gate;
+    if floor && !gate.session_grantable_floor() {
+        return None;
+    }
+    if !gate.grantable() {
         return None;
     }
     Some(

@@ -10,7 +10,8 @@ use crate::ipc::ApprovalState;
 
 /// What YOLO still asks or refuses even while it is on.
 pub const YOLO_WARNING: &str = "YOLO auto-approves every grantable gate, but still asks: \
-     the floor (restart, new_hosts, sandbox_escape), credential prompts, and any \
+     the floor (restart, new_hosts, sandbox_escape — a person's [A] on an escape \
+     grants it for the session), credential prompts, and any \
      [approvals] config change — and every gate set to \"deny\" is still refused.";
 
 /// The chat loop's one-line version: at most 80 characters with the `⚠ `

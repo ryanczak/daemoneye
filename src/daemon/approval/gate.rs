@@ -133,30 +133,42 @@ impl Gate {
         }
     }
 
-    /// One of the three floor gates: never granted, overridden or YOLO'd,
-    /// always asked unless the config denies it.
+    /// One of the three floor gates: never overridden or YOLO'd, always
+    /// asked unless the config denies it — or, for the one gate
+    /// [`Gate::session_grantable_floor`] names, already granted for the
+    /// session.
     pub fn is_floor(self) -> bool {
         matches!(self, Gate::NewHosts | Gate::SandboxEscape | Gate::Restart)
     }
 
+    /// The one floor gate a person's `[A]` may grant for the session: the
+    /// sandbox escape. The prompt still asks every session; a grant covers
+    /// only that session's later escapes, and YOLO, an override and a
+    /// config `allow` never skip the gate.
+    pub fn session_grantable_floor(self) -> bool {
+        self == Gate::SandboxEscape
+    }
+
     /// False for the gates whose README `[A]` scope is "none" — a grant of
     /// the whole gate would approve something no single prompt asked about.
+    /// The sandbox escape is a floor gate but grants for the session, via
+    /// [`Gate::session_grantable_floor`].
     pub fn grantable(self) -> bool {
-        !matches!(
-            self,
-            Gate::UserShell
-                | Gate::NewHosts
-                | Gate::SandboxEscape
-                | Gate::SudoFileEdits
-                | Gate::SandboxRuns
-                | Gate::SandboxChanges
-                | Gate::Fit
-                | Gate::Skills
-                | Gate::Kits
-                | Gate::Config
-                | Gate::Restart
-                | Gate::Prompts
-        )
+        self.session_grantable_floor()
+            || !matches!(
+                self,
+                Gate::UserShell
+                    | Gate::NewHosts
+                    | Gate::SudoFileEdits
+                    | Gate::SandboxRuns
+                    | Gate::SandboxChanges
+                    | Gate::Fit
+                    | Gate::Skills
+                    | Gate::Kits
+                    | Gate::Config
+                    | Gate::Restart
+                    | Gate::Prompts
+            )
     }
 }
 
@@ -399,6 +411,12 @@ pub fn decide(cfg: &ApprovalsConfig, session: &SessionGrants, req: &GateRequest)
     let on_floor = gate.is_floor()
         || (gate == Gate::Config && req.key_paths.iter().any(|p| touches_approvals(p)));
     if on_floor {
+        // The one session-grantable floor gate a person granted for the
+        // session is allowed before the floor's ask; the grant is refused
+        // anywhere but a person's `[A]`, and `deny` already returned.
+        if gate.session_grantable_floor() && session.covers(gate, req.scope.as_deref()) {
+            return Decision::Allow(AllowSource::Session);
+        }
         return Decision::Ask {
             floor: true,
             not_safe: None,

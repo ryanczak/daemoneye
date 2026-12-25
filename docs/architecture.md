@@ -490,7 +490,8 @@ improvement.
   built-in one uses the proxy network allowing exactly `deb.debian.org`,
   `dhi.io`, `github.com`, `**.github.com` and
   `**.githubusercontent.com`. A command aimed at a host shell leaves the
-  sandbox only through the `sandbox_escape` floor gate. Shells are labelled
+  sandbox only through the `sandbox_escape` floor gate. A person's `[A]`
+  on that prompt grants it for the session. Shells are labelled
   where they run, `<user>@sbx-<profile>:sN` for a sandbox and
   `user@host:sN` for a host, in the approval panel, the chat history and
   `top`.

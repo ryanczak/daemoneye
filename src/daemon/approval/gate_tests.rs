@@ -74,7 +74,6 @@ fn every_gate_is_named_by_its_config_key() {
         vec![
             "user_shell",
             "new_hosts",
-            "sandbox_escape",
             "sudo_file_edits",
             "sandbox_runs",
             "sandbox_changes",
@@ -158,8 +157,8 @@ fn deny_beats_every_session_setting() {
     assert_eq!(refusal, Refusal::ConfigDenies(Gate::Mcp));
 }
 
-/// The floor is never granted, overridden or YOLO'd — but a floor gate the
-/// config denies is still denied.
+/// The floor is never overridden or YOLO'd — but a floor gate the config
+/// denies is still denied.
 #[test]
 fn the_floor_is_always_asked() {
     for gate in [Gate::NewHosts, Gate::SandboxEscape, Gate::Restart] {
@@ -198,13 +197,11 @@ fn the_floor_is_always_asked() {
     );
 
     let mut session = SessionGrants::default();
-    for gate in [Gate::NewHosts, Gate::SandboxEscape, Gate::Restart] {
-        let refusal = session.grant(gate, Some("h".to_string())).unwrap_err();
-        assert!(
-            refusal == Refusal::NotGrantable(gate) || refusal == Refusal::Floor(gate),
-            "{} grant: {refusal}",
-            gate.key()
-        );
+    let refusal = session
+        .grant(Gate::NewHosts, Some("h".to_string()))
+        .unwrap_err();
+    assert_eq!(refusal, Refusal::NotGrantable(Gate::NewHosts));
+    for gate in [Gate::NewHosts, Gate::Restart] {
         let cfg = ApprovalsConfig::default();
         let refusal = session
             .set_override(&cfg, gate, Override::Allow)
@@ -578,4 +575,62 @@ fn the_prompts_gate_defaults_to_ask_and_is_never_granted() {
         decide(&cfg, &session, &GateRequest::new(Gate::Prompts)),
         Decision::Deny
     );
+}
+
+/// An `[A]` on the sandbox-escape prompt grants the gate for the session:
+/// later escapes are allowed as a session allow, without a prompt, while
+/// the other floor gates still ask. YOLO and an override never cover it.
+#[test]
+fn an_escape_grant_covers_later_escapes() {
+    let cfg = cfg_with(Gate::SandboxEscape, ApprovalMode::Ask);
+    let mut session = SessionGrants::default();
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::SandboxEscape)),
+        ask(true),
+        "the first escape asks, on the floor"
+    );
+
+    session
+        .grant(Gate::SandboxEscape, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::SandboxEscape)),
+        allow(AllowSource::Session),
+        "the session grant covers the later escapes"
+    );
+
+    let other = cfg_with(Gate::NewHosts, ApprovalMode::Ask);
+    assert_eq!(
+        decide(&other, &session, &GateRequest::new(Gate::NewHosts)),
+        ask(true),
+        "a NewHosts request in the same session still asks"
+    );
+}
+
+/// YOLO never covers the sandbox-escape floor: with YOLO on and no grant,
+/// an escape asks.
+#[test]
+fn yolo_still_asks_for_an_escape() {
+    let mut cfg = cfg_with(Gate::SandboxEscape, ApprovalMode::Ask);
+    cfg.yolo = true;
+    let mut session = SessionGrants::default();
+    session.set_yolo(true);
+    assert_eq!(
+        decide(&cfg, &session, &GateRequest::new(Gate::SandboxEscape)),
+        ask(true),
+        "YOLO does not skip the escape"
+    );
+}
+
+/// A session override of the sandbox escape is refused, as for any floor
+/// gate.
+#[test]
+fn an_escape_override_is_still_refused() {
+    let cfg = ApprovalsConfig::default();
+    let mut session = SessionGrants::default();
+    let refusal = session
+        .set_override(&cfg, Gate::SandboxEscape, Override::Allow)
+        .unwrap_err();
+    assert_eq!(refusal, Refusal::Floor(Gate::SandboxEscape));
+    assert!(refusal.to_string().contains("sandbox_escape"), "{refusal}");
 }

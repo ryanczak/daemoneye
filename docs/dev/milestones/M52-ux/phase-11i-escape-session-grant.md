@@ -1,7 +1,7 @@
 # Phase 11i: escape-session-grant
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11h (done)
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=s
@@ -58,3 +58,46 @@ New rule for `sandbox_escape` only:
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-24 21:41 (started)
+
+**Breakdown — edit sites:**
+
+- `src/daemon/approval/gate.rs`:
+  - add one predicate `session_grantable_floor()` (named for "a floor gate a person may grant for the session"), true only for `SandboxEscape`;
+  - `grantable()` keeps `SandboxEscape` out (a whole-gate `grant` of it stays refused at `/approvals`-style call sites? No — see below);
+  - `SessionGrants::grant` must accept `SandboxEscape` (the `[A]` path records a whole-gate grant);
+  - `decide()` checks the predicate *before* the floor ask: a covering session grant of a session-grantable floor gate allows (`AllowSource::Session`) before the floor ask.
+- `src/daemon/approval/ask.rs`: `session_offer()` returns `Some("this session")` for a floor `SandboxEscape` ask via the predicate; other floor gates keep `None`. The `Session`-answer grant recording already keys off the offer.
+- `src/daemon/approval/gate_tests.rs`: the fixed-name tests `an_escape_grant_covers_later_escapes`, `yolo_still_asks_for_an_escape`, `an_escape_override_is_still_refused`; existing floor/non-grantable table tests updated for the escape's new status.
+- `src/daemon/approval/ask_tests.rs`: `the_escape_prompt_offers_this_session` (via `session_offer` through the panel frame); existing floor-offer expectations for `new_hosts`/`restart` unchanged.
+- `src/daemon/approval/command.rs` (text only), `README.md`, `CLAUDE.md`, `docs/architecture.md`: only the sentences saying the escape is never granted.
+### Update — 2026-12-24 22:20 (end-to-end verification)
+
+**Mutations (production code broken, test run against the mutated tree, then restored):**
+
+1. `decide()`: the escape-grant branch disabled (`if false && gate.session_grantable_floor() …`) →
+   `an_escape_grant_covers_later_escapes` fails:
+   ```
+   thread 'daemon::approval::gate::tests::an_escape_grant_covers_later_escapes' panicked at src/daemon/approval/gate_tests.rs:596:5:
+   assertion `left == right` failed: the session grant covers the later escapes
+     left: Ask { floor: true, not_safe: None }
+    right: Allow(Session)
+   ```
+   Restored; `cargo test --lib an_escape_grant` → `1 passed`.
+
+2. `session_offer()`: the escape offer dropped (`if floor { return None; }`, the old behaviour) →
+   `the_escape_prompt_offers_this_session` fails:
+   ```
+   thread 'daemon::approval::gate::tests::the_escape_prompt_offers_this_session' panicked at src/daemon/approval/ask_tests.rs:782:5:
+   assertion `left == right` failed: a floor escape ask offers the session grant
+     left: None
+    right: Some("this session")
+   ```
+   Restored; `cargo test --lib the_escape_prompt_offers_this_session` → `1 passed`.
+
+**Gate tails:**
+
+- `cargo fmt --all` — clean (ran before staging).
+- `cargo build` — `Finished 'dev' profile [unoptimized + debuginfo] target(s)`, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished` clean.
+- `cargo test` — lib `test result: ok. 5091 passed; 0 failed; 10 ignored`, every integration binary ok (doc_truth 14, hygiene 16, layering 13, …), `FAILED` count 0.

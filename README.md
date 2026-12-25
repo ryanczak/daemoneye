@@ -201,7 +201,7 @@ The AI doesn't just suggest — it acts. Every tool that can change something pa
 **The panel.** It is titled with the gate and where the call runs (`user@host:s3` for a command). It shows what the call will do, then `[Y]es / [A]pprove for <scope> / [N]o`:
 
 - **`[Y]es`** — run this one call.
-- **`[A]pprove for <scope>`** — offered where a session grant makes sense, and named by what it covers: a script or runbook by name, a schedule by operation, a ghost spawn by runbook, an MCP tool as `server/tool`, a remote command by host. Gates whose calls are each different never offer it: `user_shell`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config`, `prompts` and the floor gates.
+- **`[A]pprove for <scope>`** — offered where a session grant makes sense, and named by what it covers: a script or runbook by name, a schedule by operation, a ghost spawn by runbook, an MCP tool as `server/tool`, a remote command by host, and the sandbox escape for this session (each later escape in the session runs without asking; `/approvals revoke sandbox_escape` removes it). Gates whose calls are each different never offer it: `user_shell`, `sudo_file_edits`, `sandbox_runs`, `sandbox_changes`, `fit`, `skills`, `kits`, `config`, `prompts`, and the floor gates `new_hosts` and `restart`.
 - **`[N]o`** — refuse. Type a message instead to redirect the AI mid-stream.
 
 A call that edits shows its diff in the panel: green `+`, red `-`, cyan `@@` hunk headers, and a `+A -R` summary. A long diff is clipped at 80 rows, and `ctrl+o` opens all of it in the transcript viewer. A floor gate's panel says it is always asked. A command the safe classifier would not pass says why.
@@ -272,7 +272,7 @@ The legacy boolean form (`scripts = true`) still loads, with a warning naming th
 
 Every decision that does not ask writes an `approval` event to the event log, naming the gate, the tool, the outcome (`allow`, `deny` or `refused`) and why. A call nobody can answer — `ask --raw` with no terminal — is refused, never approved by default. Ghost Shells are not on this gate: a ghost's commands are judged by its runbook's `GhostPolicy` and its agent's tool policy, as before.
 
-**The floor.** `new_hosts`, `sandbox_escape` and `restart`, and any `config` edit that touches `[approvals]`, are always asked. No config `allow`, session grant, override or YOLO covers them; only `deny` refuses them. Credential prompts (a sudo password, `set_config_secret`'s value) are always asked too.
+**The floor.** `new_hosts`, `sandbox_escape` and `restart`, and any `config` edit that touches `[approvals]`, are always asked — no config `allow`, override or YOLO covers them, and only `deny` refuses them. One exception: a person's `[A]` on a `sandbox_escape` prompt grants it for the session, and later escapes in that session run without asking (see *The panel* above). Credential prompts (a sudo password, `set_config_secret`'s value) are always asked too.
 
 **YOLO.** YOLO auto-approves every call that would otherwise be asked, except the floor, credential prompts and any gate set to `deny`. It is off by default, and it is visible whenever it is on:
 
@@ -348,7 +348,9 @@ With it:
   your own, the built-in one uses the proxy network and allows exactly
   `deb.debian.org`, `dhi.io`, `github.com`, `**.github.com` and
   `**.githubusercontent.com`. A command aimed at a host shell leaves the
-  sandbox only through the `sandbox_escape` gate, which is always asked.
+  sandbox only through the `sandbox_escape` gate, which is always asked —
+  though a person's `[A]` grants it for the session (see
+  *Collaborative Execution & Safety*).
   Shells are labelled where they run: `<user>@sbx-<profile>:sN` in a
   sandbox, `user@host:sN` on a host — in the approval panel, the chat
   history and `top`. A sandbox no shell has used for 600 s is removed.
