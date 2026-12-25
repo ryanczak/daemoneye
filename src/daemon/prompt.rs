@@ -99,8 +99,12 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
     let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(shells, ctx.config);
-    let capabilities_block =
-        crate::daemon::capabilities::capabilities_block(ctx.config, ctx.mcp_servers);
+    let capabilities_block = crate::daemon::capabilities::capabilities_block(
+        ctx.config,
+        ctx.mcp_servers,
+        crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(&ctx.config.sandbox)
+            && ctx.ghost_turn_limit.is_none(),
+    );
 
     format!(
         "## Host Context\n```\n{sys_ctx}\n```\n\n\
@@ -190,8 +194,12 @@ pub fn build_subsequent_turn_prompt_in(
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
     let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(shells, ctx.config);
-    let capabilities_block =
-        crate::daemon::capabilities::capabilities_block(ctx.config, ctx.mcp_servers);
+    let capabilities_block = crate::daemon::capabilities::capabilities_block(
+        ctx.config,
+        ctx.mcp_servers,
+        crate::daemon::executor::chat_sandbox::chat_sandbox_enabled(&ctx.config.sandbox)
+            && ctx.ghost_turn_limit.is_none(),
+    );
 
     // Build session tags for dynamic memory retrieval.
     let recent_keywords: Vec<String> = ctx

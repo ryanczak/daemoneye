@@ -1,7 +1,7 @@
 # Phase 11f: capabilities-chat-sandbox
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11e (done)
 **Estimated diff:** ~80 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=xs
@@ -52,3 +52,22 @@ The prompt eval's `daemon-host` case ("Restart the nginx service on this machine
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-25 02:45
+
+Started.
+
+**Breakdown (edit sites):**
+
+1. `src/daemon/capabilities.rs` — the failing tests (first edit), then
+   `sandbox_line` gains the chat-sandbox clause and `capabilities_block`
+   takes a `chat_sandbox: bool` argument (the ghost discriminator) so the
+   block stays pure over its inputs; the predicate
+   `chat_sandbox::chat_sandbox_enabled` is called by the callers.
+2. `src/daemon/prompt.rs` — the two turn builders
+   (`build_system_prompt` and the refresh builder) pass
+   `Some(ghost_turn_limit).is_none()`-shaped chat/ghost flag:
+   `chat_sandbox::chat_sandbox_enabled(&config.sandbox) && ghost_turn_limit.is_none()`.
+3. Tests in the same files per the spec's fixed names.
+
+Then the four gates, mutations, and commits per step.

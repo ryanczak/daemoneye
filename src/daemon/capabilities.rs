@@ -18,8 +18,10 @@ fn profile_kind(profile: &SandboxProfile) -> &'static str {
 }
 
 /// The sandbox sentence: profiles and the script profile, then the tools to use. At most 12 profiles are listed by name;
-/// more are counted.
-fn sandbox_line(config: &crate::config::Config) -> String {
+/// more are counted. `in_chat_sandbox` is true when this chat's own
+/// commands run in the chat sandbox — the block then also names the way
+/// out to the daemon host.
+fn sandbox_line(config: &crate::config::Config, in_chat_sandbox: bool) -> String {
     let sandbox = &config.sandbox;
     let mut names: Vec<&String> = sandbox.profile.keys().collect();
     names.sort();
@@ -43,6 +45,14 @@ fn sandbox_line(config: &crate::config::Config) -> String {
         "; use `open_shell` with `sandbox`, `run_sandbox`, `inspect_sandbox`, \
          `list_sandboxes`, `stop_sandbox` and `remove_sandbox` — not `sbx` in a shell",
     );
+    if in_chat_sandbox {
+        line.push_str(&format!(
+            "; this chat's commands run in its sandbox (profile `{}`); \
+             for the daemon host itself, `open_shell(host: \"localhost\")` \
+             and pass its id as `shell`",
+            sandbox.chat_profile
+        ));
+    }
     line
 }
 
@@ -84,13 +94,16 @@ fn mcp_line(servers: &[McpServerStatus]) -> Option<String> {
 }
 
 /// The ambient `[CAPABILITIES]` block: the sandbox line always, the MCP
-/// line when a server is configured and not disabled.
+/// line when a server is configured and not disabled. `in_chat_sandbox`
+/// is true when the turn's session is a chat with the chat sandbox on —
+/// never for a ghost's turn, whose commands do not use the chat sandbox.
 pub fn capabilities_block(
     config: &crate::config::Config,
     mcp_servers: &[McpServerStatus],
+    in_chat_sandbox: bool,
 ) -> String {
     let mut lines = vec![if config.sandbox.enabled {
-        sandbox_line(config)
+        sandbox_line(config, in_chat_sandbox)
     } else {
         sandbox_off_line().to_string()
     }];
@@ -149,7 +162,7 @@ mod tests {
             },
         );
         sandbox.script_profile = Some("beta".into());
-        let block = capabilities_block(&config_with(sandbox), &[]);
+        let block = capabilities_block(&config_with(sandbox), &[], false);
         assert!(block.contains("[CAPABILITIES]"), "{block}");
         assert!(
             block.find("alpha").unwrap() < block.find("beta").unwrap(),
@@ -166,6 +179,54 @@ mod tests {
     }
 
     #[test]
+    fn capabilities_name_the_chat_sandbox_and_the_way_out() {
+        let sandbox = SandboxConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(sandbox.chat, "the default chat key is on");
+        assert_eq!(sandbox.chat_profile, "chat");
+        let block = capabilities_block(&config_with(sandbox), &[], true);
+        assert!(
+            block.contains("this chat's commands run in its sandbox (profile `chat`)"),
+            "{block}"
+        );
+        assert!(block.contains("open_shell(host: \"localhost\")"), "{block}");
+        assert!(block.contains("pass its id as `shell`"), "{block}");
+    }
+
+    #[test]
+    fn capabilities_leave_the_chat_clause_out_when_the_chat_sandbox_is_off() {
+        let chat = SandboxConfig {
+            enabled: true,
+            chat: false,
+            ..Default::default()
+        };
+        let block = capabilities_block(&config_with(chat), &[], false);
+        assert!(!block.contains("this chat's commands"), "{block}");
+        assert!(!block.contains("open_shell(host:"), "{block}");
+
+        let off = SandboxConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let block = capabilities_block(&config_with(off), &[], false);
+        assert!(!block.contains("this chat's commands"), "{block}");
+        assert!(!block.contains("open_shell(host:"), "{block}");
+    }
+
+    #[test]
+    fn a_ghost_turn_has_no_chat_sandbox_clause() {
+        let sandbox = SandboxConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let block = capabilities_block(&config_with(sandbox), &[], false);
+        assert!(!block.contains("this chat's commands"), "{block}");
+        assert!(!block.contains("open_shell(host:"), "{block}");
+    }
+
+    #[test]
     fn capabilities_say_when_the_sandbox_is_off() {
         let mut sandbox = SandboxConfig {
             enabled: false,
@@ -174,7 +235,7 @@ mod tests {
         sandbox
             .profile
             .insert("alpha".into(), SandboxProfile::default());
-        let block = capabilities_block(&config_with(sandbox), &[]);
+        let block = capabilities_block(&config_with(sandbox), &[], false);
         assert!(block.contains("off"), "{block}");
         assert!(block.contains("sandbox.enabled"), "{block}");
         assert!(!block.contains("alpha"), "{block}");
@@ -201,13 +262,13 @@ mod tests {
             status("b", McpServerState::Connecting),
             status("c", McpServerState::Disabled),
         ];
-        let block = capabilities_block(&config_with(sandbox), &servers);
+        let block = capabilities_block(&config_with(sandbox), &servers, false);
         assert!(block.contains("a (connected, 2 tools"), "{block}");
         assert!(block.contains("mcp:a"), "{block}");
         assert!(block.contains("b (connecting)"), "{block}");
         assert!(!block.contains("c ("), "{block}");
 
-        let quiet = capabilities_block(&config_with(SandboxConfig::default()), &[]);
+        let quiet = capabilities_block(&config_with(SandboxConfig::default()), &[], false);
         assert!(!quiet.contains("MCP"), "{quiet}");
     }
 }
