@@ -52,6 +52,15 @@ pub struct ShellsConfig {
     /// Columns of the PTY every production spawn opens. Default: 120.
     #[serde(default = "default_shells_cols")]
     pub cols: u16,
+    /// How long a foreground `run_terminal_command` in an interactive chat may
+    /// keep the turn waiting before the command is handed off instead: the
+    /// call returns at once with a still-running notice and the command keeps
+    /// running in the session's shell, its result arriving later as a
+    /// completion notice. The call's own `timeout_secs` wins when given.
+    /// `0` turns the hand-off off. Default: 15.
+    #[serde(default = "default_shells_handoff_secs")]
+    #[schemars(extend("x-reload" = "live"))]
+    pub handoff_secs: u32,
 }
 
 /// Default per-owner concurrent shell cap (5).
@@ -99,6 +108,11 @@ fn default_shells_cols() -> u16 {
     120
 }
 
+/// Default foreground hand-off point (15 s). 0 = no hand-off.
+fn default_shells_handoff_secs() -> u32 {
+    15
+}
+
 impl Default for ShellsConfig {
     fn default() -> Self {
         Self {
@@ -111,6 +125,7 @@ impl Default for ShellsConfig {
             scrollback_lines: default_shells_scrollback_lines(),
             rows: default_shells_rows(),
             cols: default_shells_cols(),
+            handoff_secs: default_shells_handoff_secs(),
         }
     }
 }
