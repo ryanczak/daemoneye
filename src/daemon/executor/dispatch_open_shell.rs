@@ -230,7 +230,7 @@ where
                     break 'arm Ok(ToolCallOutcome::Result(r));
                 }
                 if let Some(policy) = ghost_policy.as_ref() {
-                    let asked = match resolve_host(host.as_deref()) {
+                    let asked = match resolve_host_for_self_open(host.as_deref()) {
                         Ok(parsed) => parsed,
                         Err(msg) => {
                             break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
@@ -239,6 +239,26 @@ where
                     if let Some(msg) = refuse_ghost_host(policy, &asked, "open_shell", session_id) {
                         break 'arm Ok(ToolCallOutcome::Result(msg));
                     }
+                }
+                // A self host (M52 phase-11e) spawns here: the open's own
+                // decision lands `HostId::Local` — no ssh connect first.
+                if matches!(
+                    resolve_host_for_self_open(host.as_deref()),
+                    Ok(crate::host::HostId::Local)
+                ) && host
+                    .as_deref()
+                    .is_some_and(|h| !crate::host::HostId::is_local_spelling(h))
+                {
+                    return Ok(ToolCallOutcome::Result(
+                        knowledge::open_shell(
+                            shells,
+                            &call_owner(is_ghost, session_id),
+                            host.as_deref(),
+                            *rows,
+                            *cols,
+                        )
+                        .await,
+                    ));
                 }
                 if let Err(msg) =
                     connect_named_host(host.as_deref(), is_ghost, call.id(), client).await

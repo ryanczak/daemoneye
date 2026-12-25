@@ -1763,6 +1763,38 @@ async fn open_shell_localhost_opens_a_local_shell() {
     }
 }
 
+/// The daemon's own machine (M52 phase-11e): `open_shell_id` given a host
+/// that names it — a bare name spelling the hostname, not configured —
+/// registers a shell whose record carries `HostId::Local`, spawned through
+/// the same in-process host the no-host and `localhost` forms use — never
+/// ssh, never a `[hosts]` lookup. The result sentence says the shell is on
+/// the daemon host.
+#[tokio::test]
+async fn open_shell_on_the_daemons_own_name_opens_a_local_shell() {
+    let (_home, dir) = crate::test_home();
+    std::fs::write(
+        dir.path().join(".daemoneye/etc/config.toml"),
+        "[models.default]\nprovider = \"ollama\"\n",
+    )
+    .expect("write config");
+    let reg = ShellRegistry::default();
+    let (id, host, _size) =
+        open_shell_id(&reg, &Owner::Chat("self".into()), Some("pinky"), None, None)
+            .await
+            .expect("the daemon host's own name must open a local shell");
+    assert_eq!(
+        host,
+        crate::host::HostId::Local,
+        "the daemon host's own name lands on the implicit local host"
+    );
+    let record_host = with_shells(&reg, |store| store.get(id.as_str()).map(|r| r.host.clone()));
+    assert_eq!(
+        record_host,
+        Some(crate::host::HostId::Local),
+        "the record must be stamped local for the daemon host's own name"
+    );
+}
+
 /// With the chat sandbox on, a daemon-host shell's sentence names the
 /// escape: this shell is outside the sandbox, `shell: "<id>"` runs there and
 /// asks the user every time. With it off the sentence reads as before —

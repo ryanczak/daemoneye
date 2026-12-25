@@ -115,6 +115,29 @@ pub async fn open_shell_id(
             .await
         }
         crate::host::HostId::Named(name) => {
+            // A host that names the daemon's own machine — by hostname or by
+            // a configured entry whose ssh destination is this machine — is
+            // the local spawn, before any ssh connect or `host_entry`
+            // lookup: there is nothing to ssh to (M52 phase-11e). The
+            // record keeps `HostId::Local`, so the result sentence says the
+            // shell is on the daemon host and carries the escape note —
+            // the same `Local` path 11d gave `localhost`.
+            if crate::host::is_self_host(
+                name,
+                &config.hosts,
+                &crate::daemon::utils::daemon_hostname(),
+            ) {
+                return open_shell_with_id(
+                    reg,
+                    caller,
+                    crate::host::HostId::Local,
+                    max_per_owner,
+                    SHELL_READY_TIMEOUT,
+                    move |id| spawn_in_process_host_sized(id, size),
+                )
+                .await
+                .map(|id| (id, crate::host::HostId::Local, size));
+            }
             // `host_entry` resolves before the spawn on purpose: its refusals
             // (unknown host, empty destination) must reach the model as their
             // own sentences. Routing them through `open_shell_error` would
@@ -237,10 +260,6 @@ where
 /// daemon-host shell is told apart from the chat's sandboxed shells: running
 /// in it leaves the sandbox and asks the user every time.
 fn opened_shell_sentence(id: &ShellId, host: &crate::host::HostId, size: (u16, u16)) -> String {
-    // The local sentence is byte-identical to the pre-host one (`HostId` has
-    // no printable form); a named host is appended so the model can see where
-    // the shell landed and address follow-up work there. The size clause
-    // names the real geometry after the host clause, before the `Note:`.
     let opened_on = match host {
         crate::host::HostId::Local => String::new(),
         crate::host::HostId::Named(name) => format!(" It is on host {name}."),

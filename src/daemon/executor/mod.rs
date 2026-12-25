@@ -32,7 +32,9 @@ pub(crate) mod host_gate;
 // The gate's two public pieces are reachable as `super::…` for this
 // module's children (`ghost_exec.rs`, `knowledge/ghost.rs`) and through
 // their `use super::*` globs for the dispatch arms.
-pub(crate) use host_gate::{ghost_host_refusal, refuse_ghost_host, resolve_host};
+pub(crate) use host_gate::{
+    ghost_host_refusal, refuse_ghost_host, resolve_host, resolve_host_for_self_open,
+};
 pub(crate) mod knowledge;
 #[cfg(test)]
 mod mutation_events_tests;

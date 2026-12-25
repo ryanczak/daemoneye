@@ -162,6 +162,24 @@ pub fn is_self_destination(ssh: &str, daemon_hostname: &str) -> bool {
     host.eq_ignore_ascii_case(daemon_hostname) || host.eq_ignore_ascii_case(first_label)
 }
 
+/// Pure decision: does a `host:` **name** the machine running the daemon?
+/// A bare name passes through [`is_self_destination`] unchanged, so one
+/// predicate covers both shapes a self host arrives in: a name not in
+/// `[hosts]` that spells the daemon hostname or its first dot-separated
+/// label (`pinky`, `pinky.lan` for hostname `pinky.lan`), and the `ssh`
+/// destination of the `[hosts.<name>]` entry it names. Production passes
+/// `daemon_hostname()`; tests pass a fixed one.
+pub fn is_self_host(
+    name: &str,
+    hosts: &std::collections::HashMap<String, HostEntry>,
+    daemon_hostname: &str,
+) -> bool {
+    if let Some(entry) = hosts.get(name) {
+        return is_self_destination(&entry.ssh, daemon_hostname);
+    }
+    is_self_destination(name, daemon_hostname)
+}
+
 /// How a runbook's `ssh_target` maps onto `[hosts]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SshTargetResolution {
@@ -736,6 +754,59 @@ mod tests {
             &ghost[ghost.len() - 4..ghost.len() - 2],
             &["-o".to_string(), "BatchMode=yes".to_string()],
             "BatchMode sits before the `--`, where ssh still reads it as an option: {ghost:?}"
+        );
+    }
+
+    // ── is_self_host (M52 phase-11e) ─────────────────────────────────────────
+
+    fn cfg_hosts(entries: &[(&str, &str)]) -> std::collections::HashMap<String, HostEntry> {
+        entries
+            .iter()
+            .map(|(name, ssh)| {
+                (
+                    name.to_string(),
+                    HostEntry {
+                        ssh: ssh.to_string(),
+                        ..HostEntry::default()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Shape 1: a name not in `[hosts]` that spells the daemon hostname or
+    /// its first dot-separated label, any case, is the daemon host; a
+    /// different name and a near-miss are not.
+    #[test]
+    fn a_hostname_names_the_daemon_host() {
+        let hosts = cfg_hosts(&[]);
+        for name in ["pinky", "PINKY", "pinky.lan"] {
+            assert!(
+                is_self_host(name, &hosts, "pinky.lan"),
+                "{name:?} must name the daemon host `pinky.lan`"
+            );
+        }
+        for name in ["brain", "pinky2"] {
+            assert!(
+                !is_self_host(name, &hosts, "pinky.lan"),
+                "{name:?} is not the daemon host `pinky.lan`"
+            );
+        }
+    }
+
+    /// Shape 2: a configured `[hosts.<name>]` entry whose `ssh` destination
+    /// is this machine (with or without `user@`) names the daemon host; a
+    /// configured entry aimed elsewhere does not.
+    #[test]
+    fn a_configured_self_host_names_the_daemon_host() {
+        let hosts = cfg_hosts(&[("me", "matt@pinky"), ("zoidberg", "matt@192.168.50.75")]);
+        assert!(
+            is_self_host("me", &hosts, "pinky"),
+            "[hosts.me] ssh = \"matt@pinky\" names the daemon host `pinky`"
+        );
+        assert!(
+            !is_self_host("zoidberg", &hosts, "pinky"),
+            "[hosts.zoidberg] ssh is another machine's address"
         );
     }
 }

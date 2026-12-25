@@ -1115,9 +1115,10 @@ fn self_host_problems_names_the_entry_that_is_this_machine() {
     let p = &problems[0];
     assert!(p.contains("[hosts.selfish]"), "names the entry: {p}");
     assert!(p.contains("pinky"), "names the ssh value and the host: {p}");
+    assert!(p.contains("open_shell opens"), "open_shell opens it: {p}");
     assert!(
-        p.contains("will be refused"),
-        "tells the operator the consequence: {p}"
+        p.contains("refuse it"),
+        "the other host tools refuse it: {p}"
     );
 }
 

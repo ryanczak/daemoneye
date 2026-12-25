@@ -1,7 +1,7 @@
 # Phase 11e: self-host-shell
 
 **Milestone:** M52 — UX and quality of life
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 11d (done)
 **Estimated diff:** ~200 lines, about half tests
 **Tags:** language=rust, kind=fix, size=s
@@ -62,3 +62,52 @@ In both cases `open_shell` opens a shell whose record's host is `HostId::Local`.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-25 00:03 (started)
+
+Work begun on Phase 11e: self-host-shell. Status flipped to in-progress.
+### Update — 2026-12-25 00:15 (breakdown)
+
+Edit sites, in order:
+
+1. `src/host.rs` — the pure decision, beside `is_self_destination`:
+   `is_self_host(name_or_ssh, cfg, daemon_hostname) -> bool`, true when the
+   name (shape 1: a name not in `[hosts]`) or the `[hosts.<name>] ssh`
+   destination it names (shape 2) passes `is_self_destination`. Tests here
+   (`a_hostname_names_the_daemon_host`, `a_configured_self_host_names_the_daemon_host`).
+2. `src/daemon/executor/knowledge/shell_life.rs` — `open_shell_id`: before
+   the `HostId::Named` arm's `host_entry` lookup, ask the decision with the
+   name verbatim; a "yes" maps to the `HostId::Local` spawn and the result
+   sentence names the daemon host. Test `open_shell_on_the_daemons_own_name_opens_a_local_shell`
+   (uses the same in-process spawn the 11d `open_shell_localhost_opens_a_local_shell`
+   test drives, via `open_shell_id` with a config written under the test
+   HOME — production reads `config::current()` there).
+3. `src/daemon/executor/host_gate.rs` — `resolve_host`'s `self_host_refusal`
+   call stays for the other arms; `open_shell`'s arm never reaches it (its
+   dispatch calls `connect_named_host` then `knowledge::open_shell`, and the
+   local mapping happens inside `open_shell_id` before any connect). But
+   `open_shell`'s arm calls `resolve_host` for the ghost gate first — that
+   call must not refuse a self host: the arm's `resolve_host` path must pass
+   self hosts through for `open_shell` only. Concretely: `refuse_ghost_host`
+   must judge a self host as `HostId::Local` (the ghost's `hosts:` list
+   names it, or the list is empty). Preservation test
+   `run_terminal_command_still_refuses_a_configured_self_host` goes in
+   `host_gate.rs`'s tests (`self_host_refusal` still refuses).
+4. `src/config/models.rs` — `self_host_problems` text: `open_shell` opens it
+   as the daemon host; the other host tools refuse it.
+5. `src/ai/tools/defs.rs` — the four `host` descriptions: `"pinky"` →
+   `"web01"`; `open_shell`'s gains the "a host naming the daemon's own
+   machine opens a local shell" sentence.
+6. `src/daemon/executor/dispatch_open_shell.rs` — the arm's ghost gate: the
+   self-host spelling resolves to `HostId::Local` before `refuse_ghost_host`,
+   and `connect_named_host` must not fire for a self host (it would ssh to
+   itself). Cleanest: resolve the requested name once at the top of the arm
+   through a helper that maps a self host to `HostId::Local` (config +
+   hostname), then feed that resolved id to the ghost gate, skip
+   `connect_named_host` for `HostId::Local`, and pass the **original**
+   argument to `open_shell` (whose own decision lands the local spawn) — no:
+   pass the resolved id's spelling. Decision made during implementation; the
+   dispatch arm is the wiring point.
+
+Hygiene: `shell_life.rs` and its test files sit near the caps; the phase
+doc's closed list allows edits there. `dispatch_open_shell.rs` and
+`host_gate.rs` are both under the 800 production cap today.

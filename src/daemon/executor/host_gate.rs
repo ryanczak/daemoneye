@@ -33,6 +33,35 @@ pub(crate) fn resolve_host(host: Option<&str>) -> Result<crate::host::HostId, St
     }
 }
 
+/// The gate's host resolution for the arms whose `open` path maps a self
+/// host to the local spawn itself (M52 phase-11e: `open_shell`): identical
+/// to [`resolve_host`] except that a name spelling the daemon's own machine
+/// resolves to [`crate::host::HostId::Local`] instead of being refused —
+/// the gate must judge it as the local host, and the run must not ssh to
+/// itself. The local spawn and its sentence are `open_shell`'s own decision.
+pub(crate) fn resolve_host_for_self_open(
+    host: Option<&str>,
+) -> Result<crate::host::HostId, String> {
+    let parsed = match host {
+        None => Ok(crate::host::HostId::Local),
+        Some(name) => crate::host::HostId::parse(name).map_err(|e| format!("Error: {e}")),
+    };
+    match parsed {
+        Ok(crate::host::HostId::Named(name)) => {
+            if crate::host::is_self_host(
+                &name,
+                &crate::config::current().hosts,
+                &crate::daemon::utils::daemon_hostname(),
+            ) {
+                Ok(crate::host::HostId::Local)
+            } else {
+                Ok(crate::host::HostId::Named(name))
+            }
+        }
+        other => other,
+    }
+}
+
 /// The sentence a configured `[hosts.<name>]` entry whose `ssh` names the
 /// daemon's own machine reads instead of an ssh hop to itself. `None` for
 /// `HostId::Local`, for a name the config does not hold, and for a
@@ -110,7 +139,72 @@ pub(crate) fn refuse_ghost_host(
 
 #[cfg(test)]
 mod tests {
-    use super::{ghost_host_refusal, resolve_host, self_host_refusal};
+    use super::{ghost_host_refusal, resolve_host, resolve_host_for_self_open, self_host_refusal};
+
+    /// M52 phase-11e preservation: `self_host_refusal` — the check the
+    /// `run_terminal_command` / `edit_file` / `read_file` arms go through —
+    /// still refuses a configured `[hosts.<name>]` entry whose `ssh`
+    /// destination names the daemon's own machine, while `open_shell` opens
+    /// that same host locally.
+    #[test]
+    fn run_terminal_command_still_refuses_a_configured_self_host() {
+        let cfg: crate::config::Config =
+            toml::from_str("[hosts.me]\nssh = \"matt@pinky\"\n").expect("a valid one-host config");
+        let msg = self_host_refusal(&crate::host::HostId::Named("me".to_string()), &cfg, "pinky")
+            .expect("the run-command gate still refuses a configured self host");
+        assert!(
+            msg.contains("me"),
+            "the refusal names the host the call asked for: {msg}"
+        );
+    }
+
+    /// M52 phase-11e: the open path's resolution maps a self host to
+    /// `HostId::Local` — the ghost gate judges it as the local host and the
+    /// run never sshes to itself. A remote name passes through untouched.
+    /// `resolve_host_for_self_open` reads `config::current()` (uninstalled:
+    /// the real HOME's file), so the config is written under a test HOME
+    /// and the hostname is pinned through it — the entry's `ssh`
+    /// destination is this machine's real hostname.
+    #[test]
+    fn a_self_host_resolves_local_for_the_open_path() {
+        let (_guard, _home) = crate::test_home();
+        let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        crate::config::Config::ensure_dirs().ok();
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            format!("[hosts.me]\nssh = \"matt@{hostname}\"\n"),
+        )
+        .expect("write config.toml");
+        let resolved =
+            resolve_host_for_self_open(Some("me")).expect("a self host resolves for the open");
+        assert_eq!(
+            resolved,
+            crate::host::HostId::Local,
+            "a configured self host is the local spawn"
+        );
+        let bare = resolve_host_for_self_open(Some(&hostname))
+            .expect("a bare spelling of the hostname resolves for the open");
+        assert_eq!(
+            bare,
+            crate::host::HostId::Local,
+            "a bare name spelling the daemon hostname is the local spawn"
+        );
+        std::fs::remove_file(crate::config::etc_dir().join("config.toml"))
+            .expect("clear the config");
+        let remote =
+            resolve_host_for_self_open(Some("web01")).expect("a remote name resolves named");
+        assert_eq!(
+            remote,
+            crate::host::HostId::Named("web01".to_string()),
+            "a remote name passes through untouched"
+        );
+        assert_eq!(
+            resolve_host_for_self_open(None).expect("omitted is local"),
+            crate::host::HostId::Local
+        );
+    }
 
     // ── resolve_foreground_host ordering (M21 phase-06c) ────────────────────
 

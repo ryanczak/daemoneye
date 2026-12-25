@@ -121,7 +121,7 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "host",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Optional configured host (a [hosts.<name>] key, e.g. \"pinky\") \
+                description: "Optional configured host (a [hosts.<name>] key, e.g. \"web01\") \
                               to run the command on. Omitted or \"local\": the daemon host. \
                               With host and no shell the command reuses this session's \
                               lowest-numbered open shell on that host, or opens one there; \
@@ -402,7 +402,7 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "host",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Optional configured host (a [hosts.<name>] key, e.g. \"pinky\") \
+                description: "Optional configured host (a [hosts.<name>] key, e.g. \"web01\") \
                               to read the file on. Omitted or \"local\": the daemon host. \
                               When set, the read runs in this session's lowest-numbered open \
                               shell on that host (or opens one there) and no approval is \
@@ -474,7 +474,7 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "host",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Optional configured host (a [hosts.<name>] key, e.g. \"pinky\") \
+                description: "Optional configured host (a [hosts.<name>] key, e.g. \"web01\") \
                               to write the file on. Omitted or \"local\": the daemon host. \
                               When set, the operation runs in this session's lowest-numbered \
                               open shell on that host (or opens one there) after the same \
@@ -1316,10 +1316,14 @@ pub static TOOLS: &[ToolDef] = &[
                 ty: ParamTy::Str,
                 required: false,
                 description: "Optional configured host name to open the shell on (a \
-                              [hosts.<name>] key, e.g. \"pinky\"). Omitted or \
+                              [hosts.<name>] key, e.g. \"web01\"). Omitted or \
                               \"localhost\" (any case): the daemon host, outside \
                               any sandbox — \"localhost\" is how you reach it when \
-                              the chat sandbox is on. The shell is ordinary once \
+                              the chat sandbox is on. A host naming the daemon's \
+                              own machine — its hostname, or a configured entry \
+                              whose ssh destination is this machine — opens a \
+                              plain shell on the daemon host, not over ssh. The \
+                              shell is ordinary once \
                               open — run commands in it \
                               by passing its id as run_terminal_command's `shell`.",
             },
