@@ -26,7 +26,7 @@ In both cases `open_shell` opens a shell whose record's host is `HostId::Local`.
 - `run_terminal_command`, `edit_file` and `read_file` keep refusing a configured self host (`self_host_refusal`); that is out of scope. Only `open_shell` changes.
 - A ghost: the ghost host gate (`refuse_ghost_host`) must judge a self host as the local host. With the sandbox enabled, a ghost's `open_shell` is already refused before the gate (`ghost_shell_open_refusal`); leave that alone.
 - `Config::self_host_problems` (`src/config/models.rs`) warns that such a host's `host:` "will be refused". Change it to say `open_shell` opens it as the daemon host while the other host tools refuse it.
-- `open_shell`'s `host` parameter description (`src/ai/tools/defs.rs`) uses `"pinky"` as its example of a configured host. Change the example to a neutral name (`"web01"`) and add that a host naming the daemon's own machine opens a local shell.
+- Four `host` parameter descriptions in `src/ai/tools/defs.rs` use `"pinky"` (the daemon's own machine) as their example of a configured host. Change every one to a neutral name (`"web01"`), and add to `open_shell`'s that a host naming the daemon's own machine opens a local shell.
 - Make your first edit within 15 turns: the pure decision function and its test.
 
 ## Spec
@@ -47,7 +47,7 @@ In both cases `open_shell` opens a shell whose record's host is `HostId::Local`.
 - No test-only copy of production logic behind `#[allow(dead_code)]`: the tests drive the function production calls.
 - You have 1200 turns. Commit after each step that builds.
 
-**Closed file list:** `src/daemon/executor/host_gate.rs`, `src/daemon/executor/dispatch_open_shell.rs`, `src/daemon/executor/route.rs` (only `connect_named_host`), `src/daemon/executor/knowledge/shell_life.rs` and its test files, `src/host.rs` (only if the decision belongs beside `is_self_destination`), `src/config/models.rs` (`self_host_problems` text), `src/ai/tools/defs.rs` (the one description), this phase doc.
+**Closed file list:** `src/daemon/executor/host_gate.rs`, `src/daemon/executor/dispatch_open_shell.rs`, `src/daemon/executor/route.rs` (only `connect_named_host`), `src/daemon/executor/knowledge/shell_life.rs` and its test files, `src/host.rs` (only if the decision belongs beside `is_self_destination`), `src/config/models.rs` (`self_host_problems` text), `src/ai/tools/defs.rs` (the four `host` descriptions), this phase doc.
 
 ## Acceptance criteria
 
