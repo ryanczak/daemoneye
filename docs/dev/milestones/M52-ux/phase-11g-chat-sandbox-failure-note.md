@@ -1,7 +1,7 @@
 # Phase 11g: chat-sandbox-failure-note
 
 **Milestone:** M52 — UX and quality of life
-**Status:** review
+**Status:** done
 **Depends on:** 11f (done)
 **Estimated diff:** ~120 lines, most of it tests
 **Tags:** language=rust, kind=fix, size=xs
@@ -232,3 +232,18 @@ kill: (-598831): No such process
 **Commit:** 6853c7c09bf773bbbba9f53834871421ea816a52
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review fix — 2026-12-25 (Claude Code, direct)
+
+- `ran_in_chat_sandbox` got the `de-chat-` prefix by minting `sandbox_name(Chat, "")` and stripping its `x` placeholder. `src/shell/sbx_names.rs` now has `is_chat_sandbox` beside `is_shell_sandbox` / `is_run_sandbox` (re-exported from `sbx.rs`), and the check uses it.
+- Extra mutation for the first test: `exit_code == 0` → `a_failed_chat_sandbox_command_names_the_daemon_host` FAILED.
+
+Gates: fmt 0, clippy clean, `cargo test` all ok, zero failure lines, no writes under the real `~/.daemoneye`.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** approved_after_1
+- **Bounces:** one review fix, taken over directly (a fragile prefix derivation)
+- **Executor:** GLM-5.3-Flash; review fix by Claude Code (direct)
+- **Scope deviations:** none by the executor; the review fix touched `src/shell/sbx_names.rs` and `src/shell/sbx.rs`.
+- **Calibration:** "match it through the naming in sbx.rs, if sbx.rs offers a way" left room for a workaround. Name the predicate to add when none exists.
