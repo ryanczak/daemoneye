@@ -111,3 +111,68 @@ Edit sites, in order:
 Hygiene: `shell_life.rs` and its test files sit near the caps; the phase
 doc's closed list allows edits there. `dispatch_open_shell.rs` and
 `host_gate.rs` are both under the 800 production cap today.
+### Update — 2026-12-25 01:30 (end-to-end verification)
+
+**Mutations** (each reverted immediately after its failing run; working tree
+clean at the end, verified with `git status --short` — empty):
+
+1. `is_self_host`'s bare-name arm made to reject a first-label match
+   (`name.len() > 3` guard added before the pass-through) —
+   `a_hostname_names_the_daemon_host` fails:
+   ```
+   test host::tests::a_hostname_names_the_daemon_host ... FAILED
+   thread 'host::tests::a_hostname_names_the_daemon_host' panicked at src/host.rs:787:13
+   test result: FAILED. 0 passed; 1 failed
+   ```
+2. `is_self_host`'s whole body `&& false` —
+   `a_hostname_names_the_daemon_host` passes under that mutation (the bare
+   arm is what it pins), so the configured-entry arm was mutated instead:
+   `is_self_destination(&entry.ssh, …) && false` —
+   `a_configured_self_host_names_the_daemon_host` fails:
+   ```
+   test host::tests::a_configured_self_host_names_the_daemon_host ... FAILED
+   thread '…' panicked at src/host.rs:803:9
+   test result: FAILED. 0 passed; 1 failed
+   ```
+3. `open_shell_id`'s self-host branch disabled (`if false && is_self_host(…)`) —
+   `open_shell_on_the_daemons_own_name_opens_a_local_shell` fails with the
+   old refusal, proving the test drives the real decision:
+   ```
+   the daemon host's own name must open a local shell: "Error: unknown host
+   \"pinky\"; no hosts are configured — add one with `set_config` …"
+   test result: FAILED. 0 passed; 1 failed
+   ```
+4. `self_host_refusal`'s call in
+   `run_terminal_command_still_refuses_a_configured_self_host` stripped of
+   `.expect(...)` — compile error (E0599/E0277: `Option<String>` has no
+   `contains`), i.e. the test asserts the refusal exists; deleting
+   `self_host_refusal`'s production caller would fail it the same way.
+
+**Positive control:** mutation 3's failure output is the old behaviour — the
+measurement is live: with the fix in place the same call succeeds and stamps
+`HostId::Local`; with it disabled the call errors.
+
+**Literal check:** `grep -n 'pinky' src/ai/tools/defs.rs` → no matches
+(exit 1), `web01` present at the four `host` descriptions.
+
+**Gate tails** (after the final `cargo fmt --all`):
+
+```
+cargo build:      Finished `dev` profile … target(s) in 7.31s   (0 warnings)
+cargo clippy --all-targets --all-features -- -D warnings:
+                  Finished `dev` profile … in 23.24s            (0 warnings)
+cargo test:       lib  5076 passed; 0 failed; 10 ignored
+                  16 integration suites, all `0 failed` (hygiene: 16 passed,
+                  including test_files_fit_the_cap after src/config/tests.rs
+                  was kept at 2029 test lines, under its allowlisted 2030)
+```
+
+**Notes for review:** the pure decision is `crate::host::is_self_host`
+(`src/host.rs`, beside `is_self_destination`); `open_shell_id`'s `Named` arm
+maps a "yes" to the `HostId::Local` spawn before `host_entry` (so the
+sentence is 11d's daemon-host sentence, escape note included); the
+`open_shell` dispatch arm resolves through the new
+`host_gate::resolve_host_for_self_open` so the ghost gate judges a self
+host as local and `connect_named_host` never fires for it.
+`run_terminal_command` / `edit_file` / `read_file` keep `self_host_refusal`
+(preservation test in `host_gate.rs`'s tests).
