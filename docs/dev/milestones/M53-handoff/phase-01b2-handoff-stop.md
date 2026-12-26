@@ -1,7 +1,7 @@
 # Phase 01b2: handoff-stop
 
 **Milestone:** M53 — Hand-off
-**Status:** review
+**Status:** in-progress (bounced: [bug-01b2-1](bugs/bug-01b2-1.md))
 **Depends on:** 01a, 01b1
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -37,6 +37,10 @@ Today `/stop` only writes a stop sentinel file (`daemon::run::request_stop`), an
 - [ ] `grep -c 'fn the_handoff_result_names_its_run' src/daemon/executor/handoff_tests.rs` prints 1.
 - [ ] `grep -rc 'sentinel_present' src/daemon/executor/bg_shell.rs src/daemon/executor/bg_stop.rs 2>/dev/null | grep -v ':0' | wc -l` prints at least 1.
 - [ ] `cargo test --lib -- handoff bg_shell` passes.
+- [ ] **Bug 01b2-1:** `grep -c 'fn a_stopped_run_types_nothing_into_its_shell_afterwards' src/daemon/executor/handoff_tests.rs` prints 1.
+- [ ] **Bug 01b2-1:** `grep -c 'fn a_command_that_survives_the_interrupt_keeps_its_run' src/daemon/executor/handoff_tests.rs` prints 1.
+- [ ] **Bug 01b2-1:** `cargo test --lib -- a_stopped_run_types_nothing_into_its_shell_afterwards a_command_that_survives_the_interrupt_keeps_its_run a_stop_request_interrupts_a_handed_off_command the_handoff_result_names_its_run a_long_foreground_command_is_handed_off 2>&1 | grep -E '^test result: ok. [1-9]' | awk '{s+=$4} END {print s}'` prints `5`. Run it once.
+- [ ] **Bug 01b2-1:** the two mutations in the bug's DoD, each with its failing `test result:` line in the Update Log.
 - [ ] All four gates pass.
 
 ## Out of scope
@@ -46,6 +50,10 @@ Today `/stop` only writes a stop sentinel file (`daemon::run::request_stop`), an
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Notes for executor — bounce 1 (2026-12-25)
+
+Read [bug-01b2-1](bugs/bug-01b2-1.md) first. Your finding that bash aborts the wrapped list on SIGINT is accepted, and the `Stopped` resolution, the run id in the text, the sentinel watch and the three tests you wrote stay. The work: when a stop resolves the run, the run's reader must end without ever typing into the shell again (it is spawned by `spawn_command` in `src/shell/client.rs`, which you may now touch, with `src/shell/client_read.rs`; keep every other caller's behaviour); a run is resolved as stopped only when the shell has really taken its terminal back — drop the fixed 10 s resolution; and the two new tests named in the bug. Closed file list: `src/daemon/executor/bg_stop.rs`, `bg_shell.rs`, `handoff.rs`, `handoff_tests.rs`, `src/shell/client.rs`, `src/shell/client_read.rs`, this phase doc. `bg_shell.rs`'s and `client_read.rs`'s inline tests are near their 2000-line cap: new tests go in `handoff_tests.rs`. Make your first edit within 15 turns: write `a_command_that_survives_the_interrupt_keeps_its_run` and watch it fail.
 
 ### Update — 2026-12-26 00:30 (started)
 
