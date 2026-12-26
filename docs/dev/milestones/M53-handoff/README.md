@@ -2,7 +2,7 @@
 
 **Goal:** A chat is never held hostage by a command. Quick commands still answer inline. A command that is still running after a short wait is handed off: it keeps running in its shell, the chat is free at once, and its result comes back on its own. A full-screen program (codex, vim, top, an agent harness) is recognised by its screen and returns as soon as it has drawn. The user can hand off a running command with one key.
 
-**Status:** active. Behaviour approved by the PE 2026-12-25. Scoped 2026-12-25 against `d61e2217` (2.24.0).
+**Status:** closed 2026-12-26, released as 2.25.0. Behaviour approved by the PE 2026-12-25. Scoped 2026-12-25 against `d61e2217` (2.24.0).
 
 **Release:** 2.25.0
 
@@ -49,7 +49,7 @@ Most commands finish in under a second, and the model needs their output before 
 | 04 | prompt-and-docs ([phase-04-prompt-and-docs.md](phase-04-prompt-and-docs.md)): `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | done (taken directly; eval 46/54 and 51/54 against 48/54) |
 | 05a | live-close-fixes ([phase-05a-live-close-fixes.md](phase-05a-live-close-fixes.md)): the seven findings of the live session | done (taken directly; escalated) |
 | 05b | background-lines ([phase-05b-background-lines.md](phase-05b-background-lines.md)): `⛭ user@host:sN <command> <elapsed>` under the spinner | done (taken directly; escalated) |
-| 05 | live-close ([phase-05-live-close.md](phase-05-live-close.md)): a throwaway-HOME chat driving a long script, a TUI and Ctrl-B, then the 2.25.0 release | in-progress |
+| 05 | live-close ([phase-05-live-close.md](phase-05-live-close.md)): a throwaway-HOME chat driving a long script, a TUI and Ctrl-B, then the 2.25.0 release | done |
 
 ## Exit criteria
 
@@ -64,3 +64,43 @@ Most commands finish in under a second, and the model needs their output before 
 
 - Out of scope: changing the `wait: false` contract, ghost run rules (they fold into the software-factory milestone), and a per-command hand-off override in `[approvals]`.
 - The software-factory milestone (PE, 2026-12-24) follows M53. It will run long agent sessions in shells and relies on the hand-off. DaemonEye as an MCP server is after it, unless the PE orders it differently.
+
+## Retrospective (2026-12-26)
+
+**Outcome.** Every exit criterion was met.
+- The live close (phase 05) drove a quick command, a timed hand-off, a full-screen `less`, Ctrl-B, `/stop`, `ask` and a ghost in a throwaway HOME. Ghosts and `ask` behave as in 2.24.0.
+- The PE checked the rest live: the double Ctrl-B inside tmux, and the hand-off in the chat sandbox and an ssh shell.
+- The prompt eval on GLM-5.3-Flash scored 46/54 and 51/54 (phase 04), against the 48/54 of `m52-11i-glm.json`.
+
+**Phases.** There were 11, counting the live close.
+- Two were approved first try: 02 and 03a.
+- Eight were escalated:
+  - 01a, 01b1, 01b3 and 03b were taken over after stalls. 01b3 and 03b stalled on unrelated causes (an old test, the `/tmp` quota).
+  - 01b2 was fixed by a takeover after one bounce.
+  - 04, 05a and 05b were taken directly.
+- The live session found seven issues in M53's own changes, all fixed in 05a. After the live checks the PE asked for a new background-line display, done in 05b.
+
+**What went well.**
+- Reusing the `wait: false` completion watcher kept the hand-off small. A handed-off command gets the notice, the auto-turn, `top` and `/stop` without new delivery paths.
+- Detecting the alternate screen recognises full-screen programs without a list of names. In the live session `less` returned in 0.5 s.
+- Phase 02 landed first try with a closed two-file list, a fixed first red test and an edit order.
+
+**What did not.**
+- Four of the first five phases stalled. The causes were the familiar ones: fact-heavy multi-file phases, plus two stalls outside the phase's own work.
+- The live session found what the unit tests had not:
+  - the raw PTY screen in the hand-off result;
+  - the wrong elapsed time after Ctrl-B;
+  - an `exit 0` logged before the exit;
+  - `top`'s doubled `chat:` prefix and its `stale` mark.
+  Each had a test asserting the parts in isolation, not the text a person reads.
+- Ctrl-B collides with tmux's default prefix. This was found only in the live session.
+
+**Calibration to carry.**
+- A user-facing result text needs one test built from a real captured screen. 05a's `the_handoff_output_starts_after_the_begin_marker` is the model.
+- Check a new chat key against tmux's and the terminal's own bindings at drafting.
+- Put a mock-up of a chat line in front of the PE before building it (as M52 said). The background-line change came after the live checks.
+
+**Carried forward.**
+- #43: `daemoneye ask` has no PTY shell, so it refuses every command.
+- #44: `await_agent_result` waits out its timeout on a ghost with no agent. Ghost rules fold into the software-factory milestone.
+- A command with an arithmetic expansion is read as elevation (`echo $((6*7))`), and a compaction notice can report removing nothing (P3, P4 in phase 05).

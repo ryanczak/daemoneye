@@ -6,6 +6,59 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [2.25.0] — 2026-12-26 — M53 Hand-off
+
+A chat is no longer held up by a long command. Quick commands still answer
+inline. A foreground command still running after a short wait is handed
+off: it keeps running in its shell, the chat is free at once, and its
+result comes back by itself. A full-screen program is recognised by its
+screen, and Ctrl-B hands off a running command at once. The retrospective
+is in `docs/dev/milestones/M53-handoff/README.md`.
+
+### Changed (behaviour)
+- **Long foreground commands are handed off, not killed.** In an
+  interactive chat, a `run_terminal_command` still running at
+  `[shells] handoff_secs` (default 15, applied by `reload`) returns
+  `still running in sN after Ns` with its output so far and a run id. A
+  `timeout_secs` above that point means "wait this long, then hand off".
+  - The command keeps running in the same shell. Its result arrives as a
+    `[Background Task Completed]` message, which starts an auto-turn when
+    the chat is idle.
+  - `/stop <run id>` stops it. A stopped run reads `stopped with /stop`
+    and ends cancelled, not failed.
+- **Full-screen programs return once they have drawn.** A command whose
+  shell switches to the alternate screen (codex, vim, less, top) is handed
+  off as soon as its screen settles, without `interactive` set. The
+  result shows the screen.
+- **Background lines.** Each running `wait: false` or handed-off command
+  shows as one dim line under the spinner row, naming where it runs:
+  `⛭ matt@pinky:s7 cargo build 3m12s`, `⛭ matt@bender:s9 …` on a
+  configured host, or `⛭ agent@sbx-chat:s3 …` in a sandbox. The ascii
+  glyph set writes `bg:` for `⛭`. Only the command is cut to fit one row.
+  The elapsed time counts from the command's start.
+- **`top`** lists a handed-off run in WORKING as `live` while the daemon
+  holds it, with its chat as `chat:<8 chars>`.
+
+### Added
+- **Ctrl-B** hands off the running foreground command at once
+  (`Request::HandOffNow`, additive: no protocol bump). The running line
+  shows the hint: `ctrl+b background`, or `ctrl+b ctrl+b background`
+  inside tmux when Ctrl-B is the prefix (tmux passes the second press
+  through).
+- **`[shells] handoff_secs`**: the hand-off point, 0 turns it off.
+- The base prompt and the `run_terminal_command` description explain the
+  hand-off and say not to poll a handed-off command.
+
+### Unchanged
+- Ghost runs and `daemoneye ask` keep the plain wait, then Ctrl-C. A turn
+  cancelled before the hand-off still interrupts its command.
+
+### Known issues
+- #43: `daemoneye ask` refuses every command (it has no session, so no
+  PTY shell). This predates M53.
+- #44: `await_agent_result` waits its full timeout on a ghost whose
+  runbook names no agent.
+
 ## [2.24.0] — 2026-12-25 — M52 UX and quality of life
 
 DaemonEye knows what it can do, says so accurately, and shows its work in

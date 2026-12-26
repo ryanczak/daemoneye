@@ -1,7 +1,7 @@
 # Phase 05 — live close and the 2.25.0 release
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress
+**Status:** done
 **Depends on:** 01a–04
 **Executor:** Claude Code (direct) — a live close needs a terminal and the PE
 **Tags:** language=rust, kind=live-close, size=s
@@ -29,9 +29,9 @@ M53's exit criteria are checked live in a throwaway HOME, against the release bu
 
 ## Acceptance criteria
 
-- [ ] Every live item above is recorded in the Update Log with what was seen.
-- [ ] The PE has signed off the live checks.
-- [ ] The four gates pass on the release commit; `git tag -l v2.25.0` names the tag.
+- [x] Every live item above is recorded in the Update Log with what was seen.
+- [x] The PE has signed off the live checks.
+- [x] The four gates pass on the release commit; `git tag -l v2.25.0` names the tag.
 
 ## Out of scope
 
@@ -73,3 +73,7 @@ Throwaway HOME under the session scratchpad, private tmux (`-S`, `TMUX` unset), 
 ### Update — 2026-12-26 (after phase 05a)
 
 All seven findings were fixed in phase 05a ([`phase-05a-live-close-fixes.md`](phase-05a-live-close-fixes.md)) and re-checked live in this harness. P1 and P2 are still open (from before M53), filed as #43 and #44. Next: the PE's checks — the double press of Ctrl-B from a real terminal inside tmux, and the hand-off in the chat sandbox and an ssh shell — then the release.
+
+### Release — 2026-12-26 (Claude Code, direct)
+
+The PE's live checks passed (the double Ctrl-B inside tmux, the hand-off in the chat sandbox and an ssh shell), and the PE asked for the background-line display done in 05b, then the release. Retrospective in the milestone README; `Cargo.toml` 2.25.0 (`Cargo.lock` follows); CHANGELOG `## [2.25.0] — 2026-12-26 — M53 Hand-off`. Gates on the release tree: `cargo fmt --all -- --check` 0; build 0 warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` lib `test result: ok. 5129 passed; 0 failed; 10 ignored`, every other suite ok. Commit `chore: release DaemonEye 2.25.0 (M53)`, annotated tag `v2.25.0`. Not pushed: waiting for the PE's go-ahead and a credential scan.
