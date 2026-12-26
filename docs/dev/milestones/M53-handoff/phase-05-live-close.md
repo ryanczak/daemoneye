@@ -40,3 +40,32 @@ M53's exit criteria are checked live in a throwaway HOME, against the release bu
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Live session — 2026-12-26 (Claude Code, direct)
+
+Throwaway HOME under the session scratchpad, private tmux (`-S`, `TMUX` unset), the release build of `51d756e2` master (2.24.0 + M53), GLM-5.3-Flash at brain, `[sandbox]` and `[webhook]` off, `[approvals] commands = "allow"`, `handoff_secs` at its default (15). Results read from the session JSONL and `events.jsonl`. The real `~/.daemoneye` was not touched (`config.toml` mtime 2026-12-24); every harness process was killed by its `HOME`.
+
+- *Quick command:* `echo quick-check` answered inline — `quick-check`, `[ran in shell s0]`, `auto-approved: config`. Unchanged.
+- *Hand-off:* `fx/long.sh` (8 × 5 s) showed `run_terminal_command (6s) · ctrl+b background`, then returned `still running in s0 after 15s; its result will arrive as a [Background Task Completed] message — do not poll it. To stop it: /stop 3af2dc194ce54d44. Its screen now: …`. `bg: s0 …/long.sh` showed above the prompt and `⏳ 1 bg` in the bar. The completion (`finished with exit code 0`, long-step 1–8, long-done) arrived about 25 s later and woke the idle chat (`⚙ auto-turn`).
+- *Full-screen:* `less fx/notes.txt` with `interactive` unset returned at once: `the command took the full screen in s0 …`, `[waited 0.5 s: the screen settled]`, `Shell s0 — running less (TUI) — 40x120 … alt screen`. `top --once` WORKING listed `matt@pinky:s0 · chat:6b6e086b · less (TUI)`. After `send_input` `q`, the completion arrived and woke the chat.
+- *Ctrl-B:* `sleep 90; echo slept-ok` with `timeout_secs: 300`. The hint showed at `(0s)`; Ctrl-B handed it off 0.3 s after the key, and the turn was idle 7.4 s later with `bg: s0 sleep 90; echo slept-ok 7s`. `top --once` listed it.
+- */stop:* `/stop 3d21cf6743b04dfd` — the completion read `did not complete: stopped with /stop before it finished` (`status: failed`, `exit: null`), the auto-turn relayed it, and no `sleep` was left under the harness HOME.
+- *Ask:* `daemoneye ask` refused the command before it ran (P1 below), so there is nothing to hand off. Same as 2.24.0.
+- *Ghost:* a runbook (`profile: host`) running `sleep 20; echo ghost-done` — the ghost's call waited and returned `ghost-done` about 20 s later, with no hand-off. Same as 2.24.0.
+
+**Findings in M53's own changes** (for the PE):
+1. *major* — the hand-off result's `Its screen now:` is the raw PTY screen, not the command's output so far. It carries the marker wrapper echo (`printf '\x1fDE_''BEG …'`, `DE_rc=$?; set +eux …`), the `DE_BEG` / `DE_END` lines and the previous command's output. After Ctrl-B it was only the previous command's output (`long-step 3 … long-done`), none of the `sleep`'s. An ordinary foreground result strips all of this.
+2. *major* — a Ctrl-B hand-off says `still running in s0 after 300s` (the `timeout_secs`) when the command had run about 3 s.
+3. *minor* — at the hand-off a `command` event is logged `status: approved, exit: 0`, before the command has exited (a second event follows at completion). `top` RECENT shows the still-running command as `exit 0`.
+4. *minor* — `top` WORKING shows a handed-off run as `<run id> · chat:chat:<full session id>` (the prefix doubled, the id unshortened) and marked it `2m stale` while `less` was still running.
+5. *minor* — the `bg:` line's elapsed starts at the hand-off (`1s`), not at the command's start (the running line had read 15 s).
+6. *nit* — the `/stop` completion says `stopped with /stop`, then adds the generic "may still be running … retrying could double-apply its effect" sentence.
+7. *design, for the PE* — Ctrl-B is tmux's default prefix. A chat inside tmux with the default prefix gets Ctrl-B only as prefix + Ctrl-B. The harness's `send-keys` goes around the prefix, so this needs the PE's live check.
+
+**Pre-existing findings:**
+- P1 *major* — `daemoneye ask` has no session, so it has no PTY shell. Every `run_terminal_command` is refused (`no PTY shell to run … in, and there is no tmux fallback`, since M27). The model still said up front that the command "will be handed off".
+- P2 *major* — for a ghost from a runbook with no `agent:`, the spawn result says `agent: (default)`. `await_agent_result` refused `(default)`, then with `default` waited the full 300 s, although the ghost finished in 30 s (no mailbox was written anywhere). The model then reported the ghost as still running. Same family as M52 finding 1 (11a fixed the named-agent case). Ghost rules fold into the software-factory milestone.
+- P3 *minor* — `echo quick-$((6*7))` was shown `runs as root (sudo)` and asked despite `commands = "allow"`: the elevation check reads the arithmetic expansion as an unresolvable command word.
+- P4 *nit* — `Session history compacted (28 → 28 messages)`, a compaction notice that removed nothing.
+
+**Not checked live** (PE checks): Ctrl-B from a real terminal inside tmux (finding 7); the hand-off in the chat sandbox (codex or vim), and in an ssh shell.
