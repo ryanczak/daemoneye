@@ -1,7 +1,7 @@
 # Phase 01b2: handoff-stop
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress (bounced: [bug-01b2-1](bugs/bug-01b2-1.md))
+**Status:** done
 **Depends on:** 01a, 01b1
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -208,3 +208,32 @@ kill: (-1387479): No such process
 **Commit:** 8d40b973cf9f782bc91cf1e07569b517c4508554
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-26 (takeover by the architect, bug-01b2-1)
+
+The bounce re-dispatch (0bf916c9) ended `hard_fail`: a NoProgressStall at turn 100 with no edits. Taken over.
+
+**The fix:**
+- `CommandHandle` gains `reader: Option<AbortHandle>`. `spawn_command` sets it to its reader task's handle; the three other constructors pass `None`.
+- When a stop resolves the run, `await_and_notify` aborts the reader. The reader's writer and subscription drop at once, and it never reaches `handle_read_timeout`'s give-up Ctrl-C.
+- `bg_stop::watch_stops` no longer resolves on elapsed time. The 10 s `STOP_ABORT_WINDOW` is gone, and a stop resolves only after the shell reads free on `FREE_POLLS` (2) polls in a row. A command that survives the interrupt keeps its run until its own end marker arrives, or the reader's deadline.
+- `HandOff` gains `reader_deadline` (production: `BACKGROUND_CMD_TIMEOUT`). `run_or_hand_off` passes it to `spawn_command`, so the test shortens the production path's own deadline.
+
+**Tests** (in `handoff_tests.rs`):
+- `a_stopped_run_types_nothing_into_its_shell_afterwards`: stop with a 4 s reader deadline, then `sleep 4; echo SURVIVED` in the same shell completes with exit 0.
+- `a_command_that_survives_the_interrupt_keeps_its_run`: `sh -c 'trap "" INT; sleep 14'` is still in flight 12 s after the stop. Its notice then says `finished with exit code 0` and not "stopped".
+- `a_stop_request_interrupts_a_handed_off_command`, `the_handoff_result_names_its_run` and `a_long_foreground_command_is_handed_off` still pass.
+
+**Mutations** (each failed its test; the file was restored after each):
+- reader left to its deadline (`reader.abort()` → `let _ = reader`): `a_stopped_run_types_nothing_into_its_shell_afterwards` FAILED, "the command in shell s0 passed its 20s limit; Ctrl-C was typed into the shell"
+- stop resolved on elapsed polls (`if true || shell_is_free(…)`): `a_command_that_survives_the_interrupt_keeps_its_run` FAILED, "no completion yet: [Background Task Completed] … stopped with /stop before it finished"
+
+**Gates:** fmt 0; build 0 warnings; clippy clean; `cargo test`: `test result: ok. 5104 passed; 0 failed; 10 ignored` (lib), no failure lines. Leak check: the only real-HOME changes are `var/` files stamped on the minute, from the PE's daemon.
+
+### Review verdict — 2026-12-26
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-01b2-1, fixed by takeover after the re-dispatch stalled)
+- **Executor:** GLM-5.3-Flash (first run complete; the bounce re-dispatch stalled with no edits); bug fixed by Claude Code (direct)
+- **Scope deviations:** `src/shell/client.rs` and `shell_exec_auth.rs` (the `CommandHandle.reader` field), allowed by the bounce notes
+- **Calibration:** the executor's first run found a real spec bug: bash drops the whole list on SIGINT, so no end marker prints. It adapted instead of blocking, and flagged its own leftover risk. The re-dispatch, which had to reach into `src/shell/`, stalled like 01a and 01b1. Fixes that cross from the executor layer into `src/shell` go straight to takeover.
