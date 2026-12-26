@@ -1,7 +1,7 @@
 # Phase 02: handoff-tui
 
 **Milestone:** M53 — Hand-off
-**Status:** review
+**Status:** done
 **Depends on:** 01a, 01b1–01b3
 **Estimated diff:** ~200 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -258,3 +258,11 @@ kill: (-1536243): No such process
 **Commit:** dc382411f44c3d7d1872a260d1fa744b2c5b1d9a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-26
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none (only `handoff.rs`, `handoff_tests.rs` and the phase doc; `shell_exec.rs`, `shell_exec_auth.rs` and `bg_shell.rs` untouched)
+- **Calibration:** the first M53 executor phase to land without a stall, after four takeovers, because it had a closed two-file list, a fixed first red test and an edit order. Checked from the diff: one `due` future (the timer, or a 300 ms `shell::status` poll reading `alt_screen == Some(true)`, where `None` reads as false) drives both races. A screen due goes through the same `hand_off` (watcher, `bg:` mark, `/stop` run id, completion notice) with `ScreenHandOff::Full`, and only the text and the settled `read_shell_screen_in` read differ. The sudo race still hands off only once `open` is false, for the screen arm as well as the timer arm. With no hand-off (`None`), both races take their unchanged pre-phase paths. Two notes, neither blocking: the sudo race's full-screen arm has no test of its own (the spec fixed three test names, all on the plain race), and `hand_off` gained an `#[allow(clippy::too_many_arguments)]`, which follows the file's and crate's precedent (78 sites). Mutation evidence for both required mutations is in the Update Log with failing output. Independent re-run: `cargo fmt --all -- --check` 0, build clean, clippy clean, `cargo test` lib `5111 passed; 0 failed; 10 ignored` with every other suite ok, `cargo test --lib -- handoff` `18 passed`. The leak-marker find listed ten `~/.daemoneye/memory/` files; the event log shows all of them as `memory_write` by pid 1138634, the user's own running daemon (session e2ed9725…), not a test.
