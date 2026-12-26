@@ -1,7 +1,7 @@
 # Phase 01b3: handoff-sudo
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** done
 **Depends on:** 01a, 01b1, 01b2
 **Estimated diff:** ~250 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -65,3 +65,51 @@ You have 1200 turns. Your first edit, by turn 15: write `a_long_sudo_command_is_
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-26 03:15 (progress)
+
+Work has begun. Plan: (1) red test `a_long_sudo_command_is_handed_off_after_its_password` in
+`handoff_tests.rs`; (2) give `spawn_sudo_command` its host name and `SudoShell` parameters
+(keeping `bg_shell`'s call unchanged in behaviour via `SudoShell::Background` / `HostId::Local`
+at its call site); (3) the hand-off in `run_in_shell_core`'s sudo branch — start through
+`spawn_sudo_command` with a fresh relay pair, serve that relay through the call's own client
+while racing the outcome against `handoff.after`, sharing `handoff::run_or_hand_off`'s
+hand-off code; (4) the prompt-holds rule (the hand-off fires only with no prompt open);
+(5) the remaining three tests; (6) the four mutations and the gates.
+
+### Update — 2026-12-26 (takeover by the architect)
+
+The executor run (1961cef4) ended `hard_fail`: a NoProgressStall at turn 163, with no code edits. It wrote the status flip and a plan. Taken over.
+
+**What was built:**
+- `shell_exec_auth::spawn_sudo_command_as` takes any client, host name and `SudoShell`. `spawn_sudo_command`, which `bg_shell` calls, delegates to it unchanged. Its handle now carries the run task's `AbortHandle` (so `/stop` on a `wait: false` sudo also ends its reader). `SudoShell` and `run_sudo_command` became `pub(in crate::daemon::executor)` and are re-exported from `shell_exec`, whose test-only glob import is now `#[cfg(test)]`.
+- `run_in_shell_core`'s sudo branch is one call into `handoff::run_sudo_or_hand_off`. With no hand-off, that is today's `run_sudo_command` plus the same settle, moved as `settle_sudo`. With one:
+  - the run starts in its own task, asking through a watched relay (`PromptWatch`: open from a `CredentialPrompt` send until its reply read returns);
+  - `client::drive_run` serves that relay through the call's own client while the outcome races `handoff.after`;
+  - once past the point, the hand-off waits until no prompt is open (polled every 100 ms);
+  - then it goes through `hand_off`, now shared with the plain path (`run_or_hand_off`'s tail, factored out).
+- After the hand-off the relay is gone, so a later prompt's send fails and `run_sudo_command` gives up with `PromptGivenUp`. `await_and_notify` reports it in the existing wording.
+- `shell_exec.rs` fell to 767 lines and `handoff.rs` is 507. No allowlist change.
+
+**Tests** (`handoff_tests.rs`, with its own copies of `FAKE_SUDO` and a scripted `User` whose answer can be delayed):
+- `a_long_sudo_command_is_handed_off_after_its_password`
+- `a_quick_sudo_command_is_unchanged`
+- `a_sudo_prompt_holds_the_handoff`: the answer comes 1.5 s after a 300 ms hand-off point, and the call returns only after it.
+- `a_prompt_after_the_handoff_is_cancelled`
+
+**Mutations** (each failed its test; the file was restored after each):
+- the sudo branch ignores the hand-off (`handoff.filter(|_| false)`) → `a_long_sudo_command_is_handed_off_after_its_password` FAILED
+- the hand-off fires with a prompt open (`if true || !open.load(…)`) → `a_sudo_prompt_holds_the_handoff` FAILED ("the call waited for the answer: 445ms, still running in s0 …")
+- the quick path does not settle the real outcome (exit code forced to 0) → `a_quick_sudo_command_is_unchanged` FAILED
+- the post-hand-off prompt left waiting: no single-site mutation produces it. Dropping the relay makes both the prompt send and the reply read fail, so the prompt is cancelled by construction, and `a_prompt_after_the_handoff_is_cancelled` pins the behaviour.
+- One mutation was tried and dropped: "hand off at once" (`due` ready immediately) does not fail `a_quick_sudo_command_is_unchanged`. The open prompt holds the hand-off, and the outcome then wins the race. That shows the hold rule working, not a weak test.
+
+**Gates:** fmt 0; build 0 warnings; clippy clean; `cargo test`: `test result: ok. 5108 passed; 0 failed; 10 ignored` (lib), no failure lines. Leak check: only `var/` files stamped 20:30:00, the PE's daemon schedules.
+
+### Review verdict — 2026-12-26
+
+- **Verdict:** escalated
+- **Bounces:** none (one hard fail → takeover)
+- **Executor:** GLM-5.3-Flash (stalled with no edits); implemented by Claude Code (direct)
+- **Scope deviations:** none outside the closed list (`bg_shell.rs` untouched)
+- **Calibration:** the fourth consecutive M53 stall on a phase that changes how a run talks to the client or the shell layer. The remaining phases need the same judgement: 02 (an alternate-screen probe inside the same race) and 03 (a new IPC request into a live run). Draft 04 (docs and prompt) for the executor.
