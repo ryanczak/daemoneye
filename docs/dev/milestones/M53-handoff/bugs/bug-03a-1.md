@@ -1,7 +1,7 @@
 # Bug 1 on phase-03a: the hand-off request's "nothing waiting" guarantee is unpinned, and `hand_off_now` says a call was waiting when none was
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (2026-12-26, takeover)
 **Filed:** 2026-12-26
 
 ## What's wrong
@@ -47,8 +47,8 @@ A request-driven hand-off reports the hand-off point, not the time the command a
 
 ## Definition of done
 
-- [ ] `a_hand_off_request_after_an_earlier_call_does_nothing` exists in `src/daemon/executor/handoff_tests.rs` and passes: in one session, a call with a hand-off point of 20 s runs a quick command to completion; then `hand_off_now(session_id)` returns `false`; then `sleep 1; echo NOT_HANDED` with a 20 s point returns its own output (contains `NOT_HANDED`, not `still running`). Currently `grep -c 'fn a_hand_off_request_after_an_earlier_call_does_nothing' src/daemon/executor/handoff_tests.rs` prints 0; against the current production code the test fails at the `false` assertion.
-- [ ] `the_wake_map_forgets_a_finished_call` exists in `handoff_tests.rs` and passes: after a call with a hand-off ends (either way), `SESSION_WAKES` holds no entry for its session. Currently `grep -c 'fn the_wake_map_forgets_a_finished_call' src/daemon/executor/handoff_tests.rs` prints 0.
-- [ ] `a_hand_off_request_hands_off_at_once`, `a_hand_off_request_with_nothing_running_does_nothing` and every other `handoff_tests.rs` test still pass.
-- [ ] Mutation evidence in the Update Log, each with its failing `test result:` line: keep a session's entry after its race ends, as today (fails `a_hand_off_request_after_an_earlier_call_does_nothing` and `the_wake_map_forgets_a_finished_call`). Then run `notify_one` in place of `notify_waiters` against `a_hand_off_request_after_an_earlier_call_does_nothing` and paste its `test result:` line; if it passes, name in the Update Log the code path that makes a stored permit unreachable (for example: no entry exists while nothing waits).
-- [ ] The four gates pass.
+- [x] `a_hand_off_request_after_an_earlier_call_does_nothing` exists in `src/daemon/executor/handoff_tests.rs` and passes: in one session, a call with a hand-off point of 20 s runs a quick command to completion; then `hand_off_now(session_id)` returns `false`; then `sleep 1; echo NOT_HANDED` with a 20 s point returns its own output (contains `NOT_HANDED`, not `still running`). Currently `grep -c 'fn a_hand_off_request_after_an_earlier_call_does_nothing' src/daemon/executor/handoff_tests.rs` prints 0; against the current production code the test fails at the `false` assertion.
+- [x] `the_wake_map_forgets_a_finished_call` exists in `handoff_tests.rs` and passes: after a call with a hand-off ends (either way), `SESSION_WAKES` holds no entry for its session. Currently `grep -c 'fn the_wake_map_forgets_a_finished_call' src/daemon/executor/handoff_tests.rs` prints 0.
+- [x] `a_hand_off_request_hands_off_at_once`, `a_hand_off_request_with_nothing_running_does_nothing` and every other `handoff_tests.rs` test still pass.
+- [x] Mutation evidence in the Update Log, each with its failing `test result:` line: keep a session's entry after its race ends, as today (fails `a_hand_off_request_after_an_earlier_call_does_nothing` and `the_wake_map_forgets_a_finished_call`). Then run `notify_one` in place of `notify_waiters` against `a_hand_off_request_after_an_earlier_call_does_nothing` and paste its `test result:` line; if it passes, name in the Update Log the code path that makes a stored permit unreachable (for example: no entry exists while nothing waits).
+- [x] The four gates pass.

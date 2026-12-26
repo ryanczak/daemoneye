@@ -1,7 +1,7 @@
 # Phase 03a: handoff-request
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress (bounced 2026-12-26: [bugs/bug-03a-1.md](bugs/bug-03a-1.md))
+**Status:** done
 **Depends on:** 01a–02
 **Estimated diff:** ~150 lines, about half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -39,13 +39,13 @@ If `tests/layering.rs` objects to the server reaching into the executor, route t
 
 ## Acceptance criteria
 
-- [ ] `grep -c 'HandOffNow' src/ipc.rs` prints at least 1.
-- [ ] `grep -c 'fn a_hand_off_request_hands_off_at_once\|fn a_hand_off_request_with_nothing_running_does_nothing' src/daemon/executor/handoff_tests.rs` prints 2.
-- [ ] `grep -rc 'fn hand_off_now_round_trips' src | grep -v ':0' | wc -l` prints 1.
-- [ ] All four gates pass.
-- [ ] Bug 03a-1: `grep -c 'fn a_hand_off_request_after_an_earlier_call_does_nothing' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: in one session a call with a 20 s hand-off point runs a quick command to completion, then `hand_off_now(session_id)` returns `false`, then `sleep 1; echo NOT_HANDED` with a 20 s point returns its own output, not the still-running text. (Against today's production code it fails: `hand_off_now` returns `true` for any session whose earlier call armed a hand-off.)
-- [ ] Bug 03a-1: `grep -c 'fn the_wake_map_forgets_a_finished_call' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: after a call with a hand-off ends, `SESSION_WAKES` holds no entry for its session; the map's doc comment matches the code.
-- [ ] Bug 03a-1: the Update Log carries the mutation evidence the bug's Definition of done names, with `test result:` lines.
+- [x] `grep -c 'HandOffNow' src/ipc.rs` prints at least 1.
+- [x] `grep -c 'fn a_hand_off_request_hands_off_at_once\|fn a_hand_off_request_with_nothing_running_does_nothing' src/daemon/executor/handoff_tests.rs` prints 2.
+- [x] `grep -rc 'fn hand_off_now_round_trips' src | grep -v ':0' | wc -l` prints 1.
+- [x] All four gates pass.
+- [x] Bug 03a-1: `grep -c 'fn a_hand_off_request_after_an_earlier_call_does_nothing' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: in one session a call with a 20 s hand-off point runs a quick command to completion, then `hand_off_now(session_id)` returns `false`, then `sleep 1; echo NOT_HANDED` with a 20 s point returns its own output, not the still-running text. (Against today's production code it fails: `hand_off_now` returns `true` for any session whose earlier call armed a hand-off.)
+- [x] Bug 03a-1: `grep -c 'fn the_wake_map_forgets_a_finished_call' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: after a call with a hand-off ends, `SESSION_WAKES` holds no entry for its session; the map's doc comment matches the code.
+- [x] Bug 03a-1: the Update Log carries the mutation evidence the bug's Definition of done names, with `test result:` lines.
 
 ## Out of scope
 
@@ -201,3 +201,26 @@ kill: (-1673398): No such process
 ### Review — 2026-12-26 (bounced)
 
 Gates re-run green (fmt clean, build, clippy `-D warnings`, `cargo test`: `test result: ok. 5114 passed; 0 failed; 10 ignored` plus every integration suite ok). Bounced on [bug-03a-1](bugs/bug-03a-1.md) (major): `hand_off_now` returns `true` with nothing waiting for any session whose earlier call armed a hand-off (the map entry is never removed), and the "nothing waiting" test uses a never-armed session, so the `notify_one` mutation is unreachable there. A probe in a session that had already run one call shows both: `waiting=true` on the current tree, and with `notify_one` the next command is handed off at once (`test result: FAILED`). The new acceptance criteria above fail against the current tree.
+
+### Takeover — 2026-12-26 (bug-03a-1)
+
+The architect fixed bug-03a-1 directly (small bounce, under the per-phase assist budget).
+
+- **The wake map now holds a session only while one of its races waits.** `SessionWake` is just the session id. `due()` enters a `Waiting` guard, which creates the session's `Notify` entry or increments its count. The guard's `Drop` decrements the count and removes the entry at zero, so the entry goes away whichever way the race ends (outcome, hand-off, or the future being dropped). `hand_off_now` notifies only an entry whose count is above 0. The stale doc comment is gone.
+- **Tests added:** `a_hand_off_request_after_an_earlier_call_does_nothing` and `the_wake_map_forgets_a_finished_call`. The second checks that the entry is present while the race waits and gone after a completed call and after a hand-off.
+- **Mutation: the count is never decremented** (`saturating_sub(0)`), so the entry is kept after the race, as before the fix. This fails both new tests:
+  ```
+  test daemon::executor::handoff::tests::a_hand_off_request_after_an_earlier_call_does_nothing ... FAILED
+  test daemon::executor::handoff::tests::the_wake_map_forgets_a_finished_call ... FAILED
+  panicked at src/daemon/executor/handoff_tests.rs:848:5: the earlier call ended, so nothing was waiting
+  ```
+- **Mutation: `notify_one` in place of `notify_waiters`.** `a_hand_off_request_after_an_earlier_call_does_nothing` still passes (`test result: ok. 1 passed`). That is because a stored permit is now unreachable: `hand_off_now` notifies only an entry with a waiting count above 0, and the entry with its `Notify` is removed when the last waiter's guard drops. A permit stored on that `Notify` dies with it, and the next race builds a fresh one.
+- **Gates:** `cargo fmt --all -- --check` exit 0; `cargo build` 0 warnings; clippy clean (a `WakeEntry` alias satisfies `type_complexity`); `cargo test`: `test result: ok. 5116 passed; 0 failed; 10 ignored`, no FAILED suite. The leak check found only memory files written by the user's own daemon (as at the review).
+
+### Review verdict — 2026-12-26
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-03a-1, missing_spec_test: the nothing-waiting guarantee was unpinned and broken after a session's first call)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct) for the bounce
+- **Scope deviations:** none
+- **Calibration:** a "nothing waiting" guarantee needs a test that runs a call first; a fresh session hides a map that never shrinks.
