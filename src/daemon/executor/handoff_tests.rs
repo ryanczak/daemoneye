@@ -90,6 +90,7 @@ fn handoff(sessions: &SessionStore, session_id: &str, after: Duration) -> HandOf
         session_id: session_id.to_string(),
         after,
         reader_deadline: BACKGROUND_CMD_TIMEOUT,
+        wake: wake_for(session_id),
     }
 }
 
@@ -770,4 +771,63 @@ async fn a_command_without_the_full_screen_waits_for_the_point() {
     );
     let told = wait_for(&sessions, session_id, "Background Task Completed", 15).await;
     assert!(told.contains("exit code 0"), "{told}");
+}
+
+/// `Request::HandOffNow` (M53 03a): the wake-up resolves the plain race as
+/// the timer does, so a call waiting on its hand-off point returns the
+/// still-running text at once and the completion notice carries the output.
+#[tokio::test]
+async fn a_hand_off_request_hands_off_at_once() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-now";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let started = tokio::time::Instant::now();
+    let waker = tokio::spawn({
+        let session_id = session_id.to_string();
+        async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            hand_off_now(&session_id)
+        }
+    });
+    let (shell, result) = run(&reg, session_id, "sleep 5; echo NOW_DONE", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(waker.await.expect("the waker ran"), "a call was waiting");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the call returned at once: {:?}, {}",
+        started.elapsed(),
+        result.text
+    );
+    assert!(
+        result
+            .text
+            .starts_with(&format!("still running in {}", shell.as_str())),
+        "{}",
+        result.text
+    );
+    let told = wait_for(&sessions, session_id, "NOW_DONE", 15).await;
+    assert!(told.contains("NOW_DONE"), "the completion notice: {told}");
+}
+
+/// A hand-off request with nothing waiting does nothing: it returns false
+/// and the next command's own output still reaches its call.
+#[tokio::test]
+async fn a_hand_off_request_with_nothing_running_does_nothing() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-now-none";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    assert!(
+        !hand_off_now(session_id),
+        "no call was waiting, so nothing was handed off"
+    );
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let (_, result) = run(&reg, session_id, "echo NOT_HANDED", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(result.text.contains("NOT_HANDED"), "{}", result.text);
+    assert!(!result.text.contains("still running"), "{}", result.text);
 }

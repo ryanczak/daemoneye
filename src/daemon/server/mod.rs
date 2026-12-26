@@ -273,6 +273,11 @@ where
             log::info!("cancel request for session {session_id}: found={found}");
             send_response_split(tx, Response::Ok).await?;
         }
+        Request::HandOffNow { session_id } => {
+            let waiting = crate::daemon::executor::hand_off_now(&session_id);
+            log::info!("hand-off request for session {session_id}: waiting={waiting}");
+            send_response_split(tx, Response::Ok).await?;
+        }
         Request::ResumeRun { run_id, directive } => {
             handle_resume_run(tx, state, config, &run_id, &directive).await?;
         }

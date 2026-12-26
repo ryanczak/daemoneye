@@ -60,6 +60,8 @@ mod command_gate;
 pub(crate) use command_gate::approvals_guard;
 use command_gate::ask_command_gate;
 
+pub(crate) use handoff::hand_off_now;
+
 use crate::ai::{CallKind, PendingCall, RunLogCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};

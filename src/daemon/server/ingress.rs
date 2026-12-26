@@ -57,6 +57,7 @@ pub fn ingress_name_error(req: &Request) -> Option<String> {
         | Request::ListModels { session_id }
         | Request::QueryLimits { session_id }
         | Request::Cancel { session_id }
+        | Request::HandOffNow { session_id }
         | Request::ChatAttach { session_id, .. } => check("session id", session_id),
         _ => None,
     }

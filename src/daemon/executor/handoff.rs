@@ -9,7 +9,9 @@
 use std::path::Path;
 
 use crate::shell::{CommandOutcome, PromptReply, run_command_with_prompts};
-use std::sync::Arc;
+use crate::util::UnpoisonExt;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use super::bg_shell::{self, BACKGROUND_CMD_TIMEOUT, BackgroundStart};
@@ -34,6 +36,9 @@ pub(crate) struct HandOff {
     /// The reader's deadline for the whole run, from the start: past it the
     /// reader gives up with a Ctrl-C. `BACKGROUND_CMD_TIMEOUT`; tests shorten it.
     pub reader_deadline: Duration,
+    /// The session's wake-up, so a `Request::HandOffNow` can resolve this
+    /// race before the point.
+    pub wake: SessionWake,
 }
 
 /// The hand-off for one foreground call, or `None` for today's
@@ -89,6 +94,7 @@ pub(super) fn handoff_in(
         session_id: session_id.to_string(),
         after: Duration::from_secs(secs),
         reader_deadline: BACKGROUND_CMD_TIMEOUT,
+        wake: wake_for(session_id),
     })
 }
 
@@ -121,6 +127,44 @@ pub(super) fn tail_lines(text: &str) -> String {
     let rows: Vec<&str> = text.trim_end().lines().collect();
     let from = rows.len().saturating_sub(SCREEN_TAIL_LINES);
     rows[from..].join("\n")
+}
+
+/// One session's wake-up: the `Request::HandOffNow` handle a session's
+/// waiting hand-off races listen on. `notify_waiters` only, never a stored
+/// permit — a request with nothing waiting must not hand off the session's
+/// next command the moment it starts.
+pub(crate) type SessionWake = Arc<tokio::sync::Notify>;
+
+/// Every session's wake-up, registered when a hand-off is armed and taken
+/// when the call ends without one.
+static SESSION_WAKES: LazyLock<Mutex<HashMap<String, SessionWake>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The session's wake-up, creating it when absent.
+fn wake_for(session_id: &str) -> SessionWake {
+    let mut wakes = SESSION_WAKES.lock().unwrap_or_log();
+    wakes
+        .entry(session_id.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
+        .clone()
+}
+
+/// `Request::HandOffNow` (M53 03a): wake every hand-off race the session is
+/// waiting in now, without waiting for the hand-off point. `true` when a
+/// call was waiting. Nothing stored, nothing deferred: a request with
+/// nothing waiting does nothing, and never reaches a later call.
+pub(crate) fn hand_off_now(session_id: &str) -> bool {
+    let wake = {
+        let wakes = SESSION_WAKES.lock().unwrap_or_log();
+        wakes.get(session_id).cloned()
+    };
+    let Some(wake) = wake else {
+        log::info!("hand-off request for session {session_id}: nothing waiting");
+        return false;
+    };
+    log::info!("hand-off request for session {session_id}: handing off");
+    wake.notify_waiters();
+    true
 }
 
 /// [`shell_exec::run_in_shell_with_prompts`] with a hand-off: a command
@@ -265,14 +309,17 @@ enum Due {
 /// The "due" future a hand-off race waits on: the hand-off timer, or the
 /// first status poll that shows the command on the alternate screen. It
 /// tells the race which.
-async fn due(socket: &Path, after: Duration) -> Due {
+async fn due(socket: &Path, after: Duration, wake: &SessionWake) -> Due {
     let sleep = tokio::time::sleep(after);
     tokio::pin!(sleep);
     let status_timeout = SCREEN_POLL.min(Duration::from_secs(1));
+    let handed_off = wake.notified();
+    tokio::pin!(handed_off);
     loop {
         tokio::select! {
             biased;
             _ = &mut sleep => return Due::Timer,
+            _ = &mut handed_off => return Due::Timer,
             _ = tokio::time::sleep(SCREEN_POLL) => {
                 if shell_is_alt_screen(socket, status_timeout).await {
                     return Due::Screen;
@@ -302,7 +349,8 @@ async fn run_or_hand_off(
     let handle = spawn_command(socket, typed, marker, deadline).await?;
     let reader = handle.reader;
     let mut outcome = handle.outcome;
-    let ended = due(socket, handoff.after);
+    let wake = handoff.wake.clone();
+    let ended = due(socket, handoff.after, &wake);
     tokio::pin!(ended);
     tokio::select! {
         biased;
@@ -503,9 +551,10 @@ where
     );
     let reader = handle.reader.clone();
     let after = handoff.after;
+    let wake = handoff.wake.clone();
     let raced = super::client::drive_run(client, server, async move {
         let mut outcome = handle.outcome;
-        let ended = due(socket, after);
+        let ended = due(socket, after, &wake);
         tokio::pin!(ended);
         let mut past = false;
         let mut screen = false;

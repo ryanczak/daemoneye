@@ -194,6 +194,11 @@ pub enum Request {
     /// (out-of-band) by the chat client when the user interrupts, so the
     /// streaming connection's reader is never contended.
     Cancel { session_id: String },
+    /// Hand off the session's running foreground command now, without
+    /// waiting for the hand-off point. Sent on a fresh connection
+    /// (out-of-band) like `Cancel`, so there is no protocol bump. The
+    /// daemon answers `Response::Ok` whether or not anything was running.
+    HandOffNow { session_id: String },
     /// Resume a finished ghost run from its briefing plus a fresh directive.
     ResumeRun {
         /// The finished run's id, as `daemoneye runs` prints it.

@@ -44,7 +44,7 @@ Most commands finish in under a second, and the model needs their output before 
 | 01b2 | handoff-stop ([phase-01b2-handoff-stop.md](phase-01b2-handoff-stop.md)): `/stop` on a handed-off command (its run id in the result, a stop watcher that sends Ctrl-C) | done (one bounce, fixed by takeover; escalated) |
 | 01b3 | handoff-sudo ([phase-01b3-handoff-sudo.md](phase-01b3-handoff-sudo.md)): the sudo and credential-prompt paths hand off after the prompt exchange | done (takeover after a stall; escalated) |
 | 02 | handoff-tui ([phase-02-handoff-tui.md](phase-02-handoff-tui.md)): alternate-screen detection during a foreground wait, returning as an interactive launch | done |
-| 03a | handoff-request ([phase-03a-handoff-request.md](phase-03a-handoff-request.md)): `Request::HandOffNow`, the per-session wake-up the hand-off races listen to | todo |
+| 03a | handoff-request ([phase-03a-handoff-request.md](phase-03a-handoff-request.md)): `Request::HandOffNow`, the per-session wake-up the hand-off races listen to | in-progress |
 | 03b | handoff-key: Ctrl-B in the chat sends `HandOffNow`; the running line's `ctrl+b background` hint | todo |
 | 04 | prompt-and-docs: `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | todo |
 | 05 | live-close: a throwaway-HOME chat driving a long script, a TUI and Ctrl-B, then the 2.25.0 release | todo |

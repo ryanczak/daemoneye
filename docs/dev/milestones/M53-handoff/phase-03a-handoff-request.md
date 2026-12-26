@@ -1,7 +1,7 @@
 # Phase 03a: handoff-request
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01a–02
 **Estimated diff:** ~150 lines, about half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -51,3 +51,10 @@ If `tests/layering.rs` objects to the server reaching into the executor, route t
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-25 22:08 (progress)
+
+Work begun: read `handoff.rs`, `handoff_tests.rs`, the server dispatch and
+ingress, and `ipc.rs`. Plan: first the red test `a_hand_off_request_hands_off_at_once`,
+then the wake-up map and `due()`, then the `Request::HandOffNow` variant and
+its handler, then the remaining tests and the wire round-trip.

@@ -1336,6 +1336,19 @@ fn wake_frame_round_trips() {
     assert_eq!(frame.kind(), "Wake");
 }
 
+/// `Request::HandOffNow` (M53 03a) survives the wire, like `Cancel`'s frame.
+#[test]
+fn hand_off_now_round_trips() {
+    match roundtrip_req(&Request::HandOffNow {
+        session_id: "0a1b2c3d4e5f6071".to_string(),
+    }) {
+        Request::HandOffNow { session_id } => {
+            assert_eq!(session_id, "0a1b2c3d4e5f6071");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
 #[test]
 fn ask_with_skill_round_trips_and_defaults_to_none() {
     let req = Request::Ask {
