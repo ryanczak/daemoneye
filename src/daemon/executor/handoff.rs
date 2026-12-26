@@ -129,34 +129,83 @@ pub(super) fn tail_lines(text: &str) -> String {
     rows[from..].join("\n")
 }
 
-/// One session's wake-up: the `Request::HandOffNow` handle a session's
-/// waiting hand-off races listen on. `notify_waiters` only, never a stored
-/// permit — a request with nothing waiting must not hand off the session's
-/// next command the moment it starts.
-pub(crate) type SessionWake = Arc<tokio::sync::Notify>;
+/// Which session's `Request::HandOffNow` a hand-off race listens for.
+/// Nothing is registered until a race is actually waiting: see [`Waiting`].
+#[derive(Clone, Debug)]
+pub(crate) struct SessionWake {
+    session_id: String,
+}
 
-/// Every session's wake-up, registered when a hand-off is armed and taken
-/// when the call ends without one.
-static SESSION_WAKES: LazyLock<Mutex<HashMap<String, SessionWake>>> =
+/// The wake-ups of the sessions with a hand-off race waiting right now, with
+/// how many races wait on each. An entry exists only while a race waits, so
+/// a request with nothing waiting finds none and reaches no later call.
+static SESSION_WAKES: LazyLock<Mutex<HashMap<String, WakeEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The session's wake-up, creating it when absent.
+/// A session's wake-up and how many of its races wait on it.
+type WakeEntry = (Arc<tokio::sync::Notify>, usize);
+
+/// The session a call's hand-off race would listen for.
 fn wake_for(session_id: &str) -> SessionWake {
-    let mut wakes = SESSION_WAKES.lock().unwrap_or_log();
-    wakes
-        .entry(session_id.to_string())
-        .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
-        .clone()
+    SessionWake {
+        session_id: session_id.to_string(),
+    }
+}
+
+/// One race waiting in `due()`: entered when the wait starts, and its drop
+/// takes the session's entry away once no race waits on it.
+struct Waiting {
+    session_id: String,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl Waiting {
+    fn enter(wake: &SessionWake) -> Self {
+        let mut wakes = SESSION_WAKES.lock().unwrap_or_log();
+        let entry = wakes
+            .entry(wake.session_id.clone())
+            .or_insert_with(|| (Arc::new(tokio::sync::Notify::new()), 0));
+        entry.1 += 1;
+        Self {
+            session_id: wake.session_id.clone(),
+            wake: Arc::clone(&entry.0),
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut wakes = SESSION_WAKES.lock().unwrap_or_log();
+        if let Some(entry) = wakes.get_mut(&self.session_id) {
+            entry.1 = entry.1.saturating_sub(1);
+            if entry.1 == 0 {
+                wakes.remove(&self.session_id);
+            }
+        }
+    }
+}
+
+/// Whether the session has an entry in the wake map (tests).
+#[cfg(test)]
+pub(super) fn session_is_waiting(session_id: &str) -> bool {
+    SESSION_WAKES
+        .lock()
+        .unwrap_or_log()
+        .contains_key(session_id)
 }
 
 /// `Request::HandOffNow` (M53 03a): wake every hand-off race the session is
 /// waiting in now, without waiting for the hand-off point. `true` when a
-/// call was waiting. Nothing stored, nothing deferred: a request with
-/// nothing waiting does nothing, and never reaches a later call.
+/// race was waiting. `notify_waiters` only, never a stored permit, and the
+/// session has no entry at all while nothing waits: a request with nothing
+/// waiting does nothing and never reaches a later call.
 pub(crate) fn hand_off_now(session_id: &str) -> bool {
     let wake = {
         let wakes = SESSION_WAKES.lock().unwrap_or_log();
-        wakes.get(session_id).cloned()
+        wakes
+            .get(session_id)
+            .filter(|(_, waiting)| *waiting > 0)
+            .map(|(wake, _)| Arc::clone(wake))
     };
     let Some(wake) = wake else {
         log::info!("hand-off request for session {session_id}: nothing waiting");
@@ -313,7 +362,8 @@ async fn due(socket: &Path, after: Duration, wake: &SessionWake) -> Due {
     let sleep = tokio::time::sleep(after);
     tokio::pin!(sleep);
     let status_timeout = SCREEN_POLL.min(Duration::from_secs(1));
-    let handed_off = wake.notified();
+    let waiting = Waiting::enter(wake);
+    let handed_off = waiting.wake.notified();
     tokio::pin!(handed_off);
     loop {
         tokio::select! {

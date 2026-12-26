@@ -831,3 +831,63 @@ async fn a_hand_off_request_with_nothing_running_does_nothing() {
     assert!(result.text.contains("NOT_HANDED"), "{}", result.text);
     assert!(!result.text.contains("still running"), "{}", result.text);
 }
+
+/// bug-03a-1: once a session's earlier call has ended, a hand-off request
+/// finds nothing waiting, and the session's next command is not handed off.
+#[tokio::test]
+async fn a_hand_off_request_after_an_earlier_call_does_nothing() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-now-after";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let (_, first) = run(&reg, session_id, "echo FIRST", None, Some(h))
+        .await
+        .expect("the first call returns");
+    assert!(first.text.contains("FIRST"), "{}", first.text);
+    assert!(
+        !hand_off_now(session_id),
+        "the earlier call ended, so nothing was waiting"
+    );
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let (_, next) = run(&reg, session_id, "sleep 1; echo NOT_HANDED", None, Some(h))
+        .await
+        .expect("the next call returns");
+    assert!(next.text.contains("NOT_HANDED"), "{}", next.text);
+    assert!(!next.text.contains("still running"), "{}", next.text);
+}
+
+/// bug-03a-1: the wake map holds a session only while one of its races
+/// waits, whichever way the call ends.
+#[tokio::test]
+async fn the_wake_map_forgets_a_finished_call() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-now-forget";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let (_, done) = run(&reg, session_id, "echo DONE_HERE", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(done.text.contains("DONE_HERE"), "{}", done.text);
+    assert!(!session_is_waiting(session_id), "finished in the call");
+
+    let h = handoff(&sessions, session_id, Duration::from_millis(300));
+    let watch = tokio::spawn({
+        let session_id = session_id.to_string();
+        async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            session_is_waiting(&session_id)
+        }
+    });
+    let (_, handed) = run(&reg, session_id, "sleep 2; echo LATER", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(
+        watch.await.expect("the watch ran"),
+        "registered while it waits"
+    );
+    assert!(handed.text.starts_with("still running"), "{}", handed.text);
+    assert!(!session_is_waiting(session_id), "handed off");
+    let _ = wait_for(&sessions, session_id, "LATER", 15).await;
+}
