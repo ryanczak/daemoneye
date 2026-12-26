@@ -88,10 +88,11 @@ pub(super) fn handoff_in(
 }
 
 /// The result a handed-off call returns. Pure.
-pub(super) fn handoff_text(shell: &str, secs: u64, screen_tail: &str) -> String {
+pub(super) fn handoff_text(shell: &str, secs: u64, run_id: &RunId, screen_tail: &str) -> String {
     let head = format!(
         "still running in {shell} after {secs}s; its result will arrive as a \
-         [Background Task Completed] message — do not poll it."
+         [Background Task Completed] message — do not poll it. To stop it: \
+         /stop {run_id}."
     );
     if screen_tail.trim().is_empty() {
         head
@@ -272,7 +273,7 @@ async fn run_or_hand_off(
         handoff.session_id,
         cmd.to_string(),
         BackgroundStart {
-            run_id,
+            run_id: run_id.clone(),
             shell_id: id.clone(),
             reg: reg.clone(),
             before,
@@ -286,7 +287,7 @@ async fn run_or_hand_off(
     Ok((
         id.clone(),
         ShellRunResult {
-            text: handoff_text(id.as_str(), handoff.after.as_secs(), &screen),
+            text: handoff_text(id.as_str(), handoff.after.as_secs(), &run_id, &screen),
             exit_code: 0,
             subshell: false,
         },

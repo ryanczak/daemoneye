@@ -12,6 +12,7 @@
 use anyhow::Context;
 use std::time::Duration;
 
+use super::bg_stop;
 use super::client::AskWindows;
 use super::shell_exec;
 use crate::daemon::run::{
@@ -547,32 +548,52 @@ pub(super) async fn await_and_notify(
     let mut known = false;
     let mut interrupted: Option<CommandOutcome> = None;
     let mut no_password = false;
-    let outcome: Result<CommandOutcome, String> = match handle.outcome.await {
-        Ok(Ok(inner)) => {
-            shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
-            known = true;
-            Ok(inner)
-        }
-        Ok(Err(e)) => match e.downcast::<crate::shell::CommandTimedOut>() {
-            Ok(timed_out) => {
-                let text = timed_out.to_string();
-                if let Some(inner) = timed_out.interrupted {
-                    shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
-                    interrupted = Some(inner);
-                    known = true;
+    let awaited = async {
+        match handle.outcome.await {
+            Ok(Ok(inner)) => {
+                shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
+                known = true;
+                Ok(inner)
+            }
+            Ok(Err(e)) => match e.downcast::<crate::shell::CommandTimedOut>() {
+                Ok(timed_out) => {
+                    let text = timed_out.to_string();
+                    if let Some(inner) = timed_out.interrupted {
+                        shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before)
+                            .await;
+                        interrupted = Some(inner);
+                        known = true;
+                    }
+                    Err(text)
                 }
-                Err(text)
+                Err(e) => {
+                    no_password = e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>());
+                    known = no_password && is_back_at_prompt(&shell_id).await;
+                    Err(format!("{e:#}"))
+                }
+            },
+            Err(_) => {
+                Err("the command's reader task ended without delivering an outcome".to_string())
             }
-            Err(e) => {
-                no_password = e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>());
-                known = no_password && is_back_at_prompt(&shell_id).await;
-                Err(format!("{e:#}"))
-            }
-        },
-        Err(_) => Err("the command's reader task ended without delivering an outcome".to_string()),
+        }
     };
+    let (outcome, stopped) = bg_stop::watch_stops(&run_id, &shell_id, awaited).await;
     // Whatever the command did, the daemon's run of it is over.
     crate::shell::clear_in_flight(&reg, &shell_id);
+    // A stop resolved the run: the interrupted command will never print its
+    // end marker (the wrapped list was aborted whole), so its outcome is the
+    // stop itself. The reader task ends at its own deadline either way.
+    let outcome = match stopped {
+        bg_stop::StopOutcome::Completed => outcome.unwrap_or_else(|| {
+            Err("the command's reader task ended without delivering an outcome".to_string())
+        }),
+        bg_stop::StopOutcome::Stopped => Err(format!(
+            "stopped with /stop before it finished; its output so far is in shell {shell_id}'s log"
+        )),
+    };
+    if stopped == bg_stop::StopOutcome::Stopped {
+        known = true;
+    }
     let state = report_state(&outcome);
     record_command_completion(&session_id, &cmd, &shell_id, &outcome);
 

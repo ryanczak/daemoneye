@@ -204,7 +204,7 @@ async fn a_quick_foreground_command_is_unchanged() {
     let session_id = "ho-quick";
     let sessions = store_with(session_id, true);
     let reg = ShellRegistry::default();
-    let h = handoff(&sessions, session_id, Duration::from_secs(10));
+    let h = handoff(&sessions, session_id, Duration::from_secs(40));
     let (_, result) = run(
         &reg,
         session_id,
@@ -289,16 +289,107 @@ fn handoff_secs_defaults_to_fifteen() {
     assert_eq!(unset.handoff_secs, 15);
 }
 
+/// The result a handed-off call returns names its run, so the user can
+/// `/stop` it (M53 01b2).
+#[tokio::test]
+async fn the_handoff_result_names_its_run() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-stop-name";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(400));
+    let (_, result) = run(&reg, session_id, "sleep 30", None, Some(h))
+        .await
+        .expect("the call returns");
+    let id_text = result
+        .text
+        .split("To stop it: /stop ")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .unwrap_or_else(|| panic!("no stop instruction: {}", result.text));
+    RunId::parse(id_text).expect("the named stop id parses as a RunId");
+}
+
+/// `/stop <run>` on a handed-off command interrupts it once with Ctrl-C, the
+/// completion notice still arrives and reports what the interrupted command
+/// did, the sentinel never outlives the run, and the shell stays open with
+/// its run mark cleared (M53 01b2).
+#[tokio::test]
+async fn a_stop_request_interrupts_a_handed_off_command() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-stop";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(400));
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "sleep 30; echo NOT_REACHED",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    let id_text = result
+        .text
+        .split("To stop it: /stop ")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .unwrap_or_else(|| panic!("no stop instruction: {}", result.text))
+        .to_string();
+    assert!(
+        !history(&sessions, session_id).contains("NOT_REACHED"),
+        "not finished yet"
+    );
+    crate::daemon::run::request_stop(&id_text).expect("the sentinel is written");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let told = history(&sessions, session_id);
+        if told.contains("Background Task Completed") || tokio::time::Instant::now() > deadline {
+            break told;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(
+        told.contains("Background Task Completed"),
+        "the completion notice arrives within 10 s: {told}"
+    );
+    assert!(
+        told.contains("stopped with /stop"),
+        "the notice reports the stop: {told}"
+    );
+    assert!(
+        !told.contains("\nNOT_REACHED\n"),
+        "the interrupted command never reached its echo: {told}"
+    );
+    let run_id = RunId::parse(&id_text).expect("the id parses");
+    assert!(
+        !crate::daemon::run::sentinel_present(&run_id),
+        "the sentinel never outlives the run"
+    );
+    let open = with_shells(&reg, |store| {
+        store
+            .get(shell.as_str())
+            .is_some_and(|r| r.exited_unix.is_none() && r.in_flight.is_none())
+    });
+    assert!(open, "the shell stays open, its run mark cleared");
+}
+
 #[test]
 fn the_handoff_text_names_the_shell_and_the_screen() {
-    let text = handoff_text("s3", 15, "line one\nline two");
+    let run_id = RunId::parse("2190b361c94e7a45").expect("a valid id");
+    let text = handoff_text("s3", 15, &run_id, "line one\nline two");
     assert!(text.starts_with("still running in s3 after 15s;"), "{text}");
     assert!(text.contains("do not poll it"), "{text}");
+    assert!(
+        text.contains(&format!("To stop it: /stop {run_id}.")),
+        "{text}"
+    );
     assert!(
         text.ends_with("Its screen now:\nline one\nline two"),
         "{text}"
     );
-    assert!(!handoff_text("s3", 15, "  \n").contains("screen"));
+    assert!(!handoff_text("s3", 15, &run_id, "  \n").contains("screen"));
     let rows: String = (1..=30).map(|i| format!("r{i}\n")).collect();
     let tail = tail_lines(&format!("{rows}\n\n"));
     assert_eq!(tail.lines().count(), SCREEN_TAIL_LINES);

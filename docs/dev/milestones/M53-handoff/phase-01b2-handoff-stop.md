@@ -1,7 +1,7 @@
 # Phase 01b2: handoff-stop
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01a, 01b1
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -46,3 +46,24 @@ Today `/stop` only writes a stop sentinel file (`daemon::run::request_stop`), an
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-26 00:30 (started)
+
+Work has begun: task breakdown done (run id in the text → sentinel watch in the wait → tests), starting with `handoff_text` and its test.
+
+### Update — 2026-12-26 01:20 (end-to-end verification)
+
+Acceptance criteria, run against the real artifacts:
+
+- `grep -c 'fn a_stop_request_interrupts_a_handed_off_command' src/daemon/executor/handoff_tests.rs` → `1`
+- `grep -c 'fn the_handoff_result_names_its_run' src/daemon/executor/handoff_tests.rs` → `1`
+- `grep -rc 'sentinel_present' src/daemon/executor/bg_shell.rs src/daemon/executor/bg_stop.rs 2>/dev/null | grep -v ':0' | wc -l` → `1` (bg_stop.rs: `sentinel_present` is imported and called in the watcher's poll loop; bg_shell.rs has 0)
+- The pinned literal `/stop {run_id}.` is in `src/daemon/executor/handoff.rs:95` (grep `/stop {run_id}` → line 95); the watcher's pinned constants are in `src/daemon/executor/bg_stop.rs` (`STOP_POLL_INTERVAL` poll, `ShellSignal::Int` send, `SIGNAL_TIMEOUT` budget).
+- `cargo test --lib -- handoff bg_shell` → `test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 5070 filtered out; finished in 32.86s`
+
+Production mutations, each re-run after revert (real failing output captured mechanically above):
+
+- **Sentinel never checked** (`if false && sentinel_present(run_id)` in `bg_stop.rs`): `a_stop_request_interrupts_a_handed_off_command` FAILED — `panicked at src/daemon/executor/handoff_tests.rs:353:5: the completion notice arrives within 10 s: ` (empty history). Reverted → passes.
+- **Run id left out of the text** (`/stop {run_id}.` → `/stop <run>.` in `handoff.rs`): `the_handoff_result_names_its_run` FAILED — `panicked at src/daemon/executor/handoff_tests.rs:310:27: the named stop id parses as a RunId: Invalid run id: '<run>' — expected exactly 16 lowercase hex characters`. Reverted → passes.
+
+Positive control for the stop test itself: before `request_stop` the history is asserted to hold no `NOT_REACHED` and no completion; the notice's arrival within 10 s is the measured difference, and the shell-free probe (`shell_is_free`, an `Idle`-with-no-child status read) is what fires it — the same probe returning `false` before the interrupt leaves the run waiting.
