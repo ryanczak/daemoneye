@@ -1,7 +1,7 @@
 # Phase 02: handoff-tui
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01a, 01b1–01b3
 **Estimated diff:** ~200 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -52,3 +52,80 @@ M53 Behaviour 2: a full-screen program is recognised by the screen. In a chat wi
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-26 04:35 (started)
+
+Work has begun. Plan (edit order from the spec): (1) the red test
+`a_full_screen_program_returns_its_screen_at_once` in `handoff_tests.rs`; (2) the
+"due" future in `handoff.rs` — a poll of `shell::status`'s `alt_screen` bit on the
+shell's socket racing the hand-off timer; (3) the plain race (`run_or_hand_off`);
+(4) the full-screen result text via `hand_off`; (5) the sudo race
+(`run_sudo_or_hand_off`); (6) the remaining tests.
+
+### Update — 2026-12-26 05:20 (end-to-end verification)
+
+Evidence, all captured mechanically from single runs.
+
+**Grep gates (acceptance criteria):**
+
+```
+$ grep -c 'fn a_full_screen_program_returns_its_screen_at_once\|fn a_full_screen_program_that_exits_sends_its_notice\|fn a_command_without_the_full_screen_waits_for_the_point' src/daemon/executor/handoff_tests.rs
+3
+$ grep -c 'alt_screen' src/daemon/executor/handoff.rs
+3
+```
+
+**Mutation 1 — the alternate-screen poll removed** (`due` returns `Timer` without
+probing `status`; `Due::Screen` never constructed, build warns "variant `Screen`
+is never constructed"):
+
+```
+running 1 test
+test daemon::executor::handoff::tests::a_full_screen_program_returns_its_screen_at_once ... FAILED
+
+thread '...' panicked at src/daemon/executor/handoff_tests.rs:676:5:
+the call returned before the hand-off point: 6.061537208s
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5120 filtered out; finished in 6.07s
+```
+
+**Mutation 2 — the full-screen hand-off not going through `hand_off`** (the
+plain race's `Due::Screen` arm returns the screen itself, without spawning the
+`wait: false` watcher):
+
+```
+running 1 test
+test daemon::executor::handoff::tests::a_full_screen_program_that_exits_sends_its_notice ... FAILED
+
+thread '...' panicked at src/daemon/executor/handoff_tests.rs:734:5:
+the run is in flight and handed off: []
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5120 filtered out; finished in 0.85s
+```
+
+Both mutations were reverted; the production tree is back to the passing state.
+
+**Gate tails:**
+
+```
+cargo fmt --all:        (clean, no output)
+cargo build:            Finished `dev` profile [unoptimized + debuginfo] target(s)
+cargo clippy --all-targets --all-features -- -D warnings:
+                        Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.77s
+cargo test (lib):       test result: ok. 5111 passed; 0 failed; 10 ignored
+cargo test --lib -- handoff:
+                        test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 5103 filtered out; finished in 46.14s
+```
+
+**Behaviour observed live** (from an instrumented run during development, the
+call's result text against the in-process host):
+
+```
+the command took the full screen in s0; its result will arrive as a [Background
+Task Completed] message when it exits. Read it with read_shell_screen(shell:
+"s0") and type into it with send_input(shell: "s0"). To stop it: /stop
+26f4927a395048fd.
+[waited 0.5 s: the screen settled]
+Shell s0 — running sleep (TUI) — 24x80, cursor 0,9, alt screen:
+TUI_DRAWN
+```

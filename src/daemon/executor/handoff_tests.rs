@@ -651,3 +651,123 @@ async fn a_prompt_after_the_handoff_is_cancelled() {
     let told = wait_for(&sessions, session_id, "Background Task Completed", 15).await;
     assert!(told.contains("got no valid password at a prompt"), "{told}");
 }
+
+/// A command that switches to the alternate screen is handed off as soon as
+/// the screen shows it (M53 02): the call returns at once with the settled
+/// screen, as an interactive launch's does, without waiting for the
+/// hand-off point.
+#[tokio::test]
+async fn a_full_screen_program_returns_its_screen_at_once() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-tui";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(6));
+    let started = tokio::time::Instant::now();
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "printf '\\033[?1049h'; printf 'TUI_DRAWN'; sleep 30; printf '\\033[?1049l'",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the call returned before the hand-off point: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        result.text.contains(&format!("Shell {shell} — running")),
+        "the result names the shell and its program: {}",
+        result.text
+    );
+    assert!(
+        result.text.contains("read_shell_screen"),
+        "the result names read_shell_screen: {}",
+        result.text
+    );
+    assert!(
+        result.text.contains("send_input"),
+        "the result names send_input: {}",
+        result.text
+    );
+    assert!(result.text.contains("TUI_DRAWN"), "{}", result.text);
+    assert!(result.text.contains("/stop "), "{}", result.text);
+    let run_id = RunId::parse(&stop_id(&result.text)).expect("the named stop id parses");
+    let listed = counters_for_session(&reg, session_id, 0);
+    assert!(
+        listed.running.iter().any(|r| r.shell == shell.as_str()),
+        "the run is in flight and handed off: {:?}",
+        listed.running
+    );
+    assert!(!crate::daemon::run::sentinel_present(&run_id));
+}
+
+/// The same, with a short sleep: the completion notice arrives with the exit
+/// code after the call has returned its screen.
+#[tokio::test]
+async fn a_full_screen_program_that_exits_sends_its_notice() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-tui-exit";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(6));
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "printf '\\033[?1049h'; printf 'TUI_DRAWN'; sleep 2; printf '\\033[?1049l'; echo done",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    assert!(
+        result.text.contains("TUI_DRAWN"),
+        "the call returned the settled screen: {}",
+        result.text
+    );
+    assert!(result.text.contains("/stop "), "{}", result.text);
+    let run_id = RunId::parse(&stop_id(&result.text)).expect("the named stop id parses");
+    let listed = counters_for_session(&reg, session_id, 0);
+    assert!(
+        listed.running.iter().any(|r| r.shell == shell.as_str()),
+        "the run is in flight and handed off: {:?}",
+        listed.running
+    );
+    let told = wait_for(&sessions, session_id, "Background Task Completed", 15).await;
+    assert!(
+        told.contains("exit code 0"),
+        "the completion notice must carry the exit code: {told}"
+    );
+    assert!(!crate::daemon::run::sentinel_present(&run_id));
+}
+
+/// Preservation: a command that never touches the alternate screen waits for
+/// the hand-off point and returns the still-running text (01a).
+#[tokio::test]
+async fn a_command_without_the_full_screen_waits_for_the_point() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-plain";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(600));
+    let (shell, result) = run(&reg, session_id, "sleep 2; echo PLAIN", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(
+        result
+            .text
+            .contains(&format!("still running in {shell} after 0s")),
+        "the still-running text from 01a: {}",
+        result.text
+    );
+    assert!(
+        !result.text.contains("full screen"),
+        "no full-screen text: {}",
+        result.text
+    );
+    let told = wait_for(&sessions, session_id, "Background Task Completed", 15).await;
+    assert!(told.contains("exit code 0"), "{told}");
+}

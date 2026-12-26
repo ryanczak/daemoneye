@@ -106,6 +106,16 @@ pub(super) fn handoff_text(shell: &str, secs: u64, run_id: &RunId, screen_tail: 
     }
 }
 
+/// The result a full-screen hand-off returns. Pure.
+pub(super) fn handoff_screen_text(shell: &str, run_id: &RunId, screen: &str) -> String {
+    format!(
+        "the command took the full screen in {shell}; its result will arrive as a \
+         [Background Task Completed] message when it exits. Read it with \
+         read_shell_screen(shell: \"{shell}\") and type into it with \
+         send_input(shell: \"{shell}\"). To stop it: /stop {run_id}.\n{screen}"
+    )
+}
+
 /// The last [`SCREEN_TAIL_LINES`] non-blank-trailing rows of `text`. Pure.
 pub(super) fn tail_lines(text: &str) -> String {
     let rows: Vec<&str> = text.trim_end().lines().collect();
@@ -229,9 +239,53 @@ async fn settle_plain(
     }
 }
 
+/// How often a hand-off that is due checks the shell's status for a
+/// full-screen program.
+const SCREEN_POLL: Duration = Duration::from_millis(300);
+
+/// One status probe of `id`'s shell host, `true` when the screen model says
+/// the foreground program owns the alternate screen. `None` (an old host) is
+/// false. A probe that fails reads as false: the race keeps waiting.
+async fn shell_is_alt_screen(sock: &Path, timeout: Duration) -> bool {
+    match crate::shell::status(sock, timeout).await {
+        Ok(crate::shell::ShellResponse::Status { alt_screen, .. }) => alt_screen == Some(true),
+        _ => false,
+    }
+}
+
+/// What the race in a run with a hand-off ended on.
+enum Due {
+    /// The hand-off point passed: hand the command off as it is.
+    Timer,
+    /// The command took the alternate screen: hand it off now, as a
+    /// full-screen program.
+    Screen,
+}
+
+/// The "due" future a hand-off race waits on: the hand-off timer, or the
+/// first status poll that shows the command on the alternate screen. It
+/// tells the race which.
+async fn due(socket: &Path, after: Duration) -> Due {
+    let sleep = tokio::time::sleep(after);
+    tokio::pin!(sleep);
+    let status_timeout = SCREEN_POLL.min(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut sleep => return Due::Timer,
+            _ = tokio::time::sleep(SCREEN_POLL) => {
+                if shell_is_alt_screen(socket, status_timeout).await {
+                    return Due::Screen;
+                }
+            }
+        }
+    }
+}
+
 /// The plain run with a hand-off: start the command, then either its
 /// outcome arrives first (settled as the plain path settles it) or the
-/// hand-off point does, and the command goes to the `wait: false` watcher.
+/// hand-off point (or the alternate screen) does, and the command goes to
+/// the `wait: false` watcher.
 #[allow(clippy::too_many_arguments)]
 async fn run_or_hand_off(
     reg: &ShellRegistry,
@@ -248,6 +302,8 @@ async fn run_or_hand_off(
     let handle = spawn_command(socket, typed, marker, deadline).await?;
     let reader = handle.reader;
     let mut outcome = handle.outcome;
+    let ended = due(socket, handoff.after);
+    tokio::pin!(ended);
     tokio::select! {
         biased;
         result = &mut outcome => {
@@ -258,7 +314,22 @@ async fn run_or_hand_off(
             });
             return settle_plain(reg, cmd, id, before, result, deadline).await;
         }
-        _ = tokio::time::sleep(handoff.after) => {}
+        due = &mut ended => {
+            if let Due::Screen = due {
+                let handle = CommandHandle { outcome, reader };
+                return hand_off(
+                    reg,
+                    cmd,
+                    id,
+                    before,
+                    handoff,
+                    handle,
+                    in_flight,
+                    ScreenHandOff::Full,
+                )
+                .await;
+            }
+        }
     }
     hand_off(
         reg,
@@ -268,12 +339,26 @@ async fn run_or_hand_off(
         handoff,
         CommandHandle { outcome, reader },
         in_flight,
+        ScreenHandOff::Timed,
     )
     .await
 }
 
-/// Give a running command to the `wait: false` watcher and build the
-/// still-running result: shared by the plain and the sudo hand-off.
+/// Whether the hand-off happened because the point passed or because the
+/// command took the full screen. Only the result text differs.
+enum ScreenHandOff {
+    /// The hand-off point passed.
+    Timed,
+    /// The command took the alternate screen: the call returns its settled
+    /// screen at once.
+    Full,
+}
+
+/// Give a running command to the `wait: false` watcher and build the result:
+/// shared by the plain and the sudo hand-off. `ScreenHandOff::Full` returns
+/// the settled, masked screen and names `read_shell_screen` / `send_input`;
+/// `Timed` keeps the still-running text of 01a.
+#[allow(clippy::too_many_arguments)]
 async fn hand_off(
     reg: &ShellRegistry,
     cmd: &str,
@@ -282,6 +367,7 @@ async fn hand_off(
     handoff: HandOff,
     handle: CommandHandle,
     in_flight: InFlightGuard<'_>,
+    kind: ScreenHandOff,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
     // The run belongs to the watcher now: the mark stays until it clears it,
     // marked as handed off so the session sees it as a `bg:` line.
@@ -310,18 +396,46 @@ async fn hand_off(
         },
         handle,
     ));
-    let screen = super::knowledge::screen_text(id.as_str(), super::knowledge::SCREEN_TIMEOUT)
-        .await
-        .map(|text| shell_exec::format_for_model(&tail_lines(&text)))
-        .unwrap_or_default();
-    Ok((
-        id.clone(),
-        ShellRunResult {
-            text: handoff_text(id.as_str(), handoff.after.as_secs(), &run_id, &screen),
-            exit_code: 0,
-            subshell: false,
-        },
-    ))
+    match kind {
+        ScreenHandOff::Timed => {
+            let screen =
+                super::knowledge::screen_text(id.as_str(), super::knowledge::SCREEN_TIMEOUT)
+                    .await
+                    .map(|text| shell_exec::format_for_model(&tail_lines(&text)))
+                    .unwrap_or_default();
+            Ok((
+                id.clone(),
+                ShellRunResult {
+                    text: handoff_text(id.as_str(), handoff.after.as_secs(), &run_id, &screen),
+                    exit_code: 0,
+                    subshell: false,
+                },
+            ))
+        }
+        ScreenHandOff::Full => {
+            let screen = super::knowledge::read_shell_screen_in(
+                reg,
+                id.as_str(),
+                None,
+                None,
+                None,
+                false,
+                None,
+                Some(500),
+                Some(5),
+                super::knowledge::SCREEN_TIMEOUT,
+            )
+            .await;
+            Ok((
+                id.clone(),
+                ShellRunResult {
+                    text: handoff_screen_text(id.as_str(), &run_id, &screen),
+                    exit_code: 0,
+                    subshell: false,
+                },
+            ))
+        }
+    }
 }
 
 /// A sudo run: the plain run's shell and command, plus where it runs.
@@ -391,17 +505,21 @@ where
     let after = handoff.after;
     let raced = super::client::drive_run(client, server, async move {
         let mut outcome = handle.outcome;
-        let due = tokio::time::sleep(after);
-        tokio::pin!(due);
+        let ended = due(socket, after);
+        tokio::pin!(ended);
         let mut past = false;
+        let mut screen = false;
         loop {
             tokio::select! {
                 biased;
                 result = &mut outcome => return Raced::Done(result),
-                _ = &mut due, if !past => past = true,
-                _ = tokio::time::sleep(PROMPT_POLL), if past => {
+                due = &mut ended, if !past && !screen => match due {
+                    Due::Timer => past = true,
+                    Due::Screen => screen = true,
+                },
+                _ = tokio::time::sleep(PROMPT_POLL), if past || screen => {
                     if !open.load(Ordering::SeqCst) {
-                        return Raced::HandOff(outcome);
+                        return Raced::HandOff(outcome, screen);
                     }
                 }
             }
@@ -417,9 +535,23 @@ where
             });
             settle_sudo(reg, cmd, id, before, outcome, deadline).await
         }
-        Ok(Raced::HandOff(outcome)) => {
+        Ok(Raced::HandOff(outcome, screen)) => {
             let handle = CommandHandle { outcome, reader };
-            hand_off(reg, cmd, id, before, handoff, handle, in_flight).await
+            hand_off(
+                reg,
+                cmd,
+                id,
+                before,
+                handoff,
+                handle,
+                in_flight,
+                if screen {
+                    ScreenHandOff::Full
+                } else {
+                    ScreenHandOff::Timed
+                },
+            )
+            .await
         }
         Err(e) => {
             if let Some(reader) = &reader {
@@ -436,7 +568,10 @@ const PROMPT_POLL: Duration = Duration::from_millis(100);
 /// What the sudo race ended on.
 enum Raced {
     Done(Result<anyhow::Result<CommandOutcome>, tokio::sync::oneshot::error::RecvError>),
-    HandOff(tokio::sync::oneshot::Receiver<anyhow::Result<CommandOutcome>>),
+    HandOff(
+        tokio::sync::oneshot::Receiver<anyhow::Result<CommandOutcome>>,
+        bool,
+    ),
 }
 
 /// The run's side of the relay, noting whether a credential prompt is
