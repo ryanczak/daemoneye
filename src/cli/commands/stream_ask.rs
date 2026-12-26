@@ -526,6 +526,12 @@ pub(in super::super) async fn ask_with_session_ratatui(
                 renderer.reanchor();
                 continue;
             }
+            StreamOutcome::HandOffNow => {
+                if let Some(sid) = session_id {
+                    send_handoff(sid).await;
+                }
+                continue;
+            }
             StreamOutcome::OpenViewer => {
                 if let Err(e) = crate::cli::viewer::run_transcript_viewer(
                     stdin,

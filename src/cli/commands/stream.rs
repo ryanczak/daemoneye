@@ -37,6 +37,9 @@ enum StreamOutcome {
     Reanchor,
     /// Ctrl+O — caller opens the transcript viewer, then resumes the read.
     OpenViewer,
+    /// Ctrl+B — caller asks the daemon to hand off the session's running
+    /// foreground command now (M53 03b), then resumes the read.
+    HandOffNow,
     /// Daemon error (EOF, parse failure, timeout).
     Error(String),
     /// Deadline expired before a daemon message (phase-accurate timeout).
@@ -56,16 +59,15 @@ fn output_footer(total: usize, shown: usize) -> String {
     format!("… {} more lines · ctrl+o", total - shown)
 }
 
-/// Fire an out-of-band cancel at the daemon on a fresh connection, so the
-/// streaming connection's reader is never touched. Best-effort: on failure
-/// (daemon gone, timeout) the daemon still ends the turn via EPIPE as today.
-async fn send_cancel(session_id: &str) {
+/// One best-effort out-of-band request on a fresh connection to `path`: one
+/// JSON line, a 2 s bound, a `warn` log on failure. Shared by
+/// [`send_cancel`] and [`send_handoff`] (M53 03b); the stream's reader is
+/// never touched. The socket path is a parameter so a test can point it at
+/// its own listener.
+async fn send_oob(path: &std::path::Path, request: &crate::ipc::Request) {
     let fut = async {
-        let mut stream =
-            tokio::net::UnixStream::connect(crate::config::default_socket_path()).await?;
-        let mut data = serde_json::to_vec(&crate::ipc::Request::Cancel {
-            session_id: session_id.to_string(),
-        })?;
+        let mut stream = tokio::net::UnixStream::connect(path).await?;
+        let mut data = serde_json::to_vec(request)?;
         data.push(b'\n');
         use tokio::io::AsyncWriteExt;
         stream.write_all(&data).await?;
@@ -73,10 +75,37 @@ async fn send_cancel(session_id: &str) {
     };
     if let Err(e) = tokio::time::timeout(std::time::Duration::from_secs(2), fut)
         .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("cancel send timed out")))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("send timed out")))
     {
-        log::warn!("failed to deliver cancel: {e}");
+        log::warn!("failed to deliver request: {e}");
     }
+}
+
+/// Fire an out-of-band cancel at the daemon on a fresh connection, so the
+/// streaming connection's reader is never touched. Best-effort: on failure
+/// (daemon gone, timeout) the daemon still ends the turn via EPIPE as today.
+async fn send_cancel(session_id: &str) {
+    send_oob(
+        &crate::config::default_socket_path(),
+        &crate::ipc::Request::Cancel {
+            session_id: session_id.to_string(),
+        },
+    )
+    .await;
+}
+
+/// Fire an out-of-band hand-off request (M53 03b) at the daemon the same
+/// way: the daemon hands off the session's running foreground command at
+/// once and answers `Ok` whether or not anything was running. Best-effort,
+/// as [`send_cancel`] is; a Ctrl-B with nothing running is harmless.
+pub(super) async fn send_handoff(session_id: &str) {
+    send_oob(
+        &crate::config::default_socket_path(),
+        &crate::ipc::Request::HandOffNow {
+            session_id: session_id.to_string(),
+        },
+    )
+    .await;
 }
 
 // ── AI conversation ─────────────────────────────────────────────────────────
@@ -877,6 +906,78 @@ mod stream_seam_tests {
         assert_eq!(typeahead.text(), "hi", "both letters were consumed");
         assert!(typeahead.enter_pressed(), "the \\r was consumed as Enter");
         assert!(buf.is_empty());
+    }
+
+    /// Ctrl-B mid-turn asks for the hand-off (M53 03b) and is not typed into
+    /// the next turn's text: `select_stream` fed `\x02` returns the hand-off
+    /// outcome with the typeahead still empty.
+    #[tokio::test]
+    async fn ctrl_b_mid_turn_asks_for_a_hand_off() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let (read_half, _w) = client.into_split();
+        let mut rx = BufReader::new(read_half);
+        let mut buf: Vec<u8> = Vec::new();
+        let mut state = InterruptState::new();
+        let mut typeahead = Typeahead::default();
+
+        let (stdin, wf) = make_pipe_stdin();
+        write_bytes(&wf, &[0x02]).await;
+
+        let mut sigwinch =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change()).unwrap();
+
+        let outcome = select_stream(
+            &stdin,
+            &mut rx,
+            &mut buf,
+            &mut state,
+            &mut typeahead,
+            std::time::Duration::MAX, // no spinner tick
+            Some(std::time::Duration::from_secs(120)),
+            &mut sigwinch,
+        )
+        .await;
+
+        assert!(
+            matches!(outcome, StreamOutcome::HandOffNow),
+            "got {outcome:?}"
+        );
+        assert_eq!(typeahead.text(), "", "\\x02 must not be typed ahead");
+        assert!(buf.is_empty());
+    }
+
+    /// The shared send helper (M53 03b) delivers one JSON line to its socket
+    /// path that parses as `Request::HandOffNow` carrying the session id.
+    #[tokio::test]
+    async fn a_hand_off_request_reaches_the_socket() {
+        use tokio::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+
+        let sid = "0a1b2c3d4e5f6071".to_string();
+        send_oob(
+            &path,
+            &Request::HandOffNow {
+                session_id: sid.clone(),
+            },
+        )
+        .await;
+
+        let (stream, _peer) = listener.accept().await.unwrap();
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = BufReader::new(stream).lines();
+        let line = lines
+            .next_line()
+            .await
+            .unwrap()
+            .expect("one request line arrives");
+        match serde_json::from_str::<Request>(&line).unwrap() {
+            Request::HandOffNow { session_id } => {
+                assert_eq!(session_id, sid, "the session id rides the wire");
+            }
+            other => panic!("wrong request: {other:?}"),
+        }
     }
 
     /// With the daemon idle (read pending) and an interrupt key queued,

@@ -115,15 +115,26 @@ impl RunningTool {
     /// `<tool> (<elapsed>)` — the tool's name and the time since the call's
     /// clock started, for example `run_terminal_command (3m12s)`. Cut to
     /// `width` with `…` on the name; the bracketed time is never cut.
+    /// A terminal command adds ` · ctrl+b background` (M53 03b) when the
+    /// line is wide enough — the hint drops before the name is cut.
     /// The tests read the text; the spinner row draws [`Self::live_styled`].
     #[cfg(test)]
     pub(super) fn live_line(&self, now: Instant, width: usize) -> String {
-        let (head, elapsed) = self.live_parts(now, width);
-        format!("{head} ({elapsed})")
+        let hint = self.handoff_hint_width(now, width);
+        let (head, elapsed) = self.live_parts(now, width.saturating_sub(hint));
+        let base = format!("{head} ({elapsed})");
+        if hint > 0 {
+            format!("{base} · {}", Self::HANDOFF_HINT)
+        } else {
+            base
+        }
     }
 
     /// [`Self::live_line`] styled for the spinner row: the name and the
-    /// brackets in the blood red, the elapsed time white.
+    /// brackets in the blood red, the elapsed time white. A
+    /// `run_terminal_command` also shows the hand-off hint (M53 03b) dim,
+    /// after the elapsed time, when the line is wide enough for it — the
+    /// hint drops before the name is cut.
     pub(super) fn live_styled(
         &self,
         now: Instant,
@@ -132,17 +143,48 @@ impl RunningTool {
     ) -> ratatui::text::Line<'static> {
         use ratatui::style::{Color, Modifier, Style};
         use ratatui::text::{Line, Span};
-        let (head, elapsed) = self.live_parts(now, width);
+        let hint = self.handoff_hint_width(now, width);
+        let name_width = width.saturating_sub(hint);
+        let (head, elapsed) = self.live_parts(now, name_width);
         let red = Style::default()
             .fg(palette.red())
             .add_modifier(Modifier::BOLD);
-        Line::from(vec![
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        let mut spans = vec![
             Span::styled(head, red),
             Span::styled(" (", red),
             Span::styled(elapsed, Style::default().fg(Color::White)),
             Span::styled(")", red),
-        ])
+        ];
+        if hint > 0 {
+            spans.push(Span::styled(format!(" · {}", Self::HANDOFF_HINT), dim));
+        }
+        Line::from(spans)
     }
+
+    /// The width the hand-off hint takes on the running line: its own
+    /// width when the tool is a terminal command and the whole line — name,
+    /// elapsed time and hint — fits `width`, else 0 (the hint drops before
+    /// the name is cut).
+    fn handoff_hint_width(&self, now: Instant, width: usize) -> usize {
+        use crate::cli::render_ratatui::display_width;
+        if self.tool != "run_terminal_command" {
+            return 0;
+        }
+        let ran = now.saturating_duration_since(self.started_at);
+        let elapsed = crate::cli::status_bar::words::elapsed_str(ran.as_secs());
+        let hint = display_width(&format!(" · {}", Self::HANDOFF_HINT));
+        // "<tool> (<elapsed>)" then the hint.
+        if display_width(&self.tool) + display_width(&elapsed) + 3 + hint <= width {
+            hint
+        } else {
+            0
+        }
+    }
+
+    /// The hint a terminal command's running line shows (M53 03b): Ctrl-B
+    /// hands the running command off at once.
+    const HANDOFF_HINT: &str = "ctrl+b background";
 
     /// The running line's name (cut with `…` when the line would not fit
     /// `width`) and its elapsed time, which is never cut.
@@ -170,6 +212,85 @@ mod tests {
             "read_file".to_string(),
             "path=/etc/hostname".to_string(),
         )
+    }
+
+    /// A terminal command's running line names the hand-off key (M53 03b)
+    /// at a normal width; other tools' lines do not.
+    #[test]
+    fn the_running_line_of_a_terminal_command_names_ctrl_b() {
+        let term = RunningTool::new(
+            "tc1".to_string(),
+            "run_terminal_command".to_string(),
+            "make install".to_string(),
+        );
+        let other = running();
+
+        let now = term.started_at + std::time::Duration::from_secs(12);
+        let line = term.live_line(now, 80);
+        assert!(
+            line.contains("ctrl+b background"),
+            "the terminal command's line names the key: {line:?}"
+        );
+        let plain = other.live_line(now, 80);
+        assert!(
+            !plain.contains("ctrl+b background"),
+            "read_file's line has no hint: {plain:?}"
+        );
+
+        // Styled: same content, with the hint's span dim.
+        let palette =
+            crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Truecolor);
+        let styled = term.live_styled(now, 80, &palette);
+        let text: String = styled.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(
+            text, line,
+            "the styled line's text is the plain line's: {text:?}"
+        );
+        let hint_span = styled
+            .spans
+            .iter()
+            .find(|s| s.content.contains("ctrl+b background"))
+            .expect("a span carries the hint");
+        assert!(
+            hint_span
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::DIM),
+            "the hint is dim: {hint_span:?}"
+        );
+        let other_styled = other.live_styled(now, 80, &palette);
+        let other_text: String = other_styled
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            !other_text.contains("ctrl+b background"),
+            "read_file's styled line has no hint: {other_text:?}"
+        );
+
+        // A width too short for the hint: the whole tool name and the
+        // elapsed time stay, the hint drops.
+        let now = term.started_at + std::time::Duration::from_secs(192);
+        let line = term.live_line(now, 28);
+        assert!(
+            line.starts_with("run_terminal_command ("),
+            "the whole name stays: {line:?}"
+        );
+        assert!(
+            line.ends_with("(3m12s)"),
+            "the elapsed time stays: {line:?}"
+        );
+        assert!(
+            !line.contains("ctrl+b background"),
+            "the hint drops on a short line: {line:?}"
+        );
+        let styled = term.live_styled(now, 28, &palette);
+        let text: String = styled.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(
+            text, line,
+            "the styled short line's text is the plain one's: {text:?}"
+        );
     }
 
     #[test]
@@ -212,14 +333,11 @@ mod tests {
     fn the_running_line_is_the_tool_and_its_elapsed_time() {
         let mut t = RunningTool::new(
             "tc1".to_string(),
-            "run_terminal_command".to_string(),
+            "read_file".to_string(),
             "make install".to_string(),
         );
         t.lines = vec!["make install".to_string(), "[sudo] password:".to_string()];
-        for (secs, want) in [
-            (12, "run_terminal_command (12s)"),
-            (192, "run_terminal_command (3m12s)"),
-        ] {
+        for (secs, want) in [(12, "read_file (12s)"), (192, "read_file (3m12s)")] {
             let now = t.started_at + std::time::Duration::from_secs(secs);
             let line = t.live_line(now, 80);
             assert_eq!(line, want, "{secs}s after the start: {line}");
@@ -230,11 +348,7 @@ mod tests {
 
     #[test]
     fn a_narrow_running_line_keeps_the_elapsed_time_whole() {
-        let t = RunningTool::new(
-            "tc1".to_string(),
-            "run_terminal_command".to_string(),
-            String::new(),
-        );
+        let t = RunningTool::new("tc1".to_string(), "read_file".to_string(), String::new());
         for width in [10usize, 12, 20] {
             let now = t.started_at + std::time::Duration::from_secs(3900);
             let line = t.live_line(now, width);
@@ -245,8 +359,12 @@ mod tests {
                 "width {width}: it ends with the elapsed time: {line:?}"
             );
             assert!(
-                line.contains('…'),
-                "width {width}: the name is cut: {line:?}"
+                line.contains('…') || width >= 17,
+                "width {width}: the name is cut when it must be: {line:?}"
+            );
+            assert!(
+                !line.contains("ctrl+b"),
+                "width {width}: no hint on a short line: {line:?}"
             );
         }
     }
@@ -256,26 +374,18 @@ mod tests {
         use ratatui::style::Color;
         let palette =
             crate::cli::palette::Palette::for_depth(crate::cli::palette::ColorDepth::Truecolor);
-        let t = RunningTool::new(
-            "tc1".to_string(),
-            "run_terminal_command".to_string(),
-            String::new(),
-        );
+        let t = RunningTool::new("tc1".to_string(), "read_file".to_string(), String::new());
         let now = t.started_at + std::time::Duration::from_secs(192);
         let line = t.live_styled(now, 80, &palette);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(text, "run_terminal_command (3m12s)");
+        assert_eq!(text, "read_file (3m12s)");
         let colour = |content: &str| {
             line.spans
                 .iter()
                 .find(|s| s.content == content)
                 .and_then(|s| s.style.fg)
         };
-        assert_eq!(
-            colour("run_terminal_command"),
-            Some(palette.red()),
-            "the name"
-        );
+        assert_eq!(colour("read_file"), Some(palette.red()), "the name");
         assert_eq!(colour(" ("), Some(palette.red()), "the open bracket");
         assert_eq!(colour("3m12s"), Some(Color::White), "the elapsed time");
         assert_eq!(colour(")"), Some(palette.red()), "the close bracket");

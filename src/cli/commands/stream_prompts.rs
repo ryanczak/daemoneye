@@ -97,6 +97,7 @@ pub(super) fn key_outcome(key: &Key) -> Option<StreamOutcome> {
     match key {
         Key::FocusGained => Some(StreamOutcome::Reanchor),
         Key::CtrlO => Some(StreamOutcome::OpenViewer),
+        Key::CtrlB => Some(StreamOutcome::HandOffNow),
         _ => None,
     }
 }

@@ -94,6 +94,8 @@ pub enum Key {
     CtrlD,
     /// Ctrl+O — open the alt-screen transcript viewer.
     CtrlO,
+    /// Ctrl+B — hand off the session's running foreground command (M53 03b).
+    CtrlB,
     PageUp,
     PageDown,
     /// Terminal focus-in report (`ESC [ I`) — this tmux pane regained focus.
@@ -167,6 +169,7 @@ pub async fn read_key(stdin: &AsyncStdin) -> Option<Key> {
         b'\x05' => Key::CtrlE,
         b'\x0b' => Key::CtrlK,
         b'\x0f' => Key::CtrlO,
+        b'\x02' => Key::CtrlB,
         b'\x15' => Key::CtrlU,
         b'\x1b' => {
             match timeout(Duration::from_millis(30), stdin.read_byte()).await {
@@ -502,6 +505,14 @@ mod tests {
         write_bytes(&write_file, b"\x09").await;
         let key = read_key_bounded(&stdin).await;
         assert_eq!(key, Some(Key::Tab), "byte 0x09 should yield Key::Tab");
+    }
+
+    #[tokio::test]
+    async fn ctrl_b_reads_as_its_own_key() {
+        let (stdin, write_file) = make_pipe_stdin();
+        write_bytes(&write_file, &[0x02]).await;
+        let key = read_key_bounded(&stdin).await;
+        assert_eq!(key, Some(Key::CtrlB), "byte 0x02 should yield Key::CtrlB");
     }
 
     #[tokio::test]
