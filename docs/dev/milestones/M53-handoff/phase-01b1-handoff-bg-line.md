@@ -1,7 +1,7 @@
 # Phase 01b1: handoff-bg-line
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01a (handoff-core)
 **Estimated diff:** ~120 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -50,3 +50,11 @@ Today the chat's `bg:` lines and its ⏳ count come from `counters::counters_for
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-25 (started)
+
+Work begun: `InFlight` gains a `handed_off` mark, `handoff::run_or_hand_off`
+sets it, and `counters_for_session` counts a handed-off command in
+`background` / `running` even on a non-dedicated shell. Tests
+`a_handed_off_command_counts_as_background` and
+`a_handed_off_command_shows_until_it_ends` to follow.

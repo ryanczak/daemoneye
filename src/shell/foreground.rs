@@ -389,6 +389,7 @@ mod tests {
         busy.in_flight = Some(InFlight {
             cmd: "cargo build".into(),
             started_unix: 1000,
+            handed_off: false,
         });
         assert_eq!(
             classify_record(&busy, Some(&reply), tui_row),
@@ -454,6 +455,7 @@ mod tests {
             in_flight: Some(crate::shell::InFlight {
                 cmd: "ssh zoidberg".into(),
                 started_unix: 1000,
+                handed_off: false,
             }),
             last_programs: Vec::new(),
             sudo_ok_unix: None,

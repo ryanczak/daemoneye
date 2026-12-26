@@ -252,9 +252,10 @@ async fn run_or_hand_off(
         }
         _ = tokio::time::sleep(handoff.after) => {}
     }
-    // The run belongs to the watcher now: the mark stays until it clears it.
+    // The run belongs to the watcher now: the mark stays until it clears it,
+    // marked as handed off so the session sees it as a `bg:` line.
     drop(in_flight);
-    crate::shell::set_in_flight(reg, id, cmd, crate::shell::now_unix());
+    crate::shell::set_in_flight_handed_off(reg, id, cmd, crate::shell::now_unix(), true);
     let run_id = RunId::new();
     append_turn_event(&TurnLogRecord {
         timestamp: chrono::Utc::now().to_rfc3339(),

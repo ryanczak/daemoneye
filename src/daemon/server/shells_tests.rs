@@ -1576,6 +1576,7 @@ fn foreground_prefers_the_newer_observation() {
             Some(&InFlight {
                 cmd: "cargo test".into(),
                 started_unix: 100,
+                handed_off: false,
             })
         ),
         Some("shell prompt".to_string()),
@@ -1589,6 +1590,7 @@ fn foreground_prefers_the_newer_observation() {
             Some(&InFlight {
                 cmd: "cargo test".into(),
                 started_unix: 200,
+                handed_off: false,
             })
         ),
         Some("running cargo test".to_string()),
@@ -1601,6 +1603,7 @@ fn foreground_prefers_the_newer_observation() {
             Some(&InFlight {
                 cmd: "cargo test".into(),
                 started_unix: 100,
+                handed_off: false,
             })
         ),
         Some("shell prompt".to_string()),
@@ -1615,6 +1618,7 @@ fn foreground_prefers_the_newer_observation() {
             Some(&InFlight {
                 cmd: "cargo test".into(),
                 started_unix: 100,
+                handed_off: false,
             })
         ),
         Some("running cargo test".to_string()),

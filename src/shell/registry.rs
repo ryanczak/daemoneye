@@ -181,11 +181,14 @@ pub struct ShellRecord {
 }
 
 /// A wrapped command the daemon has outstanding on a shell: what it is and
-/// when it was written.
+/// when it was written. `handed_off` marks a foreground command handed to
+/// the `wait: false` watcher (M53 01a): it counts as a `bg:` line even on a
+/// non-dedicated shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InFlight {
     pub cmd: String,
     pub started_unix: u64,
+    pub handed_off: bool,
 }
 
 /// Shared registry of live shells.
@@ -228,11 +231,25 @@ pub fn with_shells<T>(
 /// before the wrapped command is written. A no-op when the id is not in the
 /// registry.
 pub fn set_in_flight(reg: &ShellRegistry, id: &ShellId, cmd: &str, started_unix: u64) {
+    set_in_flight_handed_off(reg, id, cmd, started_unix, false);
+}
+
+/// [`set_in_flight`] with the hand-off mark: a foreground command handed to
+/// the `wait: false` watcher (M53 01b1) shows as a `bg:` line even on the
+/// session's ordinary shell. A no-op when the id is not in the registry.
+pub fn set_in_flight_handed_off(
+    reg: &ShellRegistry,
+    id: &ShellId,
+    cmd: &str,
+    started_unix: u64,
+    handed_off: bool,
+) {
     with_shells(reg, |store| {
         if let Some(record) = store.get_mut(id.as_str()) {
             record.in_flight = Some(InFlight {
                 cmd: cmd.to_string(),
                 started_unix,
+                handed_off,
             });
         }
     });

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::bus::Severity;
+use crate::daemon::counters::counters_for_session;
 use crate::daemon::notice_sinks;
 use crate::daemon::session::SessionEntry;
 use crate::shell::{PtyBackend, bind, lock_path, serve, socket_path, with_shells};
@@ -146,6 +147,55 @@ async fn a_long_foreground_command_is_handed_off() {
             .is_some_and(|r| r.exited_unix.is_none() && r.in_flight.is_none())
     });
     assert!(open, "the shell stays open, its run mark cleared");
+}
+
+/// A foreground command handed off to the watcher (M53 01b1) shows as a
+/// `bg:` line — it is in `running` — until the completion notice lands in
+/// the session's history.
+#[tokio::test]
+async fn a_handed_off_command_shows_until_it_ends() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-shows";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(400));
+    let (shell, result) = run(&reg, session_id, "sleep 2; echo SHOW_DONE", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(
+        result
+            .text
+            .starts_with(&format!("still running in {}", shell.as_str())),
+        "{}",
+        result.text
+    );
+    let while_running = counters_for_session(&reg, session_id, 0);
+    assert_eq!(
+        while_running
+            .running
+            .iter()
+            .filter(|r| r.shell == shell.as_str())
+            .count(),
+        1,
+        "the handed-off shell is in running while the command runs: {:?}",
+        while_running.running
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let told = loop {
+        let told = history(&sessions, session_id);
+        if told.contains("SHOW_DONE") || tokio::time::Instant::now() > deadline {
+            break told;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(told.contains("SHOW_DONE"), "the completion notice: {told}");
+    let after = counters_for_session(&reg, session_id, 0);
+    assert!(
+        after.running.is_empty(),
+        "the ended run is off the board: {:?}",
+        after.running
+    );
 }
 
 #[tokio::test]

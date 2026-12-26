@@ -29,10 +29,12 @@ pub struct SessionCounters {
 /// Compute a session's counters over one shell-registry snapshot.
 ///
 /// `shells` counts shells owned by `Owner::Chat(session_id)` that have not
-/// exited; `background` counts, of those, the `dedicated` shells with a
-/// command in flight — the session's running `wait: false` commands — and
-/// `running` lists those commands themselves (M52 03d1): one entry each,
-/// sorted by start time then shell id.
+/// exited; `background` counts, of those, the shells with a command in
+/// flight that is either a `wait: false` command (a `dedicated` shell) or a
+/// foreground command handed off to the `wait: false` watcher (M53 01b1) —
+/// the session's `bg:` lines — and `running` lists those commands
+/// themselves (M52 03d1): one entry each, sorted by start time then shell
+/// id.
 /// `sandboxes` counts, of the not-exited shells whose `sandbox` names a
 /// sandbox shell (`de-shell-…`), the ones owned by this session or by the
 /// user (05c) — a ghost's, another session's, or an exited sandbox shell
@@ -57,12 +59,10 @@ pub fn counters_for_session(
             let own = record.owner == Owner::Chat(session_id.to_string());
             if own {
                 shells += 1;
-                if record.dedicated && record.in_flight.is_some() {
-                    background += 1;
-                }
-                if record.dedicated
-                    && let Some(in_flight) = &record.in_flight
+                if let Some(in_flight) = &record.in_flight
+                    && (record.dedicated || in_flight.handed_off)
                 {
+                    background += 1;
                     running.push(BackgroundRun {
                         shell: record.id.as_str().to_string(),
                         command: one_line_command(&in_flight.cmd),
@@ -274,7 +274,7 @@ pub fn counters_tick(
 mod tests {
     use super::*;
     use crate::daemon::session::PresenceConnection;
-    use crate::shell::{ShellId, ShellRecord, set_in_flight};
+    use crate::shell::{ShellId, ShellRecord, set_in_flight, set_in_flight_handed_off};
 
     fn record(index: u32, owner: Owner, dedicated: bool, exited: bool) -> ShellRecord {
         ShellRecord {
@@ -412,6 +412,34 @@ mod tests {
         let c = counters_for_session(&reg, "sess", 0);
         assert_eq!(c.background, 1, "only the dedicated in-flight shell counts");
         assert_eq!(c.shells, 3, "all three live shells count");
+    }
+
+    /// A foreground command handed off to the `wait: false` watcher (M53
+    /// 01b1) runs on the session's ordinary shell, which is not dedicated:
+    /// it still counts as a `bg:` line.
+    #[test]
+    fn a_handed_off_command_counts_as_background() {
+        let reg = registry_with(vec![record(
+            7,
+            Owner::Chat("sess".to_string()),
+            false,
+            false,
+        )]);
+        set_in_flight_handed_off(&reg, &ShellId::from_index(7), "sleep 100", 1234, true);
+        let c = counters_for_session(&reg, "sess", 0);
+        assert_eq!(
+            c.background, 1,
+            "the handed-off command counts once in background"
+        );
+        assert_eq!(
+            c.running,
+            vec![BackgroundRun {
+                shell: "s7".to_string(),
+                command: "sleep 100".to_string(),
+                started_unix: 1234,
+            }],
+            "it appears in running with its shell id and command"
+        );
     }
 
     /// The running list (M52 03d1) counts exactly the shells `background`
@@ -696,9 +724,17 @@ mod tests {
     /// test state's tracker.
     #[test]
     fn a_tick_after_an_attach_pushes_nothing_and_after_the_forget_pushes_again() {
+        // A test HOME, and a shell started now: the tick's stamp pass
+        // (issue #42) probes a record only past its grace, and its probe
+        // takes the shell's lock file under HOME. With the old start of 1
+        // and the real HOME, the result hung on whether the real
+        // `var/run/shells` existed, and the probe left a lock file there.
+        let (_home, _dir) = crate::test_home();
         let sid = "m37-tick-forget";
         let state = crate::daemon::state::DaemonState::new_for_test(Config::default());
-        let reg = registry_with(vec![record(40, Owner::Chat(sid.to_string()), false, false)]);
+        let mut live = record(40, Owner::Chat(sid.to_string()), false, false);
+        live.started_unix = crate::shell::now_unix();
+        let reg = registry_with(vec![live]);
         type PushLog = Mutex<Vec<(String, u32, u32, u32, u32)>>;
         let pushed: PushLog = Mutex::new(Vec::new());
         let record_push = |pushed: &PushLog, sid: &str, frame: &Response| {

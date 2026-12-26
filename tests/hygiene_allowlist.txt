@@ -103,8 +103,10 @@ fn src/daemon/executor/route.rs route 228
 file src/ai/tools/args.rs 862
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
-# on `ShellRecord` push registry.rs past its cap.
-file src/shell/registry.rs 846
+# on `ShellRecord` push registry.rs past its cap. M53 phase-01b1 — the
+# hand-off mark (`handed_off` on `InFlight` and the
+# `set_in_flight_handed_off` setter) keeps it there.
+file src/shell/registry.rs 863
 # M50 10a — the four profile keys (env, env_file, workdir, user), their doc
 # lines, Default entries and the env_warnings / env_warnings_matching pair
 # push sandbox.rs past its cap, with the producer-side severity lookup
