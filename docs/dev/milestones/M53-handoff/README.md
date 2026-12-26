@@ -46,7 +46,7 @@ Most commands finish in under a second, and the model needs their output before 
 | 02 | handoff-tui ([phase-02-handoff-tui.md](phase-02-handoff-tui.md)): alternate-screen detection during a foreground wait, returning as an interactive launch | done |
 | 03a | handoff-request ([phase-03a-handoff-request.md](phase-03a-handoff-request.md)): `Request::HandOffNow`, the per-session wake-up the hand-off races listen to | done |
 | 03b | handoff-key ([phase-03b-handoff-key.md](phase-03b-handoff-key.md)): Ctrl-B in the chat sends `HandOffNow`; the running line's `ctrl+b background` hint | done (takeover after a stall on the /tmp quota; escalated) |
-| 04 | prompt-and-docs ([phase-04-prompt-and-docs.md](phase-04-prompt-and-docs.md)): `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | in-progress |
+| 04 | prompt-and-docs ([phase-04-prompt-and-docs.md](phase-04-prompt-and-docs.md)): `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | done (taken directly; eval 46/54 and 51/54 against 48/54) |
 | 05 | live-close: a throwaway-HOME chat driving a long script, a TUI and Ctrl-B, then the 2.25.0 release | todo |
 
 ## Exit criteria
