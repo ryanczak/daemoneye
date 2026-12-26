@@ -277,7 +277,7 @@ where
 
 /// Whose shell a sudo command runs in.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SudoShell {
+pub(in crate::daemon::executor) enum SudoShell {
     /// A background command's own shell on the daemon host.
     Background,
     /// The session's shell on the daemon host.
@@ -357,7 +357,7 @@ pub(in crate::daemon::executor) fn scrub_answers(
 /// like ssh's must not stop it, and a fingerprint reader may still be touched.
 /// It also sends one `KeepAlive` when the command begins, so that whoever
 /// serves its prompts knows the shell has read the line.
-pub(super) async fn run_sudo_command<'p, C>(
+pub(in crate::daemon::executor) async fn run_sudo_command<'p, C>(
     socket: &Path,
     cmd: &str,
     shell_name: &str,
@@ -497,29 +497,59 @@ pub(in crate::daemon::executor) fn spawn_sudo_command(
     shell_name: &str,
     timeout: Duration,
     prompt_id: String,
-    mut relay: super::super::client::RelayClient,
+    relay: super::super::client::RelayClient,
 ) -> crate::shell::CommandHandle {
+    let local = crate::host::HostId::Local;
+    let shell = SudoShell::Background;
+    spawn_sudo_command_as(
+        socket,
+        cmd,
+        shell_name,
+        timeout,
+        prompt_id,
+        relay,
+        local.as_str(),
+        shell,
+    )
+}
+
+/// [`spawn_sudo_command`] for any client, host name and kind of shell: the
+/// foreground hand-off (M53 01b3) asks through a watched relay, in the
+/// session's own shell. The handle's `reader` ends the run's task, typing
+/// nothing more into the shell.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::daemon::executor) fn spawn_sudo_command_as<C>(
+    socket: &Path,
+    cmd: &str,
+    shell_name: &str,
+    timeout: Duration,
+    prompt_id: String,
+    mut relay: C,
+    host: &str,
+    shell: SudoShell,
+) -> crate::shell::CommandHandle
+where
+    C: super::super::client::ToolClient + 'static,
+{
     let (tx, outcome) = tokio::sync::oneshot::channel();
-    let (socket, cmd, shell_name) = (
+    let (socket, cmd, shell_name, host) = (
         socket.to_path_buf(),
         cmd.to_string(),
         shell_name.to_string(),
+        host.to_string(),
     );
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let prompts = SudoPromptArgs {
             id: prompt_id,
             client: &mut relay,
         };
-        let local = crate::host::HostId::Local;
-        let host = local.as_str();
-        let shell = SudoShell::Background;
         let result =
-            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, shell).await;
+            run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, &host, shell).await;
         let _ = tx.send(result);
     });
     crate::shell::CommandHandle {
         outcome,
-        reader: None,
+        reader: Some(task.abort_handle()),
     }
 }
 

@@ -569,45 +569,23 @@ where
             .map(marked);
     };
 
-    let outcome = run_sudo_command(
-        &socket,
-        typed,
-        &marker,
-        applied_timeout,
-        prompts,
-        record_host.as_str(),
-        SudoShell::of(local_shell),
-    )
-    .await;
-    match outcome {
-        Ok(outcome) => {
-            let finished = finish_run(reg, cmd, &id, &outcome, before).await;
-            // After the indexing, which reads this command's bytes out of the
-            // recording: the check adds its own. The routing here fails
-            // closed, so a command that never names sudo can arrive too; it
-            // authorized nothing.
-            if cmd.contains("sudo") && !crate::config::current().shells.sudo_window.get().is_zero()
-            {
-                crate::shell::refresh_sudo_ok(reg, &id).await;
-            }
-            finished.map(marked)
-        }
-        Err(e) => {
-            // The give-up reason must reach the AI: surface it through the same
-            // structured error the command's own timeout takes.
-            let ctx = if e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>()) {
-                format!("the password prompt in shell {} was cancelled", id.as_str())
-            } else if e.chain().any(|c| c.is::<crate::shell::ShellExited>()) {
-                format!("shell {} exited before the command finished", id.as_str())
-            } else {
-                format!(
-                    "sudo in shell {} did not complete within the {applied_timeout:#?} limit",
-                    id.as_str()
-                )
-            };
-            Err(e.context(ctx))
-        }
-    }
+    let run = super::handoff::SudoRun {
+        plain: super::handoff::PlainRun {
+            reg,
+            cmd,
+            typed,
+            id: &id,
+            socket: &socket,
+            marker: &marker,
+            applied_timeout,
+            before,
+        },
+        host: record_host.as_str(),
+        shell: SudoShell::of(local_shell),
+    };
+    super::handoff::run_sudo_or_hand_off(run, prompts, handoff, in_flight)
+        .await
+        .map(marked)
 }
 
 /// Start an interactive command in `id`'s shell and return the settled screen
@@ -768,11 +746,12 @@ impl std::error::Error for RefusedBeforeWrite {}
 
 #[path = "shell_exec_auth.rs"]
 mod auth;
-// The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
+// For the tests: the glob brings in `drive_connect` and the rest of `auth`.
+#[cfg(test)]
 use auth::*;
 pub(super) use auth::{
-    back_at_prompt, credential_round_trip, ensure_connected, index_command_output,
-    spawn_sudo_command,
+    SudoShell, back_at_prompt, credential_round_trip, ensure_connected, index_command_output,
+    run_sudo_command, spawn_sudo_command, spawn_sudo_command_as,
 };
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.
 use super::USER_PROMPT_TIMEOUT;

@@ -13,10 +13,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::bg_shell::{self, BACKGROUND_CMD_TIMEOUT, BackgroundStart};
-use super::shell_exec::{self, RUN_MAX_TIMEOUT_SECS, ShellRunResult, SudoPromptArgs};
+use super::shell_exec::{self, RUN_MAX_TIMEOUT_SECS, ShellRunResult, SudoPromptArgs, SudoShell};
 use crate::daemon::run::{RunId, RunKind, TurnLogEvent, TurnLogRecord, append_turn_event};
 use crate::daemon::session::{SessionStore, with_sessions};
 use crate::shell::{CommandHandle, InFlightGuard, Owner, ShellId, ShellRegistry, spawn_command};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many of the shell's screen rows a hand-off result carries.
 pub(super) const SCREEN_TAIL_LINES: usize = 20;
@@ -259,6 +260,29 @@ async fn run_or_hand_off(
         }
         _ = tokio::time::sleep(handoff.after) => {}
     }
+    hand_off(
+        reg,
+        cmd,
+        id,
+        before,
+        handoff,
+        CommandHandle { outcome, reader },
+        in_flight,
+    )
+    .await
+}
+
+/// Give a running command to the `wait: false` watcher and build the
+/// still-running result: shared by the plain and the sudo hand-off.
+async fn hand_off(
+    reg: &ShellRegistry,
+    cmd: &str,
+    id: &ShellId,
+    before: Option<u64>,
+    handoff: HandOff,
+    handle: CommandHandle,
+    in_flight: InFlightGuard<'_>,
+) -> anyhow::Result<(ShellId, ShellRunResult)> {
     // The run belongs to the watcher now: the mark stays until it clears it,
     // marked as handed off so the session sees it as a `bg:` line.
     drop(in_flight);
@@ -284,7 +308,7 @@ async fn run_or_hand_off(
             reg: reg.clone(),
             before,
         },
-        CommandHandle { outcome, reader },
+        handle,
     ));
     let screen = super::knowledge::screen_text(id.as_str(), super::knowledge::SCREEN_TIMEOUT)
         .await
@@ -298,6 +322,184 @@ async fn run_or_hand_off(
             subshell: false,
         },
     ))
+}
+
+/// A sudo run: the plain run's shell and command, plus where it runs.
+pub(super) struct SudoRun<'a> {
+    pub plain: PlainRun<'a>,
+    pub host: &'a str,
+    pub shell: SudoShell,
+}
+
+/// The sudo foreground run (M53 01b3). With no hand-off, as it always was.
+/// With one: the run asks for its password through the call's own client
+/// while the call lasts, and is handed off at the first moment past
+/// `handoff.after` with no credential prompt open. A prompt that comes after
+/// the hand-off finds nobody to answer and is cancelled.
+pub(super) async fn run_sudo_or_hand_off<'p, C>(
+    run: SudoRun<'_>,
+    prompts: SudoPromptArgs<'p, C>,
+    handoff: Option<HandOff>,
+    in_flight: InFlightGuard<'_>,
+) -> anyhow::Result<(ShellId, ShellRunResult)>
+where
+    C: super::client::ToolClient + 'p,
+{
+    let SudoRun {
+        plain:
+            PlainRun {
+                reg,
+                cmd,
+                typed,
+                id,
+                socket,
+                marker,
+                applied_timeout,
+                before,
+            },
+        host,
+        shell,
+    } = run;
+    let Some(handoff) = handoff else {
+        let outcome = shell_exec::run_sudo_command(
+            socket,
+            typed,
+            marker,
+            applied_timeout,
+            prompts,
+            host,
+            shell,
+        )
+        .await;
+        return settle_sudo(reg, cmd, id, before, outcome, applied_timeout).await;
+    };
+    let open = Arc::new(AtomicBool::new(false));
+    let (relay, server) = super::client::relay_client();
+    let watched = PromptWatch {
+        inner: relay,
+        open: Arc::clone(&open),
+    };
+    let deadline = handoff.reader_deadline;
+    let SudoPromptArgs {
+        id: prompt_id,
+        client,
+    } = prompts;
+    let handle = shell_exec::spawn_sudo_command_as(
+        socket, typed, marker, deadline, prompt_id, watched, host, shell,
+    );
+    let reader = handle.reader.clone();
+    let after = handoff.after;
+    let raced = super::client::drive_run(client, server, async move {
+        let mut outcome = handle.outcome;
+        let due = tokio::time::sleep(after);
+        tokio::pin!(due);
+        let mut past = false;
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut outcome => return Raced::Done(result),
+                _ = &mut due, if !past => past = true,
+                _ = tokio::time::sleep(PROMPT_POLL), if past => {
+                    if !open.load(Ordering::SeqCst) {
+                        return Raced::HandOff(outcome);
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    match raced {
+        Ok(Raced::Done(result)) => {
+            let outcome = result.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(
+                    "the command's reader task ended without delivering an outcome"
+                ))
+            });
+            settle_sudo(reg, cmd, id, before, outcome, deadline).await
+        }
+        Ok(Raced::HandOff(outcome)) => {
+            let handle = CommandHandle { outcome, reader };
+            hand_off(reg, cmd, id, before, handoff, handle, in_flight).await
+        }
+        Err(e) => {
+            if let Some(reader) = &reader {
+                reader.abort();
+            }
+            Err(e)
+        }
+    }
+}
+
+/// How often a hand-off that is due checks whether a prompt is still open.
+const PROMPT_POLL: Duration = Duration::from_millis(100);
+
+/// What the sudo race ended on.
+enum Raced {
+    Done(Result<anyhow::Result<CommandOutcome>, tokio::sync::oneshot::error::RecvError>),
+    HandOff(tokio::sync::oneshot::Receiver<anyhow::Result<CommandOutcome>>),
+}
+
+/// The run's side of the relay, noting whether a credential prompt is
+/// waiting for its answer: set when the prompt is sent, cleared when the
+/// reply read returns.
+struct PromptWatch {
+    inner: super::client::RelayClient,
+    open: Arc<AtomicBool>,
+}
+
+impl super::client::ToolClient for PromptWatch {
+    async fn send(&mut self, response: crate::ipc::Response) -> anyhow::Result<()> {
+        if matches!(response, crate::ipc::Response::CredentialPrompt { .. }) {
+            self.open.store(true, Ordering::SeqCst);
+        }
+        self.inner.send(response).await
+    }
+
+    async fn read_reply(&mut self, line: &mut Vec<u8>) -> std::io::Result<usize> {
+        let read = self.inner.read_reply(line).await;
+        self.open.store(false, Ordering::SeqCst);
+        read
+    }
+}
+
+/// A sudo run's outcome as the model sees it.
+async fn settle_sudo(
+    reg: &ShellRegistry,
+    cmd: &str,
+    id: &ShellId,
+    before: Option<u64>,
+    outcome: anyhow::Result<CommandOutcome>,
+    applied_timeout: Duration,
+) -> anyhow::Result<(ShellId, ShellRunResult)> {
+    match outcome {
+        Ok(outcome) => {
+            let finished = shell_exec::finish_run(reg, cmd, id, &outcome, before).await;
+            // After the indexing, which reads this command's bytes out of the
+            // recording: the check adds its own. The routing here fails
+            // closed, so a command that never names sudo can arrive too; it
+            // authorized nothing.
+            if cmd.contains("sudo") && !crate::config::current().shells.sudo_window.get().is_zero()
+            {
+                crate::shell::refresh_sudo_ok(reg, id).await;
+            }
+            finished
+        }
+        Err(e) => {
+            // The give-up reason must reach the AI: surface it through the same
+            // structured error the command's own timeout takes.
+            let ctx = if e.chain().any(|c| c.is::<crate::shell::PromptGivenUp>()) {
+                format!("the password prompt in shell {} was cancelled", id.as_str())
+            } else if e.chain().any(|c| c.is::<crate::shell::ShellExited>()) {
+                format!("shell {} exited before the command finished", id.as_str())
+            } else {
+                format!(
+                    "sudo in shell {} did not complete within the {applied_timeout:#?} limit",
+                    id.as_str()
+                )
+            };
+            Err(e.context(ctx))
+        }
+    }
 }
 
 #[cfg(test)]

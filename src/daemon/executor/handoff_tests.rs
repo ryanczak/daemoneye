@@ -496,3 +496,158 @@ fn the_handoff_text_names_the_shell_and_the_screen() {
     assert_eq!(tail.lines().count(), SCREEN_TAIL_LINES);
     assert!(tail.starts_with("r11") && tail.ends_with("r30"), "{tail}");
 }
+
+/// A shell function in the place of the real program: it reads a password
+/// under its prompt and prints the password's length (as in `bg_shell`'s tests).
+const FAKE_SUDO: &str = r#"f=su; f+=do; eval "$f() { read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; echo GOT_\${#pw}; }""#;
+
+/// A user who answers every password prompt with `s3cret`, after `delay`.
+#[derive(Default)]
+struct User {
+    asked: Vec<String>,
+    delay: Duration,
+}
+
+impl super::super::client::ToolClient for User {
+    async fn send(&mut self, response: crate::ipc::Response) -> anyhow::Result<()> {
+        if let crate::ipc::Response::CredentialPrompt { prompt, .. } = response {
+            self.asked.push(prompt);
+        }
+        Ok(())
+    }
+
+    async fn read_reply(&mut self, line: &mut Vec<u8>) -> std::io::Result<usize> {
+        tokio::time::sleep(self.delay).await;
+        let answer = crate::ipc::Request::CredentialResponse {
+            id: "call-1".to_string(),
+            credential: "s3cret".to_string().into(),
+        };
+        let answer = serde_json::to_vec(&answer).expect("it serialises");
+        line.extend_from_slice(&answer);
+        Ok(answer.len())
+    }
+}
+
+/// Run a sudo command for `user` the way a chat's foreground call does.
+async fn run_sudo(
+    reg: &ShellRegistry,
+    session_id: &str,
+    cmd: &str,
+    user: &mut User,
+    handoff: Option<HandOff>,
+) -> anyhow::Result<(ShellId, ShellRunResult)> {
+    run_in_shell_handing_off(
+        reg,
+        Owner::Chat(session_id.to_string()),
+        cmd,
+        5,
+        None,
+        None,
+        "call-1",
+        user,
+        crate::host::HostId::Local,
+        spawn_in_process_host,
+        handoff,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_long_sudo_command_is_handed_off_after_its_password() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-sudo-long";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let mut user = User::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(300));
+    let cmd = format!("{FAKE_SUDO}; sudo true; sleep 3; echo SUDO_DONE");
+    let (shell, result) = run_sudo(&reg, session_id, &cmd, &mut user, Some(h))
+        .await
+        .expect("the call returns");
+    assert_eq!(user.asked.len(), 1, "asked once: {:?}", user.asked);
+    assert!(
+        result
+            .text
+            .starts_with(&format!("still running in {}", shell.as_str())),
+        "{}",
+        result.text
+    );
+    assert!(result.text.contains("/stop "), "{}", result.text);
+    let told = wait_for(&sessions, session_id, "SUDO_DONE", 15).await;
+    assert!(
+        told.contains("SUDO_DONE"),
+        "the notice carries the output: {told}"
+    );
+    assert!(told.contains("GOT_6"), "the password reached sudo: {told}");
+    assert!(!told.contains("s3cret"), "never the password: {told}");
+}
+
+#[tokio::test]
+async fn a_quick_sudo_command_is_unchanged() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-sudo-quick";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let mut user = User::default();
+    let h = handoff(&sessions, session_id, Duration::from_secs(20));
+    let cmd = format!("{FAKE_SUDO}; sudo true; sh -c 'exit 3'");
+    let (_, result) = run_sudo(&reg, session_id, &cmd, &mut user, Some(h))
+        .await
+        .expect("the call returns");
+    assert_eq!(user.asked.len(), 1, "{:?}", user.asked);
+    assert!(result.text.contains("GOT_6"), "{}", result.text);
+    assert!(!result.text.contains("s3cret"), "{}", result.text);
+    assert!(!result.text.contains("still running"), "{}", result.text);
+    assert_eq!(result.exit_code, 3);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !history(&sessions, session_id).contains("Background Task Completed"),
+        "no completion notice for a command that finished in the call"
+    );
+}
+
+#[tokio::test]
+async fn a_sudo_prompt_holds_the_handoff() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-sudo-held";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let mut user = User {
+        delay: Duration::from_millis(1500),
+        ..User::default()
+    };
+    let h = handoff(&sessions, session_id, Duration::from_millis(300));
+    let cmd = format!("{FAKE_SUDO}; sudo true; sleep 2; echo HELD");
+    let started = tokio::time::Instant::now();
+    let (_, result) = run_sudo(&reg, session_id, &cmd, &mut user, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(
+        started.elapsed() >= Duration::from_millis(1400),
+        "the call waited for the answer: {:?}, {}",
+        started.elapsed(),
+        result.text
+    );
+    assert_eq!(user.asked.len(), 1, "{:?}", user.asked);
+    assert!(result.text.starts_with("still running"), "{}", result.text);
+    let told = wait_for(&sessions, session_id, "HELD", 15).await;
+    assert!(told.contains("GOT_6"), "the answer reached sudo: {told}");
+}
+
+#[tokio::test]
+async fn a_prompt_after_the_handoff_is_cancelled() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-sudo-late";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let mut user = User::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(300));
+    let cmd = format!("{FAKE_SUDO}; sleep 1; sudo true");
+    let (_, result) = run_sudo(&reg, session_id, &cmd, &mut user, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(result.text.starts_with("still running"), "{}", result.text);
+    assert!(user.asked.is_empty(), "nobody was asked: {:?}", user.asked);
+    let told = wait_for(&sessions, session_id, "Background Task Completed", 15).await;
+    assert!(told.contains("got no valid password at a prompt"), "{told}");
+}
