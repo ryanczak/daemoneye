@@ -548,6 +548,7 @@ pub(super) async fn await_and_notify(
     let mut known = false;
     let mut interrupted: Option<CommandOutcome> = None;
     let mut no_password = false;
+    let reader = handle.reader.clone();
     let awaited = async {
         match handle.outcome.await {
             Ok(Ok(inner)) => {
@@ -582,7 +583,13 @@ pub(super) async fn await_and_notify(
     crate::shell::clear_in_flight(&reg, &shell_id);
     // A stop resolved the run: the interrupted command will never print its
     // end marker (the wrapped list was aborted whole), so its outcome is the
-    // stop itself. The reader task ends at its own deadline either way.
+    // stop itself. Its reader ends now: left to its deadline, it would type a
+    // Ctrl-C into whatever the shell is running by then.
+    if stopped == bg_stop::StopOutcome::Stopped
+        && let Some(reader) = &reader
+    {
+        reader.abort();
+    }
     let outcome = match stopped {
         bg_stop::StopOutcome::Completed => outcome.unwrap_or_else(|| {
             Err("the command's reader task ended without delivering an outcome".to_string())
@@ -1530,7 +1537,10 @@ mod tests {
             reg: ShellRegistry::default(),
             before: None,
         };
-        let handle = CommandHandle { outcome: rx };
+        let handle = CommandHandle {
+            outcome: rx,
+            reader: None,
+        };
 
         await_and_notify(
             notice_sinks::test_bus(sessions.clone(), Severity::Warning),
@@ -1988,7 +1998,10 @@ mod tests {
 
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<CommandOutcome, anyhow::Error>>();
         drop(tx);
-        let handle = crate::shell::CommandHandle { outcome: rx };
+        let handle = crate::shell::CommandHandle {
+            outcome: rx,
+            reader: None,
+        };
 
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let close_log = Arc::clone(&closed);

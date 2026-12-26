@@ -30,6 +30,9 @@ pub(crate) struct HandOff {
     pub session_id: String,
     /// How long the call waits before handing the command off.
     pub after: Duration,
+    /// The reader's deadline for the whole run, from the start: past it the
+    /// reader gives up with a Ctrl-C. `BACKGROUND_CMD_TIMEOUT`; tests shorten it.
+    pub reader_deadline: Duration,
 }
 
 /// The hand-off for one foreground call, or `None` for today's
@@ -84,6 +87,7 @@ pub(super) fn handoff_in(
         sessions: sessions.clone(),
         session_id: session_id.to_string(),
         after: Duration::from_secs(secs),
+        reader_deadline: BACKGROUND_CMD_TIMEOUT,
     })
 }
 
@@ -239,7 +243,9 @@ async fn run_or_hand_off(
     handoff: HandOff,
     in_flight: InFlightGuard<'_>,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
-    let handle = spawn_command(socket, typed, marker, BACKGROUND_CMD_TIMEOUT).await?;
+    let deadline = handoff.reader_deadline;
+    let handle = spawn_command(socket, typed, marker, deadline).await?;
+    let reader = handle.reader;
     let mut outcome = handle.outcome;
     tokio::select! {
         biased;
@@ -249,7 +255,7 @@ async fn run_or_hand_off(
                     "the command's reader task ended without delivering an outcome"
                 ))
             });
-            return settle_plain(reg, cmd, id, before, result, BACKGROUND_CMD_TIMEOUT).await;
+            return settle_plain(reg, cmd, id, before, result, deadline).await;
         }
         _ = tokio::time::sleep(handoff.after) => {}
     }
@@ -278,7 +284,7 @@ async fn run_or_hand_off(
             reg: reg.clone(),
             before,
         },
-        CommandHandle { outcome },
+        CommandHandle { outcome, reader },
     ));
     let screen = super::knowledge::screen_text(id.as_str(), super::knowledge::SCREEN_TIMEOUT)
         .await

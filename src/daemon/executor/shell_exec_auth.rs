@@ -517,7 +517,10 @@ pub(in crate::daemon::executor) fn spawn_sudo_command(
             run_sudo_command(&socket, &cmd, &shell_name, timeout, prompts, host, shell).await;
         let _ = tx.send(result);
     });
-    crate::shell::CommandHandle { outcome }
+    crate::shell::CommandHandle {
+        outcome,
+        reader: None,
+    }
 }
 
 /// Record one completed command in the shell's `.meta.json` index, so

@@ -15,12 +15,9 @@ use crate::shell::{
 /// How long the host has to acknowledge the Ctrl-C before the send gives up.
 const SIGNAL_SEND_TIMEOUT: Duration = SIGNAL_TIMEOUT;
 
-/// After the interrupt, how long the watcher waits for the interrupted
-/// command to hand the terminal back before declaring the run stopped. The
-/// usual bash case is milliseconds; a command that traps SIGINT gets the
-/// full window to end on its own — and when it does, its own end marker
-/// reaches the reader first and carries the real exit code.
-const STOP_ABORT_WINDOW: Duration = Duration::from_secs(10);
+/// How many polls in a row must find the shell free before a stop resolves
+/// the run: one probe can land in the gap between two commands of a list.
+const FREE_POLLS: u32 = 2;
 
 /// How `watch_stops` resolved: the run's outcome arrived (`Completed`), or a
 /// stop request interrupted the command and the shell took the terminal back
@@ -34,16 +31,17 @@ pub(super) enum StopOutcome {
 
 /// While `future` waits, poll the run's stop sentinel. When it appears: clear
 /// it, interrupt the command once with Ctrl-C, and wait for the shell to
-/// take the terminal back (bounded by [`STOP_ABORT_WINDOW`]); then return
-/// [`StopOutcome::Stopped`], leaving `future` to end at its own deadline.
+/// take the terminal back ([`FREE_POLLS`] polls in a row); then return
+/// [`StopOutcome::Stopped`], and the caller ends the reader. A command that
+/// survives the interrupt keeps its run: `future` is still awaited, and its
+/// own end marker (or the reader's deadline) resolves it.
 /// Otherwise `future`'s result is returned unchanged with
 /// [`StopOutcome::Completed`]. A failed signal send is warned about and the
 /// wait goes on. Any sentinel left when the outcome arrives is cleared too,
 /// so it never outlives the run.
 ///
-/// The `Stopped` arm carries `future` itself back unconsumed: the caller
-/// drops it (the reader task inside ends at its own deadline either way), so
-/// `T` need not exist for that arm.
+/// The `Stopped` arm drops `future` unconsumed, so `T` need not exist for
+/// that arm.
 pub(super) async fn watch_stops<F, T>(
     run_id: &RunId,
     shell_id: &ShellId,
@@ -54,13 +52,14 @@ where
 {
     tokio::pin!(future);
     let socket = socket_path(shell_id.as_str());
-    let mut interrupted_at: Option<tokio::time::Instant> = None;
+    let mut interrupted = false;
+    let mut free_polls = 0u32;
     let result = loop {
         tokio::select! {
             result = &mut future => break (Some(result), StopOutcome::Completed),
             _ = tokio::time::sleep(STOP_POLL_INTERVAL) => {
-                match interrupted_at {
-                    None => {
+                match interrupted {
+                    false => {
                         if sentinel_present(run_id) {
                             clear_sentinel(run_id);
                             if let Err(e) =
@@ -68,14 +67,12 @@ where
                             {
                                 log::warn!("stop of run {run_id}: sending Ctrl-C failed: {e:#}");
                             }
-                            interrupted_at = Some(tokio::time::Instant::now());
+                            interrupted = true;
                         }
                     }
-                    Some(at) => {
-                        let window_over =
-                            tokio::time::Instant::now().duration_since(at) > STOP_ABORT_WINDOW;
-                        let free = shell_is_free(&socket).await;
-                        if window_over || free {
+                    true => {
+                        free_polls = if shell_is_free(&socket).await { free_polls + 1 } else { 0 };
+                        if free_polls >= FREE_POLLS {
                             break (None, StopOutcome::Stopped);
                         }
                     }
@@ -89,8 +86,8 @@ where
 
 /// Whether the shell has taken its terminal back: idle and with no child
 /// process — the shape an idle prompt has. An interrupted command hands the
-/// terminal back within milliseconds; one that traps SIGINT ends on its own
-/// first, its end marker reaching the reader.
+/// terminal back within milliseconds; one that traps SIGINT keeps its run
+/// until it ends on its own, its end marker reaching the reader.
 async fn shell_is_free(socket: &std::path::Path) -> bool {
     let probed = status(socket, STOP_POLL_INTERVAL).await;
     let Ok(ShellResponse::Status {

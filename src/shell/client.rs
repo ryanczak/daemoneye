@@ -553,6 +553,10 @@ pub struct CommandHandle {
     /// socket closes. A dropped receiver simply discards the outcome; the
     /// reader task ends at its own deadline either way.
     pub outcome: tokio::sync::oneshot::Receiver<anyhow::Result<CommandOutcome>>,
+    /// Ends the reader task at once (M53 01b2): its connection closes and it
+    /// never reaches its deadline, so it types nothing into the shell. Only
+    /// `spawn_command` has one.
+    pub reader: Option<tokio::task::AbortHandle>,
 }
 
 /// Start `cmd` in the shell at `sock` and return **as soon as it is running**.
@@ -578,7 +582,7 @@ pub async fn spawn_command(
     let task_sock = sock.to_path_buf();
     let task_cmd = cmd.to_string();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut reader = reader;
         let mut never_wait = |_: &str| async { PromptReply::Wait };
         let result = read_to_marker(
@@ -598,7 +602,10 @@ pub async fn spawn_command(
         drop(writer);
         let _ = tx.send(result);
     });
-    Ok(CommandHandle { outcome: rx })
+    Ok(CommandHandle {
+        outcome: rx,
+        reader: Some(task.abort_handle()),
+    })
 }
 
 #[cfg(test)]

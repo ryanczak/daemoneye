@@ -89,7 +89,108 @@ fn handoff(sessions: &SessionStore, session_id: &str, after: Duration) -> HandOf
         sessions: sessions.clone(),
         session_id: session_id.to_string(),
         after,
+        reader_deadline: BACKGROUND_CMD_TIMEOUT,
     }
+}
+
+/// Wait up to `secs` for the session history to contain `needle`.
+async fn wait_for(sessions: &SessionStore, session_id: &str, needle: &str, secs: u64) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let told = history(sessions, session_id);
+        if told.contains(needle) || tokio::time::Instant::now() > deadline {
+            return told;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The run id a hand-off result names after "/stop ".
+fn stop_id(text: &str) -> String {
+    text.split("To stop it: /stop ")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .unwrap_or_else(|| panic!("no stop instruction: {text}"))
+        .to_string()
+}
+
+/// bug-01b2-1: a stop ends the run's reader. Left alive, it would reach its
+/// deadline (shortened here through the hand-off's own `reader_deadline`)
+/// and type a Ctrl-C into the shell's next command.
+#[tokio::test]
+async fn a_stopped_run_types_nothing_into_its_shell_afterwards() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-stray";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let mut h = handoff(&sessions, session_id, Duration::from_millis(300));
+    h.reader_deadline = Duration::from_secs(4);
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "sleep 30; echo NOT_REACHED",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    crate::daemon::run::request_stop(&stop_id(&result.text)).expect("the sentinel is written");
+    let told = wait_for(&sessions, session_id, "stopped with /stop", 10).await;
+    assert!(
+        told.contains("stopped with /stop"),
+        "the stop resolves the run: {told}"
+    );
+
+    // The same shell's next command outlives the stopped run's deadline.
+    let (next_shell, next) = run(&reg, session_id, "sleep 4; echo SURVIVED", Some(20), None)
+        .await
+        .expect("the next command runs");
+    assert_eq!(
+        next_shell.as_str(),
+        shell.as_str(),
+        "the next command reuses the shell"
+    );
+    assert!(next.text.contains("SURVIVED"), "{}", next.text);
+    assert_eq!(next.exit_code, 0, "{}", next.text);
+}
+
+/// bug-01b2-1: a command that survives the interrupt keeps its run until it
+/// ends on its own; nothing resolves it on elapsed time.
+#[tokio::test]
+async fn a_command_that_survives_the_interrupt_keeps_its_run() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-survive";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(300));
+    let (shell, result) = run(
+        &reg,
+        session_id,
+        "sh -c 'trap \"\" INT; sleep 14'",
+        None,
+        Some(h),
+    )
+    .await
+    .expect("the call returns");
+    let id_text = stop_id(&result.text);
+    crate::daemon::run::request_stop(&id_text).expect("the sentinel is written");
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(
+        !history(&sessions, session_id).contains("Background Task Completed"),
+        "no completion yet: {}",
+        history(&sessions, session_id)
+    );
+    let busy = with_shells(&reg, |store| {
+        store
+            .get(shell.as_str())
+            .is_some_and(|r| r.in_flight.is_some())
+    });
+    assert!(busy, "the run is still in flight 12 s after the stop");
+    let told = wait_for(&sessions, session_id, "Background Task Completed", 13).await;
+    assert!(told.contains("finished with exit code 0"), "{told}");
+    assert!(!told.contains("stopped with /stop"), "{told}");
+    let run_id = RunId::parse(&id_text).expect("the id parses");
+    assert!(!crate::daemon::run::sentinel_present(&run_id));
 }
 
 #[tokio::test]
