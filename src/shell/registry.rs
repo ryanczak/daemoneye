@@ -182,7 +182,7 @@ pub struct ShellRecord {
 
 /// A wrapped command the daemon has outstanding on a shell: what it is and
 /// when it was written. `handed_off` marks a foreground command handed to
-/// the `wait: false` watcher (M53 01a): it counts as a `bg:` line even on a
+/// the `wait: false` watcher (M53 01a): it counts as a background line even on a
 /// non-dedicated shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InFlight {
@@ -235,7 +235,7 @@ pub fn set_in_flight(reg: &ShellRegistry, id: &ShellId, cmd: &str, started_unix:
 }
 
 /// [`set_in_flight`] with the hand-off mark: a foreground command handed to
-/// the `wait: false` watcher (M53 01b1) shows as a `bg:` line even on the
+/// the `wait: false` watcher (M53 01b1) shows as a background line even on the
 /// session's ordinary shell. A no-op when the id is not in the registry.
 pub fn set_in_flight_handed_off(
     reg: &ShellRegistry,

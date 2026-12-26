@@ -32,9 +32,9 @@ pub struct SessionCounters {
 /// exited; `background` counts, of those, the shells with a command in
 /// flight that is either a `wait: false` command (a `dedicated` shell) or a
 /// foreground command handed off to the `wait: false` watcher (M53 01b1) —
-/// the session's `bg:` lines — and `running` lists those commands
+/// the session's background lines — and `running` lists those commands
 /// themselves (M52 03d1): one entry each, sorted by start time then shell
-/// id.
+/// id, each with its shell's `user@host:sN` label.
 /// `sandboxes` counts, of the not-exited shells whose `sandbox` names a
 /// sandbox shell (`de-shell-…`), the ones owned by this session or by the
 /// user (05c) — a ghost's, another session's, or an exited sandbox shell
@@ -63,11 +63,18 @@ pub fn counters_for_session(
                     && (record.dedicated || in_flight.handed_off)
                 {
                     background += 1;
-                    running.push(BackgroundRun {
+                    let run = BackgroundRun {
                         shell: record.id.as_str().to_string(),
+                        where_label: String::new(),
                         command: one_line_command(&in_flight.cmd),
                         started_unix: in_flight.started_unix,
-                    });
+                    };
+                    let facts = (
+                        record.host.clone(),
+                        record.sandbox.clone(),
+                        record.profile.clone(),
+                    );
+                    running.push((run, facts));
                 }
             }
             if record
@@ -81,6 +88,20 @@ pub fn counters_for_session(
         }
         (shells, background, sandboxes, running)
     });
+    // The labels may read the passwd database and the config, so they are
+    // built after the registry lock is released.
+    let mut running: Vec<BackgroundRun> = running
+        .drain(..)
+        .map(|(mut run, (host, sandbox, profile))| {
+            run.where_label = crate::daemon::executor::shell_label::shell_label_for(
+                &host,
+                sandbox.as_deref(),
+                profile.as_deref(),
+                Some(&run.shell),
+            );
+            run
+        })
+        .collect();
     running.sort_by(|a, b| {
         a.started_unix
             .cmp(&b.started_unix)
@@ -294,6 +315,17 @@ mod tests {
         }
     }
 
+    /// A daemon-host shell's label, `user@host:sN`, as the approval panel
+    /// names it.
+    fn local_label(shell: &str) -> String {
+        crate::daemon::executor::shell_label::shell_label_for(
+            &crate::host::HostId::Local,
+            None,
+            None,
+            Some(shell),
+        )
+    }
+
     fn registry_with(records: Vec<ShellRecord>) -> ShellRegistry {
         let reg = ShellRegistry::default();
         with_shells(&reg, |store| {
@@ -416,7 +448,7 @@ mod tests {
 
     /// A foreground command handed off to the `wait: false` watcher (M53
     /// 01b1) runs on the session's ordinary shell, which is not dedicated:
-    /// it still counts as a `bg:` line.
+    /// it still counts as a background line.
     #[test]
     fn a_handed_off_command_counts_as_background() {
         let reg = registry_with(vec![record(
@@ -435,6 +467,7 @@ mod tests {
             c.running,
             vec![BackgroundRun {
                 shell: "s7".to_string(),
+                where_label: local_label("s7"),
                 command: "sleep 100".to_string(),
                 started_unix: 1234,
             }],
@@ -470,11 +503,13 @@ mod tests {
             vec![
                 BackgroundRun {
                     shell: "s4".to_string(),
+                    where_label: local_label("s4"),
                     command: "make".to_string(),
                     started_unix: 50,
                 },
                 BackgroundRun {
                     shell: "s2".to_string(),
+                    where_label: local_label("s2"),
                     command: "sleep 60".to_string(),
                     started_unix: 100,
                 },

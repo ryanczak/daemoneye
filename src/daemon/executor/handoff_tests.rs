@@ -252,7 +252,7 @@ async fn a_long_foreground_command_is_handed_off() {
 }
 
 /// A foreground command handed off to the watcher (M53 01b1) shows as a
-/// `bg:` line — it is in `running` — until the completion notice lands in
+/// background line — it is in `running` — until the completion notice lands in
 /// the session's history.
 #[tokio::test]
 async fn a_handed_off_command_shows_until_it_ends() {
@@ -862,7 +862,7 @@ async fn a_hand_off_request_hands_off_at_once() {
 }
 
 /// Live-close finding 5: a handed-off command's run mark keeps the
-/// command's own start, so its `bg:` line counts from when it began, not
+/// command's own start, so its background line counts from when it began, not
 /// from the hand-off 2.5 s later.
 #[tokio::test]
 async fn a_handed_off_command_keeps_its_start() {

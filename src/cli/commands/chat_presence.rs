@@ -690,7 +690,7 @@ mod tests {
     #[tokio::test]
     async fn a_counters_push_forwards_the_running_list() {
         let mut parked = park_with_daemon_held(vec![
-            "{\"SessionCounters\":{\"background\":1,\"ghosts\":0,\"shells\":1,\"running\":[{\"shell\":\"s5\",\"command\":\"cargo build\",\"started_unix\":1700000000}]}}\n"
+            "{\"SessionCounters\":{\"background\":1,\"ghosts\":0,\"shells\":1,\"running\":[{\"shell\":\"s5\",\"where_label\":\"matt@pinky:s5\",\"command\":\"cargo build\",\"started_unix\":1700000000}]}}\n"
                 .to_string(),
         ])
         .await;
@@ -701,6 +701,7 @@ mod tests {
             .expect("a push");
         let running = vec![crate::ipc::BackgroundRun {
             shell: "s5".to_string(),
+            where_label: "matt@pinky:s5".to_string(),
             command: "cargo build".to_string(),
             started_unix: 1_700_000_000,
         }];
@@ -831,6 +832,7 @@ mod tests {
     async fn a_turn_applies_counters_and_holds_a_wake() {
         let run = crate::ipc::BackgroundRun {
             shell: "s5".to_string(),
+            where_label: "matt@pinky:s5".to_string(),
             command: "cargo build".to_string(),
             started_unix: 1_700_000_000,
         };

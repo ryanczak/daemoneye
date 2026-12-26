@@ -1343,6 +1343,7 @@ fn background_run(shell: &str, command: &str) -> crate::ipc::BackgroundRun {
         .unwrap_or(0);
     crate::ipc::BackgroundRun {
         shell: shell.to_string(),
+        where_label: format!("matt@pinky:{shell}"),
         command: command.to_string(),
         started_unix: now.saturating_sub(192),
     }
@@ -1358,9 +1359,9 @@ fn region_rows(r: &mut RatatuiRenderer<TestBackend>) -> (Rect, Vec<String>) {
     (area, rows)
 }
 
-/// M52 03d2: two running background commands grow the live region by two
-/// rows, drawn above the prompt row with the input box and the status bar
-/// still below them; with none it is the base height again, and no line
+/// M52 03d2, M53 05b: two running background commands grow the live region
+/// by two rows, drawn under the (blank) spinner row with the input box and
+/// the status bar still below them; with none it is the base height again, and no line
 /// is left on screen.
 #[test]
 fn the_viewport_grows_by_the_background_lines() {
@@ -1380,11 +1381,21 @@ fn the_viewport_grows_by_the_background_lines() {
     r.draw(&input, &status).unwrap();
     let (area, rows) = region_rows(&mut r);
     assert_eq!(area.height, VIEWPORT_ROWS + 2, "{rows:?}");
-    assert!(rows[0].starts_with("bg: s5 cargo build 3m"), "{rows:?}");
-    assert!(rows[1].starts_with("bg: s6 make test 3m"), "{rows:?}");
+    assert!(
+        rows[0].trim().is_empty(),
+        "the spinner row is blank: {rows:?}"
+    );
+    assert!(
+        rows[1].starts_with("⛭ matt@pinky:s5 cargo build 3m"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[2].starts_with("⛭ matt@pinky:s6 make test 3m"),
+        "{rows:?}"
+    );
     let top = corner_row(r.terminal.backend().buffer());
     assert!(
-        top >= area.y + 2,
+        top >= area.y + 3,
         "the input box is below the lines: {rows:?}"
     );
     assert!(
@@ -1449,7 +1460,7 @@ fn committed_text_survives_the_viewport_growing() {
     for (i, line) in above.iter().enumerate() {
         assert_eq!(line, &format!("line {:02}", first + i), "{above:?}");
     }
-    assert!(rows[0].starts_with("bg: s1 sleep 100"), "{rows:?}");
+    assert!(rows[1].starts_with("⛭ matt@pinky:s1 sleep 100"), "{rows:?}");
 }
 
 /// M52 03d2: a grow with no room below scrolls the screen, and the rows it
@@ -1477,4 +1488,47 @@ fn growing_at_the_bottom_counts_the_scrolled_rows() {
     let new_top = r.terminal.get_frame().area().y;
     assert_eq!(old_top - new_top, 3, "the screen scrolled up three rows");
     assert_eq!(r.rows_scrolled, 3, "and those rows count as scrolled");
+}
+
+/// M53 05b: while a turn runs, the background lines sit under the spinner
+/// row, above the input box — and the box keeps the row it had while idle,
+/// so nothing moves when the turn starts.
+#[test]
+fn the_background_lines_sit_under_the_spinner() {
+    let mut r = test_renderer(
+        80,
+        24,
+        VIEWPORT_ROWS,
+        crate::cli::palette::ColorDepth::Truecolor,
+    );
+    let input = InputLine::new();
+    let mut status = default_status();
+    status.running = vec![
+        background_run("s7", "hostname; sleep 300"),
+        background_run("s9", "make test"),
+    ];
+    r.set_extra_rows(crate::cli::background_lines::line_count(&status.running));
+    r.draw(&input, &status).unwrap();
+    let idle_top = corner_row(r.terminal.backend().buffer());
+    r.draw_spinner("(◉)", "scrying", 3, "", &status).unwrap();
+    let (area, rows) = region_rows(&mut r);
+    assert!(
+        rows[0].contains("scrying"),
+        "the spinner row is first: {rows:?}"
+    );
+    assert!(
+        rows[1].starts_with("⛭ matt@pinky:s7 hostname; sleep 300 3m"),
+        "the first background line is under the spinner: {rows:?}"
+    );
+    assert!(
+        rows[2].starts_with("⛭ matt@pinky:s9 make test 3m"),
+        "{rows:?}"
+    );
+    let top = corner_row(r.terminal.backend().buffer());
+    assert_eq!(
+        top,
+        area.y + 3,
+        "the input box is under the lines: {rows:?}"
+    );
+    assert_eq!(top, idle_top, "the box keeps its idle row: {rows:?}");
 }

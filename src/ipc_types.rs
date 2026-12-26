@@ -489,12 +489,18 @@ pub struct AlertBadge {
 
 /// One running `wait: false` command of a chat session, as
 /// `Response::SessionCounters` carries it (M52 03d1). The chat's status
-/// model stores these so phase 03d2 can draw one line per run above the
-/// prompt.
+/// model stores these so the chat can draw one line per run under the
+/// spinner row.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct BackgroundRun {
     /// The shell id the daemon assigned, e.g. `s5`.
     pub shell: String,
+    /// Where the shell runs, as the approval panel names it: `user@host:sN`
+    /// (`shell_label::shell_label_for`), so a command on a configured host
+    /// or in a sandbox reads as such. Empty from an older daemon; the chat
+    /// then shows the bare shell id.
+    #[serde(default)]
+    pub where_label: String,
     /// The command, masked of secrets, cut to its first non-blank line, at
     /// most 200 characters, then ` …` when it was cut or more lines follow.
     pub command: String,

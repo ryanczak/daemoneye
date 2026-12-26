@@ -228,7 +228,7 @@ At `[shells] handoff_secs` (15 s; a call's `timeout_secs` replaces it),
 at once when its shell switches to the alternate screen, or when the
 user presses Ctrl-B (`Request::HandOffNow`, out of band like `Cancel`),
 the call returns `still running in sN` with a run id. The command
-keeps running in the same shell, shown as a `bg:` line
+keeps running in the same shell, shown as a background line
 (`InFlight.handed_off`), and the `wait: false` completion watcher
 (`bg_shell::await_and_notify`) publishes its `[Background Task
 Completed]` notice, which wakes an idle chat. `/stop` reaches it through

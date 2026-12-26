@@ -48,6 +48,7 @@ Most commands finish in under a second, and the model needs their output before 
 | 03b | handoff-key ([phase-03b-handoff-key.md](phase-03b-handoff-key.md)): Ctrl-B in the chat sends `HandOffNow`; the running line's `ctrl+b background` hint | done (takeover after a stall on the /tmp quota; escalated) |
 | 04 | prompt-and-docs ([phase-04-prompt-and-docs.md](phase-04-prompt-and-docs.md)): `base.md`, the tool description, README / CLAUDE.md / `docs/architecture.md`, and a prompt eval against `m52-11i-glm.json` | done (taken directly; eval 46/54 and 51/54 against 48/54) |
 | 05a | live-close-fixes ([phase-05a-live-close-fixes.md](phase-05a-live-close-fixes.md)): the seven findings of the live session | done (taken directly; escalated) |
+| 05b | background-lines ([phase-05b-background-lines.md](phase-05b-background-lines.md)): `⛭ user@host:sN <command> <elapsed>` under the spinner | done (taken directly; escalated) |
 | 05 | live-close ([phase-05-live-close.md](phase-05-live-close.md)): a throwaway-HOME chat driving a long script, a TUI and Ctrl-B, then the 2.25.0 release | in-progress |
 
 ## Exit criteria

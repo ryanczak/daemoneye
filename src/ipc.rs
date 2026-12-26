@@ -571,6 +571,7 @@ mod counters_wire_tests {
             sandboxes: 0,
             running: vec![crate::ipc::BackgroundRun {
                 shell: "s5".to_string(),
+                where_label: "matt@pinky:s5".to_string(),
                 command: "cargo build".to_string(),
                 started_unix: 1_700_000_000,
             }],
@@ -607,6 +608,13 @@ mod counters_wire_tests {
             running.is_empty(),
             "a frame from an older daemon decodes with the list empty"
         );
+
+        // A 2.24.0 run carries no `where_label` (M53 05b): it decodes empty,
+        // and the chat shows the bare shell id.
+        let run: crate::ipc::BackgroundRun =
+            serde_json::from_str("{\"shell\":\"s5\",\"command\":\"make\",\"started_unix\":1}")
+                .expect("a run without where_label parses");
+        assert_eq!(run.where_label, "", "no label from an older daemon");
     }
 
     /// `ToolApproved` round-trips with all its fields, and a frame without

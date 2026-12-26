@@ -500,9 +500,9 @@ async fn hand_off(
     kind: ScreenHandOff,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
     // The run belongs to the watcher now: the mark stays until it clears it,
-    // marked as handed off so the session sees it as a `bg:` line. Its start
+    // marked as handed off so the session sees it as a background line. Its start
     // is the command's own, read before the guard clears the mark, so the
-    // `bg:` line and the result count from when the command began.
+    // background line and the result count from when the command began.
     let started_unix = in_flight_started(reg, id).unwrap_or_else(crate::shell::now_unix);
     drop(in_flight);
     crate::shell::set_in_flight_handed_off(reg, id, cmd, started_unix, true);

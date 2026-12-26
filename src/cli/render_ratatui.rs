@@ -38,8 +38,8 @@ fn split_spinner_row(area: Rect) -> (Rect, Rect) {
     (chunks[0], chunks[1])
 }
 
-/// Carve the background-command lines (M52 03d2) off the top of the live
-/// region: as many as the region has grown for, and no more than the status
+/// Carve the background-command lines (M52 03d2) off the live region: as
+/// many as the region has grown for, and no more than the status
 /// model has runs for. Returns the lines, their rows, and the rest of the
 /// region, which the layouts below split as before.
 fn split_background(area: Rect, status: &StatusModel) -> (Vec<String>, Rect, Rect) {
@@ -53,6 +53,7 @@ fn split_background(area: Rect, status: &StatusModel) -> (Vec<String>, Rect, Rec
         .unwrap_or(0);
     let mut lines = crate::cli::background_lines::background_lines(
         &status.running,
+        status.glyphs.background_line,
         now_unix,
         area.width as usize,
     );
@@ -60,6 +61,32 @@ fn split_background(area: Rect, status: &StatusModel) -> (Vec<String>, Rect, Rec
     let n = lines.len() as u16;
     let chunks = Layout::vertical([Constraint::Length(n), Constraint::Min(1)]).split(area);
     (lines, chunks[0], chunks[1])
+}
+
+/// The spinner row, the background-command lines under it, and the rest of
+/// the region (M53 05b): the lines take the rows `split_background` carves,
+/// moved below the spinner row so they sit between the spinner and the
+/// input box. The spinner row's presence is decided on the region without
+/// the lines, as before, and the box keeps its row whether a turn runs or
+/// not. Returns (spinner row, lines, their rows, body).
+fn split_spinner_and_background(
+    area: Rect,
+    status: &StatusModel,
+) -> (Rect, Vec<String>, Rect, Rect) {
+    let (bg, bg_rect, rest) = split_background(area, status);
+    let (spinner_rect, body) = split_spinner_row(rest);
+    if bg.is_empty() {
+        return (spinner_rect, bg, bg_rect, body);
+    }
+    let spinner_rect = Rect {
+        y: area.y,
+        ..spinner_rect
+    };
+    let bg_rect = Rect {
+        y: area.y + spinner_rect.height,
+        ..bg_rect
+    };
+    (spinner_rect, bg, bg_rect, body)
 }
 
 /// Draw the background-command lines in their rows, dim gray like the
@@ -454,9 +481,8 @@ fn render_live_region(
     cursor_pos: Option<(u16, u16)>, // (col, row) within content area (before scroll)
     palette: &crate::cli::palette::Palette,
 ) {
-    let (bg, bg_rect, area) = split_background(area, status);
+    let (spinner_rect, bg, bg_rect, body) = split_spinner_and_background(area, status);
     render_background_lines(frame, bg_rect, &bg);
-    let (spinner_rect, body) = split_spinner_row(area);
     let _spinner_rect = spinner_rect; // reserved, blank in this mode
 
     let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(body);
@@ -644,9 +670,8 @@ fn render_spinner_region(
     status: &StatusModel,
     palette: &crate::cli::palette::Palette,
 ) {
-    let (bg, bg_rect, area) = split_background(area, status);
+    let (spinner_rect, bg, bg_rect, body) = split_spinner_and_background(area, status);
     render_background_lines(frame, bg_rect, &bg);
-    let (spinner_rect, body) = split_spinner_row(area);
 
     // ── Spinner line in the reserved row ───────────────────────
     let spinner_para = Paragraph::new(spinner_line);
