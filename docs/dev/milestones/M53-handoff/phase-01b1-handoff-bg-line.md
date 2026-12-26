@@ -1,7 +1,7 @@
 # Phase 01b1: handoff-bg-line
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress
+**Status:** done
 **Depends on:** 01a (handoff-core)
 **Estimated diff:** ~120 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -58,3 +58,32 @@ sets it, and `counters_for_session` counts a handed-off command in
 `background` / `running` even on a non-dedicated shell. Tests
 `a_handed_off_command_counts_as_background` and
 `a_handed_off_command_shows_until_it_ends` to follow.
+
+### Update — 2026-12-25 (takeover by the architect)
+
+The executor run (867a7918) ended `hard_fail` (NoProgressStall at 100 read-only turns, 288 turns in all). Its code was complete and correct:
+- `InFlight.handed_off` and `set_in_flight_handed_off` (`set_in_flight` delegates to it with `false`).
+- The hand-off sets the mark.
+- `counters_for_session` counts `dedicated || handed_off`.
+- Both named tests and the allowlist line (registry.rs 846 → 863, with a reason).
+
+It spent the rest of the run bisecting one failing test, `a_tick_after_an_attach_pushes_nothing_and_after_the_forget_pushes_again`. That failure is old and has nothing to do with this phase. The test never moved `HOME`, and it gave its shell a start time of 1, so the tick's stamp pass (issue #42) probed the shell's lock file under the **real** `~/.daemoneye/var/run/shells/`. Whether it passed depended on that directory existing (shown: green with a fresh `HOME`, red once `var/run/shells` is created). The probe also left an `s40.lock` file in the real HOME, which I removed.
+
+**Architect changes:**
+- That test now takes `crate::test_home()` and starts its shell now. It is outside the closed list, but it was blocking the gate.
+- `a_handed_off_command_counts_as_background` pins a fixed start time instead of copying the value it asserts on.
+- The executor's WIP checkpoint commit was folded into the feature commit.
+
+**Mutations** (each failed its test; the file was restored after each):
+- the counter ignores `handed_off` (`&& record.dedicated`) → `a_handed_off_command_counts_as_background` FAILED and `a_handed_off_command_shows_until_it_ends` FAILED
+- the hand-off sets `handed_off: false` → `a_handed_off_command_shows_until_it_ends` FAILED
+
+**Gates:** fmt 0; build 0 warnings; clippy clean; `cargo test`: `test result: ok. 5100 passed; 0 failed; 10 ignored` (lib), no failure lines. Leak check: the `var/` files that changed under the real HOME are stamped on the minute (16:15:00, 16:25:00), which is the PE's daemon running its schedules. None of them came from the tests.
+
+### Review verdict — 2026-12-25
+
+- **Verdict:** escalated
+- **Bounces:** none (one hard fail → takeover)
+- **Executor:** GLM-5.3-Flash (code complete; stalled on an unrelated old test); finished by Claude Code (direct)
+- **Scope deviations:** the hermetic fix to `a_tick_after_an_attach_pushes_nothing_and_after_the_forget_pushes_again` (counters.rs)
+- **Calibration:** when a full-suite failure is unrelated to the phase, GLM bisects instead of reporting it. Run the full suite before drafting, so the phase doc can name tests that are already red.
