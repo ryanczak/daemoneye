@@ -71,6 +71,12 @@ pub static TOOLS: &[ToolDef] = &[
         description: "Execute a bash command in one of two modes:\n\
              - wait=true (default): runs in this session's open shell and waits for the \
              command to finish, returning its captured output, exit status and shell id. \
+             In a chat, a command still running at the hand-off point (15 s, or \
+             timeout_secs when given) is handed off instead of interrupted: the call \
+             returns 'still running in sN' with a run id, the command keeps running, and \
+             its result arrives later as a [Background Task Completed] message. Do not \
+             poll it or run it again. A program that switches to the full screen is \
+             handed off at once, with its screen. \
              The directory, variables and sudo authorization carry over to the next \
              command; set -e, -u, -x and pipefail are switched off again. Only a \
              command that could end the shell (exit, exec, set -e, set -u) runs in a subshell \
@@ -136,8 +142,13 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "timeout_secs",
                 ty: ParamTy::Int,
                 required: false,
-                description: "Optional maximum seconds to wait for the command (PTY backend \
-                              only). Default 45, capped at 3600. 0 means the default.",
+                description: "Optional maximum seconds to wait for the command. Default 45, \
+                              capped at 3600; 0 means the default. In a chat the wait \
+                              ends at the hand-off point ([shells] handoff_secs, 15 s) \
+                              unless this is set, and then the command is handed off \
+                              after this long instead of being interrupted. Without a \
+                              chat (a ghost run, daemoneye ask) a command still running \
+                              at the limit is interrupted with Ctrl-C.",
             },
             ParamDef {
                 name: "interactive",

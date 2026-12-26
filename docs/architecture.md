@@ -212,13 +212,29 @@ runtime via `/model`.
 4. Approved commands run in a PTY shell: the session's own by default, a
    dedicated one for `wait: false` (the session's sbx sandbox when
    `[sandbox] enabled`), or one on a configured `[hosts.*]` host. Real exit
-   codes come from the PTY marker protocol.
+   codes come from the PTY marker protocol. In an interactive chat a
+   foreground command still running at the hand-off point is handed off
+   (see **Hand-off** below).
 5. The daemon returns `Response::ToolResult`; the loop continues until the model
    produces a final answer.
 
 A typed message at the approval prompt aborts the pending tool chain and
 re-enters the loop with the text as a plain user turn (course-correction without
 a synthetic tool error).
+
+**Hand-off** (M53, `executor/handoff.rs`). In an interactive chat a
+foreground `run_terminal_command` is not interrupted for running long.
+At `[shells] handoff_secs` (15 s; a call's `timeout_secs` replaces it),
+at once when its shell switches to the alternate screen, or when the
+user presses Ctrl-B (`Request::HandOffNow`, out of band like `Cancel`),
+the call returns `still running in sN` with a run id. The command
+keeps running in the same shell, shown as a `bg:` line
+(`InFlight.handed_off`), and the `wait: false` completion watcher
+(`bg_shell::await_and_notify`) publishes its `[Background Task
+Completed]` notice, which wakes an idle chat. `/stop` reaches it through
+the run's stop sentinel (`bg_stop.rs`). A sudo command hands off only
+after its password exchange. Ghost runs and `daemoneye ask` keep the
+wait-then-Ctrl-C.
 
 **Auto-turns.** A chat turn can also start without the user typing. A
 background result addressed to a session lands in its history as an
