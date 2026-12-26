@@ -1,7 +1,7 @@
 # Phase 01b2: handoff-stop
 
 **Milestone:** M53 — Hand-off
-**Status:** in-progress
+**Status:** review
 **Depends on:** 01a, 01b1
 **Estimated diff:** ~150 lines, most of it tests
 **Tags:** language=rust, kind=feature, size=s
@@ -67,3 +67,134 @@ Production mutations, each re-run after revert (real failing output captured mec
 - **Run id left out of the text** (`/stop {run_id}.` → `/stop <run>.` in `handoff.rs`): `the_handoff_result_names_its_run` FAILED — `panicked at src/daemon/executor/handoff_tests.rs:310:27: the named stop id parses as a RunId: Invalid run id: '<run>' — expected exactly 16 lowercase hex characters`. Reverted → passes.
 
 Positive control for the stop test itself: before `request_stop` the history is asserted to hold no `NOT_REACHED` and no completion; the notice's arrival within 10 s is the measured difference, and the shell-free probe (`shell_is_free`, an `Idle`-with-no-child status read) is what fires it — the same probe returning `false` before the interrupt leaves the run waiting.
+
+### Update — 2026-12-26 02:28 (complete, server-authored)
+
+**Summary:** Phase 01b2 (handoff-stop) is implemented and committed as `8d40b973`. `handoff_text` now names the run (`To stop it: /stop <run id>.`), and the shared `wait: false` watcher (`bg_shell::await_and_notify`) polls the run's stop sentinel every `STOP_POLL_INTERVAL` from a new child module `src/daemon/executor/bg_stop.rs`; both pinned tests live in `handoff_tests.rs` beside the 01a tests. All four gates pass (`cargo test`: 5102 lib tests + all suites green), `cargo test --lib -- handoff bg_shell` is 42/42, and both required production mutations are recorded with their real failing output in the end-to-end verification Update Log entry.
+
+**Notes for review**
+
+- **One design deviation you should look at closely.** The spec's mechanism — interrupt once via `send_signal(Int)`, keep waiting for the outcome — cannot deliver a completion notice for the pinned test command (`sleep 30; echo NOT_REACHED`). I verified this empirically three ways (SIGINT to the job group, `^C` via the line discipline, and against the real in-process PTY host by reading the shell's screen after the stop): interactive bash treats the job's death-by-SIGINT as its own `^C` (WCE) and aborts the *whole* wrapped marker list, so the end marker never prints and the reader waits out its full 3600 s deadline. The screen after the stop shows the shell back at its prompt with no `DE_END` and no `^C` echo. Rather than file a blocker I adapted cleanly inside the watcher: after the interrupt, `bg_stop::watch_stops` waits for the shell to take the terminal back (an `Idle`-with-no-child status probe, bounded by a 10 s window — a command that traps SIGINT still resolves through its own end marker first), then resolves the run as `StopOutcome::Stopped`; `await_and_notify` publishes the completion notice from that ("did not complete: stopped with /stop before it finished"). Every pinned acceptance criterion passes. If you'd rather the notice carry a different body or the stop resolve differently, that's a one-function change in `bg_stop.rs`.
+- **Known consequence to weigh:** the abandoned reader task lingers until its own 3600 s deadline and then types its give-up `^C` into the shell (the `CommandHandle` doc already says a dropped receiver ends that way). An hour after a stop, a stray `^C` can land at the (usually idle) prompt. Pre-existing class of behavior for abandoned readers, but a stop makes it reachable; worth a follow-up phase note.
+- The sentinel now never outlives the run (cleared on every outcome path), the shell stays open with `in_flight` cleared, and `wait: false` runs get the same stop path for free since they share the watcher. Phase doc status is left at `in-progress` and the milestone README row matches; the completion bookkeeping is yours.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+est http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0b0ca47d284dbcf4)
+kill: (1386777): No such process
+kill: (-1387479): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-a3710faf8ba06889)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-234917686b445b6a)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-e2a4b0bf494b6d34)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-9efeeb5e51d8b74a)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-1bf4e76ac5d774f3)
+     Running tests/integration.rs (target/debug/deps/integration-05df8c285072874b)
+     Running tests/isolation.rs (target/debug/deps/isolation-1579a2b8d1a30873)
+     Running tests/layering.rs (target/debug/deps/layering-24876186627a9720)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-9567191f7763a34e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-f1739ee45901a6ec)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-b173aca40399dd05)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-dfeb8063e59996eb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-6b6740e76e176b76)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-75801f967499addf)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-5ce37b25db56d882)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M53-handoff/README.md` — +1 -1
+- `docs/dev/milestones/M53-handoff/phase-01b2-handoff-stop.md` — +22 -1
+- `src/daemon/executor/bg_shell.rs` — +42 -21
+- `src/daemon/executor/bg_stop.rs` — +114 -0
+- `src/daemon/executor/handoff.rs` — +5 -4
+- `src/daemon/executor/handoff_tests.rs` — +94 -3
+- `src/daemon/executor/mod.rs` — +1 -0
+
+**Commit:** 8d40b973cf9f782bc91cf1e07569b517c4508554
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
