@@ -1,7 +1,7 @@
 # Phase 03a: handoff-request
 
 **Milestone:** M53 — Hand-off
-**Status:** review
+**Status:** in-progress (bounced 2026-12-26: [bugs/bug-03a-1.md](bugs/bug-03a-1.md))
 **Depends on:** 01a–02
 **Estimated diff:** ~150 lines, about half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -43,6 +43,9 @@ If `tests/layering.rs` objects to the server reaching into the executor, route t
 - [ ] `grep -c 'fn a_hand_off_request_hands_off_at_once\|fn a_hand_off_request_with_nothing_running_does_nothing' src/daemon/executor/handoff_tests.rs` prints 2.
 - [ ] `grep -rc 'fn hand_off_now_round_trips' src | grep -v ':0' | wc -l` prints 1.
 - [ ] All four gates pass.
+- [ ] Bug 03a-1: `grep -c 'fn a_hand_off_request_after_an_earlier_call_does_nothing' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: in one session a call with a 20 s hand-off point runs a quick command to completion, then `hand_off_now(session_id)` returns `false`, then `sleep 1; echo NOT_HANDED` with a 20 s point returns its own output, not the still-running text. (Against today's production code it fails: `hand_off_now` returns `true` for any session whose earlier call armed a hand-off.)
+- [ ] Bug 03a-1: `grep -c 'fn the_wake_map_forgets_a_finished_call' src/daemon/executor/handoff_tests.rs` prints 1 (currently 0), and the test passes: after a call with a hand-off ends, `SESSION_WAKES` holds no entry for its session; the map's doc comment matches the code.
+- [ ] Bug 03a-1: the Update Log carries the mutation evidence the bug's Definition of done names, with `test result:` lines.
 
 ## Out of scope
 
@@ -194,3 +197,7 @@ kill: (-1673398): No such process
 **Commit:** be4f5c53cd8559a8bfa5247de153aca727feeb65
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-26 (bounced)
+
+Gates re-run green (fmt clean, build, clippy `-D warnings`, `cargo test`: `test result: ok. 5114 passed; 0 failed; 10 ignored` plus every integration suite ok). Bounced on [bug-03a-1](bugs/bug-03a-1.md) (major): `hand_off_now` returns `true` with nothing waiting for any session whose earlier call armed a hand-off (the map entry is never removed), and the "nothing waiting" test uses a never-armed session, so the `notify_one` mutation is unreachable there. A probe in a session that had already run one call shows both: `waiting=true` on the current tree, and with `notify_one` the next command is handed off at once (`test result: FAILED`). The new acceptance criteria above fail against the current tree.
