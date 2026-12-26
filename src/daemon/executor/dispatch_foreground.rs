@@ -592,13 +592,14 @@ where
                     output: text.clone(),
                 })
                 .await?;
+            let (status, exit) = command_record_status(result.handed_off, result.exit_code);
             crate::daemon::utils::log_shell_command(
                 session_id,
                 shell_id.as_str(),
                 true,
                 cmd,
-                "approved",
-                Some(result.exit_code),
+                status,
+                exit,
                 &text,
             );
             text
@@ -627,6 +628,28 @@ where
         }
     };
     Ok(text)
+}
+
+/// The `command` event's status and exit code for a run that returned. A
+/// handed-off command has not exited (M53): no exit code yet, which the
+/// completion's own `command` event records later.
+fn command_record_status(handed_off: bool, exit_code: i32) -> (&'static str, Option<i32>) {
+    if handed_off {
+        ("handed_off", None)
+    } else {
+        ("approved", Some(exit_code))
+    }
+}
+
+#[cfg(test)]
+mod command_record_tests {
+    use super::command_record_status;
+
+    #[test]
+    fn a_handed_off_run_records_no_exit_code() {
+        assert_eq!(command_record_status(true, 0), ("handed_off", None));
+        assert_eq!(command_record_status(false, 3), ("approved", Some(3)));
+    }
 }
 
 #[cfg(test)]

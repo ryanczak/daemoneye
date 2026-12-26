@@ -120,6 +120,9 @@ pub(crate) struct ShellRunResult {
     pub exit_code: i32,
     /// The command ran in a subshell, so its directory and variables are gone.
     pub subshell: bool,
+    /// The command was handed off still running (M53): `exit_code` is not
+    /// its exit code, which the completion notice carries later.
+    pub handed_off: bool,
 }
 
 /// The hard ceiling on `run_terminal_command`'s `timeout_secs`, the same cap
@@ -679,6 +682,7 @@ async fn launch_interactive(
         ),
         exit_code: 0,
         subshell: false,
+        handed_off: false,
     })
 }
 
@@ -714,6 +718,7 @@ pub(super) async fn finish_run(
             text,
             exit_code: outcome.exit_code,
             subshell: false,
+            handed_off: false,
         },
     ))
 }

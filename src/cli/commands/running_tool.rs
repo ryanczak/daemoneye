@@ -5,6 +5,23 @@
 
 use std::time::Instant;
 
+/// The hint a terminal command's running line shows (M53 03b): Ctrl-B hands
+/// the running command off at once. Inside tmux with Ctrl-B as its prefix the
+/// key takes a double press, which tmux's default `send-prefix` passes
+/// through (05a).
+fn handoff_hint() -> &'static str {
+    handoff_hint_for(crate::cli::tmux_client::ctrl_b_is_prefix())
+}
+
+/// [`handoff_hint`] over its one input. Pure.
+fn handoff_hint_for(ctrl_b_is_tmux_prefix: bool) -> &'static str {
+    if ctrl_b_is_tmux_prefix {
+        "ctrl+b ctrl+b background"
+    } else {
+        "ctrl+b background"
+    }
+}
+
 /// One tool call between `ToolStarted` and `ToolFinished`.
 #[derive(Debug)]
 pub(super) struct RunningTool {
@@ -124,7 +141,7 @@ impl RunningTool {
         let (head, elapsed) = self.live_parts(now, width.saturating_sub(hint));
         let base = format!("{head} ({elapsed})");
         if hint > 0 {
-            format!("{base} · {}", Self::HANDOFF_HINT)
+            format!("{base} · {}", handoff_hint())
         } else {
             base
         }
@@ -157,7 +174,7 @@ impl RunningTool {
             Span::styled(")", red),
         ];
         if hint > 0 {
-            spans.push(Span::styled(format!(" · {}", Self::HANDOFF_HINT), dim));
+            spans.push(Span::styled(format!(" · {}", handoff_hint()), dim));
         }
         Line::from(spans)
     }
@@ -173,7 +190,7 @@ impl RunningTool {
         }
         let ran = now.saturating_duration_since(self.started_at);
         let elapsed = crate::cli::status_bar::words::elapsed_str(ran.as_secs());
-        let hint = display_width(&format!(" · {}", Self::HANDOFF_HINT));
+        let hint = display_width(&format!(" · {}", handoff_hint()));
         // "<tool> (<elapsed>)" then the hint.
         if display_width(&self.tool) + display_width(&elapsed) + 3 + hint <= width {
             hint
@@ -181,10 +198,6 @@ impl RunningTool {
             0
         }
     }
-
-    /// The hint a terminal command's running line shows (M53 03b): Ctrl-B
-    /// hands the running command off at once.
-    const HANDOFF_HINT: &str = "ctrl+b background";
 
     /// The running line's name (cut with `…` when the line would not fit
     /// `width`) and its elapsed time, which is never cut.
@@ -205,6 +218,14 @@ impl RunningTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live-close finding 7: under a tmux whose prefix is Ctrl-B the hint
+    /// names the double press.
+    #[test]
+    fn the_hint_names_the_double_press_under_a_ctrl_b_prefix() {
+        assert_eq!(handoff_hint_for(false), "ctrl+b background");
+        assert_eq!(handoff_hint_for(true), "ctrl+b ctrl+b background");
+    }
 
     fn running() -> RunningTool {
         RunningTool::new(

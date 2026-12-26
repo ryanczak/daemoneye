@@ -114,6 +114,35 @@ pub(crate) fn client_supports_rgb() -> bool {
     false
 }
 
+/// Whether the chat runs inside tmux with Ctrl-B as a prefix key, found once
+/// at chat start by [`probe_ctrl_b_prefix`] (M53 05a). Unprobed reads false.
+static CTRL_B_IS_PREFIX: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Probe once whether tmux takes Ctrl-B as its `prefix` or `prefix2`; the
+/// running line's hand-off hint then names the double press that tmux's
+/// default `send-prefix` binding passes through. Outside tmux, or on any
+/// failure, false.
+pub(crate) fn probe_ctrl_b_prefix(inside_tmux: bool) {
+    let taken = inside_tmux
+        && ["prefix", "prefix2"].iter().any(|opt| {
+            crate::process::bounded_output(Command::new("tmux").args(["show-options", "-gv", opt]))
+                .ok()
+                .filter(|o| o.status.success())
+                .is_some_and(|o| is_ctrl_b(&String::from_utf8_lossy(&o.stdout)))
+        });
+    let _ = CTRL_B_IS_PREFIX.set(taken);
+}
+
+/// What [`probe_ctrl_b_prefix`] found; false before it ran.
+pub(crate) fn ctrl_b_is_prefix() -> bool {
+    CTRL_B_IS_PREFIX.get().copied().unwrap_or(false)
+}
+
+/// Is a tmux key option's value Ctrl-B? tmux prints it as `C-b`. Pure.
+fn is_ctrl_b(value: &str) -> bool {
+    matches!(value.trim(), "C-b" | "^B")
+}
+
 /// Does a tmux `client_termfeatures` list (comma-separated) include `RGB`?
 fn termfeatures_have_rgb(features: &str) -> bool {
     features
@@ -241,6 +270,17 @@ pub(crate) fn tmux_load_buffer(text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live-close finding 7: tmux prints a Ctrl-B key option as `C-b`; any
+    /// other key is not Ctrl-B.
+    #[test]
+    fn a_ctrl_b_prefix_is_recognised() {
+        assert!(is_ctrl_b("C-b\n"));
+        assert!(is_ctrl_b("^B"));
+        assert!(!is_ctrl_b("C-a\n"));
+        assert!(!is_ctrl_b("None\n"));
+        assert!(!is_ctrl_b(""));
+    }
 
     /// The client's session resolver is the `$TMUX` gate: absent or empty is
     /// "not in tmux" and must return `None` without a tmux call. The tmux

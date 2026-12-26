@@ -31,7 +31,8 @@ const RATE_WINDOW: i64 = 60;
 /// Whether a run's turn log is still being appended to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Liveness {
-    /// A running run whose run-log file was modified in the last 30 s.
+    /// A running run whose run-log file was modified in the last 30 s, or
+    /// one the daemon answered it holds in flight.
     Live,
     /// A running run whose log has gone quiet.
     Stale,
@@ -61,9 +62,10 @@ const DEAD_GRACE_SECS: i64 = 10;
 
 /// The liveness rule for one run, pure: the run's state, its log's mtime and
 /// `now` decide. A finished run is `Done` however fresh its log is. When the
-/// daemon answered (`in_flight` is `Some`), a running run it does not hold
-/// and whose log has not changed within [`DEAD_GRACE_SECS`] is `Dead`; with
-/// `None` the old `Live` / `Stale` rule stands.
+/// daemon answered (`in_flight` is `Some`), a running run it holds is `Live`,
+/// and one it does not hold whose log has not changed within
+/// [`DEAD_GRACE_SECS`] is `Dead`; with `None` the old `Live` / `Stale` rule
+/// stands.
 pub fn liveness(
     running: bool,
     log_modified: Option<DateTime<Utc>>,
@@ -76,8 +78,12 @@ pub fn liveness(
     }
     if let Some(list) = in_flight {
         let held = list.iter().any(|id| id == run_id);
-        if !held
-            && let Some(m) = log_modified
+        // The daemon holds it: it is running, however quiet its log — a
+        // handed-off or `wait: false` command logs nothing until it ends.
+        if held {
+            return Liveness::Live;
+        }
+        if let Some(m) = log_modified
             && (now - m).num_seconds() > DEAD_GRACE_SECS
         {
             return Liveness::Dead;
@@ -915,10 +921,11 @@ mod tests {
             Liveness::Dead,
             "a running run the daemon answered it does not hold, with a quiet log, is dead"
         );
-        // Inside the list: the old rule stands.
+        // Inside the list: live however quiet its log (live-close finding 4:
+        // a handed-off command logs nothing until it ends).
         assert_eq!(
             liveness(true, Some(sixty), now, Some(&held), "aaaa"),
-            Liveness::Stale
+            Liveness::Live
         );
         assert_eq!(
             liveness(true, Some(fresh), now, Some(&held), "aaaa"),

@@ -98,18 +98,50 @@ pub(super) fn handoff_in(
     })
 }
 
-/// The result a handed-off call returns. Pure.
-pub(super) fn handoff_text(shell: &str, secs: u64, run_id: &RunId, screen_tail: &str) -> String {
+/// The result a handed-off call returns: `secs` is how long the command
+/// has run, `output` its own output so far. Pure.
+pub(super) fn handoff_text(shell: &str, secs: u64, run_id: &RunId, output: &str) -> String {
     let head = format!(
         "still running in {shell} after {secs}s; its result will arrive as a \
          [Background Task Completed] message — do not poll it. To stop it: \
          /stop {run_id}."
     );
-    if screen_tail.trim().is_empty() {
+    if output.trim().is_empty() {
         head
     } else {
-        format!("{head} Its screen now:\n{screen_tail}")
+        format!("{head} Its output so far:\n{output}")
     }
+}
+
+/// The rows of a running command's screen that are its own output: those
+/// after the last begin-marker row (`DE_BEG <nonce>`, which only the
+/// marker's `printf` draws — the echoed wrapper splits the word as
+/// `DE_''BEG`). With no marker row on screen it has scrolled off, and
+/// every row is the command's. Pure.
+pub(super) fn output_since_begin(screen: &str) -> String {
+    let rows: Vec<&str> = screen.lines().collect();
+    match rows.iter().rposition(|row| is_begin_row(row)) {
+        Some(at) => rows[at + 1..].join("\n"),
+        None => screen.to_string(),
+    }
+}
+
+/// A screen row the begin marker drew: `DE_BEG` and an alphanumeric nonce.
+fn is_begin_row(row: &str) -> bool {
+    row.trim()
+        .trim_matches('\u{1f}')
+        .strip_prefix("DE_BEG ")
+        .is_some_and(|nonce| !nonce.is_empty() && nonce.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// When the command in `id`'s shell started, from its run mark.
+fn in_flight_started(reg: &ShellRegistry, id: &ShellId) -> Option<u64> {
+    crate::shell::with_shells(reg, |store| {
+        store
+            .get(id.as_str())
+            .and_then(|record| record.in_flight.as_ref())
+            .map(|f| f.started_unix)
+    })
 }
 
 /// The result a full-screen hand-off returns. Pure.
@@ -468,16 +500,20 @@ async fn hand_off(
     kind: ScreenHandOff,
 ) -> anyhow::Result<(ShellId, ShellRunResult)> {
     // The run belongs to the watcher now: the mark stays until it clears it,
-    // marked as handed off so the session sees it as a `bg:` line.
+    // marked as handed off so the session sees it as a `bg:` line. Its start
+    // is the command's own, read before the guard clears the mark, so the
+    // `bg:` line and the result count from when the command began.
+    let started_unix = in_flight_started(reg, id).unwrap_or_else(crate::shell::now_unix);
     drop(in_flight);
-    crate::shell::set_in_flight_handed_off(reg, id, cmd, crate::shell::now_unix(), true);
+    crate::shell::set_in_flight_handed_off(reg, id, cmd, started_unix, true);
+    let ran_secs = crate::shell::now_unix().saturating_sub(started_unix);
     let run_id = RunId::new();
     append_turn_event(&TurnLogRecord {
         timestamp: chrono::Utc::now().to_rfc3339(),
         run_id: run_id.clone(),
         event: TurnLogEvent::RunStarted {
             kind: RunKind::Chat {
-                session: Owner::Chat(handoff.session_id.clone()).key(),
+                session: handoff.session_id.clone(),
             },
         },
     });
@@ -499,14 +535,17 @@ async fn hand_off(
             let screen =
                 super::knowledge::screen_text(id.as_str(), super::knowledge::SCREEN_TIMEOUT)
                     .await
-                    .map(|text| shell_exec::format_for_model(&tail_lines(&text)))
+                    .map(|text| {
+                        shell_exec::format_for_model(&tail_lines(&output_since_begin(&text)))
+                    })
                     .unwrap_or_default();
             Ok((
                 id.clone(),
                 ShellRunResult {
-                    text: handoff_text(id.as_str(), handoff.after.as_secs(), &run_id, &screen),
+                    text: handoff_text(id.as_str(), ran_secs, &run_id, &screen),
                     exit_code: 0,
                     subshell: false,
+                    handed_off: true,
                 },
             ))
         }
@@ -530,6 +569,7 @@ async fn hand_off(
                     text: handoff_screen_text(id.as_str(), &run_id, &screen),
                     exit_code: 0,
                     subshell: false,
+                    handed_off: true,
                 },
             ))
         }

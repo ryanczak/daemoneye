@@ -40,13 +40,13 @@ fn a_detail_row_uses_the_daemons_in_flight_runs() {
         "a running run the daemon's in_flight list does not name, its log quiet past the grace window, reads Dead"
     );
 
-    // The daemon holds it: only stale.
+    // The daemon holds it: live, however quiet its log (M53 05a).
     let row =
         detail_row(&id, &log, now, Some(&[id.as_str().to_string()])).expect("a row from the log");
     assert_eq!(
         row.liveness,
-        Liveness::Stale,
-        "the daemon holds the run: the log's quiet is stale, not dead"
+        Liveness::Live,
+        "the daemon holds the run: it is running, however quiet its log"
     );
 
     // No daemon answer: the old rule stands.

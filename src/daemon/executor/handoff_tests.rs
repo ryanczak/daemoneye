@@ -477,6 +477,32 @@ async fn a_stop_request_interrupts_a_handed_off_command() {
     assert!(open, "the shell stays open, its run mark cleared");
 }
 
+/// Live-close finding 1: the hand-off result carries the command's own
+/// output — the rows after its begin marker — never the wrapper's echo or an
+/// earlier command's output. The screen below is the one the live check saw.
+#[test]
+fn the_handoff_output_starts_after_the_begin_marker() {
+    let screen = "matt@pinky:~$ printf '\\x1fDE_''BEG 352df089\\x1f\\n'; { echo quick-check\n\
+                  > }; { DE_rc=$?; set +eux; } 2>/dev/null; printf '\\n\\x1fDE_''END\n\
+                  DE_BEG 352df089c58143a5a4a3f1a2f6e68d7a\n\
+                  quick-check\n\
+                  \n\
+                  DE_END 352df089c58143a5a4a3f1a2f6e68d7a 0\n\
+                  matt@pinky:~$ printf '\\x1fDE_''BEG e50b209e\\x1f\\n'; { ./long.sh\n\
+                  > }; { DE_rc=$?; set +eux; } 2>/dev/null; printf '\\n\\x1fDE_''END\n\
+                  \u{1f}DE_BEG e50b209e00764df6a1061bb5b653fc16\u{1f}\n\
+                  long-step 1\n\
+                  long-step 2";
+    assert_eq!(output_since_begin(screen), "long-step 1\nlong-step 2");
+    // Nothing printed yet: no output.
+    assert_eq!(
+        output_since_begin("$ printf 'DE_''BEG x'\nDE_BEG abc123\n"),
+        ""
+    );
+    // The marker has scrolled off: every row is the command's.
+    assert_eq!(output_since_begin("row 7\nrow 8"), "row 7\nrow 8");
+}
+
 #[test]
 fn the_handoff_text_names_the_shell_and_the_screen() {
     let run_id = RunId::parse("2190b361c94e7a45").expect("a valid id");
@@ -488,10 +514,10 @@ fn the_handoff_text_names_the_shell_and_the_screen() {
         "{text}"
     );
     assert!(
-        text.ends_with("Its screen now:\nline one\nline two"),
+        text.ends_with("Its output so far:\nline one\nline two"),
         "{text}"
     );
-    assert!(!handoff_text("s3", 15, &run_id, "  \n").contains("screen"));
+    assert!(!handoff_text("s3", 15, &run_id, "  \n").contains("so far"));
     let rows: String = (1..=30).map(|i| format!("r{i}\n")).collect();
     let tail = tail_lines(&format!("{rows}\n\n"));
     assert_eq!(tail.lines().count(), SCREEN_TAIL_LINES);
@@ -757,10 +783,14 @@ async fn a_command_without_the_full_screen_waits_for_the_point() {
     let (shell, result) = run(&reg, session_id, "sleep 2; echo PLAIN", None, Some(h))
         .await
         .expect("the call returns");
+    // The command's start is whole seconds: 0.6 s reads 0 s or 1 s.
     assert!(
         result
             .text
-            .contains(&format!("still running in {shell} after 0s")),
+            .contains(&format!("still running in {shell} after 0s"))
+            || result
+                .text
+                .contains(&format!("still running in {shell} after 1s")),
         "the still-running text from 01a: {}",
         result.text
     );
@@ -808,8 +838,62 @@ async fn a_hand_off_request_hands_off_at_once() {
         "{}",
         result.text
     );
+    // Live-close finding 2: the text names how long the command ran, not the
+    // 20 s hand-off point it never reached.
+    let secs: u64 = result
+        .text
+        .split(" after ")
+        .nth(1)
+        .and_then(|rest| rest.split('s').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no elapsed time: {}", result.text));
+    assert!(
+        secs <= 2,
+        "the command ran about half a second: {}",
+        result.text
+    );
+    assert!(
+        !result.text.contains("DE_"),
+        "no marker rows: {}",
+        result.text
+    );
     let told = wait_for(&sessions, session_id, "NOW_DONE", 15).await;
     assert!(told.contains("NOW_DONE"), "the completion notice: {told}");
+}
+
+/// Live-close finding 5: a handed-off command's run mark keeps the
+/// command's own start, so its `bg:` line counts from when it began, not
+/// from the hand-off 2.5 s later.
+#[tokio::test]
+async fn a_handed_off_command_keeps_its_start() {
+    let (_home, _dir) = crate::test_home();
+    let session_id = "ho-start";
+    let sessions = store_with(session_id, true);
+    let reg = ShellRegistry::default();
+    let h = handoff(&sessions, session_id, Duration::from_millis(2500));
+    let before = crate::shell::now_unix();
+    let (shell, result) = run(&reg, session_id, "sleep 4; echo START_DONE", None, Some(h))
+        .await
+        .expect("the call returns");
+    assert!(
+        result.text.starts_with("still running in"),
+        "{}",
+        result.text
+    );
+    let started = with_shells(&reg, |store| {
+        store
+            .get(shell.as_str())
+            .and_then(|r| r.in_flight.as_ref())
+            .map(|f| (f.started_unix, f.handed_off))
+    });
+    let (started, handed_off) = started.expect("the run mark stays while the command runs");
+    assert!(handed_off, "marked handed off");
+    assert!(
+        started <= before + 1,
+        "the mark keeps the command's start ({started}), not the hand-off's (began {before})"
+    );
+    let told = wait_for(&sessions, session_id, "START_DONE", 15).await;
+    assert!(told.contains("START_DONE"), "{told}");
 }
 
 /// A hand-off request with nothing waiting does nothing: it returns false

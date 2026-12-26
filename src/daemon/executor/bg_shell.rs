@@ -262,6 +262,16 @@ where
 /// record dictates, and the command's dispatch. Takes the marker from
 /// [`crate::shell::shell_marker_name`] so a sandbox record's marker is POSIX
 /// `$?` while a host record's is today's value.
+/// The session a background run's `RunStarted` names: a chat's plain
+/// session id, as its turns name it (`top` prints `chat:<8>`); any other
+/// owner by its key. Pure.
+fn run_session(owner: &Owner) -> String {
+    match owner {
+        Owner::Chat(session) => session.clone(),
+        other => other.key(),
+    }
+}
+
 async fn finish_start(
     reg: &ShellRegistry,
     owner: Owner,
@@ -276,7 +286,7 @@ async fn finish_start(
         run_id: run_id.clone(),
         event: TurnLogEvent::RunStarted {
             kind: RunKind::Chat {
-                session: owner.key(),
+                session: run_session(&owner),
             },
         },
     });
@@ -440,6 +450,18 @@ pub(super) fn completion_message(
     format!("{head}\n{body}")
 }
 
+/// The body for a run `/stop` ended: it was stopped, and its output so far
+/// is in the shell's log. Unlike a run that did not complete for another
+/// reason, its fate is known, so nothing says it may still be running.
+/// Pure.
+fn stopped_message(cmd: &str, run_id: &RunId, shell_id: &ShellId) -> String {
+    format!(
+        "Background command `{cmd}` (run {run_id}, shell {shell_id}) was stopped with \
+         /stop before it finished.\nIts output so far is in shell {shell_id}'s log \
+         (read_shell)."
+    )
+}
+
 /// The body for a run whose password prompt was cancelled. After that, sudo-rs
 /// ends the whole line, and the original sudo lets the rest of it go on.
 fn prompt_message(
@@ -601,7 +623,7 @@ pub(super) async fn await_and_notify(
     if stopped == bg_stop::StopOutcome::Stopped {
         known = true;
     }
-    let state = report_state(&outcome);
+    let state = finished_state(&outcome, &stopped);
     record_command_completion(&session_id, &cmd, &shell_id, &outcome);
 
     // Phase 1 (locked): the session entry disappearing before the await is a
@@ -621,6 +643,9 @@ pub(super) async fn await_and_notify(
     // lock is released.
     let body = match &interrupted {
         Some(o) => interrupted_message(&cmd, &run_id, &shell_id, o),
+        None if stopped == bg_stop::StopOutcome::Stopped => {
+            stopped_message(&cmd, &run_id, &shell_id)
+        }
         None if no_password => prompt_message(&cmd, &run_id, &shell_id, &outcome, known),
         None => completion_message(&cmd, &run_id, &shell_id, &outcome),
     };
@@ -714,6 +739,23 @@ pub(super) async fn await_notify_and_close_when_done<F, Fut>(
 }
 
 /// The `RunFinished` state a resolved (or dropped) handle reports.
+/// A finished background run's state: a `/stop` is a deliberate cancel,
+/// never a failure for `top`'s NEEDS YOU (M53 05a); otherwise
+/// [`report_state`]. Pure.
+fn finished_state(
+    outcome: &Result<CommandOutcome, String>,
+    stopped: &bg_stop::StopOutcome,
+) -> RunState {
+    if *stopped == bg_stop::StopOutcome::Stopped {
+        RunState::Cancelled {
+            stage: "stopped with /stop".to_string(),
+            turns: 0,
+        }
+    } else {
+        report_state(outcome)
+    }
+}
+
 fn report_state(outcome: &Result<CommandOutcome, String>) -> RunState {
     match outcome {
         Ok(_) => RunState::Complete,
@@ -741,6 +783,40 @@ mod tests {
 
     const ROWS: u16 = 24;
     const COLS: u16 = 80;
+
+    /// Live-close finding 6: a `/stop` completion says the run was stopped
+    /// and where its output is, and never that it may still be running.
+    #[test]
+    fn a_stopped_run_is_reported_as_stopped() {
+        let run_id = RunId::parse("3d21cf6743b04dfd").expect("a valid id");
+        let shell = ShellId::parse("s0").expect("a valid shell id");
+        let body = stopped_message("sleep 90", &run_id, &shell);
+        assert!(body.contains("was stopped with /stop"), "{body}");
+        assert!(body.contains("shell s0's log"), "{body}");
+        assert!(!body.contains("may still be running"), "{body}");
+        assert!(!body.contains("double-apply"), "{body}");
+        // The run ends cancelled, not failed: `top` lists no failure for it.
+        let stopped = Err("stopped with /stop".to_string());
+        assert!(matches!(
+            finished_state(&stopped, &bg_stop::StopOutcome::Stopped),
+            RunState::Cancelled { .. }
+        ));
+        assert!(matches!(
+            finished_state(&stopped, &bg_stop::StopOutcome::Completed),
+            RunState::HardFail(_)
+        ));
+    }
+
+    /// Live-close finding 4: a chat's background run names the plain session
+    /// id, as the chat's own turns do, so `top` prints `chat:<8>` once.
+    #[test]
+    fn a_chat_background_run_names_the_plain_session() {
+        assert_eq!(
+            run_session(&Owner::Chat("6b6e086be0719337".into())),
+            "6b6e086be0719337"
+        );
+        assert_eq!(run_session(&Owner::Ghost("g1".into())), "ghost:g1");
+    }
 
     /// The last line of today's event segment: the record the code under
     /// test just wrote. The `command` events land in the dated segment,

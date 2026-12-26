@@ -33,6 +33,10 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>, yolo: bool) -> Res
 
     // Resolve the tmux session name before any terminal setup.
     let tmux_session = crate::cli::tmux_client::current_session_name();
+    // Whether Ctrl-B, the hand-off key, is also tmux's prefix (M53 05a).
+    crate::cli::tmux_client::probe_ctrl_b_prefix(
+        std::env::var("TMUX").is_ok_and(|v| !v.is_empty()),
+    );
     let pane_id_opt = std::env::var("TMUX_PANE").ok();
     let mut chat_width: usize;
     if let Some(ref pane_id) = pane_id_opt {

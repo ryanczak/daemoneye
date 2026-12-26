@@ -69,3 +69,7 @@ Throwaway HOME under the session scratchpad, private tmux (`-S`, `TMUX` unset), 
 - P4 *nit* — `Session history compacted (28 → 28 messages)`, a compaction notice that removed nothing.
 
 **Not checked live** (PE checks): Ctrl-B from a real terminal inside tmux (finding 7); the hand-off in the chat sandbox (codex or vim), and in an ssh shell.
+
+### Update — 2026-12-26 (after phase 05a)
+
+All seven findings were fixed in phase 05a ([`phase-05a-live-close-fixes.md`](phase-05a-live-close-fixes.md)) and re-checked live in this harness. P1 and P2 are still open (from before M53). Next: the PE's checks — the double press of Ctrl-B from a real terminal inside tmux, and the hand-off in the chat sandbox and an ssh shell — then the release.
