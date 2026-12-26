@@ -72,4 +72,4 @@ Throwaway HOME under the session scratchpad, private tmux (`-S`, `TMUX` unset), 
 
 ### Update — 2026-12-26 (after phase 05a)
 
-All seven findings were fixed in phase 05a ([`phase-05a-live-close-fixes.md`](phase-05a-live-close-fixes.md)) and re-checked live in this harness. P1 and P2 are still open (from before M53). Next: the PE's checks — the double press of Ctrl-B from a real terminal inside tmux, and the hand-off in the chat sandbox and an ssh shell — then the release.
+All seven findings were fixed in phase 05a ([`phase-05a-live-close-fixes.md`](phase-05a-live-close-fixes.md)) and re-checked live in this harness. P1 and P2 are still open (from before M53), filed as #43 and #44. Next: the PE's checks — the double press of Ctrl-B from a real terminal inside tmux, and the hand-off in the chat sandbox and an ssh shell — then the release.
