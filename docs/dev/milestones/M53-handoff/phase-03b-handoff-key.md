@@ -1,7 +1,7 @@
 # Phase 03b: handoff-key
 
 **Milestone:** M53 — Hand-off
-**Status:** todo
+**Status:** done
 **Depends on:** 03a
 **Estimated diff:** ~150 lines, about half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -47,11 +47,11 @@ Each file's 800-line production cap and 2000-line test cap is held by `tests/hyg
 
 ## Acceptance criteria
 
-- [ ] `grep -c 'CtrlB' src/cli/input/tty.rs` prints at least 2.
-- [ ] `grep -c 'ctrl+b background' src/cli/commands/running_tool.rs` prints at least 1.
-- [ ] `grep -c 'HandOffNow' src/cli/commands/stream.rs` prints at least 1.
-- [ ] `grep -rc 'fn ctrl_b_reads_as_its_own_key\|fn ctrl_b_mid_turn_asks_for_a_hand_off\|fn a_hand_off_request_reaches_the_socket\|fn the_running_line_of_a_terminal_command_names_ctrl_b' src/cli | awk -F: '{s+=$2} END {print s}'` prints 4.
-- [ ] All four gates pass.
+- [x] `grep -c 'CtrlB' src/cli/input/tty.rs` prints at least 2.
+- [x] `grep -c 'ctrl+b background' src/cli/commands/running_tool.rs` prints at least 1.
+- [x] `grep -c 'HandOffNow' src/cli/commands/stream.rs` prints at least 1.
+- [x] `grep -rc 'fn ctrl_b_reads_as_its_own_key\|fn ctrl_b_mid_turn_asks_for_a_hand_off\|fn a_hand_off_request_reaches_the_socket\|fn the_running_line_of_a_terminal_command_names_ctrl_b' src/cli | awk -F: '{s+=$2} END {print s}'` prints 4.
+- [x] All four gates pass.
 
 ## Out of scope
 
@@ -60,3 +60,46 @@ Each file's 800-line production cap and 2000-line test cap is held by `tests/hyg
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-25 23:47 (started)
+
+Work begun: read `tty.rs`, `stream.rs`, `stream_prompts.rs`, `stream_ask.rs`,
+`running_tool.rs`, and 03a's `Request::HandOffNow` / `hand_off_now` surface, plus
+bug-03a-1 (already fixed on the tree). Plan, in the spec's edit order: the
+`Key::CtrlB` variant and its `0x02` arm in `tty.rs` with
+`ctrl_b_reads_as_its_own_key` first (red), then the `StreamOutcome::HandOffNow`
+outcome, the shared send helper (socket path taken, like `send_cancel`), and the
+`stream_ask` wiring, then the running-line hint in `running_tool.rs`.
+
+<!-- entries appended below this line -->
+
+### Takeover — 2026-12-26
+
+The executor wrote the key, the outcome, the shared send helper (`send_oob`, used by `send_cancel` and `send_handoff`), the hint and all four tests. It then stalled (NoProgressStall at turn 210) chasing `Disk quota exceeded` failures in `tests/isolation.rs`. Those failures are the `/tmp` per-user quota, not the diff: `/tmp` holds about 400,000 files of the user's test litter. The architect finished the phase:
+
+- **`handoff_hint_width` rewritten.** The executor's version counted the tool name twice and measured `elapsed_str(0)` rather than the real elapsed time. It now takes `now` and shows the hint only when `<tool> (<elapsed>) · ctrl+b background` fits the width.
+- **Existing tests switched from `run_terminal_command` to `read_file`.** The executor did this so they keep pinning the plain running line; `run_terminal_command`'s line now carries the hint. Kept.
+- **Mutation: the `0x02` arm removed.**
+  ```
+  test cli::input::tty::tests::ctrl_b_reads_as_its_own_key ... FAILED
+  assertion `left == right` failed: byte 0x02 should yield Key::CtrlB
+  ```
+- **Mutation: the hint shown for every tool.**
+  ```
+  test cli::commands::stream::ask::running_tool::tests::the_running_line_of_a_terminal_command_names_ctrl_b ... FAILED
+  read_file's line has no hint: "read_file (11s) · ctrl+b background"
+  ```
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0.
+  - `cargo build`: 0 warnings.
+  - clippy clean.
+  - `cargo test` lib: `test result: ok. 5120 passed; 0 failed; 10 ignored`.
+  - In both full runs, `tests/isolation.rs` failed 2–4 daemon-start tests with `could not acquire the instance lock: Disk quota exceeded (os error 122)`. Run alone, it passes: `test result: ok. 20 passed; 0 failed; 1 ignored`. Every other suite passed. The phase touches no daemon-start code. This is the `/tmp` usrquota environment problem.
+
+### Review verdict — 2026-12-26
+
+- **Verdict:** escalated
+- **Bounces:** none (takeover after a stall)
+- **Executor:** GLM-5.3-Flash, then Claude Code (direct)
+- **Scope deviations:** none
+- **Calibration:** a full `/tmp` user quota makes the daemon-start tests fail and sends the executor bisecting. Clear the litter before the next dispatch.
