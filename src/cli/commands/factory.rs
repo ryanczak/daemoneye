@@ -86,16 +86,25 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
 /// One IPC request, printed; a daemon that cannot be reached prints the same
 /// line `daemoneye mcp list` prints. `sub` names the subcommand in the
 /// refusal line.
-async fn factory_request<F>(sub: &str, request: Request, print: F) -> anyhow::Result<()>
+async fn factory_request<F>(sub: &str, request: Request, text: F) -> anyhow::Result<()>
 where
-    F: FnOnce(Response),
+    F: FnOnce(Response) -> Option<String>,
 {
     match request_once(request).await {
         Ok(Response::Error(message)) => {
             eprintln!("factory {sub} refused: {message}");
             std::process::exit(1);
         }
-        Ok(response) => print(response),
+        Ok(response) => {
+            let kind = response.kind();
+            match text(response) {
+                Some(out) => print!("{out}"),
+                None => {
+                    eprintln!("unexpected reply from daemon ({kind})");
+                    std::process::exit(1);
+                }
+            }
+        }
         Err(_) => {
             eprintln!("daemon not running — start it with `daemoneye daemon`");
             std::process::exit(1);
@@ -115,14 +124,12 @@ async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
             repo,
             milestone: milestone.to_string(),
         },
-        |response| {
-            if let Response::FactoryStarted { run, queued } = response {
-                if queued {
-                    println!("queued {run} (waits for a free slot)");
-                } else {
-                    println!("started {run}");
-                }
+        |response| match response {
+            Response::FactoryStarted { run, queued: true } => {
+                Some(format!("queued {run} (waits for a free slot)\n"))
             }
+            Response::FactoryStarted { run, queued: false } => Some(format!("started {run}\n")),
+            _ => None,
         },
     )
     .await
@@ -135,10 +142,9 @@ async fn run_status(run: Option<&str>) -> anyhow::Result<()> {
         Request::FactoryStatus {
             run: run.map(str::to_string),
         },
-        |response| {
-            if let Response::FactoryRuns { runs } = response {
-                print!("{}", render_runs(&runs))
-            }
+        |response| match response {
+            Response::FactoryRuns { runs } => Some(render_runs(&runs)),
+            _ => None,
         },
     )
     .await
@@ -160,10 +166,9 @@ async fn run_answer(
             answer: word.to_string(),
             note: note.map(str::to_string),
         },
-        |response| {
-            if let Response::FactoryDone { message } = response {
-                println!("{message}")
-            }
+        |response| match response {
+            Response::FactoryDone { message } => Some(format!("{message}\n")),
+            _ => None,
         },
     )
     .await
@@ -176,10 +181,9 @@ async fn run_stop(run: &str) -> anyhow::Result<()> {
         Request::FactoryStop {
             run: run.to_string(),
         },
-        |response| {
-            if let Response::FactoryDone { message } = response {
-                println!("{message}")
-            }
+        |response| match response {
+            Response::FactoryDone { message } => Some(format!("{message}\n")),
+            _ => None,
         },
     )
     .await

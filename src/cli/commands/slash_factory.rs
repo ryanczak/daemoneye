@@ -124,27 +124,45 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
             let body: Vec<String> = body.lines().map(str::to_string).collect();
             let _ = ctx.renderer.commit_panel("factory", &body, false);
         }
-        Ok(reply) => {
-            let line = match reply {
-                Response::FactoryStarted { run, queued } => {
-                    if queued {
-                        format!("queued {run} (waits for a free slot)")
-                    } else {
-                        format!("started {run}")
-                    }
-                }
-                Response::FactoryDone { message } => message,
-                other => format!("✗ unexpected reply from daemon ({})", other.kind()),
-            };
-            note(ctx.renderer, &line);
-        }
+        Ok(reply) => note(ctx.renderer, &factory_reply_line(reply)),
         Err(e) => note(ctx.renderer, &format!("✗ {e}")),
+    }
+}
+
+/// The note line for a `/factory` reply other than the runs panel: what
+/// started or happened, or the daemon's refusal in its own words.
+fn factory_reply_line(reply: Response) -> String {
+    match reply {
+        Response::FactoryStarted { run, queued } => {
+            if queued {
+                format!("queued {run} (waits for a free slot)")
+            } else {
+                format!("started {run}")
+            }
+        }
+        Response::FactoryDone { message } => message,
+        Response::Error(message) => format!("✗ {message}"),
+        other => format!("✗ unexpected reply from daemon ({})", other.kind()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn factory_reply_shows_a_daemon_refusal() {
+        let line = factory_reply_line(Response::Error("no factory run \"nope\" exists".into()));
+        assert!(line.contains("no factory run \"nope\" exists"), "{line}");
+        assert!(!line.contains("unexpected reply"), "{line}");
+        assert_eq!(
+            factory_reply_line(Response::FactoryDone {
+                message: "run r is finished".into()
+            }),
+            "run r is finished"
+        );
+        assert!(factory_reply_line(Response::Ok).contains("unexpected reply from daemon"));
+    }
 
     #[test]
     fn factory_action_parses_every_form() {
