@@ -108,3 +108,68 @@ Make your first edit by turn 10: create `src/cli/commands/factory.rs` with the e
 Work on `daemoneye factory init` has begun: the `FactoryCommands` enum, the
 plan function (steps 1–7), the commit function (step 9) and the prompt (step
 8), plus the eight pinned tests.
+
+### Update — 2026-12-27 07:40 (end-to-end verification)
+
+The acceptance criterion's script, run against the freshly built
+`target/debug/daemoneye` (positive control: the same command twice — the
+second must refuse, and the piped-stdin run must refuse and write nothing).
+
+```
+target: /tmp/tmp.iyE5gulkNx/repo/.daemoneye/factory.toml
+# .daemoneye/factory.toml — written by `daemoneye factory init`.
+...
+preset = "rust"
+...
+workflow docs missing (a later step seeds them; init does not create them):
+  /tmp/tmp.iyE5gulkNx/repo/docs/dev/STANDARDS.md
+  /tmp/tmp.iyE5gulkNx/repo/docs/dev/WORKFLOW.md
+  /tmp/tmp.iyE5gulkNx/repo/docs/dev/NEXT.md
+  /tmp/tmp.iyE5gulkNx/repo/docs/dev/milestones
+Wrote /tmp/tmp.iyE5gulkNx/repo/.daemoneye/factory.toml
+first=0
+1
+/tmp/tmp.iyE5gulkNx/repo/.daemoneye/factory.toml already exists — refusing to overwrite it
+Error: factory init refused
+second=1
+target: /tmp/tmp.iyE5gulkNx/repo2/.daemoneye/factory.toml
+...
+refusing to write off a terminal without --yes; pass --yes to skip the question
+Error: factory init refused
+piped=1
+written=1
+```
+
+`grep -rhoE 'fn (...)' src/cli/commands | sort -u | wc -l` prints `8`.
+
+### Update — 2026-12-27 07:45 (mutation evidence)
+
+**Mutation 1 — the existing-file check removed** from `plan_init`:
+
+```
+test cli::commands::factory::tests::init_refuses_an_existing_factory_toml ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 5181 filtered out
+```
+
+Restored; `test result: ok. 1 passed; 0 failed`.
+
+**Mutation 2 — the rexymcp.toml import ignored** (`imported` forced to
+`None` in `plan_init`):
+
+```
+test cli::commands::factory::tests::init_imports_an_existing_rexymcp_toml ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 5181 filtered out
+```
+
+Restored; `test result: ok. 1 passed; 0 failed`.
+
+### Update — 2026-12-27 07:50 (gate tails)
+
+```
+cargo fmt --all -- --check   → (clean)
+cargo build                  → Finished `dev` profile [unoptimized + debuginfo] target(s)
+cargo clippy --all-targets --all-features -- -D warnings → Finished `dev` profile
+cargo test                   → test result: ok. 5179 passed; 0 failed; 10 ignored; ... (lib)
+                               test result: ok. 16 passed; 0 failed; ... (hygiene)
+                               all suites ok
+```
