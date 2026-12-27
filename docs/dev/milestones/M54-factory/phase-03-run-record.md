@@ -1,7 +1,7 @@
 # Phase 03: run-record
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced again 2026-12-27: [bugs/bug-03-2.md](bugs/bug-03-2.md))
 **Depends on:** 02c
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -137,6 +137,7 @@ Make your first edit by turn 10: create `src/factory/mod.rs`, `ledger.rs` with `
        - a record after `run_finished`;
        - a ledger not starting with `run_started`.
    - **Bounce 1 ([bugs/bug-03-1.md](bugs/bug-03-1.md))**: `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` and `a_duplicate_outcome_of_an_earlier_step_is_ignored` in `state_tests.rs`, `an_answer_serializes_flat_with_an_optional_note` in `ledger_tests.rs`, each as the bug's Definition of done describes. In the Update Log, show each failing against the current code before the fix, pinning only the `test result:` line.
+   - **Bounce 2 ([bugs/bug-03-2.md](bugs/bug-03-2.md))**: a reject with no note gives a draft step with `note: None`; add `a_reject_without_a_note_redrafts` to `state_tests.rs` and show it failing first. Strengthen `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` so a nonzero assists count must survive the cost-cap approval and the cap-in-force check reads `next_action`'s detail, and show the mutation "a cost-cap approval also resets assists" failing it. Pin only `test result:` lines. Touch only `src/factory/state.rs`, `src/factory/state_tests.rs` and this phase doc.
 3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
 4. **Evidence**: in the Update Log, give two production mutations with their failing output, pinning only the `test result:` lines:
    - the duplicate-outcome rule removed (a duplicate refused instead), which fails `a_duplicate_outcome_is_ignored`;
@@ -147,12 +148,14 @@ Make your first edit by turn 10: create `src/factory/mod.rs`, `ledger.rs` with `
 ## Acceptance criteria
 
 - [ ] `test -f src/factory/state.rs && test -f src/factory/ledger.rs` succeeds.
-- [ ] `grep -rhoE 'fn (a_run_id_round_trips_and_refuses_bad_text|records_round_trip_through_the_ledger|a_torn_last_line_is_skipped|the_happy_path_drafts_the_next_phase|a_finished_milestone_parks_at_the_boundary|an_intent_without_an_outcome_is_reconciled|a_bounce_spends_an_assist_and_redispatches|failed_gates_go_back_to_the_executor|assists_past_the_budget_park_the_run|the_cost_cap_parks_the_run|a_park_waits_for_a_person|a_duplicate_outcome_is_ignored|out_of_order_records_are_refused|an_approved_cost_cap_park_after_a_bounce_raises_the_cap|a_duplicate_outcome_of_an_earlier_step_is_ignored|an_answer_serializes_flat_with_an_optional_note)\b' src/factory | sort -u | wc -l` prints 16 (bug-03-1 added three).
+- [ ] `grep -rhoE 'fn (a_run_id_round_trips_and_refuses_bad_text|records_round_trip_through_the_ledger|a_torn_last_line_is_skipped|the_happy_path_drafts_the_next_phase|a_finished_milestone_parks_at_the_boundary|an_intent_without_an_outcome_is_reconciled|a_bounce_spends_an_assist_and_redispatches|failed_gates_go_back_to_the_executor|assists_past_the_budget_park_the_run|the_cost_cap_parks_the_run|a_park_waits_for_a_person|a_duplicate_outcome_is_ignored|out_of_order_records_are_refused|an_approved_cost_cap_park_after_a_bounce_raises_the_cap|a_duplicate_outcome_of_an_earlier_step_is_ignored|an_answer_serializes_flat_with_an_optional_note|a_reject_without_a_note_redrafts)\b' src/factory | sort -u | wc -l` prints 17 (bug-03-1 added three, bug-03-2 one).
 - [ ] `cargo test --lib -- --exact factory::state::tests::an_approved_cost_cap_park_after_a_bounce_raises_the_cap` prints `test result: ok. 1 passed` (bug-03-1 item 1).
 - [ ] `cargo test --lib -- --exact factory::state::tests::a_duplicate_outcome_of_an_earlier_step_is_ignored` prints `test result: ok. 1 passed` (bug-03-1 item 2).
 - [ ] `cargo test --lib -- --exact factory::ledger::tests::an_answer_serializes_flat_with_an_optional_note` prints `test result: ok. 1 passed` (bug-03-1 item 3).
 - [ ] The cost-cap park's detail names the cap in force (`10.00` at the second park after one approval), asserted by a test (bug-03-1 item 4).
-- [ ] `cargo test --lib factory:: 2>&1 | grep 'test result:'` shows 0 failed and at least 33 passed.
+- [ ] `cargo test --lib -- --exact factory::state::tests::a_reject_without_a_note_redrafts` prints `test result: ok. 1 passed` (bug-03-2 item 1).
+- [ ] `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` asserts a nonzero assists count survives the cost-cap approval, and the mutation "a cost-cap approval also resets assists" fails it, shown in the Update Log (bug-03-2 item 2).
+- [ ] `cargo test --lib factory:: 2>&1 | grep 'test result:'` shows 0 failed and at least 34 passed.
 - [ ] `grep -rnE 'crate::(config|daemon|cli)' src/factory` prints nothing.
 - [ ] All four gates pass.
 
@@ -565,3 +568,18 @@ kill: (-1028720): No such process
 **Commit:** f2ef4ef5cd3a4f556d4dab1a928d16aafc4bd4d8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced again)
+
+Gates all pass: fmt clean, build and clippy clean, `cargo test` lib
+`5195 passed; 0 failed; 10 ignored` and every integration suite ok
+(`layering` `13 passed`). The bug-03-1 items hold, checked with throwaway tests
+(run, then removed): a cost-cap approval raises `cap_approvals` and keeps a
+nonzero assists count, an assist approval resets assists and leaves the cap;
+duplicates of any earlier step are ignored with their cost uncounted, also
+while another step or a park is open; `answered` is flat and a line with no
+`note` parses as `None`; the cap in force is named; rule order, step ids and
+the fold refusals still hold. One stated rule fails: a reject without a note
+re-parks instead of redrafting. The new cost-cap test also cannot catch an
+assists reset. See [bugs/bug-03-2.md](bugs/bug-03-2.md). Acceptance criteria
+refreshed; the new ones fail on this tree.
