@@ -160,7 +160,8 @@
 | 07a | role-results ([phase-07a-role-results.md](phase-07a-role-results.md)): the result tools (`submit_phase_doc`, `submit_review`), their schema checks, the mapping to the ledger, the review's Update Log entry, the architect and reviewer briefs (pure) | done |
 | 07b | provider-seams ([phase-07b-provider-seams.md](phase-07b-provider-seams.md)): `ToolSelection.only` (a narrow tool render), the result-tool names reaching the caller, a typed `ProviderFailure` (quota, rate-limited, unavailable, rejected) | done        |
 | 07c | role loop core ([phase-07c-role-loop.md](phase-07c-role-loop.md)): the headless loop for one role step over `AiClient::chat` (turn and cost budgets, compaction, the result tool intercepted with one retry, quota and infra ends), a scripted test client | done        |
-| 07d | role tools: the host tool runner (confined `read_file`, docs-only `edit_file`, commands in the worktree with a throwaway `HOME`), the factory prompt, the factory-architect and factory-reviewer agents seeded | todo |
+| 07d1 | host role tools ([phase-07d1-host-role-tools.md](phase-07d1-host-role-tools.md)): the host tool runner (confined `read_file`, docs-only `edit_file`, commands in the checkout with a throwaway `HOME`), and the loop passing a command's host and timeout on | todo |
+| 07d2 | factory agents: the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | todo |
 | 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks) | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
