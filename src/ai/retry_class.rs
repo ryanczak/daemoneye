@@ -148,7 +148,12 @@ pub(crate) fn classify(status: Option<u16>, error: Option<&Value>) -> FailureKin
             return FailureKind::Unavailable;
         }
     }
-    match status {
+    match status.or_else(|| {
+        error
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_i64)
+            .and_then(|c| u16::try_from(c).ok())
+    }) {
         Some(429) => FailureKind::RateLimited,
         Some(s) if s == 408 || s == 529 || matches!(s, 500..=599) => FailureKind::Unavailable,
         _ => FailureKind::Rejected,
@@ -354,5 +359,21 @@ mod tests {
             Some(&json!({"type": "overloaded_error", "message": "insufficient_quota"})),
             None
         ));
+    }
+
+    #[test]
+    fn classify_reads_a_numeric_code() {
+        assert_eq!(
+            classify(None, Some(&json!({"code": 503}))),
+            FailureKind::Unavailable
+        );
+        assert_eq!(
+            classify(None, Some(&json!({"code": 429}))),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            classify(None, Some(&json!({"code": 400}))),
+            FailureKind::Rejected
+        );
     }
 }

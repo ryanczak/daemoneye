@@ -178,3 +178,11 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 22:05 (started)
+
+Work begun on 07c's five seams: `SpendPath::Factory`, the numeric-code
+fallback in `classify`, the loop types and `compact_history`,
+`run_role_step` with its turn helpers, and the scripted client plus the ten
+named tests in `role_loop_tests.rs`. Order per the spec; `cargo build` after
+each step.

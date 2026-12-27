@@ -277,6 +277,7 @@ pub enum SpendPath {
     Briefing,
     Digest,
     AutoName,
+    Factory,
 }
 
 impl SpendPath {
@@ -291,6 +292,7 @@ impl SpendPath {
             SpendPath::Briefing => "briefing",
             SpendPath::Digest => "digest",
             SpendPath::AutoName => "auto_name",
+            SpendPath::Factory => "factory",
         }
     }
 }

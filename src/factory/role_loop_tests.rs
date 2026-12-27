@@ -1,0 +1,543 @@
+//! The role loop's tests: a scripted AI client plus a fake `RoleTools`, so
+//! every loop behaviour is driven by a queue of replies.
+
+use serde_json::json;
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::*;
+use crate::ai::retry_class::ProviderFailure;
+use crate::ai::types::TokenBreakdown;
+use crate::ai::{AiClient, AiEvent, ToolSelection};
+use crate::config::parse_provider;
+use crate::cost::spend::SpendLedger;
+use crate::factory::ledger::ReviewVerdict;
+
+/// A scripted reply: either the events one `chat` call sends, or the error
+/// it returns.
+enum Reply {
+    Events(Vec<AiEvent>),
+    Err(anyhow::Error),
+}
+
+/// A model double: each `chat` call pops the next scripted reply and records
+/// the messages and selection it was given.
+struct ScriptedClient {
+    replies: std::sync::Mutex<Vec<Reply>>,
+    pub calls: std::sync::Mutex<Vec<(Vec<Message>, ToolSelection)>>,
+}
+
+impl ScriptedClient {
+    fn new(replies: Vec<Reply>) -> Self {
+        ScriptedClient {
+            replies: std::sync::Mutex::new(replies),
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn called(&self) -> usize {
+        self.calls.lock().unwrap().len()
+    }
+}
+
+#[async_trait::async_trait]
+impl AiClient for ScriptedClient {
+    async fn chat(
+        &self,
+        _system_prompt: &str,
+        messages: Vec<Message>,
+        tx: UnboundedSender<AiEvent>,
+        _use_tools: bool,
+        tools: ToolSelection,
+    ) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push((messages, tools));
+        match self.replies.lock().unwrap().remove(0) {
+            Reply::Events(events) => {
+                for ev in events {
+                    tx.send(ev).unwrap();
+                }
+                Ok(())
+            }
+            Reply::Err(e) => Err(e),
+        }
+    }
+}
+
+/// A fake tool runner: records the calls it runs and answers each with a
+/// fixed text.
+struct FakeTools {
+    pub run_names: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeTools {
+    fn new() -> Self {
+        FakeTools {
+            run_names: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl RoleTools for FakeTools {
+    async fn run(&self, call: &PendingCall) -> String {
+        self.run_names
+            .lock()
+            .unwrap()
+            .push(call.wire_name().to_string());
+        format!("ran {}", call.wire_name())
+    }
+}
+
+fn reply_events(calls: Vec<AiEvent>) -> Reply {
+    let mut events = vec![AiEvent::Token("working".to_string())];
+    events.extend(calls);
+    events.push(AiEvent::Done(TokenBreakdown::default()));
+    Reply::Events(events)
+}
+
+fn text_reply() -> Reply {
+    reply_events(vec![])
+}
+
+fn mcp_call(name: &str, arguments: serde_json::Value) -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: format!("call-{name}"),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: name.to_string(),
+            arguments,
+        },
+    })
+}
+
+fn read_file_call(path: &str) -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: format!("call-read-{path}"),
+        thought_signature: None,
+        kind: CallKind::File(crate::ai::FileCall::ReadFile {
+            path: path.to_string(),
+            offset: None,
+            limit: None,
+            pattern: None,
+            host: None,
+        }),
+    })
+}
+
+fn step() -> RoleStep {
+    RoleStep {
+        role: Role::Reviewer,
+        system_prompt: "review".to_string(),
+        brief: "the brief".to_string(),
+        tools: vec!["read_file".to_string()],
+        max_turns: 6,
+        cost_left_usd: None,
+        milestone_dir: "docs/dev/milestones/M54-factory".to_string(),
+    }
+}
+
+fn priced_entry() -> ModelEntry {
+    ModelEntry {
+        provider: parse_provider("anthropic"),
+        model: "claude-sonnet-4-6".to_string(),
+        input_cost_per_mtok: Some(3.0),
+        output_cost_per_mtok: Some(15.0),
+        cache_read_cost_per_mtok: Some(0.3),
+        cache_write_cost_per_mtok: Some(3.75),
+        ..Default::default()
+    }
+}
+
+fn config() -> Config {
+    Config::default()
+}
+
+fn cost<'a>(entry: &'a ModelEntry, spend: &'a SpendLedger, config: &'a Config) -> RoleCost<'a> {
+    RoleCost {
+        model_entry: entry,
+        spend,
+        config,
+        run_id: "20261227220000-abcd",
+    }
+}
+
+fn valid_review() -> AiEvent {
+    mcp_call(
+        "submit_review",
+        json!({
+            "verdict": "approved",
+            "summary": "clean",
+            "findings": [],
+            "checks_run": ["cargo test"]
+        }),
+    )
+}
+
+fn invalid_review() -> AiEvent {
+    mcp_call(
+        "submit_review",
+        json!({
+            "verdict": "maybe",
+            "summary": "unsure",
+            "findings": [],
+            "checks_run": ["cargo test"]
+        }),
+    )
+}
+
+fn end_of(report: &StepReport) -> &StepEnd {
+    &report.end
+}
+
+#[tokio::test]
+async fn a_valid_result_ends_the_step() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![read_file_call("docs/a.md")]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(r) if r.verdict == ReviewVerdict::Approved),
+        "expected Review(approved), got {:?}",
+        report.end
+    );
+    assert_eq!(report.turns, 2);
+    assert_eq!(*tools.run_names.lock().unwrap(), vec!["read_file"]);
+    let calls = client.calls.lock().unwrap();
+    let (_, second_selection) = &calls[1];
+    let second_messages = &calls[1].0;
+    let assistant = &second_messages[1];
+    assert_eq!(assistant.role, "assistant");
+    let tool_calls = assistant.tool_calls.as_ref().unwrap();
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].name, "read_file");
+    let results = second_messages[2].tool_results.as_ref().unwrap();
+    assert_eq!(results[0].content, "ran read_file");
+    assert_eq!(second_selection.only, Some(step.tools.clone()));
+    assert!(second_selection.loaded.is_empty());
+    assert_eq!(
+        second_selection
+            .dynamic
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["submit_review"]
+    );
+    let selections: Vec<ToolSelection> = calls.iter().map(|(_, s)| s.clone()).collect();
+    drop(calls);
+    for selection in &selections {
+        assert_eq!(selection.only, Some(step.tools.clone()));
+        assert!(selection.loaded.is_empty());
+        assert_eq!(selection.dynamic.len(), 1);
+        assert_eq!(selection.dynamic[0].name, "submit_review");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_result_gets_one_retry() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![invalid_review()]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "expected Review after one retry, got {:?}",
+        report.end
+    );
+    let error_text = {
+        let calls = client.calls.lock().unwrap();
+        let last = calls.last().unwrap();
+        last.0.last().unwrap().tool_results.as_ref().unwrap()[0]
+            .content
+            .clone()
+    };
+    assert!(
+        error_text.starts_with("Error:"),
+        "the refused result comes back as an error: {error_text}"
+    );
+
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![invalid_review()]),
+        reply_events(vec![invalid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::InvalidResult(e) if e.contains("maybe")),
+        "expected InvalidResult, got {:?}",
+        report.end
+    );
+}
+
+#[tokio::test]
+async fn a_tool_outside_the_step_is_refused_unrun() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![
+            AiEvent::Tool(PendingCall {
+                id: "call-shells".to_string(),
+                thought_signature: None,
+                kind: CallKind::Shell(crate::ai::ShellCall::ListShells { scope: None }),
+            }),
+            mcp_call("submit_phase_doc", json!({"outcome": "milestone_complete"})),
+        ]),
+        text_reply(),
+        text_reply(),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(tools.run_names.lock().unwrap().is_empty());
+    let calls = client.calls.lock().unwrap();
+    let (messages, _) = &calls[1];
+    let results = messages[2].tool_results.as_ref().unwrap();
+    let first = results[0].content.clone();
+    let second = results[1].content.clone();
+    drop(calls);
+    assert!(
+        first.contains("list_shells") && first.contains("not available"),
+        "list_shells is named as unavailable: {first}"
+    );
+    assert!(
+        second.contains("submit_phase_doc") && second.contains("not available"),
+        "submit_phase_doc is named as unavailable: {second}"
+    );
+    assert!(matches!(end_of(&report), StepEnd::NoResult));
+}
+
+#[tokio::test]
+async fn text_without_a_result_is_reminded_then_ends() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![text_reply(), text_reply()]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(matches!(end_of(&report), StepEnd::NoResult));
+    assert_eq!(report.turns, 2);
+    let calls = client.calls.lock().unwrap();
+    let last = calls.last().unwrap();
+    let reminder_role = last.0.last().unwrap().role.clone();
+    let reminder_content = last.0.last().unwrap().content.clone();
+    drop(calls);
+    assert_eq!(reminder_role, "user");
+    assert!(
+        reminder_content.contains("submit_review"),
+        "the reminder names the result tool: {reminder_content}"
+    );
+}
+
+#[tokio::test]
+async fn the_turn_budget_ends_the_step() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![read_file_call("docs/a.md")]),
+        reply_events(vec![read_file_call("docs/b.md")]),
+        reply_events(vec![read_file_call("docs/c.md")]),
+        reply_events(vec![read_file_call("docs/d.md")]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let mut step = step();
+    step.max_turns = 3;
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(matches!(end_of(&report), StepEnd::TurnBudget));
+    assert_eq!(report.turns, 3);
+    assert_eq!(client.called(), 3);
+}
+
+#[tokio::test]
+async fn the_cost_cap_ends_the_step() {
+    let (_home, _dir) = crate::test_home();
+    let usage = TokenBreakdown {
+        input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+    let mut over = reply_events(vec![read_file_call("docs/a.md")]);
+    let Reply::Events(events) = &mut over else {
+        unreachable!("reply_events builds Events");
+    };
+    let last = events.len() - 1;
+    events[last] = AiEvent::Done(usage);
+    let client = ScriptedClient::new(vec![over]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let mut step = step();
+    step.cost_left_usd = Some(1.0);
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::CostCap { spent_usd } if *spent_usd > 0.0),
+        "expected CostCap with spend, got {:?}",
+        report.end
+    );
+    assert!(report.cost_usd > 0.0);
+    assert_eq!(report.turns, 1);
+
+    let client = ScriptedClient::new(vec![reply_events(vec![valid_review()])]);
+    let tools = FakeTools::new();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "a valid result wins over the cap, got {:?}",
+        report.end
+    );
+}
+
+#[tokio::test]
+async fn provider_failures_end_the_step_by_kind() {
+    let (_home, _dir) = crate::test_home();
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let failure = |kind| {
+        anyhow::Error::new(ProviderFailure::new(
+            kind,
+            None,
+            "the provider refused".to_string(),
+        ))
+    };
+    let cases: [(FailureKind, &str); 4] = [
+        (FailureKind::Quota, "Quota"),
+        (FailureKind::RateLimited, "Quota"),
+        (FailureKind::Unavailable, "Infra"),
+        (FailureKind::Rejected, "Rejected"),
+    ];
+    for (kind, expected) in cases {
+        let client = ScriptedClient::new(vec![Reply::Err(failure(kind))]);
+        let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+        assert_eq!(client.called(), 1);
+        assert!(
+            matches!(
+                (&report.end, expected),
+                (StepEnd::Quota(_), "Quota")
+                    | (StepEnd::Infra(_), "Infra")
+                    | (StepEnd::Rejected(_), "Rejected")
+            ),
+            "{kind:?} ends {expected}, got {:?}",
+            report.end
+        );
+    }
+
+    let client = ScriptedClient::new(vec![Reply::Err(anyhow::anyhow!("circuit open"))]);
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(matches!(end_of(&report), StepEnd::Infra(_)));
+
+    let client = ScriptedClient::new(vec![Reply::Events(vec![AiEvent::Token("half".into())])]);
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(matches!(end_of(&report), StepEnd::Infra(m) if m.contains("without finishing")));
+}
+
+#[tokio::test]
+async fn the_daily_cap_refuses_before_the_call() {
+    let (_home, _dir) = crate::test_home();
+    let entry = priced_entry();
+    let mut cfg = config();
+    cfg.budget.max_cost_per_day = 1.0;
+    let spend = SpendLedger::new();
+    spend.record(5.0);
+    let client = ScriptedClient::new(vec![]);
+    let tools = FakeTools::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::DailyCap(m) if !m.is_empty()),
+        "expected DailyCap, got {:?}",
+        report.end
+    );
+    assert_eq!(client.called(), 0);
+}
+
+#[test]
+fn old_tool_output_is_elided_over_the_cap() {
+    let big = "x".repeat(500_000);
+    let message_with_result = |id: &str, content: &str| Message {
+        role: "user".to_string(),
+        content: String::new(),
+        tool_calls: None,
+        tool_results: Some(vec![ToolResult {
+            tool_call_id: id.to_string(),
+            tool_name: "read_file".to_string(),
+            content: content.to_string(),
+        }]),
+        turn: None,
+    };
+    let brief = Message {
+        role: "user".to_string(),
+        content: "the brief".to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: Some(1),
+    };
+    let last = Message {
+        role: "user".to_string(),
+        content: "the newest question".to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    };
+    let mut history = vec![
+        brief.clone(),
+        message_with_result("old", &big),
+        message_with_result("mid", &big),
+        last.clone(),
+    ];
+    compact_history(&mut history, 600_000);
+    assert_eq!(history[0].content, "the brief");
+    assert!(
+        history[1].tool_results.as_ref().unwrap()[0]
+            .content
+            .starts_with("[elided:"),
+        "the oldest tool result is elided first"
+    );
+    assert_eq!(
+        history[2].tool_results.as_ref().unwrap()[0].content,
+        big,
+        "the last two messages are untouched"
+    );
+    assert_eq!(history[3].content, "the newest question");
+    let total: usize = history
+        .iter()
+        .map(|m| {
+            m.content.len()
+                + m.tool_results
+                    .iter()
+                    .flatten()
+                    .map(|r| r.content.len())
+                    .sum::<usize>()
+        })
+        .sum();
+    assert!(total <= 600_000, "total {total} ends at or under the cap");
+
+    let mut untouched = vec![brief, message_with_result("only", &big), last];
+    compact_history(&mut untouched, 600_000);
+    assert_eq!(
+        untouched[1].tool_results.as_ref().unwrap()[0].content,
+        big,
+        "a history with nothing elidable is unchanged"
+    );
+}

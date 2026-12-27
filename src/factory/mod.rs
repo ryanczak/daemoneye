@@ -7,6 +7,7 @@ pub mod driver;
 pub mod gates;
 pub mod ledger;
 pub mod placement;
+pub mod role_loop;
 pub mod roles;
 pub mod state;
 pub mod workspace;

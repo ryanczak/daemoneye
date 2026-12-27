@@ -1,0 +1,481 @@
+//! The role loop: one headless conversation for an architect or reviewer
+//! step. It calls [`AiClient::chat`], runs the role's tool calls through
+//! [`RoleTools`], and ends when the role submits its result through its
+//! result tool or when something stops it — the turn budget, the run's cost
+//! cap, the daily cap, or a provider failure. The loop only reports how the
+//! step ended; the driver maps each end to a ledger outcome or a park.
+
+use async_trait::async_trait;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use crate::ai::retry_class::{FailureKind, provider_failure};
+use crate::ai::{AiClient, AiEvent, CallKind, Message, PendingCall, ToolResult, ToolSelection};
+use crate::config::{Config, ModelEntry};
+use crate::cost::spend::{SpendLedger, SpendPath};
+use crate::cost::{CostAttribution, CostCall, emit_cost};
+use crate::factory::roles::{
+    ArchitectResult, ReviewResult, Role, parse_architect_result, parse_review_result, result_tools,
+};
+
+#[cfg(test)]
+#[path = "role_loop_tests.rs"]
+mod tests;
+
+/// The bytes of history the role loop keeps before eliding old tool output.
+pub(crate) const ROLE_HISTORY_CAP: usize = 600_000;
+
+/// The tool calls one step's role runs: the real runner arrives in 07d; the
+/// loop itself runs no tool.
+#[async_trait]
+pub trait RoleTools: Send + Sync {
+    /// Run one call and return the text the model sees as that call's result.
+    async fn run(&self, call: &PendingCall) -> String;
+}
+
+/// One role step's fixed inputs.
+pub struct RoleStep {
+    pub role: Role,
+    pub system_prompt: String,
+    /// The first user message: the brief the driver built.
+    pub brief: String,
+    /// The `TOOLS` names the step renders.
+    pub tools: Vec<String>,
+    pub max_turns: usize,
+    /// What the run's cost cap leaves for this step.
+    pub cost_left_usd: Option<f64>,
+    /// The milestone directory, for `parse_architect_result`.
+    pub milestone_dir: String,
+}
+
+/// What the run's cap leaves for the step's cost accounting.
+pub struct RoleCost<'a> {
+    pub model_entry: &'a ModelEntry,
+    pub spend: &'a SpendLedger,
+    pub config: &'a Config,
+    /// The factory run id the step's cost records carry.
+    pub run_id: &'a str,
+}
+
+/// How a step ended.
+#[derive(Debug)]
+pub enum StepEnd {
+    Architect(ArchitectResult),
+    Review(ReviewResult),
+    /// The result tool refused twice.
+    InvalidResult(String),
+    /// Two call-free replies in a row.
+    NoResult,
+    /// `max_turns` reached with no end.
+    TurnBudget,
+    /// The run's cost cap was reached.
+    CostCap {
+        spent_usd: f64,
+    },
+    /// The daily spend cap refused before the call.
+    DailyCap(String),
+    /// Quota or rate-limit: waiting cannot fix it within this step.
+    Quota(String),
+    /// Transport, circuit, or a stream that never finished.
+    Infra(String),
+    /// The request itself was wrong.
+    Rejected(String),
+}
+
+/// The one-line report `run_role_step` returns.
+pub struct StepReport {
+    pub end: StepEnd,
+    pub turns: usize,
+    pub cost_usd: f64,
+}
+
+/// Run one role step to its end.
+pub async fn run_role_step(
+    client: &dyn AiClient,
+    tools: &dyn RoleTools,
+    step: &RoleStep,
+    cost: &RoleCost<'_>,
+) -> StepReport {
+    let result_tool = match step.role {
+        Role::Architect => "submit_phase_doc",
+        Role::Reviewer => "submit_review",
+    };
+    let mut history = vec![Message {
+        role: "user".to_string(),
+        content: step.brief.clone(),
+        tool_calls: None,
+        tool_results: None,
+        turn: Some(1),
+    }];
+    let mut turns = 0usize;
+    let mut cost_usd = 0.0f64;
+    let mut call_free = 0usize;
+    let mut result_errors = 0usize;
+
+    while turns < step.max_turns {
+        if let Err(m) = cost.spend.cost_gate(cost.config, SpendPath::Factory) {
+            return StepReport {
+                end: StepEnd::DailyCap(m),
+                turns,
+                cost_usd,
+            };
+        }
+        compact_history(&mut history, ROLE_HISTORY_CAP);
+        turns += 1;
+
+        let events = match call_model(client, step, &history).await {
+            Ok(events) => events,
+            Err(end) => {
+                return StepReport {
+                    end,
+                    turns,
+                    cost_usd,
+                };
+            }
+        };
+        let reply = match finish_turn(cost, step, events, &mut cost_usd) {
+            Ok(reply) => reply,
+            Err(end) => {
+                return StepReport {
+                    end,
+                    turns,
+                    cost_usd,
+                };
+            }
+        };
+
+        let results = match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
+            CallsOutcome::Ended(end) => {
+                return StepReport {
+                    end,
+                    turns,
+                    cost_usd,
+                };
+            }
+            CallsOutcome::Ran(results) => results,
+        };
+        if results.is_empty() {
+            call_free += 1;
+            if call_free >= 2 {
+                return StepReport {
+                    end: StepEnd::NoResult,
+                    turns,
+                    cost_usd,
+                };
+            }
+            history.push(remind_message(result_tool));
+        } else {
+            call_free = 0;
+            history.push(assistant_message(&reply));
+            history.push(results_message(&results));
+        }
+
+        if let Some(left) = step.cost_left_usd
+            && cost_usd >= left
+        {
+            return StepReport {
+                end: StepEnd::CostCap {
+                    spent_usd: cost_usd,
+                },
+                turns,
+                cost_usd,
+            };
+        }
+    }
+    StepReport {
+        end: StepEnd::TurnBudget,
+        turns,
+        cost_usd,
+    }
+}
+
+/// One model call, drained. The events are buffered: nothing streams to a
+/// person.
+async fn call_model(
+    client: &dyn AiClient,
+    step: &RoleStep,
+    history: &[Message],
+) -> Result<Vec<AiEvent>, StepEnd> {
+    let (tx, mut rx) = unbounded_channel();
+    let selection = ToolSelection {
+        loaded: vec![],
+        dynamic: result_tools(step.role),
+        only: Some(step.tools.clone()),
+    };
+    if let Err(e) = client
+        .chat(&step.system_prompt, history.to_vec(), tx, true, selection)
+        .await
+    {
+        return Err(match provider_failure(&e).map(|f| f.kind) {
+            Some(FailureKind::Quota | FailureKind::RateLimited) => StepEnd::Quota(e.to_string()),
+            Some(FailureKind::Rejected) => StepEnd::Rejected(e.to_string()),
+            _ => StepEnd::Infra(e.to_string()),
+        });
+    }
+    Ok(drain(&mut rx))
+}
+
+fn drain(rx: &mut UnboundedReceiver<AiEvent>) -> Vec<AiEvent> {
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    events
+}
+
+/// A reply's text and calls, before the calls are run.
+struct Reply {
+    content: String,
+    calls: Vec<PendingCall>,
+}
+
+/// Turn the buffered events into the reply, emitting the turn's cost record
+/// and failing the step on a stream error or a stream that never finished.
+fn finish_turn(
+    cost: &RoleCost<'_>,
+    step: &RoleStep,
+    events: Vec<AiEvent>,
+    cost_usd: &mut f64,
+) -> Result<Reply, StepEnd> {
+    let mut content = String::new();
+    let mut calls = Vec::new();
+    let mut done = false;
+    for ev in events {
+        match ev {
+            AiEvent::Token(t) => content.push_str(&t),
+            AiEvent::Done(usage) => {
+                done = true;
+                let record = emit_cost(CostCall {
+                    model_entry: cost.model_entry,
+                    usage: &usage,
+                    attribution: &CostAttribution {
+                        agent_name: agent_name(step.role),
+                        is_ghost: false,
+                        parent_job_id: None,
+                    },
+                    session_id: "-",
+                    run_id: cost.run_id,
+                    now: chrono::Utc::now(),
+                    spend: cost.spend,
+                });
+                *cost_usd += record.cost.total_cost_usd;
+            }
+            AiEvent::Error(m) => return Err(StepEnd::Infra(m)),
+            AiEvent::ToolCall {
+                id,
+                cmd,
+                interactive,
+                thought_signature,
+                ..
+            } => calls.push(foreground_call(id, cmd, interactive, thought_signature)),
+            AiEvent::Tool(call) => calls.push(call),
+            AiEvent::Notice(m) => log::info!("factory role step notice: {m}"),
+        }
+    }
+    if !done {
+        return Err(StepEnd::Infra(
+            "the model stream ended without finishing (no Done event)".into(),
+        ));
+    }
+    Ok(Reply { content, calls })
+}
+
+fn agent_name(role: Role) -> String {
+    match role {
+        Role::Architect => "factory-architect".to_string(),
+        Role::Reviewer => "factory-reviewer".to_string(),
+    }
+}
+
+/// `run_terminal_command` collected from an `AiEvent::ToolCall`: a foreground
+/// call with no shell and no host; the interactive launch path is refused —
+/// a factory step cannot launch a program that does not exit.
+fn foreground_call(
+    id: String,
+    cmd: String,
+    interactive: bool,
+    thought_signature: Option<String>,
+) -> PendingCall {
+    if interactive {
+        PendingCall {
+            id,
+            thought_signature,
+            kind: CallKind::InvalidArgs {
+                name: "run_terminal_command",
+                arguments: serde_json::json!({
+                    "command": cmd,
+                    "background": false,
+                    "interactive": true,
+                })
+                .to_string(),
+                error: "a factory step cannot launch a program that does not exit: \
+                    run a command that exits."
+                    .to_string(),
+            },
+        }
+    } else {
+        PendingCall {
+            id,
+            thought_signature,
+            kind: CallKind::Foreground {
+                cmd,
+                shell: None,
+                host: None,
+                timeout_secs: None,
+                interactive: false,
+            },
+        }
+    }
+}
+
+/// What running a reply's calls produced: either the step's end (a valid
+/// result) or one tool result per call, in call order.
+enum CallsOutcome {
+    Ended(StepEnd),
+    Ran(Vec<ToolResult>),
+}
+
+/// Run the reply's calls in order through the dispatch rules. A valid result
+/// tool call ends the step; calls after it in the same reply are not run.
+async fn run_calls(
+    tools: &dyn RoleTools,
+    step: &RoleStep,
+    result_tool: &str,
+    reply: &Reply,
+    result_errors: &mut usize,
+) -> CallsOutcome {
+    let mut results = Vec::new();
+    for call in &reply.calls {
+        let name = call.wire_name().to_string();
+        if name == result_tool {
+            let arguments = match &call.kind {
+                CallKind::Mcp { arguments, .. } => arguments.clone(),
+                _ => serde_json::Value::Null,
+            };
+            let parsed = match step.role {
+                Role::Architect => {
+                    parse_architect_result(&arguments, &step.milestone_dir).map(StepEnd::Architect)
+                }
+                Role::Reviewer => parse_review_result(&arguments).map(StepEnd::Review),
+            };
+            match parsed {
+                Ok(end) => return CallsOutcome::Ended(end),
+                Err(e) => match refuse_result(call, e, &mut results, result_errors) {
+                    Some(end) => return CallsOutcome::Ended(end),
+                    None => continue,
+                },
+            }
+        }
+        if !step.tools.contains(&name) {
+            results.push(tool_result(
+                call,
+                format!("{name} is not available in this step"),
+            ));
+            continue;
+        }
+        let output = tools.run(call).await;
+        results.push(tool_result(call, output));
+    }
+    CallsOutcome::Ran(results)
+}
+
+/// The first refused result becomes that call's `Error:` result and the loop
+/// goes on; a second one ends the step `InvalidResult`.
+fn refuse_result(
+    call: &PendingCall,
+    e: String,
+    results: &mut Vec<ToolResult>,
+    result_errors: &mut usize,
+) -> Option<StepEnd> {
+    *result_errors += 1;
+    if *result_errors >= 2 {
+        return Some(StepEnd::InvalidResult(e));
+    }
+    results.push(tool_result(call, format!("Error: {e}")));
+    None
+}
+
+fn tool_result(call: &PendingCall, content: String) -> ToolResult {
+    ToolResult {
+        tool_call_id: call.id().to_string(),
+        tool_name: call.wire_name().to_string(),
+        content,
+    }
+}
+
+fn assistant_message(reply: &Reply) -> Message {
+    Message {
+        role: "assistant".to_string(),
+        content: reply.content.clone(),
+        tool_calls: Some(reply.calls.iter().map(|c| c.to_tool_call()).collect()),
+        tool_results: None,
+        turn: None,
+    }
+}
+
+fn results_message(results: &[ToolResult]) -> Message {
+    Message {
+        role: "user".to_string(),
+        content: String::new(),
+        tool_calls: None,
+        tool_results: Some(results.to_vec()),
+        turn: None,
+    }
+}
+
+fn remind_message(result_tool: &str) -> Message {
+    Message {
+        role: "user".to_string(),
+        content: format!("Call the `{result_tool}` tool with your result to end this step."),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    }
+}
+
+/// Measure a message's contribution to the history's byte total: the content,
+/// each tool call's arguments and each tool result's content.
+fn message_bytes(m: &Message) -> usize {
+    let mut n = m.content.len();
+    for c in m.tool_calls.iter().flatten() {
+        n += c.arguments.len();
+    }
+    for r in m.tool_results.iter().flatten() {
+        n += r.content.len();
+    }
+    n
+}
+
+fn history_bytes(history: &[Message]) -> usize {
+    history.iter().map(message_bytes).sum()
+}
+
+/// Elide the oldest tool result while the history is over `cap`. The brief
+/// (message 0) and the last two messages are never touched, and an elided
+/// result is not elided again. When nothing more can be elided, the history
+/// is left as it is.
+pub(crate) fn compact_history(history: &mut [Message], cap: usize) {
+    while history_bytes(history) > cap {
+        let last = history.len().saturating_sub(2);
+        let mut elided = false;
+        for m in history[1..last].iter_mut() {
+            let Some(results) = &mut m.tool_results else {
+                continue;
+            };
+            let Some(r) = results
+                .iter_mut()
+                .find(|r| !r.content.starts_with("[elided:"))
+            else {
+                continue;
+            };
+            r.content = format!(
+                "[elided: {} bytes of earlier output; run the call again if you need it]",
+                r.content.len()
+            );
+            elided = true;
+            break;
+        }
+        if !elided {
+            break;
+        }
+    }
+}
