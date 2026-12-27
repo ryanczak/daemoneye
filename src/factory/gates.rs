@@ -2,6 +2,7 @@
 //! fresh detached checkout, with a throwaway `HOME` and a cleared environment.
 
 use std::io;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -105,8 +106,8 @@ pub fn run_gates(
     let checkout = work.join("checkout");
     let home = work.join("home");
     let logs = work.join("logs");
-    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let out = git(
         repo,
         &[
@@ -200,20 +201,28 @@ fn run_one(
             if let Err(e) = std::fs::write(log_path, &combined) {
                 return (GateOutcome::SpawnError(e.to_string()), duration);
             }
-            if let Some(code) = out.status.code() {
-                if code == 0 {
-                    (GateOutcome::Passed, duration)
-                } else {
-                    (GateOutcome::Failed(code), duration)
-                }
-            } else {
-                (
-                    GateOutcome::SpawnError("terminated by a signal".to_string()),
+            match (out.status.code(), out.status.signal()) {
+                (Some(0), _) => (GateOutcome::Passed, duration),
+                (Some(code), _) => (GateOutcome::Failed(code), duration),
+                // A signal kill (an OOM kill, a segfault) reads as the
+                // shell's 128 + signal, and its tail stays the log's.
+                (None, Some(sig)) => (GateOutcome::Failed(128 + sig), duration),
+                (None, None) => (
+                    GateOutcome::SpawnError("ended with no exit code or signal".to_string()),
                     duration,
-                )
+                ),
             }
         }
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => (GateOutcome::TimedOut, start.elapsed()),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            // The bounded runner discards a timed-out command's output; the
+            // log still exists and says so.
+            let note = format!(
+                "timed out after {} s; the command's process group was killed and its output discarded\n",
+                timeout.as_secs()
+            );
+            let _ = std::fs::write(log_path, note);
+            (GateOutcome::TimedOut, start.elapsed())
+        }
         Err(e) => (GateOutcome::SpawnError(e.to_string()), start.elapsed()),
     }
 }

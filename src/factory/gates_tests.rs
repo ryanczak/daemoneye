@@ -113,10 +113,13 @@ fn a_gate_sees_a_throwaway_home_and_no_secrets() {
     let (tmp, base, _tip) = repo_with_commits();
     let repo = tmp.path().join("repo");
     let real_home = tempfile::tempdir().expect("real home tempdir");
+    // The literal path, not a variable: the allow-list clears any variable a
+    // test could pass the path in.
+    let not_real_home = format!("test \"$HOME\" != \"{}\"", real_home.path().display());
     let config = config(
         &[],
         "test -z \"$OPENAI_API_KEY\"",
-        "test \"$HOME\" != \"$REAL_HOME\"",
+        &not_real_home,
         "test -d \"$HOME\"",
         "true",
     );
@@ -129,10 +132,6 @@ fn a_gate_sees_a_throwaway_home_and_no_secrets() {
                 real_home.path().to_string_lossy().into_owned(),
             ),
             ("OPENAI_API_KEY".to_string(), "sk-test".to_string()),
-            (
-                "REAL_HOME".to_string(),
-                real_home.path().to_string_lossy().into_owned(),
-            ),
         ],
         timeout: Duration::from_secs(30),
         extra_env: Vec::new(),
@@ -160,6 +159,34 @@ fn a_hung_gate_times_out() {
         start.elapsed()
     );
     assert_eq!(report.gates[1].outcome, GateOutcome::TimedOut);
+    let log =
+        std::fs::read_to_string(&report.gates[1].log).expect("a timed-out gate still has a log");
+    assert!(log.contains("timed out"), "log: {log}");
+}
+
+#[test]
+fn a_signal_killed_gate_reads_as_a_failure() {
+    let (tmp, base, _tip) = repo_with_commits();
+    let repo = tmp.path().join("repo");
+    let config = config(&[], "true", "echo before; kill -9 $$", "true", "true");
+    let work = tempfile::tempdir().expect("work tempdir");
+    let opts = GateOptions {
+        base_env: vec![("PATH".to_string(), std::env::var("PATH").expect("PATH"))],
+        timeout: Duration::from_secs(30),
+        extra_env: Vec::new(),
+    };
+    let report = run_gates(&repo, &base, &config, work.path(), &opts).expect("gates run");
+    assert!(!report.passed);
+    assert_eq!(
+        report.gates[1].outcome,
+        GateOutcome::Failed(137),
+        "128 + SIGKILL"
+    );
+    assert!(
+        report.gates[1].tail.contains("before"),
+        "the tail is the log's: {}",
+        report.gates[1].tail
+    );
 }
 
 #[test]

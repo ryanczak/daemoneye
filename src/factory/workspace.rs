@@ -55,16 +55,17 @@ pub fn create_run_worktree(
 /// Remove a worktree and prune. A path already gone is not an error. The
 /// branch is kept: its commits are the run's output.
 pub fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let out = git(
-        repo,
-        &["worktree", "remove", "--force", &path.to_string_lossy()],
-    )
-    .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("git worktree remove failed: {}", stderr_of(&out)));
+    // A path already gone still gets the prune, so git forgets the
+    // worktree and a later create at that path is not refused.
+    if path.exists() {
+        let out = git(
+            repo,
+            &["worktree", "remove", "--force", &path.to_string_lossy()],
+        )
+        .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!("git worktree remove failed: {}", stderr_of(&out)));
+        }
     }
     let pruned = git(repo, &["worktree", "prune"]).map_err(|e| e.to_string())?;
     if !pruned.status.success() {

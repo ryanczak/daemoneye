@@ -96,3 +96,23 @@ fn rev_parse(repo: &std::path::Path, what: &str) -> String {
     assert!(out.status.success(), "rev-parse {what} fails");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
+
+#[test]
+fn a_vanished_worktree_is_pruned_so_its_path_can_be_used_again() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one").expect("write");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let base = rev_parse(&repo, "HEAD");
+    let workspace = tempfile::tempdir().expect("workspace tempdir");
+    let path = run_worktree_path(workspace.path(), &repo, "r1");
+    create_run_worktree(&repo, &path, "factory/r1", &base).expect("create");
+    // The directory disappears behind git's back (a crash, a cleanup).
+    std::fs::remove_dir_all(&path).expect("rm the worktree dir");
+    remove_worktree(&repo, &path).expect("remove a vanished worktree");
+    create_run_worktree(&repo, &path, "factory/r1-again", &base)
+        .expect("the path is usable again once git has pruned it");
+}
