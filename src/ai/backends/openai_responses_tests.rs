@@ -224,6 +224,41 @@ fn an_incomplete_response_says_why() {
 }
 
 #[test]
+fn an_incomplete_response_for_another_reason_names_it() {
+    let frame = serde_json::json!({
+        "type": "response.incomplete",
+        "response": {
+            "incomplete_details": {"reason": "max_messages"},
+            "usage": {"input_tokens": 2500, "output_tokens": 100}
+        }
+    });
+    let mut handler = ResponsesFrameHandler::new("gpt-6.3-astra");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut first_token_seen = false;
+    let mut usage = TokenBreakdown::default();
+    handler
+        .on_frame(&frame, &tx, &mut first_token_seen, &mut usage)
+        .expect("handled");
+    drop(tx);
+    let events: Vec<AiEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let notices: Vec<&String> = events
+        .iter()
+        .filter_map(|e| match e {
+            AiEvent::Notice(n) => Some(n),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "exactly one notice, got {events:?}");
+    assert!(
+        notices[0].contains("max_messages"),
+        "the notice names the reason: {}",
+        notices[0]
+    );
+    assert_eq!(usage.input_tokens, 2500, "the usage is taken");
+    assert_eq!(usage.output_tokens, 100);
+}
+
+#[test]
 fn a_failed_response_ends_with_its_error() {
     let failed = serde_json::json!({
         "type": "response.failed",

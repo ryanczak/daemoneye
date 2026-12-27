@@ -229,10 +229,7 @@ impl SseFrameHandler for ResponsesFrameHandler {
                             "response truncated: the model hit its max_output_tokens limit — the answer may be incomplete"
                         }
                         "content_filter" => "the provider stopped this response (content_filter)",
-                        other => {
-                            let _ = other;
-                            return Ok(());
-                        }
+                        other => &format!("the provider stopped this response early ({other})"),
                     };
                     let _ = tx.send(AiEvent::Notice(notice.to_string()));
                 }
