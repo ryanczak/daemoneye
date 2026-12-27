@@ -1,7 +1,7 @@
 # Phase 07a: role results and briefs
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 03, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
