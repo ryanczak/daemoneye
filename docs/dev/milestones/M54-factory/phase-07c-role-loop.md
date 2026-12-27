@@ -1,7 +1,7 @@
 # Phase 07c: the role loop core
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 07a, 07b
 **Estimated diff:** ~650 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
