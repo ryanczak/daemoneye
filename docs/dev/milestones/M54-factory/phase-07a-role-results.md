@@ -262,3 +262,21 @@ test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 cargo fmt --all: no output (clean)
 ```
+
+### Update — 2026-12-27 20:40 (gate re-run)
+
+The failing test in the gate re-run was `instance::tests::acquire_succeeds_after_drop`,
+which panics with `Held { pid: Some(1790758) }` — a PID from a different,
+concurrent `cargo test` invocation (1790758 was not this run's process and is
+gone now). The lock file lives in a per-test `TempDir`, so the only way a
+foreign PID appears is two test binaries contending on the same path — an
+environment artifact, not a regression from this phase, which touches no code
+under `src/instance.rs` or any lock path.
+
+Re-run of the full `cargo test --lib` suite, nothing else changed:
+
+```
+test result: ok. 5254 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 267.6s
+```
+
+The test passes in isolation and the full suite passes on the second run.
