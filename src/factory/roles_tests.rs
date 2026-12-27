@@ -353,3 +353,22 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
     );
     assert!(text.contains("none yet"), "no phases reads `none yet`");
 }
+
+/// The dispatch layer's result-tool names are exactly the two roles' result
+/// tools: a call to either reaches the caller as an MCP-shaped call.
+#[test]
+fn result_tool_names_match_the_roles() {
+    let mut from_roles: Vec<String> = [Role::Architect, Role::Reviewer]
+        .iter()
+        .flat_map(|r| result_tools(*r))
+        .map(|t| t.name)
+        .collect();
+    from_roles.sort();
+    let mut from_dispatch: Vec<&str> = crate::ai::RESULT_TOOL_NAMES.to_vec();
+    from_dispatch.sort();
+    let from_dispatch: Vec<String> = from_dispatch.into_iter().map(str::to_string).collect();
+    assert_eq!(
+        from_roles, from_dispatch,
+        "RESULT_TOOL_NAMES must name exactly the roles' result tools"
+    );
+}

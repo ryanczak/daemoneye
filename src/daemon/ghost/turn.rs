@@ -87,6 +87,7 @@ pub(super) async fn do_ghost_turn(
                     .mcp
                     .catalog()
                     .allowed_for_ghost(ghost_config.tool_policy.as_ref()),
+                only: None,
             },
         );
 

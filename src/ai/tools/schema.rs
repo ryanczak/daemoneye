@@ -218,11 +218,25 @@ pub fn render_gemini(tools: &[&ToolDef]) -> Value {
 /// Return the subset of `TOOLS` that should be rendered for this session.
 /// Core tools (deferred_group: None) are always included.
 /// Deferred tools are included only if their name appears in `loaded`.
+/// A selection's `only` list overrides both: exactly those `TOOLS` entries,
+/// in `TOOLS` order.
 pub fn select_tools(loaded: &[String]) -> Vec<&'static ToolDef> {
     TOOLS
         .iter()
         .filter(|t| t.deferred_group.is_none() || loaded.iter().any(|n| n == t.name))
         .collect()
+}
+
+/// The static tools one `ToolSelection` renders: the selection's `only` list
+/// when it narrows the render, the default core-plus-loaded set otherwise.
+fn selected_static(sel: &ToolSelection) -> Vec<&'static ToolDef> {
+    match &sel.only {
+        Some(names) => TOOLS
+            .iter()
+            .filter(|t| names.iter().any(|n| n == t.name))
+            .collect(),
+        None => select_tools(&sel.loaded),
+    }
 }
 
 /// When to load each deferred group, one line per group. Rendered into the
@@ -313,19 +327,19 @@ pub fn tools_in_group(group: &str) -> Vec<&'static str> {
 // ---------------------------------------------------------------------------
 
 pub fn get_tool_definition(sel: &ToolSelection) -> Value {
-    let mut rendered = render_anthropic(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    let mut rendered = render_anthropic(&selected_static(sel));
     append_dynamic(&mut rendered, sel, Provider::Anthropic);
     rendered
 }
 
 pub fn get_openai_tool_definition(sel: &ToolSelection) -> Value {
-    let mut rendered = render_openai(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    let mut rendered = render_openai(&selected_static(sel));
     append_dynamic(&mut rendered, sel, Provider::OpenAi);
     rendered
 }
 
 pub fn get_gemini_tool_definition(sel: &ToolSelection) -> Value {
-    let mut rendered = render_gemini(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    let mut rendered = render_gemini(&selected_static(sel));
     append_dynamic(&mut rendered, sel, Provider::Gemini);
     rendered
 }

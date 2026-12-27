@@ -29,7 +29,16 @@ pub struct ToolSelection {
     /// Tool names (not group names) — exactly today's `loaded_tools`.
     pub loaded: Vec<String>,
     pub dynamic: Vec<DynamicTool>,
+    /// `None` renders today's full set (every core tool plus `load_tools`).
+    /// `Some(names)` renders only the named `TOOLS` entries, in `TOOLS`
+    /// order — the role loop's narrow render.
+    pub only: Option<Vec<String>>,
 }
+
+/// The result tools the factory's roles submit through, one per role. A call
+/// to one of these reaches the caller as a `CallKind::Mcp` pending call even
+/// though no backend renders them — the role loop dispatches the call itself.
+pub const RESULT_TOOL_NAMES: &[&str] = &["submit_phase_doc", "submit_review"];
 
 impl ToolSelection {
     /// Is this dynamic tool rendered on this request?

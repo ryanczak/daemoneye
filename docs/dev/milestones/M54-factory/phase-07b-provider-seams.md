@@ -135,3 +135,12 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 20:30 (started)
+
+Work begun on 07b's three seams: `ToolSelection.only` + the selection helper,
+the `RESULT_TOOL_NAMES` dispatch arm, and the typed `ProviderFailure`
+(`FailureKind`/`classify`/`provider_failure`) attached at the HTTP bail and
+the five in-stream error-frame sites. Order: render, dispatch arm, classifier,
+HTTP site, stream sites; `cargo build` after each.
+

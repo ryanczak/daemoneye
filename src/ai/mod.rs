@@ -25,7 +25,7 @@ mod sse_counters {
 use sse_counters::SSE_BYTES_MOVED;
 
 pub use filter::{mask_json_value, mask_sensitive};
-pub use tools::{DynamicTool, ToolSelection, dynamic_catalog_lines};
+pub use tools::{DynamicTool, RESULT_TOOL_NAMES, ToolSelection, dynamic_catalog_lines};
 pub use types::{
     AiEvent, ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, Message, PendingCall,
     RunLogCall, ScheduleCall, ShellCall, TokenBreakdown, ToolResult,
@@ -399,7 +399,11 @@ async fn send_with_retry_inner(
                 } else {
                     permit.record_failure();
                 }
-                anyhow::bail!("API error {status}: {text}");
+                anyhow::bail!(retry_class::ProviderFailure::new(
+                    retry_class::classify(Some(status.as_u16()), error.as_ref()),
+                    Some(status.as_u16()),
+                    format!("API error {status}: {text}"),
+                ));
             }
             Err(e) => {
                 if retries >= 2 {
@@ -1158,6 +1162,34 @@ mod circuit_request_path_tests {
         );
         let err = result.err().expect("a quota 429 must fail");
         assert!(err.to_string().contains("insufficient_quota"), "got: {err}");
+    }
+
+    /// A provider HTTP failure carries its typed `ProviderFailure`: the role
+    /// loop reads the kind and status off the error's chain, and the message
+    /// text is unchanged.
+    #[tokio::test]
+    async fn an_http_failure_carries_its_kind() {
+        use crate::ai::backends::test_support;
+        let body = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        let raw = format!(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (base, _hits) = test_support::serve_raw(raw).await;
+        let result = send_with_retry(make_build_request(format!("{base}/"), stream_body())).await;
+        let err = result.err().expect("a quota 429 must fail");
+        let failure = crate::ai::retry_class::provider_failure(&err)
+            .expect("the HTTP failure carries a ProviderFailure");
+        assert_eq!(
+            failure.kind,
+            crate::ai::retry_class::FailureKind::Quota,
+            "insufficient_quota is a quota failure"
+        );
+        assert_eq!(failure.status, Some(429), "the status travels with it");
+        assert!(
+            err.to_string().contains("insufficient_quota"),
+            "the message keeps the provider's text: {err}"
+        );
     }
 
     /// The error message keeps the whole response body, whatever its format:

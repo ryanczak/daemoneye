@@ -115,7 +115,11 @@ impl SseFrameHandler for AnthropicFrameHandler<'_> {
             let msg = v["error"]["message"]
                 .as_str()
                 .unwrap_or("unknown provider error");
-            let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+            let e = anyhow::Error::new(crate::ai::retry_class::ProviderFailure::new(
+                crate::ai::retry_class::classify(None, v.get("error")),
+                None,
+                format!("AI stream returned an error: {msg}"),
+            ));
             if crate::ai::retry_class::is_transient(None, v.get("error"), None) {
                 return Err(anyhow::Error::new(TransientProviderError(e)));
             }
@@ -463,6 +467,7 @@ mod tests {
         let selection = ToolSelection {
             loaded: vec![],
             dynamic: vec![],
+            only: None,
         };
         let first = get_tool_definition(&selection).to_string();
         let second = get_tool_definition(&selection).to_string();
@@ -836,6 +841,42 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("overloaded"));
+    }
+
+    /// An in-stream error frame carries its typed `ProviderFailure` through
+    /// the `TransientProviderError` wrapper: the drain loop still classes the
+    /// error as a stall, and the role loop reads the kind off the chain.
+    #[tokio::test]
+    async fn a_stream_error_frame_carries_its_kind() {
+        let (base, _hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}"#,
+            ]),
+        )
+        .await;
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1/messages"))
+                    .json(&serde_json::json!({"model": "claude-sonnet-4-6"}))
+            },
+            || AnthropicFrameHandler::new("claude-sonnet-4-6"),
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+        .await;
+        let err = res.expect_err("a stream error frame fails the call");
+        let failure = crate::ai::retry_class::provider_failure(&err)
+            .expect("the frame's error carries a ProviderFailure");
+        assert_eq!(
+            failure.kind,
+            crate::ai::retry_class::FailureKind::Unavailable,
+            "an overloaded_error frame is Unavailable"
+        );
+        assert_eq!(
+            crate::ai::backends::classify_drain_error(&err),
+            crate::ai::backends::DrainErrorClass::Stall,
+            "the wrapped frame error is still classed as a stall"
+        );
     }
 
     /// The Anthropic exception (C12, class table row 3): an in-stream error

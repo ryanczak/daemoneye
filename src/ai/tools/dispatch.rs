@@ -1,4 +1,5 @@
 use super::args::*;
+use super::dynamic::RESULT_TOOL_NAMES;
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
 use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall, SkillCall};
@@ -156,6 +157,14 @@ pub fn dispatch_tool_event(
             kind: CallKind::Artifact(ArtifactCall::DeleteAgent { name: nm }),
         }),
         "await_agent_result" => dispatch::<AwaitAgentResultArgs>(id, args, ts),
+        name if RESULT_TOOL_NAMES.contains(&name) => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Mcp {
+                name: name.to_string(),
+                arguments: args.clone(),
+            },
+        })),
         _ if name.starts_with("mcp__") => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,

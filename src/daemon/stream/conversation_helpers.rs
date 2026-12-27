@@ -93,6 +93,7 @@ pub(super) fn spawn_chat_model_task(
                 crate::ai::ToolSelection {
                     loaded: loaded_tools,
                     dynamic,
+                    only: None,
                 },
             )
             .await

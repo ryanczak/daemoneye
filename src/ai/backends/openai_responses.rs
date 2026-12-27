@@ -237,7 +237,11 @@ impl SseFrameHandler for ResponsesFrameHandler {
             "response.failed" => {
                 let err = &v["response"]["error"];
                 let msg = err["message"].as_str().unwrap_or("response failed");
-                let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+                let e = anyhow::Error::new(crate::ai::retry_class::ProviderFailure::new(
+                    crate::ai::retry_class::classify(None, Some(err)),
+                    None,
+                    format!("AI stream returned an error: {msg}"),
+                ));
                 if crate::ai::retry_class::is_transient(None, Some(err), None) {
                     return Err(anyhow::Error::new(TransientProviderError(e)));
                 }
@@ -250,7 +254,11 @@ impl SseFrameHandler for ResponsesFrameHandler {
                     v.clone()
                 };
                 let msg = err["message"].as_str().unwrap_or("stream error");
-                let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+                let e = anyhow::Error::new(crate::ai::retry_class::ProviderFailure::new(
+                    crate::ai::retry_class::classify(None, Some(&err)),
+                    None,
+                    format!("AI stream returned an error: {msg}"),
+                ));
                 if crate::ai::retry_class::is_transient(None, Some(&err), None) {
                     return Err(anyhow::Error::new(TransientProviderError(e)));
                 }

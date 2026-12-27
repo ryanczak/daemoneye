@@ -104,10 +104,173 @@ pub(crate) fn is_transient(
     }
 }
 
+/// Codes that mean the request hit a rate or usage limit, kept apart from the
+/// other transient codes so [`classify`] can return `RateLimited`.
+const RATE_LIMIT_CODES: &[&str] = &[
+    "rate_limit_error",
+    "rate_limit_exceeded",
+    "rate_limit_reached",
+    "too_many_requests",
+    "RESOURCE_EXHAUSTED",
+    "slow_down",
+];
+
+/// Why a provider request failed, at the granularity the role loop parks a
+/// run on: quota (retrying cannot fix it), rate-limited and unavailable
+/// (retrying can, after a wait), or rejected (the request itself is wrong).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    Quota,
+    RateLimited,
+    Unavailable,
+    Rejected,
+}
+
+/// Classify a provider failure by its error codes and HTTP status, using the
+/// same code lists [`is_transient`] reads. The first matching rule wins: a
+/// permanent (quota/billing) code is `Quota` even on a 429; then a rate-limit
+/// code or status 429 is `RateLimited`; then any other transient code or
+/// status 408, 529 or 5xx is `Unavailable`; anything else — a 400, 401, 403
+/// or 404, or no status and no known code — is `Rejected`.
+pub(crate) fn classify(status: Option<u16>, error: Option<&Value>) -> FailureKind {
+    if let Some(error) = error {
+        let codes = code_fields(error);
+        if codes.iter().any(|c| PERMANENT_CODES.iter().any(|p| p == c)) {
+            return FailureKind::Quota;
+        }
+        if codes
+            .iter()
+            .any(|c| RATE_LIMIT_CODES.iter().any(|r| r == c))
+        {
+            return FailureKind::RateLimited;
+        }
+        if codes.iter().any(|c| TRANSIENT_CODES.iter().any(|t| t == c)) {
+            return FailureKind::Unavailable;
+        }
+    }
+    match status {
+        Some(429) => FailureKind::RateLimited,
+        Some(s) if s == 408 || s == 529 || matches!(s, 500..=599) => FailureKind::Unavailable,
+        _ => FailureKind::Rejected,
+    }
+}
+
+/// A typed provider failure: why it failed ([`FailureKind`]), the HTTP status
+/// when the error arrived as a response status, and the message text the
+/// untyped error carried. The circuit-open refusal and transport errors are
+/// not `ProviderFailure`s — a caller classes those as infrastructure by the
+/// absence of one.
+#[derive(Debug)]
+pub struct ProviderFailure {
+    pub kind: FailureKind,
+    pub status: Option<u16>,
+    message: String,
+}
+
+impl ProviderFailure {
+    pub(crate) fn new(kind: FailureKind, status: Option<u16>, message: String) -> Self {
+        Self {
+            kind,
+            status,
+            message,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for ProviderFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProviderFailure {}
+
+/// The `ProviderFailure` in an error's chain, when the failure came from a
+/// provider (an HTTP error status or an in-stream error frame). A transport
+/// or circuit-open error has none.
+pub fn provider_failure(e: &anyhow::Error) -> Option<&ProviderFailure> {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<ProviderFailure>())
+        .next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn provider_failures_are_classified_by_code_and_status() {
+        let cases: [(FailureKind, Option<u16>, Option<serde_json::Value>, &str); 10] = [
+            (
+                FailureKind::Quota,
+                Some(429),
+                Some(json!({"type": "insufficient_quota"})),
+                "quota code beats a 429 status",
+            ),
+            (
+                FailureKind::Quota,
+                None,
+                Some(json!({"type": "credit_balance_exhausted"})),
+                "quota code without a status",
+            ),
+            (
+                FailureKind::RateLimited,
+                None,
+                Some(json!({"type": "rate_limit_error"})),
+                "rate-limit code",
+            ),
+            (FailureKind::RateLimited, Some(429), None, "a bare 429"),
+            (
+                FailureKind::Unavailable,
+                None,
+                Some(json!({"type": "overloaded_error"})),
+                "overloaded code",
+            ),
+            (FailureKind::Unavailable, Some(503), None, "a bare 503"),
+            (FailureKind::Unavailable, Some(529), None, "a bare 529"),
+            (
+                FailureKind::Rejected,
+                Some(400),
+                Some(json!({"type": "invalid_request_error"})),
+                "a 400 is rejected",
+            ),
+            (FailureKind::Rejected, Some(401), None, "a bare 401"),
+            (FailureKind::Rejected, None, None, "no status and no code"),
+        ];
+        for (kind, status, error, why) in cases {
+            assert_eq!(
+                classify(status, error.as_ref()),
+                kind,
+                "{why}: status {status:?} error {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_transient_answers_do_not_change() {
+        assert!(is_transient(
+            None,
+            Some(&json!({"type": "rate_limit_error"})),
+            None
+        ));
+        assert!(is_transient(
+            None,
+            Some(&json!({"type": "RESOURCE_EXHAUSTED"})),
+            None
+        ));
+        assert!(!is_transient(
+            Some(429),
+            Some(&json!({"type": "insufficient_quota"})),
+            None
+        ));
+        assert!(is_transient(Some(503), None, None));
+        assert!(!is_transient(Some(400), None, None));
+    }
 
     #[test]
     fn transient_statuses_are_retried() {

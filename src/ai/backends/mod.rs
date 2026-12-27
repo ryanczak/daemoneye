@@ -38,7 +38,11 @@ impl std::fmt::Display for TransientProviderError {
     }
 }
 
-impl std::error::Error for TransientProviderError {}
+impl std::error::Error for TransientProviderError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
 
 /// Classify a drain error by its type or marker — never by message text.
 /// The SSE buffer overflow and any other handler error carry no marker, so

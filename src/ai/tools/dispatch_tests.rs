@@ -840,6 +840,7 @@ fn load_then_render_includes_group() {
     let names = rendered_names(&get_tool_definition(&ToolSelection {
         loaded,
         dynamic: Vec::new(),
+        only: None,
     }));
     assert!(names.contains(&"read_runbook".to_string()));
     assert!(names.contains(&"list_runbooks".to_string()));
@@ -933,6 +934,7 @@ fn loaded_group_names_render_their_schemas() {
     let names = rendered_names(&get_tool_definition(&ToolSelection {
         loaded,
         dynamic: Vec::new(),
+        only: None,
     }));
     for member in ["create_agent", "read_agent", "list_agents", "delete_agent"] {
         assert!(
@@ -1736,6 +1738,7 @@ fn dynamic_tools_render_for_each_provider() {
             dyn_tool("mcp__srv__ping", "mcp:srv", false),
             dyn_tool("mcp__srv__always", "mcp:srv", true),
         ],
+        only: None,
     };
     for (provider, render) in [
         ("anthropic", get_tool_definition(&sel)),
@@ -1801,6 +1804,7 @@ fn an_empty_selection_renders_exactly_the_static_tools() {
         let sel = ToolSelection {
             loaded: loaded.clone(),
             dynamic: Vec::new(),
+            only: None,
         };
         let statics = select_tools(&loaded);
         assert_eq!(
@@ -1858,6 +1862,7 @@ fn the_catalog_lists_dynamic_groups() {
     let mut sel = ToolSelection {
         loaded: vec![],
         dynamic: vec![dyn_tool("mcp__srv__echo", "mcp:srv", false)],
+        only: None,
     };
 
     for render in [
@@ -1912,6 +1917,7 @@ fn the_catalog_lists_loaded_tools_too() {
             dyn_tool("mcp__srv__echo", "mcp:srv", false),
             dyn_tool("mcp__srv__ping", "mcp:srv", false),
         ],
+        only: None,
     };
     for (provider, render) in [
         ("anthropic", get_tool_definition(&sel)),
@@ -2135,4 +2141,89 @@ fn every_deferred_group_says_when_to_use_it() {
             "GROUP_USE_WHEN has a line for {group:?}, which no deferred tool carries"
         );
     }
+}
+
+/// The factory's role result tools reach the caller as MCP-shaped calls —
+/// the role loop dispatches them itself — while any other unknown name is
+/// still dropped.
+#[test]
+fn a_result_tool_call_reaches_the_caller() {
+    for name in RESULT_TOOL_NAMES {
+        let ev = dispatch_tool_event("tc_1", name, &json!({"outcome": "drafted"}), None)
+            .unwrap_or_else(|| panic!("result tool {name} must reach the caller"));
+        let AiEvent::Tool(call) = ev else {
+            panic!("expected a Tool event for {name}, got {ev:?}");
+        };
+        match &call.kind {
+            CallKind::Mcp { name: n, arguments } => {
+                assert_eq!(n, name, "the call replays the result tool's own name");
+                assert_eq!(
+                    arguments,
+                    &json!({"outcome": "drafted"}),
+                    "{name}'s arguments"
+                );
+            }
+            other => panic!("{name}: expected CallKind::Mcp, got {other:?}"),
+        }
+    }
+    assert!(
+        dispatch_tool_event("tc_1", "frobnicate", &json!({}), None).is_none(),
+        "an unknown non-result name is still dropped"
+    );
+}
+
+/// `only` narrows the render to exactly the named static tools (in `TOOLS`
+/// order, no `load_tools`) plus the selection's dynamic tools, on every
+/// provider; `only: None` keeps today's full render.
+#[test]
+fn only_renders_just_the_chosen_tools() {
+    let sel = ToolSelection {
+        loaded: Vec::new(),
+        dynamic: vec![dyn_tool("mcp__srv__always", "mcp:srv", true)],
+        only: Some(vec![
+            "run_terminal_command".to_string(),
+            "read_file".to_string(),
+        ]),
+    };
+    let expected = ["read_file", "run_terminal_command", "mcp__srv__always"];
+    for (provider, render) in [
+        ("anthropic", get_tool_definition(&sel)),
+        ("openai", get_openai_tool_definition(&sel)),
+        ("gemini", get_gemini_tool_definition(&sel)),
+    ] {
+        let mut names: Vec<String> = render
+            .as_array()
+            .expect("render must be an array")
+            .iter()
+            .map(|e| {
+                e.get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        e.get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                    })
+                    .expect("every render entry carries a name")
+                    .to_string()
+            })
+            .collect();
+        names.sort();
+        let mut sorted: Vec<&str> = expected.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(
+            names, sorted,
+            "{provider}: only the chosen tools and the dynamic tool render"
+        );
+    }
+
+    let wide = get_tool_definition(&ToolSelection::default());
+    let wide_names = rendered_names(&wide);
+    assert!(
+        wide_names.contains(&"load_tools".to_string()),
+        "the default render still carries load_tools"
+    );
+    assert!(
+        wide_names.contains(&"list_shells".to_string()),
+        "the default render still carries the core tools"
+    );
 }

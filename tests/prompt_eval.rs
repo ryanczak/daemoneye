@@ -291,6 +291,7 @@ async fn one_try(
     let tools = ToolSelection {
         loaded: Vec::new(),
         dynamic: Vec::new(),
+        only: None,
     };
     let call = client.chat(system_prompt, messages, tx, true, tools);
     let read = async {

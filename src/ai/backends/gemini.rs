@@ -194,7 +194,11 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
                 .and_then(|m| m.as_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| err.to_string());
-            let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+            let e = anyhow::Error::new(crate::ai::retry_class::ProviderFailure::new(
+                crate::ai::retry_class::classify(None, Some(err)),
+                None,
+                format!("AI stream returned an error: {msg}"),
+            ));
             if crate::ai::retry_class::is_transient(None, Some(err), None) {
                 return Err(anyhow::Error::new(TransientProviderError(e)));
             }
