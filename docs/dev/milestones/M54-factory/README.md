@@ -145,7 +145,7 @@
 | 01 | spike ([phase-01-spike.md](phase-01-spike.md), findings in [spike-findings.md](spike-findings.md)): rexyMCP in a local sandbox over `sbx exec -i`; the `--clone` round trip for a run branch; a git bundle in and out of a cloud sandbox and a Rust gate run there under the account allow-list; Rust build time with a cache mount; the API keys (a tool-calling probe each for Opus and the OpenAI reviewer model, its API model id, and `/chat/completions` support). Findings and fixtures; decisions back to the PE where something fails | done (taken directly) |
 | 02a | anthropic-caching ([phase-02a-anthropic-caching.md](phase-02a-anthropic-caching.md)): prompt caching in the Anthropic backend (the stable prefix of system prompt, tools and history marked cacheable), with cache reads and writes counted in `ai_cost` | done |
 | 02b | openai-responses ([phase-02b-openai-responses.md](phase-02b-openai-responses.md)): the Responses API in the OpenAI backend (request and stream shapes, tool calls as output items, reasoning carried across turns), chosen for models that need it; the reviewer on `gpt-6.3-astra` | done |
-| 02c | factory-section ([phase-02c-factory-section.md](phase-02c-factory-section.md)): `[factory]` in `config.toml` (schema, reference, load-time diagnostics) | review      |
+| 02c | factory-section ([phase-02c-factory-section.md](phase-02c-factory-section.md)): `[factory]` in `config.toml` (schema, reference, load-time diagnostics) | done |
 | 02d | repo-config: `.daemoneye/factory.toml`, the Rust/Go/Python/TypeScript presets, toolchain detection | todo |
 | 02e | init: the `rexymcp.toml` generation, `daemoneye factory init` | todo |
 | 03 | run record: the ledger, the pure state machine and its fold | todo |

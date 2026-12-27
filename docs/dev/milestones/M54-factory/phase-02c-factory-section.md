@@ -1,7 +1,7 @@
 # Phase 02c: factory-section
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 02b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -357,3 +357,11 @@ kill: (-621388): No such process
 **Commit:** a92b35ff72b2dbc596a1ce0176216bdbc459a4f6
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none (the first dispatch's `NoProgressStall` was answered by a refined re-dispatch, not a bounce)
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. A ninth test, `a_local_profile_no_profile_configured_warns_when_sandboxing_is_on`, pins the warning rule the Spec listed but gave no test name.
+- **Calibration:** The cloud-profile rule reads two ways. The implementation checks `cloud_profile` only when `cloud` > 0, so `cloud_profile = "ghost"` with `cloud = 0` gets no diagnostic (probed with `config check --file`). The Spec's list ("a `cloud_profile` naming no `[sandbox.profile.<name>]`") can be read as unconditional. The narrower reading matches the local-profile rule, which is conditioned on `local` > 0, and it does not let an unused key refuse the whole reload. If the unconditional reading was meant, 02d can tighten it. Nits left for a later touch: `workspace_root_against`'s doc comment has a garbled second sentence ("anything else is taken as relative to `home`'s current directory convention is not applied"). The local-profile warning says the runs "fall back to the default profile", which nothing implements yet (phase 04 decides). Reviewer re-ran all four gates: fmt clean, build and clippy clean, `cargo test` lib `test result: ok. 5154 passed; 0 failed; 10 ignored`. Criterion 4 run with a `mktemp -d` HOME printed `default: \`1\`` and exited 0. The real-HOME check found two new files under `~/.daemoneye/memory/knowledge/`. The PE's own daemon wrote them (their frontmatter quotes the PE), and the executor's session log names neither file nor `.daemoneye/memory`, so they are not a leak.
