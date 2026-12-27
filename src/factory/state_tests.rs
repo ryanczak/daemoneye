@@ -1,0 +1,485 @@
+// Included by `state.rs` behind `#[cfg(test)]`, so this file is test code
+// even though it has no `#[cfg(test)]` of its own.
+use super::*;
+use crate::factory::ledger::ParkAnswer as ParkAnswerKind;
+use chrono::TimeZone;
+
+fn ts() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap()
+}
+
+fn limits() -> Limits {
+    Limits {
+        max_assists: 3,
+        cost_cap_usd: None,
+    }
+}
+
+fn run_started() -> LedgerRecord {
+    LedgerRecord::RunStarted {
+        ts: ts(),
+        run: "r20260102-030405-ab12".into(),
+        repo: "/repo".into(),
+        milestone: "M54".into(),
+        branch: "factory/m54".into(),
+        base_sha: "abc123".into(),
+    }
+}
+
+fn intent(step: &str, phase: u32, kind: StepKind) -> LedgerRecord {
+    LedgerRecord::StepIntent {
+        ts: ts(),
+        step: step.into(),
+        phase,
+        kind,
+    }
+}
+
+fn drafted(step: &str, phase_id: &str) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: 0.0,
+        result: OutcomeResult::Drafted {
+            phase_id: phase_id.into(),
+            doc: "doc".into(),
+        },
+    }
+}
+
+fn dispatched(step: &str, status: DispatchStatus) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: 0.0,
+        result: OutcomeResult::Dispatched { status },
+    }
+}
+
+fn gates(step: &str, passed: bool) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: 0.0,
+        result: OutcomeResult::Gates {
+            passed,
+            summary: "gates".into(),
+        },
+    }
+}
+
+fn reviewed(step: &str, verdict: ReviewVerdict) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: 0.0,
+        result: OutcomeResult::Reviewed {
+            verdict,
+            commit: Some("deadbeef".into()),
+        },
+    }
+}
+
+fn cost(step: &str, usd: f64) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: usd,
+        result: OutcomeResult::Dispatched {
+            status: DispatchStatus::Complete,
+        },
+    }
+}
+
+fn assert_step(action: &Action, step: &str, kind: StepKind) {
+    match action {
+        Action::Step {
+            step: s, kind: k, ..
+        } => {
+            assert_eq!(s, step, "step id");
+            assert_eq!(*k, kind, "kind");
+        }
+        other => panic!("expected Step, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_happy_path_drafts_the_next_phase() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", true),
+        intent("p01-review-1", 1, StepKind::Review),
+        reviewed("p01-review-1", ReviewVerdict::Approved),
+    ];
+    let state = fold(&records).expect("fold");
+    let action = next_action(&state, &limits());
+    assert_step(&action, "p02-draft-1", StepKind::Draft);
+    match &action {
+        Action::Step { phase, .. } => assert_eq!(*phase, 2),
+        _ => unreachable!(),
+    }
+    assert_eq!(state.assists, 0);
+}
+
+#[test]
+fn a_finished_milestone_parks_at_the_boundary() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::MilestoneComplete,
+        },
+    ];
+    let state = fold(&records).expect("fold");
+    let action = next_action(&state, &limits());
+    match &action {
+        Action::Park { gate, resume, .. } => {
+            assert_eq!(*gate, ParkGate::Boundary);
+            match resume.as_ref() {
+                Action::Finish { reason } => {
+                    assert_eq!(*reason, FinishReason::Finished)
+                }
+                other => panic!("resume is Finish(finished), got {other:?}"),
+            }
+        }
+        other => panic!("expected Park(boundary), got {other:?}"),
+    }
+}
+
+#[test]
+fn an_intent_without_an_outcome_is_reconciled() {
+    let records = vec![run_started(), intent("p01-draft-1", 1, StepKind::Draft)];
+    let state = fold(&records).expect("fold");
+    match next_action(&state, &limits()) {
+        Action::Reconcile { step } => assert_eq!(step, "p01-draft-1"),
+        other => panic!("expected Reconcile, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_bounce_spends_an_assist_and_redispatches() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", true),
+        intent("p01-review-1", 1, StepKind::Review),
+        reviewed("p01-review-1", ReviewVerdict::Bounced),
+    ];
+    let state = fold(&records).expect("fold");
+    let action = next_action(&state, &limits());
+    assert_step(&action, "p01-dispatch-2", StepKind::Dispatch);
+
+    let mut records = records;
+    records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.assists, 1);
+}
+
+#[test]
+fn failed_gates_go_back_to_the_executor() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", false),
+    ];
+    let state = fold(&records).expect("fold");
+    let action = next_action(&state, &limits());
+    assert_step(&action, "p01-dispatch-2", StepKind::Dispatch);
+}
+
+#[test]
+fn assists_past_the_budget_park_the_run() {
+    let budget = Limits {
+        max_assists: 1,
+        cost_cap_usd: None,
+    };
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", false),
+        intent("p01-dispatch-2", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-2", DispatchStatus::Complete),
+        intent("p01-gates-2", 1, StepKind::Gates),
+        gates("p01-gates-2", false),
+    ];
+    let state = fold(&records).expect("fold");
+    match next_action(&state, &budget) {
+        Action::Park { gate, resume, .. } => {
+            assert_eq!(gate, ParkGate::Budget);
+            match resume.as_ref() {
+                Action::Step { kind, .. } => assert_eq!(kind, &StepKind::Dispatch),
+                other => panic!("resume is a dispatch, got {other:?}"),
+            }
+        }
+        other => panic!("expected Park(budget), got {other:?}"),
+    }
+
+    let mut records = records;
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-budget".into(),
+        gate: ParkGate::Budget,
+        detail: "assists".into(),
+        resume: Action::Step {
+            step: "p01-dispatch-3".into(),
+            phase: 1,
+            kind: StepKind::Dispatch,
+            note: None,
+        },
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-budget".into(),
+        answer: ParkAnswerKind::Approve,
+    });
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.assists, 0);
+    assert_step(
+        &next_action(&state, &budget),
+        "p01-dispatch-3",
+        StepKind::Dispatch,
+    );
+}
+
+#[test]
+fn the_cost_cap_parks_the_run() {
+    let capped = Limits {
+        max_assists: 3,
+        cost_cap_usd: Some(5.0),
+    };
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        cost("p01-draft-1", 3.0),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        cost("p01-dispatch-1", 2.0),
+    ];
+    let state = fold(&records).expect("fold");
+    match next_action(&state, &capped) {
+        Action::Park { gate, detail, .. } => {
+            assert_eq!(gate, ParkGate::Budget);
+            assert!(detail.contains('5'), "detail names the cap: {detail}");
+        }
+        other => panic!("expected Park(budget), got {other:?}"),
+    }
+
+    let mut records = records;
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-cap".into(),
+        gate: ParkGate::Budget,
+        detail: "cost cap".into(),
+        resume: Action::Step {
+            step: "p01-gates-1".into(),
+            phase: 1,
+            kind: StepKind::Gates,
+            note: None,
+        },
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-cap".into(),
+        answer: ParkAnswerKind::Approve,
+    });
+    let state = fold(&records).expect("fold");
+    assert_step(
+        &next_action(&state, &capped),
+        "p01-gates-1",
+        StepKind::Gates,
+    );
+
+    records.push(intent("p01-gates-1", 1, StepKind::Gates));
+    records.push(cost("p01-gates-1", 5.0));
+    let state = fold(&records).expect("fold");
+    match next_action(&state, &capped) {
+        Action::Park { gate, .. } => assert_eq!(gate, ParkGate::Budget),
+        other => panic!("expected Park(budget) at 10.0, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_park_waits_for_a_person() {
+    let base = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Dependency,
+                detail: "upstream is down".into(),
+            },
+        },
+        LedgerRecord::Parked {
+            ts: ts(),
+            park: "park-1".into(),
+            gate: ParkGate::Dependency,
+            detail: "upstream is down".into(),
+            resume: Action::Step {
+                step: "p01-dispatch-1".into(),
+                phase: 1,
+                kind: StepKind::Dispatch,
+                note: None,
+            },
+        },
+    ];
+    let state = fold(&base).expect("fold");
+    match next_action(&state, &limits()) {
+        Action::Wait { park } => assert_eq!(park, "park-1"),
+        other => panic!("expected Wait, got {other:?}"),
+    }
+
+    let approved = fold(&{
+        let mut r = base.clone();
+        r.push(LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-1".into(),
+            answer: ParkAnswerKind::Approve,
+        });
+        r
+    })
+    .expect("fold");
+    assert_step(
+        &next_action(&approved, &limits()),
+        "p01-dispatch-1",
+        StepKind::Dispatch,
+    );
+
+    let rejected = fold(&{
+        let mut r = base.clone();
+        r.push(LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-1".into(),
+            answer: ParkAnswerKind::Reject {
+                note: "use the other gate".into(),
+            },
+        });
+        r
+    })
+    .expect("fold");
+    match next_action(&rejected, &limits()) {
+        Action::Step { note, kind, .. } => {
+            assert_eq!(kind, StepKind::Draft);
+            assert_eq!(note.as_deref(), Some("use the other gate"));
+        }
+        other => panic!("expected a draft step with the note, got {other:?}"),
+    }
+
+    let stopped = fold(&{
+        let mut r = base.clone();
+        r.push(LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-1".into(),
+            answer: ParkAnswerKind::Stop,
+        });
+        r
+    })
+    .expect("fold");
+    match next_action(&stopped, &limits()) {
+        Action::Finish { reason } => assert_eq!(reason, FinishReason::Stopped),
+        other => panic!("expected Finish(stopped), got {other:?}"),
+    }
+}
+
+#[test]
+fn a_duplicate_outcome_is_ignored() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-dispatch-1".into(),
+            cost_usd: 9.0,
+            result: OutcomeResult::Dispatched {
+                status: DispatchStatus::HardFail,
+            },
+        },
+    ];
+    let state = fold(&records).expect("fold");
+    let (_, result) = state.last_result.clone().expect("last result");
+    assert_eq!(
+        result,
+        OutcomeResult::Dispatched {
+            status: DispatchStatus::Complete
+        },
+        "the first outcome wins"
+    );
+    assert_eq!(state.total_cost, 0.0, "the duplicate cost is not counted");
+    assert_step(
+        &next_action(&state, &limits()),
+        "p01-gates-1",
+        StepKind::Gates,
+    );
+}
+
+#[test]
+fn out_of_order_records_are_refused() {
+    let outcome_with_no_intent = vec![
+        run_started(),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Drafted {
+                phase_id: "p".into(),
+                doc: "d".into(),
+            },
+        },
+    ];
+    assert!(fold(&outcome_with_no_intent).is_err(), "no intent");
+
+    let second_intent = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+    ];
+    assert!(fold(&second_intent).is_err(), "second intent while open");
+
+    let answer_no_park = vec![
+        run_started(),
+        LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-1".into(),
+            answer: ParkAnswerKind::Approve,
+        },
+    ];
+    assert!(fold(&answer_no_park).is_err(), "answer with no park");
+
+    let after_finish = vec![
+        run_started(),
+        LedgerRecord::RunFinished {
+            ts: ts(),
+            reason: FinishReason::Finished,
+        },
+        intent("p01-draft-1", 1, StepKind::Draft),
+    ];
+    assert!(fold(&after_finish).is_err(), "record after run_finished");
+
+    let no_run_started = vec![intent("p01-draft-1", 1, StepKind::Draft)];
+    let err = fold(&no_run_started).expect_err("ledger must start with run_started");
+    assert!(err.contains("record 0"), "error names the index: {err}");
+}

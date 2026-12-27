@@ -55,6 +55,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
             "manifest",
             "skills",
             "sys_context",
+            "factory",
         ],
     ),
     ("runtime", 5, &["daemon"]),

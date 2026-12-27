@@ -10,6 +10,7 @@ pub mod config;
 pub mod cost;
 pub mod daemon;
 pub mod events;
+pub mod factory;
 pub mod host;
 pub mod instance;
 pub mod ipc;

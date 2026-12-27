@@ -159,3 +159,57 @@ Make your first edit by turn 10: create `src/factory/mod.rs`, `ledger.rs` with `
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-26 23:36 (started)
+
+Work on phase 03 has begun: the ledger (`RunId`, records, append/read) and the
+pure state machine (`fold`, `next_action`, the answers) plus the fixed test
+names are being implemented in `src/factory/`.
+
+### Update — 2026-12-26 23:36 (end-to-end verification)
+
+**Acceptance criteria, against the real tree:**
+
+- `test -f src/factory/state.rs && test -f src/factory/ledger.rs` → `files ok`.
+- Fixed-name grep count → `13` (all 13 test fns present, one each).
+- `grep -rnE 'crate::(config|daemon|cli)' src/factory` → no output (exit 1).
+- Ledger literals round-trip on disk: `records_round_trip_through_the_ledger`
+  appends one record of each variant through the production `append` to a
+  temp file, reads them back with the production `read_ledger`, and asserts
+  equality plus `event`/`ts` on every JSON line — passed.
+
+**Production mutation 1 — duplicate-outcome rule removed**
+(delete the "first wins" early-return in `apply`):
+
+```
+thread 'factory::state::tests::a_duplicate_outcome_is_ignored' panicked at
+src/factory/state_tests.rs:422:32:
+fold: "record 5: outcome for step p01-dispatch-1 with no open intent"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5201 filtered out
+```
+
+Restored → `test result: ok. 1 passed; 0 failed; ... 5201 filtered out`.
+
+**Production mutation 2 — assist counting removed**
+(the fold no longer counts an assist when a post-bounce/refine dispatch intent
+lands):
+
+```
+thread 'factory::state::tests::assists_past_the_budget_park_the_run' panicked
+at src/factory/state_tests.rs:234:18:
+expected Park(budget), got Step { step: "p01-dispatch-3", phase: 1, kind:
+Dispatch, note: None }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5201 filtered out
+```
+
+Restored → `test result: ok. 1 passed; 0 failed; ... 5201 filtered out`.
+
+**Gate tails:**
+
+- `cargo fmt --all`: clean (no output).
+- `cargo build`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s)`.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  `Finished \`dev\` profile [unoptimized + debuginfo] target(s)` — zero warnings.
+- `cargo test`: `ok. 5192 passed; 0 failed; 10 ignored` (lib, including all
+  30 factory tests) plus every integration suite green, including
+  `tests/layering.rs`: `ok. 13 passed; 0 failed` with `factory` in layer 4.
