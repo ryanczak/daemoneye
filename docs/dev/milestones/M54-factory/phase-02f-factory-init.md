@@ -1,7 +1,7 @@
 # Phase 02f: factory-init
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 02d, 02e
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -173,3 +173,134 @@ cargo test                   → test result: ok. 5179 passed; 0 failed; 10 igno
                                test result: ok. 16 passed; 0 failed; ... (hygiene)
                                all suites ok
 ```
+
+### Update — 2026-12-27 07:26 (complete, server-authored)
+
+**Summary:** Implemented `daemoneye factory init <repo> [--preset <name>] [--yes]` in a new `src/cli/commands/factory.rs` (~215 lines): a `FactoryCommands` clap enum wired into `main.rs` beside `Skill`, a `plan_init` function covering steps 1–7 (`.git` check, no-overwrite refusal, `rexymcp.toml` import via `import_rexymcp_toml`, preset choice — explicit `--preset` over `detect_preset`, `generate_factory_toml` + `resolve_factory_repo` check, missing-workflow-docs note), a `commit_init` step-9 writer using `create_dir_all` + `atomic_write`, and the step-8 prompt reusing skill's `confirm`/`stdin_is_terminal`. All eight pinned tests were written and pass.
+
+**Notes for review:**
+- Both production mutations were exercised: removing the existing-file check failed `init_refuses_an_existing_factory_toml`; forcing the import to `None` failed `init_imports_an_existing_rexymcp_toml`. Each was restored and shown passing again.
+- End-to-end script output matches the spec exactly: `first=0`, grep count `1`, non-zero `second=`, non-zero `piped=`, `written=1`.
+- `main.rs` crossed the 800-line production cap (807) with the new enum variant + dispatch arm; per the phase doc's instruction I added one `file src/main.rs 807` line to `tests/hygiene_allowlist.txt` citing this phase.
+- No doc-truth test failures occurred, so no doc edits beyond the phase's own Update Log were needed. All four gates pass clean; working tree committed (two commits: the feature, the phase-doc evidence).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+ ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.51s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (882414): No such process
+kill: (-883108): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M54-factory/phase-02f-factory-init.md` — +71 -0
+- `src/cli/commands/factory.rs` — +209 -0
+- `src/cli/commands/factory_tests.rs` — +170 -0
+- `src/cli/commands/mod.rs` — +2 -0
+- `src/main.rs` — +7 -0
+- `tests/hygiene_allowlist.txt` — +4 -0
+
+**Commit:** ddafda318820a1d9bb85a7c5a680e43b4d21b849
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
