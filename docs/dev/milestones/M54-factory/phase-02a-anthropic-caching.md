@@ -1,7 +1,7 @@
 # Phase 02a: anthropic-caching
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01 (spike)
 **Estimated diff:** ~150 lines, about two-thirds tests
 **Tags:** language=rust, kind=feature, size=s
