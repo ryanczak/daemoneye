@@ -71,6 +71,19 @@ The comments in this block are not values. The defaults are:
 
 If a test elsewhere fails because it enumerates the config sections, update that test and say why in the Update Log. Make your first edit by turn 15: create `src/config/factory.rs` with the types and `factory_defaults_match_the_milestone`. You have 1200 turns.
 
+**Facts, so you need not look them up.** The first run spent 100 turns reading the schema and reference machinery and made no edit.
+- **Defaults reach the schema by themselves.** `schemars` reads each field's `#[serde(default = "fn")]` and puts that value in the schema's `default`. The reference and `config explain` print that value (`reference::default_cell`). Copy the shape of `SkillsConfig` in `src/config/skills.rs`: `#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]`, `#[serde(deny_unknown_fields)]`, a `default_*` fn per field, and `impl Default`. There is no `x-default` and no `schemars(default …)` attribute; do not search for one.
+- **The section field in `Config`** (`src/config/types.rs`) copies the `skills` field exactly: `#[serde(default)]`, `#[schemars(extend("x-reload" = "live"))]`, a doc comment, then `pub factory: FactoryConfig`. Add `factory: FactoryConfig::default()` in `impl Default for Config`. A nested table (`roles`, `sandboxes`) is a field of `FactoryConfig` with `#[serde(default)]`.
+- **Diagnostics:** copy `host_diagnostics` in `src/config/load.rs`, which shows the `Diagnostic` constructor, the key path and how its result is gathered.
+- **Edit order:**
+  1. Write `src/config/factory.rs` with the types and the first test.
+  2. Add the field.
+  3. `cargo build`.
+  4. Write the remaining tests and the diagnostics.
+  5. Bless the reference.
+
+  Read only `skills.rs`, the `skills` field in `types.rs` and `host_diagnostics` before your first write, and write within your first 10 tool calls.
+
 **Regenerating the reference.** `config_reference_is_generated` fails until the asset is regenerated. Run `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::` once, then run the test again normally.
 
 **Gotcha: the real HOME.** No test may write under the real `~/.daemoneye`; feed the config as text (`check_config_text` takes text). A test that sets `HOME` takes `test_home_guard()` once. The executor's `export HOME` does not carry between bash calls.
@@ -113,3 +126,7 @@ If a test elsewhere fails because it enumerates the config sections, update that
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Escalation — 2026-12-27 (refined re-dispatch, assist 1)
+
+The first run (`606f2346`) hard-failed with `NoProgressStall` after 100 read-only turns and no edit. It was searching for how defaults reach the schema (`x-default`, `schemars(default`), a mechanism that does not exist. The Scope section now has a "Facts, so you need not look them up" block: the analogue to copy (`SkillsConfig`, the `skills` field, `host_diagnostics`), an edit order, and a 10-tool-call first-write limit. The behaviour, the tests and the acceptance criteria are unchanged.
