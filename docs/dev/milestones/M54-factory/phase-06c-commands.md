@@ -154,3 +154,59 @@ Work begun on phase 06c: the shared `factory_run.rs` pieces (`render_runs`,
 in the chat (table row, parse, command, dispatch arm) and the README row, with
 the five pinned tests and the two production mutations as evidence.
 
+### Update — 2026-12-27 16:05 (progress)
+
+All four pieces landed: `factory_run.rs` (+ tests), the CLI subcommands in
+`factory.rs` (with `run_factory` now async, awaited from `main.rs`'s one arm),
+`/factory` (`Command::Factory` table row, `factory_action` parse, `cmd_factory`,
+the `dispatch_local_or_slash` arm) and the README row. One adaptation: the
+spec's pinned `args` string for the `/factory` row
+(`[run | answer <run> <word> [note] | stop <run> | start <repo> <milestone>]`)
+is 74 characters and broke `help_fits_every_width` and
+`help_lists_every_command_once` — at width 79 the shared summary column needs
+every synopsis ≤ 26 characters and every summary ≤ 45, and that string gives a
+83-character synopsis. The row now carries `args: "[action] [args]"` and a
+45-character summary, and the README row spells the four forms out. `factory
+answer` validates the word and `start` resolves the repo before sending, so
+both refuse client-side with exit 1.
+
+### Update — 2026-12-27 16:15 (end-to-end verification)
+
+Two production mutations, each restored and shown passing after:
+
+1. `render_runs`' `safe` skipped `mask_sensitive` (kept `escape_controls`
+   only):
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5248
+   filtered out` — `the key is masked: … park gate-1 (blocker): key
+   sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 then \x1b[31mred …`.
+   Restored → `test result: ok. 1 passed`.
+2. `factory_action` dropped the note:
+   `test result: FAILED. 0 passed; 1 failed` — `left: Some(Answer { run: "r1",
+   word: "reject", note: None })` / `right: … note:
+   Some("the gate is stale now")`. Restored → `test result: ok. 1 passed`.
+
+Gate tails: `cargo build` — `Finished \`dev\` profile … in 8.08s`, zero
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` —
+`Finished \`dev\` profile … in 24.17s`; `cargo test --lib` — `test result: ok.
+5239 passed; 0 failed; 10 ignored`; `cargo test --test doc_truth` — `test
+result: ok. 14 passed`; `cargo fmt --all -- --check` — clean.
+
+`cargo run -- factory status` against no daemon (daemon stopped and confirmed
+gone with `pgrep -x daemoneye`):
+
+```
+daemon not running — start it with `daemoneye daemon`
+exit: 1
+```
+
+Positive control, same session: with the daemon started again,
+`cargo run -- factory status` printed `no factory runs` and exited 0, and
+`factory status nope` printed `factory status refused: no factory run "nope"
+exists` and exited 1 — so the IPC path, not just the unreachable branch, is
+live. Client-side refusals also checked live: `factory answer r1 maybe` →
+`Error: answer "maybe" is not one of approve, reject, stop`, exit 1;
+`factory start /no/such/repo m` → `Error: repo /no/such/repo does not exist
+(No such file or directory (os error 2)); give the path to the repository`,
+exit 1.
+
+
