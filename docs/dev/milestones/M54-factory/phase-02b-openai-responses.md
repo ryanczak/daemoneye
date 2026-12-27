@@ -1,7 +1,7 @@
 # Phase 02b: openai-responses
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 01 (spike)
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -184,3 +184,136 @@ cargo test                   -> lib: "test result: ok. 5144 passed; 0 failed; 10
 
 Live check against `api.openai.com` is left to the reviewer (billed, per the
 phase doc).
+
+### Update — 2026-12-27 02:39 (complete, server-authored)
+
+**Summary:** Phase 02b (openai-responses) is implemented and committed on a clean tree (`git status --short` empty; commit includes all eight touched files). `OpenAiClient::chat` now branches on the existing host rule: requests to `https://api.openai.com` post to `{base_url}/responses` through the same `drive_sse_stream` with a new `ResponsesFrameHandler` (in `src/ai/backends/openai_responses.rs` + sibling tests file), a stateless body (`store: false`, full history replayed as `input`, flat tools lifted from the Chat Completions shape with `"strict": false` pinned, `include: ["reasoning.encrypted_content"]` and `tools` only when tools are in use), usage mapped so the three input buckets sum to `input_tokens`, incomplete/failed/error frames classified through `retry_class::is_transient` exactly as the chat path does, and reasoning items carried on the first tool call's `thought_signature` as `{"openai_reasoning": [...]}` then replayed verbatim on conversion. The other base URLs keep `/chat/completions` byte-for-byte; Anthropic and Gemini gained the cross-model signature guards, and the architecture-doc line 154 clause is in.
+
+**Notes for review**
+
+- All 11 pinned test names exist and pass; fixture tests parse every `data:` payload of the real `.sse` files, and the round-trip test compares its converted input item-for-item against the real `round-trip-input.json` (the fixture's `function_call.id`/`status` are stripped on both sides, stated in the test). Acceptance checks verified live: module file present, the grep count prints 11, `git diff --stat b38575bb HEAD -- tests/fixtures/openai` prints nothing. Gates: fmt clean, build with zero warnings, clippy `-D warnings` clean, cargo test 5328 passed / 0 failed (lib: 5144 passed, 10 ignored — pre-existing ignores).
+- Mutation evidence in the phase doc's end-to-end entry: reasoning items replaced with `{}` → `the_responses_stream_emits_the_tool_call_and_its_reasoning` failed on `type: Null`; `strict` dropped → `the_responses_body_is_stateless_and_flat` failed on `strict: Null`; Anthropic guard removed → `an_openai_signature_is_not_sent_as_thinking` failed with a thinking block of nulls. Each restored and shown passing.
+- One deviation to flag: the module file lives beside `openai.rs` as specified, but rustc resolves a `mod` declared inside `openai.rs` under a child directory, so the declaration carries an explicit `#[path = "openai_responses.rs"]` (same pattern the tests module uses) — cosmetic, no behavior change. The live check against `api.openai.com` is left to the reviewer as the phase doc budgets it (billed).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (427072): No such process
+kill: (-427771): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/architecture.md` — +2 -1
+- `docs/dev/milestones/M54-factory/README.md` — +1 -1
+- `docs/dev/milestones/M54-factory/phase-02b-openai-responses.md` — +37 -0
+- `src/ai/backends/anthropic.rs` — +50 -0
+- `src/ai/backends/gemini.rs` — +56 -1
+- `src/ai/backends/openai.rs` — +32 -2
+- `src/ai/backends/openai_responses.rs` — +313 -0
+- `src/ai/backends/openai_responses_tests.rs` — +333 -0
+
+**Commit:** f98f6612c670d3f86cb881d89e1b2192cd3536ac
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
