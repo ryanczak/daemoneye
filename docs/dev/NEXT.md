@@ -33,7 +33,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 02 config, to be drafted. M54 phase 02b openai-responses
+**Active phase:** M54 phase 02c factory-section
+([`phase-02c-factory-section.md`](milestones/M54-factory/phase-02c-factory-section.md)),
+drafted 2026-12-27 (phase 02 split into 02c, 02d and 02e). M54 phase 02b openai-responses
 ([`phase-02b-openai-responses.md`](milestones/M54-factory/phase-02b-openai-responses.md))
 done 2026-12-27, approved after one bounce ([bug-02b-1](milestones/M54-factory/bugs/bug-02b-1.md), fixed). M54 phase 02a anthropic-caching
 ([`phase-02a-anthropic-caching.md`](milestones/M54-factory/phase-02a-anthropic-caching.md))
