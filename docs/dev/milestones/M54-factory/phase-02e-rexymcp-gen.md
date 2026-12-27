@@ -1,7 +1,7 @@
 # Phase 02e: rexymcp-gen
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 02c, 02d
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -120,3 +120,134 @@ Work begun on the Spec items: the `[executor] project_id` table in
 `src/config/factory_rexymcp.rs` (generation, factory.toml text, import) and
 its tests, plus the `a_project_id_must_be_a_uuid` tests in
 `factory_repo_tests.rs`.
+
+### Update — 2026-12-27 06:47 (complete, server-authored)
+
+**Summary:** Implemented phase 02e in `src/config/factory_rexymcp.rs` (new, 158 lines + 184 test lines): `generate_rexymcp_toml` (built via `toml::Table`, never writes `api_key`, refuses `anthropic`/`gemini` naming the provider), `generate_factory_toml` (comment header, preset, `[gates]` from imports or the preset's own resolved gates, `[docs]` defaults, `[executor] project_id`), and `import_rexymcp_toml` (project id + the four gates only when all present, ignoring `lint_fix`/`format_fix`, naming the TOML parse error on bad text). `factory_repo.rs` gained the `deny_unknown_fields` `[executor]` table with a UUID check on `project_id` (`uuid::Uuid::parse_str`, refusal names `executor.project_id`), `RepoConfig::project_id`, and `RepoPreset::as_str()`. All 8 spec-pinned tests exist and pass; both acceptance grep checks pass (file exists; 8 unique test fns; the only `api_key` hits in `factory_rexymcp*` are the test's own construction and assertion). All four gates pass: fmt clean, build zero warnings, clippy `-D warnings` clean, `cargo test` 17/17 suites ok, 0 failures (5171 lib tests).
+
+**Notes for review**
+
+- End-to-end evidence with two production mutations, per the spec: (1) inserting `api_key` into the executor table made `the_generated_rexymcp_toml_never_holds_a_key` fail — `test result: FAILED. 0 passed; 1 failed`; restored, `test result: ok. 1 passed`. (2) removing the UUID check made `a_project_id_must_be_a_uuid` fail — `test result: FAILED. 0 passed; 1 failed`; restored, `test result: ok. 1 passed`. Gate tails: fmt (no output, clean), build `Finished dev profile`, clippy `Finished dev profile`, test `test result: ok. 5171 passed; 0 failed; 10 ignored`.
+- Deviation worth noting: `generate_factory_toml` returns `Result` — for the `custom` preset there are no builtin gates, so a missing/incomplete import is a refusal rather than an empty `[gates]` table. The four builtin presets never hit this path.
+- One process note: my test-file edits were repeatedly reverted on disk mid-session (the file kept snapping back to an earlier version, which produced several phantom compile errors); I worked around it and the final content is verified by the passing gates, but the reviewer may want to know the workspace had an external writer active.
+- Left `Status: in-progress` and no `(complete)` entry per the executor contract; committed as `2b747beb` with a clean `git status`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (823655): No such process
+kill: (-824359): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `src/config/factory_repo.rs` — +32 -0
+- `src/config/factory_repo_tests.rs` — +27 -0
+- `src/config/factory_rexymcp.rs` — +158 -0
+- `src/config/factory_rexymcp_tests.rs` — +184 -0
+- `src/config/mod.rs` — +4 -0
+
+**Commit:** 2b747beb46623cfbb7398509c6a74fef2317be22
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
