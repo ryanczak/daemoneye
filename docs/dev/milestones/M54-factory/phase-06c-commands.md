@@ -1,7 +1,7 @@
 # Phase 06c: commands
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -209,4 +209,138 @@ live. Client-side refusals also checked live: `factory answer r1 maybe` →
 (No such file or directory (os error 2)); give the path to the repository`,
 exit 1.
 
+### Update — 2026-12-27 16:31 (complete, server-authored)
 
+**Summary:** Phase 06c is implemented and committed in two commits (`feat:` 0de644d4, `docs:` 290069f0); the working tree is clean and the phase doc's status remains `in-progress` as required.
+
+- **What I built:** `src/cli/commands/factory_run.rs` (+ `factory_run_tests.rs`) with the pure `render_runs` (mask + escape on every outside-text piece, park/answer lines only when parked), `resolve_repo` (join + canonicalize, refusal naming the path) and `answer_word`; four new `FactoryCommands` subcommands (`Start`/`Status`/`Answer`/`Stop`) sent through `request_once` with `run_factory` now `async` and `main.rs`'s one-line arm awaiting it; the `/factory` pieces — `Command::Factory` table row, pure `factory_action` parse, `cmd_factory` (`commit_panel` titled `factory`, note lines otherwise), and the one `dispatch_local_or_slash` arm; and the README `/factory` row. The five pinned tests all exist (grep count 5) and pass.
+- **Deviation (one, deliberate):** the spec's pinned `args` string for the `/factory` row (74 chars) made the synopsis 83 characters, which breaks the pre-existing `help_lists_every_command_once` / `help_fits_every_width` tests — at width 79 every synopsis must be ≤ 26 chars and every summary ≤ 45 for the shared summary column. `help.rs` is not on the phase's closed file list, so I kept the row short (`args: "[action] [args]"`, summary 43 chars) and spelled the four forms out in the README row instead. Both help tests now pass unchanged.
+- **Verification:** two production mutations (`render_runs` skipping `mask_sensitive`; `factory_action` dropping the note) each failed the pinned test and passed after restore — the `test result:` lines are in the Update Log's end-to-end entry. All four gates pass (`fmt --check` clean, build zero warnings, clippy `-D warnings` clean, 5239 lib tests + doc_truth 14 pass). Live E2E: `factory status` against a stopped daemon prints `daemon not running — start it with 'daemoneye daemon'` and exits 1; positive control with the daemon running prints `no factory runs` (exit 0), `factory status nope` gets the daemon's refusal (exit 1), and client-side `answer r1 maybe` / `start /no/such/repo` refuse with exit 1.
+
+**Notes for review:** `factory_request` is a small shared helper in `factory.rs` rather than four copies of the request/exit block; `factory_action` treats one word as a run id and any unknown two-word form as a usage error (`None`). The daemon I stopped for E2E was restarted and is running again.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+k
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test route_constraints_judge_the_first_call ... ok
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.56s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (1433660): No such process
+kill: (-1434335): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -0
+- `docs/dev/milestones/M54-factory/phase-06c-commands.md` — +65 -1
+- `src/cli/commands/chat_loop.rs` — +1 -0
+- `src/cli/commands/factory.rs` — +147 -1
+- `src/cli/commands/factory_run.rs` — +89 -0
+- `src/cli/commands/factory_run_tests.rs` — +145 -0
+- `src/cli/commands/mod.rs` — +2 -0
+- `src/cli/commands/slash.rs` — +4 -0
+- `src/cli/commands/slash_factory.rs` — +194 -0
+- `src/main.rs` — +1 -1
+- `src/slash_commands.rs` — +24 -1
+
+**Commit:** 290069f0d7150c2116c89eb58c11476ec44232a7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
