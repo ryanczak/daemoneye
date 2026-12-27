@@ -186,3 +186,69 @@ fallback in `classify`, the loop types and `compact_history`,
 `run_role_step` with its turn helpers, and the scripted client plus the ten
 named tests in `role_loop_tests.rs`. Order per the spec; `cargo build` after
 each step.
+
+### Update — 2026-12-27 23:10 (end-to-end verification)
+
+Two production mutations, each run and restored in the same session, pinning
+the `test result:` lines only.
+
+**Mutation 1 — end the step `InvalidResult` on the first refused result
+(`refuse_result`: `*result_errors >= 2` → `>= 1`):**
+
+```
+thread 'factory::role_loop::tests::a_refused_result_gets_one_retry' panicked at src/factory/role_loop_tests.rs:254:5:
+expected Review after one retry, got InvalidResult("invalid result: unknown variant `maybe`, expected `approved` or `bounced`")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5280 filtered out; finished in 0.05s
+```
+
+Restored (`>= 2`), the test passes:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5280 filtered out; finished in 0.05s
+```
+
+**Mutation 2 — map `RateLimited` to `Infra` (`call_model`'s match arm):**
+
+```
+thread 'factory::role_loop::tests::provider_failures_end_the_step_by_kind' panicked at src/factory/role_loop_tests.rs:434:9:
+RateLimited ends Quota, got Infra("the provider refused")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5280 filtered out; finished in 0.01s
+```
+
+Restored (`Quota | RateLimited` → `Quota`), the test passes:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5280 filtered out; finished in 0.01s
+```
+
+**The four gate tails:**
+
+`cargo fmt --all -- --check` — no output, exit 0.
+
+```
+cargo build:
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+```
+cargo clippy --all-targets --all-features -- -D warnings:
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+```
+
+```
+cargo test (lib, the big tail):
+test result: ok. 5271 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 267.27s
+```
+
+**Acceptance-criteria checks:**
+
+```
+$ grep -rhoE 'fn (a_valid_result_ends_the_step|…|classify_reads_a_numeric_code)\b' src | sort -u | wc -l
+10
+$ grep -c 'SpendPath::Factory' src/factory/role_loop.rs
+1
+$ grep -rn 'crate::daemon' src/factory/role_loop.rs
+(no matches)
+$ git diff ceca9c2a -- tests/layering_allowlist.txt | wc -l
+0
+```
