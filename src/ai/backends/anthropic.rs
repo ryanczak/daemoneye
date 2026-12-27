@@ -323,6 +323,44 @@ impl AnthropicClient {
         }
         result
     }
+
+    /// Build the JSON request body for a chat turn.
+    ///
+    /// With tools, the system prompt becomes a single text block carrying the
+    /// first cache breakpoint (caching tools + system, which render before
+    /// it), and a top-level `cache_control` marker lets the API pin its second
+    /// breakpoint on the last cacheable block — so each turn reads the whole
+    /// earlier conversation and writes only the new part. Requests without
+    /// tools are one-shot and keep the plain string system with no marker.
+    pub(crate) fn request_body(
+        &self,
+        system: &str,
+        messages: Vec<Message>,
+        tools: Option<Value>,
+    ) -> Value {
+        let mut body = json!({
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "stream": true,
+        });
+        if tools.is_some() {
+            body["tools"] = json!(tools);
+            if !system.is_empty() {
+                body["system"] = json!([{
+                    "type": "text",
+                    "text": system,
+                    "cache_control": {"type": "ephemeral"}
+                }]);
+            } else {
+                body["system"] = json!(system);
+            }
+            body["cache_control"] = json!({"type": "ephemeral"});
+        } else {
+            body["system"] = json!(system);
+        }
+        body["messages"] = json!(self.convert_messages(messages));
+        body
+    }
 }
 
 #[async_trait]
@@ -340,18 +378,8 @@ impl AiClient for AnthropicClient {
         headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
-        let converted = self.convert_messages(messages);
-
-        let mut body = json!({
-            "model": self.model,
-            "max_tokens": self.max_tokens,
-            "stream": true,
-            "system": system,
-            "messages": converted,
-        });
-        if use_tools {
-            body["tools"] = json!(get_tool_definition(&tools));
-        }
+        let tool_defs = use_tools.then(|| get_tool_definition(&tools));
+        let body = self.request_body(system, messages, tool_defs);
 
         drive_sse_stream(
             || {
@@ -373,6 +401,101 @@ mod tests {
     use crate::ai::ShellCall;
     use crate::ai::ToolResult;
     use crate::ai::types::ToolCall;
+
+    // ── request_body: cache markers on tool requests ─────────────────────
+
+    #[test]
+    fn a_tool_request_caches_the_system_prompt_and_the_conversation() {
+        let tools = json!([
+            {"name": "t", "description": "d", "input_schema": {"type": "object"}}
+        ]);
+        let body = client().request_body(
+            "you are a daemon",
+            vec![user_msg("first"), assistant_msg("second")],
+            Some(tools.clone()),
+        );
+        assert_eq!(
+            body["system"],
+            json!([{
+                "type": "text",
+                "text": "you are a daemon",
+                "cache_control": {"type": "ephemeral"}
+            }]),
+            "the system prompt carries the first cache breakpoint"
+        );
+        assert_eq!(
+            body["cache_control"],
+            json!({"type": "ephemeral"}),
+            "the top-level marker lets the API move the second breakpoint forward"
+        );
+        assert_eq!(body["tools"], tools);
+        assert_eq!(body["stream"], true);
+    }
+
+    #[test]
+    fn a_request_without_tools_carries_no_cache_marker() {
+        let body = client().request_body("one shot", vec![user_msg("hi")], None);
+        assert_eq!(body["system"], json!("one shot"));
+        let rendered = serde_json::to_string(&body).expect("body serialises");
+        assert!(
+            !rendered.contains("cache_control"),
+            "a one-shot request must not pay for a cache write: {rendered}"
+        );
+    }
+
+    #[test]
+    fn an_empty_system_prompt_gets_no_system_block() {
+        let tools = json!([
+            {"name": "t", "description": "d", "input_schema": {"type": "object"}}
+        ]);
+        let body = client().request_body("", vec![user_msg("hi")], Some(tools));
+        assert_eq!(body["system"], json!(""));
+        assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
+    }
+
+    #[test]
+    fn the_same_request_renders_byte_identical() {
+        let selection = ToolSelection {
+            loaded: vec![],
+            dynamic: vec![],
+        };
+        let first = get_tool_definition(&selection).to_string();
+        let second = get_tool_definition(&selection).to_string();
+        assert_eq!(
+            first, second,
+            "tool definitions must not vary between renders"
+        );
+
+        let history = vec![user_msg("first"), assistant_msg("second")];
+        let tools = json!([
+            {"name": "t", "description": "d", "input_schema": {"type": "object"}}
+        ]);
+        let a = client()
+            .request_body("you are a daemon", history.clone(), Some(tools.clone()))
+            .to_string();
+        let b = client()
+            .request_body("you are a daemon", history.clone(), Some(tools.clone()))
+            .to_string();
+        assert_eq!(a, b, "the same request must render byte-identically");
+
+        let mut longer_history = history.clone();
+        longer_history.push(user_msg("third"));
+        let short_messages =
+            client().request_body("you are a daemon", history, Some(tools.clone()))["messages"]
+                .clone();
+        let long_messages = client().request_body("you are a daemon", longer_history, Some(tools))
+            ["messages"]
+            .clone();
+        let short = short_messages.as_array().expect("messages is an array");
+        let long = long_messages.as_array().expect("messages is an array");
+        assert_eq!(short.len() + 1, long.len());
+        for (s, l) in short.iter().zip(long.iter()) {
+            assert_eq!(
+                s, l,
+                "the longer body's history must equal the shorter body's"
+            );
+        }
+    }
 
     fn user_msg(content: &str) -> Message {
         Message {

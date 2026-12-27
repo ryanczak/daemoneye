@@ -151,7 +151,9 @@ A provider-agnostic abstraction over three LLM backends.
   `AiUsage`. The single source of truth for what tools exist.
 - **`tools.rs`** — the `TOOLS` slice: one `ToolDef` per tool, shared by all three
   backends (Gemini definitions auto-generated via `render_gemini(TOOLS)`).
-- **`backends/`** — per-provider SSE streaming (Anthropic / OpenAI / Gemini).
+- **`backends/`** — per-provider SSE streaming (Anthropic / OpenAI / Gemini); the
+  Anthropic backend marks the system prompt and the conversation cacheable on
+  requests with tools.
 - **`filter.rs`** — regex-based sensitive-data masking, initialized at daemon
   start and applied to all captured terminal output and artifact content.
 

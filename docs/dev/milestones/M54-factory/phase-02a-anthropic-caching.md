@@ -86,3 +86,9 @@ You have 1200 turns. Make your first edit by turn 15: write `a_tool_request_cach
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 00:24 (started)
+
+Work has begun on the caching markers in the Anthropic request body: the first
+red test, then `request_body` + the `chat` call site, the remaining tests, and
+the architecture line.
