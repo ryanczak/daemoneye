@@ -1,7 +1,7 @@
 # Phase 02c: factory-section
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 02b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
