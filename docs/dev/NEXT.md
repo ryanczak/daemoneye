@@ -33,9 +33,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 01 spike
-([`phase-01-spike.md`](milestones/M54-factory/phase-01-spike.md)), todo,
-taken directly (Claude Code): it needs the PE's cloud allow-list and the reviewer's `[models.*]` entry first.
+**Active phase:** M54 phase 02a anthropic-caching, to be drafted. M54 phase 01 spike
+([`phase-01-spike.md`](milestones/M54-factory/phase-01-spike.md)) done 2026-12-27
+(taken directly; findings in [`spike-findings.md`](milestones/M54-factory/spike-findings.md)).
 Before it: M53 phase 05 live-close
 ([`phase-05-live-close.md`](milestones/M53-handoff/phase-05-live-close.md))
 done 2026-12-26: the live session recorded, the PE's live checks passed, released as 2.25.0. M53 phase 05b background-lines done 2026-12-26 (taken directly; escalated): `⛭ user@host:sN <command> <elapsed>` lines under the spinner. M53 phase 05a live-close-fixes done 2026-12-26 (taken directly; escalated): all seven findings of the live session fixed and re-checked live. M53 phase 04 prompt-and-docs done 2026-12-26 (taken directly; eval 46/54 and 51/54 against 48/54). Next: 05 live-close (the PE's live check, the retrospective, release 2.25.0). M53 phase 03a handoff-request done 2026-12-26 (bounce fixed by takeover; escalated). M53 phase 02 handoff-tui done 2026-12-26 (approved first try). M53 phase 01b3 handoff-sudo done 2026-12-26 (takeover; escalated). M53 phase 01b2 handoff-stop done 2026-12-26 (one bounce, takeover; escalated). M53 phase 01b1 handoff-bg-line done 2026-12-25 (takeover; escalated). M53 phase 01a handoff-core done 2026-12-25 (takeover after two stalls). Before it: M52 phase 11 live-close done 2026-12-25 (PE sandbox checks passed; GLM eval 48/54) — fix phases 11a–11c done 2026-12-24 (11a approved first try, 11b by takeover, 11c after one review fix). 11d localhost-shell done (approved first try). 11e self-host-shell done (after one review fix). 11f capabilities-chat-sandbox done (after one review fix). 11g chat-sandbox-failure-note done (after one review fix). 11h per-command-routing done (takeover after a stall). 11i escape-session-grant done (approved first try). Next: phase 11's sandbox checks, the PE's sign-off and the 2.24.0 release.

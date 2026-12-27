@@ -27,13 +27,14 @@
 10. **The driver runs the gates and the reviewer judges.** Parks are answered only by a person.
 11. **Worktrees** live under `~/src/daemoneye-factory/<repo>/<run>` by default.
 12. **Measure first.** The milestone opens with a spike, which also proves the API keys work.
+13. **Two backend fixes join M54** (PE, 2026-12-27, after the spike): Anthropic prompt caching (02a) and the OpenAI Responses API (02b). The reviewer's entry is `[models.openai]` (`gpt-6.3-astra`; $8 input, $0.40 cached read, $10 cache write, $40 output per million tokens, from OpenAI's pricing page; requests over 272K input tokens bill higher).
 
 ## Findings at scoping (2026-12-26)
 
 - **`--clone` already exists.** `src/shell/sbx_clone.rs` builds `sbx create --clone`, and a profile's `clone` key needs `keep`. A factory run needs a fresh clone sandbox per run, without `keep`.
 - **Cloud sandboxes have no host workspace.** Code goes in and commits come out through `sbx cp` (a git bundle each way). `--clone` is local only.
 - **The executor's GLM endpoint is on the local network**, so a cloud sandbox cannot reach it. rexyMCP edits files and runs commands in its own process, so it cannot run on the host while its commands run in a cloud sandbox.
-- **The OpenAI backend speaks only `/chat/completions`** (`ai/backends/openai.rs`). Whether the reviewer model works there, with tools, is measured in phase 01.
+- **The OpenAI backend speaks only `/chat/completions`** (`ai/backends/openai.rs`). Phase 01 measured that `gpt-6.3-astra` cannot use tools there, only on `/v1/responses`: phase 02b. The Anthropic backend sets no `cache_control`, so Opus never caches: phase 02a. See [spike-findings.md](spike-findings.md).
 - **A per-run MCP connection is possible.** `McpConnection::connect(name, &entry)` is public, and the client answers `roots/list` from the entry's `roots`, which satisfies rexyMCP's root check for a run's worktree.
 - **Shell owners** are `Chat`, `Ghost`, `Scheduler`, `Adopted` and `User`; `Owner::from_key` refuses any other kind, so a restart would adopt a factory shell as owned by nobody. The only shell limit is per owner (`[shells] max_per_owner`, 5).
 - **Notice sources** have no `factory` kind.
@@ -79,7 +80,7 @@
    |---|---|---|
    | Architect, reviewer (model calls) | Host | Host. These are DaemonEye agents; only their commands enter a sandbox. |
    | Architect edits | The run's host worktree, docs only | The same |
-   | Executor | Host worktree, throwaway `HOME` | rexyMCP in a local clone sandbox; host fallback for M54 if phase 01 shows it cannot run in one |
+   | Executor | Host worktree, throwaway `HOME` | rexyMCP in a local clone sandbox (phase 01: it works there) |
    | Gates, reviewer commands | Fresh host checkout of the commit, throwaway `HOME` | Local clone sandbox, else a cloud sandbox (git bundle), else wait |
 
 10. **Sandbox placement follows the factory's limits:**
@@ -141,7 +142,9 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| 01 | spike ([phase-01-spike.md](phase-01-spike.md)): rexyMCP in a local sandbox over `sbx exec -i`; the `--clone` round trip for a run branch; a git bundle in and out of a cloud sandbox and a Rust gate run there under the account allow-list; Rust build time with a cache mount; the API keys (a tool-calling probe each for Opus and the OpenAI reviewer model, its API model id, and `/chat/completions` support). Findings and fixtures; decisions back to the PE where something fails | todo |
+| 01 | spike ([phase-01-spike.md](phase-01-spike.md), findings in [spike-findings.md](spike-findings.md)): rexyMCP in a local sandbox over `sbx exec -i`; the `--clone` round trip for a run branch; a git bundle in and out of a cloud sandbox and a Rust gate run there under the account allow-list; Rust build time with a cache mount; the API keys (a tool-calling probe each for Opus and the OpenAI reviewer model, its API model id, and `/chat/completions` support). Findings and fixtures; decisions back to the PE where something fails | done (taken directly) |
+| 02a | anthropic-caching: prompt caching in the Anthropic backend (the stable prefix of system prompt, tools and history marked cacheable), with cache reads and writes counted in `ai_cost` | todo |
+| 02b | openai-responses: the Responses API in the OpenAI backend (request and stream shapes, tool calls as output items, reasoning carried across turns), chosen for models that need it; the reviewer on `gpt-6.3-astra` | todo |
 | 02 | config: `[factory]` (schema, reference, validation), `.daemoneye/factory.toml` with the presets, the `rexymcp.toml` generation, `factory init` | todo |
 | 03 | run record: the ledger, the pure state machine and its fold | todo |
 | 04 | driver: the run task, restart recovery, `Owner::Factory`, placement and limits, a fake runner, executor and gate runner | todo |

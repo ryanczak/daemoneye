@@ -1,7 +1,7 @@
 # Phase 01 — spike: measure the pieces the factory stands on
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** done
 **Depends on:** none
 **Executor:** Claude Code (direct). The spike needs the PE's sbx sign-in, a billed cloud sandbox and the API keys.
 **Estimated diff:** docs and captured fixtures only; no production code
@@ -79,10 +79,10 @@ Every step ends when its result is recorded in the Update Log with the captured 
 
 ## Acceptance criteria
 
-- [ ] Steps 1–5 each have an Update Log entry with captured output or a recorded failure and its cause.
-- [ ] `spike-findings.md` exists, with a section per step and **What changes in M54**.
-- [ ] The teardown checks in step 7 are all empty.
-- [ ] The PE has read the findings and answered any decision they raise.
+- [x] Steps 1–5 each have an Update Log entry with captured output or a recorded failure and its cause.
+- [x] `spike-findings.md` exists, with a section per step and **What changes in M54**.
+- [x] The teardown checks in step 7 are all empty.
+- [x] The PE has read the findings and answered any decision they raise.
 
 ## Authorizations
 
@@ -192,3 +192,7 @@ DaemonEye itself (this repo at `b8c5682a` + docs), in two successive `--clone` s
 - [`spike-findings.md`](spike-findings.md) is written, with a section per step and **What changes in M54**. The PE's decisions are open: Responses API support, Anthropic prompt caching, and the reviewer's pricing.
 - Teardown: `sbx ls` and `sbx --cloud ls` list no `m54-spike-*` sandbox. The cloud sandbox needed `--force` from a non-terminal. The 13 GB cache under `~/.cache` was deleted, and no process ran under the throwaway `HOME`. `find` on `~/.daemoneye/{etc,agents,runbooks,scripts}` shows only `etc/`'s own directory mtime (23:51 UTC, no file changed; not the spike). The rest are the running daemon's own `var/` files.
 - The sbx local policy is back to its two defaults; the sandbox-scoped rules went with their sandboxes.
+
+### Done — 2026-12-27
+
+The PE read the findings and decided: add Anthropic prompt caching (phase 02a) and the OpenAI Responses API (phase 02b) to M54. On the PE's request the reviewer's entry was created in the real `config.toml` with `daemoneye config set`: `[models.openai]`, `provider = "openai"`, `model = "gpt-6.3-astra"`, the key by `{ file = … }` reference, and OpenAI's standard prices ($8 input, $0.40 cache read, $10 cache write, $40 output per million tokens). `config check`: 0 errors, and the pricing warning is gone.
