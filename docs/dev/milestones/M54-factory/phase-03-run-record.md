@@ -1,7 +1,7 @@
 # Phase 03: run-record
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced 2026-12-27: [bugs/bug-03-1.md](bugs/bug-03-1.md))
+**Status:** review
 **Depends on:** 02c
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -437,3 +437,131 @@ ignored first-wins with its cost uncounted. `answered` is flat:
 `answer` a JSON string, `note` a top-level optional field; `ParkAnswer` (the
 nested enum) is deleted, and `AnswerKind` is the field type. Rule 4's detail
 names `cost_cap_usd × (1 + cap_approvals)`.
+
+### Update — 2026-12-27 09:40 (complete, server-authored)
+
+**Summary:** Fixed all four items from bug-03-1 on phase 03. `Action::Park` and the `parked` record now carry a `BudgetKind` (`Assists`/`CostCap`) added field, so the fold attributes an approval from the ledger alone — the previous-result heuristic (`is_assist_park`) is deleted, an approved cost-cap park raises `cap_approvals` and an approved assist park resets `assists`. The fold keeps every step's outcome (`RunState.outcomes`), so a duplicate of *any* finished step is ignored first-wins with its cost uncounted. The `answered` record is flat — `answer` is a JSON string (`AnswerKind`), `note` is a top-level optional field — and the nested `ParkAnswer` enum is gone. Rule 4's detail names the cap in force (`10.00` at the second park after one approval), asserted in `the_cost_cap_parks_the_run`.
+
+**Notes for review:** The three new fixed-name tests were written first and shown failing against the bounced tree before the fixes (evidence in the Update Log). Both required production mutations (duplicate-outcome rule removed; assist check removed) failed the pinned tests as specified and were restored with tests passing. All acceptance criteria verified: fixed-name grep count 16, three `--exact` runs each `ok. 1 passed`, `cargo test --lib factory::` → `ok. 33 passed; 0 failed`, forbidden-import grep silent, and all four gates pass (`cargo test` lib: 5195 passed, 0 failed; layering 13 passed). One naming note: the fold's duplicate detection now keys off `RunState.outcomes` rather than `last_result`, which is why `a_duplicate_outcome_of_an_earlier_step_is_ignored` passes. Committed as `fix:` commit f2ef4ef5 with a clean tree; status left at `in-progress` per the lifecycle split.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.85s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+k
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.79s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (1028025): No such process
+kill: (-1028720): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M54-factory/phase-03-run-record.md` — +76 -0
+- `src/factory/ledger.rs` — +3 -10
+- `src/factory/ledger_tests.rs` — +47 -5
+- `src/factory/mod.rs` — +3 -3
+- `src/factory/state.rs` — +46 -33
+- `src/factory/state_tests.rs` — +189 -14
+
+**Commit:** f2ef4ef5cd3a4f556d4dab1a928d16aafc4bd4d8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
