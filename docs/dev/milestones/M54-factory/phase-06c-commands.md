@@ -1,7 +1,7 @@
 # Phase 06c: commands
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-27: [bug-06c-1](bugs/bug-06c-1.md), `/factory` hides every daemon refusal behind "unexpected reply")
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -135,6 +135,9 @@ Build after each file. You have 1200 turns; use them efficiently.
 - [ ] `grep -rhoE 'fn (render_runs_names_the_park_and_how_to_answer|render_runs_masks_and_escapes_outside_text|resolve_repo_joins_relative_paths_to_the_working_directory|answer_word_takes_the_three_words|factory_action_parses_every_form)\b' src | sort -u | wc -l` prints 5.
 - [ ] `grep -c '/factory' README.md` prints at least 1.
 - [ ] `git diff --stat` shows no change to `tests/hygiene_allowlist.txt`.
+- [ ] `grep -rhoE 'fn factory_reply_shows_a_daemon_refusal\b' src | wc -l` prints 1, and that test passes: the `/factory` reply line for `Response::Error("no factory run \"nope\" exists".into())` contains `no factory run "nope" exists` and not `unexpected reply` ([bug-06c-1](bugs/bug-06c-1.md)).
+- [ ] With the `/factory` reply handling's `Response::Error` case removed, `cargo test --lib factory_reply_shows_a_daemon_refusal` fails, and restored it passes. A new Update Log entry pins both `test result:` lines.
+- [ ] `grep -c 'unexpected reply from daemon' src/cli/commands/factory.rs` prints at least 1: a CLI reply that is neither `Error` nor the subcommand's expected variant prints `unexpected reply from daemon (<kind>)` on stderr and exits 1, as `run_mcp_list` does.
 - [ ] All four gates pass.
 
 ## Out of scope
@@ -344,3 +347,18 @@ kill: (-1434335): No such process
 **Commit:** 290069f0d7150c2116c89eb58c11476ec44232a7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced: bug-06c-1)
+
+Gates re-run by the reviewer: `cargo fmt --all -- --check` clean, `cargo build` clean, clippy clean, `cargo test` exit 0 (lib: `test result: ok. 5239 passed; 0 failed; 10 ignored`; `doc_truth` 14 passed; `hygiene` 16 passed).
+
+Bounced for one thing, [bug-06c-1](bugs/bug-06c-1.md): `cmd_factory`'s reply match sends `Response::Error` to its unexpected-reply arm, so every daemon refusal in the chat reads `✗ unexpected reply from daemon (Error)`; and the CLI's closures print nothing and exit 0 on a reply they did not expect. Only that bug's DoD is this bounce's work; change nothing else.
+
+Accepted as is:
+- The `/factory` row's `args` deviation (`[action] [args]` for the spec's 74-character string): the pinned string breaks the existing `/help` width tests, `help.rs` is off the file list, the four forms are in the row's `forms` (shown by `/help factory`) and spelled out in the README row. Reasonable and recorded.
+- `render_runs` masks and escapes the detail, milestone, repo, branch and phase id, and the park line takes only the detail's first line; `resolve_repo` canonicalizes and names a missing path; `answer_word` and `resolve_repo` run before the CLI sends; the `/factory` row follows `/stop` as `Command::Factory` follows `Stop`; `src/main.rs` stays at its allowlisted 807 production lines. Both mutations are pinned with `test result:` lines.
+
+Findings recorded (not this bounce's work):
+- `factory_run` is declared in `src/cli/commands/mod.rs` (off the file list) as a sibling with a redundant `#[path]`, not as a child of `factory.rs`; `slash.rs` gained four lines, not one.
+- `render_runs` writes the park lines only when both `park` and `park_gate` are set; a park with no gate shows nothing.
+- The executor stopped the user's running daemon for its no-daemon check and restarted it with `nohup cargo run -- daemon`; the daemon now runs a deleted `target/debug` binary. Its startup rewrote `~/.daemoneye/etc/config.schema.json` and eight `memory/knowledge/` files (08:19), which is why the leak check lists them; the session log names none of them, so they are not counted as leaks.

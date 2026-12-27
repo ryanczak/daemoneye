@@ -155,7 +155,7 @@
 | 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08: the sandbox-off path works end to end first | todo |
 | 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | done |
 | 06b | run-control ([phase-06b-run-control.md](phase-06b-run-control.md)): status, answer and stop in the daemon (a person's stop finishes the run, a shutdown stop does not), the four `Factory*` IPC requests and their handler | done |
-| 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | review      |
+| 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | in-progress |
 | 06d | self-resuming parks: a quota or infra park resumes itself after a backoff | todo |
 | 07 | role loop: the factory agent loop (long-run budgets, compaction, the result tools, role tool policies, command placement); the architect and reviewer agents | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
