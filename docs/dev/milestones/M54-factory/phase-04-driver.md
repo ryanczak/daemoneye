@@ -1,7 +1,7 @@
 # Phase 04: driver
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 03
 **Estimated diff:** ~500 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
