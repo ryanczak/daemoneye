@@ -1,7 +1,7 @@
 # Phase 05a: host-gates
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 02d, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -155,3 +155,135 @@ Make your first edit by turn 10: `diffcheck.rs` with `check` and `the_diff_check
 
 Work begun. Reading the existing factory modules (`ledger`, `state`, `driver`, `placement`) and `crate::process::bounded_output_with` to confirm the seams, then implementing in spec order: `diffcheck.rs` (pure) first, then `workspace.rs`, then `gates.rs`, each with its sibling `_tests.rs`.
 
+### Update — 2026-12-27 12:12 (complete, server-authored)
+
+**Summary:** Implemented phase 05a: `src/factory/diffcheck.rs` (pure park rules plus `changed_paths` with `--no-renames`), `src/factory/workspace.rs` (`run_worktree_path`, `create_run_worktree` failing closed on existing path/branch with git stderr cut to 2 KiB, `remove_worktree` keeping the branch, `remove_run_workspace`), and `src/factory/gates.rs` (detached checkout of the pinned commit, throwaway `HOME`, cleared env with the pinned pass-through list, setup→format→build→lint→test under `nice -n 10`, per-gate logs `<NN>-<name>.log`, `GateReport` with 40-line masked tails and a one-line-per-gate summary that appends the failing gate's tail), each with its sibling `_tests.rs`. All 8 pinned test names are present and passing; the four acceptance greps pass (files exist, 8 test fns, no `crate::daemon`/`crate::cli`/`crate::config` in ledger/state/driver, zero `daemoneye` in gates.rs); `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` (5398 passed, 0 failed) all ran clean, and the work is committed as `626a3885` with a clean tree.
+
+**Notes for review:**
+- **Mutation 1** (env not cleared: `cmd.env_clear()` + the `for (k, v) in env` loop removed): `a_gate_sees_a_throwaway_home_and_no_secrets` FAILED at `src/factory/gates_tests.rs` — `assertion failed: report.passed` with summary `format: failed(1)`. Restored: `test result: ok. 1 passed`.
+- **Mutation 2** (component-wise docs-root match replaced by plain `path.starts_with(&config.docs_root)`): `the_diff_checks_name_their_park` FAILED — `assertion left == right failed: docs/devx is not under docs/dev; left: None, right: Some(ContractDoc)`. Restored: `test result: ok. 2 passed`.
+- **Gate tails** (captured with a temporary debug hook since the report is stored, not printed; hook removed after capture): `gates_run_in_order_and_stop_at_the_first_failure` — `setup-1: (empty)`, `format: (empty)`, `build: (empty, exit 1)`; `a_failing_gate_tail_is_masked` — `build` tail is `<REDACTED>` (the `sk-ant-api03-AAA…` key masked) while the log file still holds the full key; `a_gate_sees_a_throwaway_home_and_no_secrets` — format/build/lint/test tails all empty (all passed); `a_hung_gate_times_out` — `build` tail empty, outcome `timed_out` inside 4 s; `the_checkout_is_the_commit_not_the_branch_tip` — all four tails empty, `later.txt` absent at the base commit.
+- **Adaptations:** the custom preset has no default manifests, so the diff-check test config sets `[watch] manifests = ["Cargo.toml"]`; test git commits use `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env vars (the `-c user.name=…` form conflicts with `commit -m`); `GateOutcome` signal-kill maps to `spawn_error("terminated by a signal")` since `ExitStatus::signal` is unstable. Cleanup's "leftover checkout dirs" clause is covered by `run_gates` itself removing the checkout on every path out; `remove_run_workspace` removes the run's worktree. Status left `in-progress` per the contract; the completion tail is the server's to write.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+k
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.84s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.75s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (1185702): No such process
+kill: (-1186382): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M54-factory/phase-05a-host-gates.md` — +5 -0
+- `src/factory/diffcheck.rs` — +113 -0
+- `src/factory/diffcheck_tests.rs` — +110 -0
+- `src/factory/gates.rs` — +294 -0
+- `src/factory/gates_tests.rs` — +190 -0
+- `src/factory/mod.rs` — +3 -0
+- `src/factory/workspace.rs` — +112 -0
+- `src/factory/workspace_tests.rs` — +98 -0
+
+**Commit:** 626a388541f9da0b5da37197f32bf7cd00962512
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
