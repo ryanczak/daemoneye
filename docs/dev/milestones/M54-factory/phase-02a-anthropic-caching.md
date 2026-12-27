@@ -1,7 +1,7 @@
 # Phase 02a: anthropic-caching
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 01 (spike)
 **Estimated diff:** ~150 lines, about two-thirds tests
 **Tags:** language=rust, kind=feature, size=s
@@ -65,11 +65,11 @@ You have 1200 turns. Make your first edit by turn 15: write `a_tool_request_cach
 
 ## Acceptance criteria
 
-- [ ] `grep -c 'fn request_body' src/ai/backends/anthropic.rs` prints 1.
-- [ ] `grep -c 'fn a_tool_request_caches_the_system_prompt_and_the_conversation\|fn a_request_without_tools_carries_no_cache_marker\|fn an_empty_system_prompt_gets_no_system_block\|fn the_same_request_renders_byte_identical' src/ai/backends/anthropic.rs` prints 4.
-- [ ] `git diff --stat e67e916c HEAD -- src/cost.rs src/ai/types/wire.rs src/daemon/stream/conversation_helpers.rs` prints nothing (the response side is untouched; `e67e916c` is the last commit before this phase).
-- [ ] All four gates pass.
-- [ ] **Live check, at review (Claude Code; billed, about $0.25).**
+- [x] `grep -c 'fn request_body' src/ai/backends/anthropic.rs` prints 1.
+- [x] `grep -c 'fn a_tool_request_caches_the_system_prompt_and_the_conversation\|fn a_request_without_tools_carries_no_cache_marker\|fn an_empty_system_prompt_gets_no_system_block\|fn the_same_request_renders_byte_identical' src/ai/backends/anthropic.rs` prints 4.
+- [x] `git diff --stat e67e916c HEAD -- src/cost.rs src/ai/types/wire.rs src/daemon/stream/conversation_helpers.rs` prints nothing (the response side is untouched; `e67e916c` is the last commit before this phase).
+- [x] All four gates pass.
+- [x] **Live check, at review (Claude Code; billed, about $0.25).**
   - Set up a throwaway `HOME` whose `[models.default]` is `claude-opus-5-5`, with its key by `{ file = … }` reference.
   - Run one `daemoneye ask --raw` that makes the model call one read-only tool. This gives two model calls: the call, then the answer after the auto-denied result.
   - The run log's second call shows `cache_read_tokens` > 0, close to the first call's `cache_write_tokens`. Its `ai_cost` event shows a nonzero `cache_read_cost_usd`.
@@ -216,3 +216,27 @@ kill: (-278333): No such process
 **Commit:** 4d97612421dcab7d70421c12434e1efefa6a4137
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-27 (live check, at review — Claude Code)
+
+A throwaway `HOME` whose only model is `[models.default]` = `claude-opus-5-5` (key by `{ file = … }` reference, `[models.opus]`'s prices), `[webhook] enabled = false`, the debug build of `4d976124`. Two runs of `daemoneye ask --raw "Call the list_shells tool exactly once, then reply with the single word done."` about one second apart; both answered `done`. From the `ai_cost` events:
+
+| Run | Call | Uncached input | Cache write | Cache read | Output | Cost |
+|---|---|---|---|---|---|---|
+| 1 | 1 | 4 | 28,252 | 0 | 27 | $0.1418 |
+| 1 | 2 | 2 | 70 | 28,252 | 3 | $0.0061 |
+| 2 | 1 | 4 | 3,203 | 25,047 | 27 | $0.0216 |
+| 2 | 2 | 2 | 70 | 28,250 | 3 | $0.0061 |
+
+- Run 1's second call read exactly what its first call wrote (28,252 tokens), with a nonzero `cache_read_cost_usd` ($0.00565).
+- Run 2's first call read the tools and system prompt from cache (25,047 tokens), and wrote only its user turn, which carries the per-turn context.
+- A full run cost $0.148 cold and $0.028 warm, against the spike's $0.227 for the same probe with no caching.
+- The probe daemon was stopped with `daemoneye stop`, no process is left under the throwaway `HOME`, and `find ~/.daemoneye -newer <marker> -not -path '*/var/*'` lists nothing.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** none. The reviewer's independent gate run: fmt clean, build and clippy clean, `cargo test` lib `test result: ok. 5133 passed; 0 failed; 10 ignored`, every other suite ok. The mutation evidence is quoted in the completion entry with its `test result:` lines.

@@ -33,9 +33,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 02a anthropic-caching
-([`phase-02a-anthropic-caching.md`](milestones/M54-factory/phase-02a-anthropic-caching.md)),
-drafted 2026-12-27, awaiting the PE's approval to dispatch. M54 phase 01 spike
+**Active phase:** M54 phase 02b openai-responses, to be drafted. M54 phase 02a anthropic-caching
+([`phase-02a-anthropic-caching.md`](milestones/M54-factory/phase-02a-anthropic-caching.md))
+done 2026-12-27, approved first try. M54 phase 01 spike
 ([`phase-01-spike.md`](milestones/M54-factory/phase-01-spike.md)) done 2026-12-27
 (taken directly; findings in [`spike-findings.md`](milestones/M54-factory/spike-findings.md)).
 Before it: M53 phase 05 live-close
