@@ -503,6 +503,8 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
         max_assists: 3,
         cost_cap_usd: Some(5.0),
     };
+    // A failed gate spends an assist (counted when p01-dispatch-2 lands), so
+    // assists are 1 when the bounced review crosses the cap.
     let records = vec![
         run_started(),
         intent("p01-draft-1", 1, StepKind::Draft),
@@ -510,7 +512,11 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
         intent("p01-dispatch-1", 1, StepKind::Dispatch),
         dispatched("p01-dispatch-1", DispatchStatus::Complete),
         intent("p01-gates-1", 1, StepKind::Gates),
-        gates("p01-gates-1", true),
+        gates("p01-gates-1", false),
+        intent("p01-dispatch-2", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-2", DispatchStatus::Complete),
+        intent("p01-gates-2", 1, StepKind::Gates),
+        gates("p01-gates-2", true),
         intent("p01-review-1", 1, StepKind::Review),
         LedgerRecord::StepOutcome {
             ts: ts(),
@@ -523,10 +529,17 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
         },
     ];
     let state = fold(&records).expect("fold");
+    assert_eq!(state.assists, 1, "the failed gate's assist");
     match next_action(&state, &capped) {
-        Action::Park { gate, resume, .. } => {
+        Action::Park {
+            gate,
+            resume,
+            budget,
+            ..
+        } => {
             assert_eq!(gate, ParkGate::Budget);
-            assert_step(&resume, "p01-dispatch-2", StepKind::Dispatch);
+            assert_eq!(budget, Some(BudgetKind::CostCap));
+            assert_step(&resume, "p01-dispatch-3", StepKind::Dispatch);
         }
         other => panic!("expected Park(budget), got {other:?}"),
     }
@@ -536,9 +549,9 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
         ts: ts(),
         park: "park-cap".into(),
         gate: ParkGate::Budget,
-        detail: "cost 5.00 USD is at or over the 5.00 USD cap".into(),
+        detail: "cost cap".into(),
         resume: Action::Step {
-            step: "p01-dispatch-2".into(),
+            step: "p01-dispatch-3".into(),
             phase: 1,
             kind: StepKind::Dispatch,
             note: None,
@@ -554,40 +567,30 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
     let state = fold(&records).expect("fold");
     assert_eq!(state.cap_approvals, 1, "the approval raises the cap");
     assert_eq!(
-        state.assists, 0,
-        "a cost-cap approval does not touch assists"
+        state.assists, 1,
+        "a cost-cap approval leaves a nonzero assists count alone"
     );
     assert_step(
         &next_action(&state, &capped),
-        "p01-dispatch-2",
+        "p01-dispatch-3",
         StepKind::Dispatch,
     );
-    let records = {
-        let mut r = records;
-        r.push(LedgerRecord::Parked {
-            ts: ts(),
-            park: "park-cap-2".into(),
-            gate: ParkGate::Budget,
-            detail: "cost 10.00 USD is at or over the 10.00 USD cap".into(),
-            resume: Action::Step {
-                step: "p01-dispatch-2".into(),
-                phase: 1,
-                kind: StepKind::Dispatch,
-                note: None,
-            },
-            budget: Some(BudgetKind::CostCap),
-        });
-        r
-    };
+
+    // The run spends a second cap's worth and parks again, naming the cap
+    // in force.
+    records.push(intent("p01-dispatch-3", 1, StepKind::Dispatch));
+    records.push(cost("p01-dispatch-3", 5.0));
     let state = fold(&records).expect("fold");
-    assert!(
-        state
-            .open_park
-            .as_ref()
-            .is_some_and(|p| p.detail.contains("10.00")),
-        "the second park names the raised cap: {:?}",
-        state.open_park.as_ref().map(|p| p.detail.clone())
-    );
+    match next_action(&state, &capped) {
+        Action::Park { detail, budget, .. } => {
+            assert_eq!(budget, Some(BudgetKind::CostCap));
+            assert!(
+                detail.contains("10.00"),
+                "the second park names the cap in force: {detail}"
+            );
+        }
+        other => panic!("expected a second Park(budget), got {other:?}"),
+    }
 
     let assist = vec![
         run_started(),
@@ -657,4 +660,98 @@ fn a_duplicate_outcome_of_an_earlier_step_is_ignored() {
         "the last result stays the dispatch"
     );
     assert_eq!(state.total_cost, 0.0, "the duplicate cost is not counted");
+}
+
+#[test]
+fn a_reject_without_a_note_redrafts() {
+    let park_outcome = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-dispatch-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Dependency,
+                detail: "d".into(),
+            },
+        },
+    ];
+    let mut assist_budget = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", false),
+    ];
+    let no_assists = Limits {
+        max_assists: 0,
+        cost_cap_usd: None,
+    };
+    let state = fold(&assist_budget).expect("fold");
+    match next_action(&state, &no_assists) {
+        Action::Park { budget, .. } => assert_eq!(budget, Some(BudgetKind::Assists)),
+        other => panic!("expected Park(assists), got {other:?}"),
+    }
+    assist_budget.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-a".into(),
+        gate: ParkGate::Budget,
+        detail: "assists".into(),
+        resume: Action::Step {
+            step: "p01-dispatch-2".into(),
+            phase: 1,
+            kind: StepKind::Dispatch,
+            note: None,
+        },
+        budget: Some(BudgetKind::Assists),
+    });
+    let mut park_outcome = park_outcome;
+    park_outcome.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-d".into(),
+        gate: ParkGate::Dependency,
+        detail: "d".into(),
+        resume: Action::Step {
+            step: "p01-dispatch-2".into(),
+            phase: 1,
+            kind: StepKind::Dispatch,
+            note: None,
+        },
+        budget: None,
+    });
+    for (mut records, park, limits) in [
+        (park_outcome, "park-d", limits()),
+        (assist_budget, "park-a", no_assists),
+    ] {
+        records.push(LedgerRecord::Answered {
+            ts: ts(),
+            park: park.into(),
+            answer: AnswerKind::Reject,
+            note: None,
+        });
+        let state = fold(&records).expect("fold");
+        match next_action(&state, &limits) {
+            Action::Step {
+                step,
+                phase,
+                kind,
+                note,
+            } => {
+                assert_eq!(step, "p01-draft-2", "{park}: the next draft id");
+                assert_eq!(phase, 1, "{park}: the current phase");
+                assert_eq!(kind, StepKind::Draft, "{park}: a redraft");
+                assert_eq!(note, None, "{park}: no note");
+            }
+            other => panic!("{park}: expected a draft step, got {other:?}"),
+        }
+        // Once the redraft's intent lands, the reject is spent.
+        records.push(intent("p01-draft-2", 1, StepKind::Draft));
+        let state = fold(&records).expect("fold");
+        assert!(!state.reject_pending, "{park}: the reject is spent");
+    }
 }

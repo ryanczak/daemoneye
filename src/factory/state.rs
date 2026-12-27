@@ -103,6 +103,9 @@ pub struct RunState {
     pub stop_requested: bool,
     pub resumed: Option<Action>,
     pub pending_note: Option<String>,
+    /// A person rejected the last park: the next action redrafts the current
+    /// phase, carrying `pending_note` (which may be `None`).
+    pub reject_pending: bool,
     /// How many intents each (phase, kind) has had, so step ids are stable.
     pub intents: BTreeMap<(u32, StepKind), u32>,
     /// The steps that already have an outcome, for the duplicate rule.
@@ -125,6 +128,7 @@ impl Default for RunState {
             stop_requested: false,
             resumed: None,
             pending_note: None,
+            reject_pending: false,
             intents: BTreeMap::new(),
             outcomes: BTreeMap::new(),
         }
@@ -206,6 +210,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             });
             state.resumed = None;
             state.pending_note = None;
+            state.reject_pending = false;
         }
         LedgerRecord::StepOutcome {
             step,
@@ -278,7 +283,10 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                     }
                     state.resumed = Some(open.resume.clone());
                 }
-                AnswerKind::Reject => state.pending_note = note.clone(),
+                AnswerKind::Reject => {
+                    state.reject_pending = true;
+                    state.pending_note = note.clone();
+                }
                 AnswerKind::Stop => state.stop_requested = true,
             }
         }
@@ -344,13 +352,13 @@ pub fn next_action(state: &RunState, limits: &Limits) -> Action {
     if let Some(action) = &state.resumed {
         return action.clone();
     }
-    if let Some(note) = &state.pending_note {
+    if state.reject_pending {
         let phase = state.phase;
         return Action::Step {
             step: next_step_id(state, phase, StepKind::Draft),
             phase,
             kind: StepKind::Draft,
-            note: Some(note.clone()),
+            note: state.pending_note.clone(),
         };
     }
     next_step_action(state, limits)
