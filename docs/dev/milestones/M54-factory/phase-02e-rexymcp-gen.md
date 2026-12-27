@@ -1,7 +1,7 @@
 # Phase 02e: rexymcp-gen
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 02c, 02d
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -251,3 +251,16 @@ kill: (-824359): No such process
 **Commit:** 2b747beb46623cfbb7398509c6a74fef2317be22
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** two, both accepted. `generate_factory_toml` returns `Result`, refusing a `custom` preset with no complete import rather than writing an empty `[gates]`; and its project id is `Option<&str>`, so the text may leave `[executor]` out.
+- **Calibration:** none
+
+Reviewer re-run: `cargo fmt --all` left the tree clean, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finished with no warnings, and `cargo test` passed with `test result: ok. 5171 passed; 0 failed; 10 ignored` for the lib and every other suite ok. The criteria hold: the file exists, the test-name grep prints 8, and `grep -c api_key src/config/factory_rexymcp.rs` has no hits (the tests are in `factory_rexymcp_tests.rs`). `generate_rexymcp_toml` builds a `toml::Table` with exactly the four listed tables and keys, never reads `entry.api_key`, and refuses `anthropic` and `gemini` through `ModelProvider::name()`. The import's `expect("collected exactly four")` converts a collect over a four-element array, an invariant proven on the spot (§2.1). No files under the real HOME's `~/.daemoneye` (outside `var/`) changed after the dispatch marker.
+
+Non-blocking findings for 02f: `generate_factory_toml` writes its values with Rust's `{:?}` and the project id raw. This matches TOML for printable text, but an imported command holding a control character would come out as `\u{1b}`, which is not valid TOML, and an id holding a quote would break the line. 02f's `init` should check that the proposed text resolves before it writes it, or quote the values through `toml::Value`.
