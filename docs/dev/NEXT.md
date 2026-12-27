@@ -33,7 +33,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 02e init, to be drafted. M54 phase 02d repo-config
+**Active phase:** M54 phase 02e rexymcp-gen
+([`phase-02e-rexymcp-gen.md`](milestones/M54-factory/phase-02e-rexymcp-gen.md)),
+drafted 2026-12-27 (init split out as 02f). M54 phase 02d repo-config
 ([`phase-02d-repo-config.md`](milestones/M54-factory/phase-02d-repo-config.md))
 done 2026-12-27, approved first try. M54 phase 02c factory-section
 ([`phase-02c-factory-section.md`](milestones/M54-factory/phase-02c-factory-section.md))
