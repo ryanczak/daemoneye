@@ -1,7 +1,7 @@
 # Phase 06d: self-resuming parks
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-27: [bug-06d-1](bugs/bug-06d-1.md), the self-resume path fails silently and the backoff wraps to 0 s at 62–63 resumes)
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -118,6 +118,10 @@ Run `cargo build` after each step. The compiler names every exhaustive `match` o
 - [ ] `grep -c 'Resumed' src/factory/ledger.rs` prints at least 1.
 - [ ] `grep -c 'arm_parked' src/daemon/startup.rs` prints 1.
 - [ ] `git diff --stat` shows no change to `tests/hygiene_allowlist.txt`.
+- [ ] `awk '/^fn fire_resume_timer/,/^}/' src/daemon/factory/mod.rs | grep -c 'log::warn!'` prints at least 3: `fire_resume_timer`'s read, fold and append failures each log the ledger path and the error ([bug-06d-1](bugs/bug-06d-1.md)).
+- [ ] `grep -cF '.ok().and_then(|r| fold(&r).ok())' src/daemon/factory/mod.rs` prints 0: when the run task's `Parked` arm cannot read or fold the ledger, it logs the failure ([bug-06d-1](bugs/bug-06d-1.md)).
+- [ ] `grep -c 'fn the_backoff_never_wraps_to_zero' src/factory/state_tests.rs` prints 1, and that test passes: for every `auto_resumes` from 6 through 128, and for `u32::MAX`, `auto_resume_delay` on a quota park gives `Some(3600 s)` ([bug-06d-1](bugs/bug-06d-1.md)).
+- [ ] With today's `checked_shl(..).unwrap_or(..)` expression put back, `cargo test --lib the_backoff_never_wraps_to_zero` fails, and with the fix restored it passes. A new Update Log entry pins both `test result:` lines.
 - [ ] All four gates pass.
 
 ## Out of scope
@@ -351,3 +355,23 @@ kill: (-1592570): No such process
 **Commit:** fe1bd56152d26202b713fb6fd10646a720f6607d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced: bug-06d-1)
+
+The reviewer re-ran the gates, once each:
+- `cargo fmt --all` was clean and changed nothing.
+- `cargo build` and clippy were clean.
+- `cargo test` exited 0:
+  - lib: `test result: ok. 5246 passed; 0 failed; 10 ignored`;
+  - `doc_truth`: 14 passed;
+  - `hygiene`: 16 passed;
+  - `layering`: 13 passed;
+  - `integration`: 44 passed, 2 ignored.
+
+The five original acceptance criteria pass, and both allowlists are unchanged since `cbddba43`. The executor's two mutations are accepted. The six spec tests assert what the spec names: the two timer tests use `start_paused` with `crate::test_home()`.
+
+Bounced for [bug-06d-1](bugs/bug-06d-1.md), which has two parts:
+1. `fire_resume_timer` drops read, fold and append failures with no log line. So does the run task's `Parked` arm, where a failure now also means no timer is armed. This violates STANDARDS.md §2.1. It was the executor's open question.
+2. `auto_resume_delay`'s `checked_shl` wraps to `0 s` at 62 and 63 resumes, against the spec's "must not overflow".
+
+This bounce covers only that bug's DoD. Change nothing else.
