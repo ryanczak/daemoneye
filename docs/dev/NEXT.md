@@ -33,7 +33,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 05 workspace and gates, to be drafted.
+**Active phase:** M54 phase 05a host-gates
+([`phase-05a-host-gates.md`](milestones/M54-factory/phase-05a-host-gates.md)), drafted 2026-12-27 (phase 05 split into 05a and 05b).
 M54 phase 04 driver
 ([`phase-04-driver.md`](milestones/M54-factory/phase-04-driver.md))
 done 2026-12-27, escalated (hard_fail taken over). M54 phase 03 run-record
