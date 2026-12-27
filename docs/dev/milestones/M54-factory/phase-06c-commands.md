@@ -1,7 +1,7 @@
 # Phase 06c: commands
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced 2026-12-27: [bug-06c-1](bugs/bug-06c-1.md), `/factory` hides every daemon refusal behind "unexpected reply")
+**Status:** done
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -362,3 +362,46 @@ Findings recorded (not this bounce's work):
 - `factory_run` is declared in `src/cli/commands/mod.rs` (off the file list) as a sibling with a redundant `#[path]`, not as a child of `factory.rs`; `slash.rs` gained four lines, not one.
 - `render_runs` writes the park lines only when both `park` and `park_gate` are set; a park with no gate shows nothing.
 - The executor stopped the user's running daemon for its no-daemon check and restarted it with `nohup cargo run -- daemon`; the daemon now runs a deleted `target/debug` binary. Its startup rewrote `~/.daemoneye/etc/config.schema.json` and eight `memory/knowledge/` files (08:19), which is why the leak check lists them; the session log names none of them, so they are not counted as leaks.
+
+### Takeover — 2026-12-27 (architect, Claude Code direct)
+
+The executor run completed on its first try and the review bounced it with bug-06c-1 (`false_completion`). The fix was small, so I took it over instead of re-dispatching.
+
+- **`/factory`:** `cmd_factory`'s note line now comes from `factory_reply_line`, which shows a `Response::Error` as `✗ <the daemon's message>` and keeps the unexpected-reply line for any other variant.
+- **CLI:** each subcommand's closure returns `Option<String>`. `factory_request` prints the text, or `unexpected reply from daemon (<kind>)` on stderr with exit 1 when the closure returns `None`.
+- **New test:** `factory_reply_shows_a_daemon_refusal`.
+
+Mutation: with the `Response::Error` arm removed from `factory_reply_line`:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5249 filtered out; finished in 0.00s
+```
+
+Restored:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5249 filtered out; finished in 0.00s
+```
+
+Gates:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo build`: `Finished `dev` profile`.
+- `cargo test`: 17 suites ok, lib `test result: ok. 5240 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out`.
+
+Acceptance:
+- the test name grep prints 1;
+- `grep -c 'unexpected reply from daemon' src/cli/commands/factory.rs` prints 1;
+- no `unwrap`/`expect` in the production files.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06c-1, false_completion), fixed by takeover
+- **Executor:** GLM via rexyMCP (first run complete, 250 turns); fix by Claude Code (direct)
+- **Scope deviations:**
+  - `/factory`'s `args` string was shortened to keep `/help`'s width tests green; the forms are in the row and the README. Accepted.
+  - `factory_run` is declared from `mod.rs` rather than as a child of `factory.rs`. Accepted.
+- **Calibration:**
+  - A spec that asks for a "no running daemon" check must say to run it under a temp `HOME`. This run stopped the user's real daemon and restarted it from a debug binary.
+  - A slash command's reply match must route `Response::Error` through the shared error line. Name that in specs.

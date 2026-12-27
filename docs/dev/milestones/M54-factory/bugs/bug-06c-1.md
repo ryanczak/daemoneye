@@ -1,7 +1,7 @@
 # Bug 1 on phase-06c: `/factory` hides every daemon refusal behind "unexpected reply"
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-27)
 **Filed:** 2026-12-27
 
 ## What's wrong
