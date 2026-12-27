@@ -150,9 +150,9 @@
 | 02e | rexymcp-gen ([phase-02e-rexymcp-gen.md](phase-02e-rexymcp-gen.md)): `[executor] project_id`, the `rexymcp.toml` generation, the proposed `factory.toml` text, importing an existing `rexymcp.toml` | done        |
 | 02f | factory-init ([phase-02f-factory-init.md](phase-02f-factory-init.md)): `daemoneye factory init` | done        |
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
-| 04 | driver: the run task, restart recovery, `Owner::Factory`, placement and limits, a fake runner, executor and gate runner | todo |
+| 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | todo |
 | 05 | workspace and gates: worktree and branch, the clone sandbox, the cloud bundle, the throwaway `HOME`, the gate runner, the diff checks, the phase squash | todo |
-| 06 | parks and notices: `Source::Factory`, the default routes, `daemoneye factory` (start, status, answer, stop), `/factory`, the self-resuming quota and infra parks | todo |
+| 06 | parks and notices: the run task in the daemon (`max_concurrent_runs`, startup recovery), `Source::Factory`, the default routes, `daemoneye factory` (start, status, answer, stop), `/factory`, the self-resuming quota and infra parks | todo |
 | 07 | role loop: the factory agent loop (long-run budgets, compaction, the result tools, role tool policies, command placement); the architect and reviewer agents | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
