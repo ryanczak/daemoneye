@@ -293,8 +293,13 @@ impl AnthropicClient {
                     // If this tool call was preceded by an extended-thinking block, echo
                     // the full thinking block back (Anthropic requires it for multi-turn).
                     // The block is stored as JSON: {"thinking": "...", "signature": "..."}.
+                    // A session can switch models, so the signature may instead carry
+                    // OpenAI reasoning items ({"openai_reasoning": [...]}); that shape
+                    // is not a thinking block and is not echoed.
                     if let Some(ts) = &tc.thought_signature
                         && let Ok(block) = serde_json::from_str::<Value>(ts)
+                        && block["thinking"].is_string()
+                        && block["signature"].is_string()
                     {
                         content.push(json!({
                             "type": "thinking",
@@ -598,6 +603,51 @@ mod tests {
         assert_eq!(content[0]["type"], "tool_result");
         assert_eq!(content[0]["tool_use_id"], "tc_1");
         assert_eq!(content[0]["content"], "output here");
+    }
+
+    #[test]
+    fn an_openai_signature_is_not_sent_as_thinking() {
+        let openai_call = ToolCall {
+            id: "call_1".to_string(),
+            name: "list_shells".to_string(),
+            arguments: "{}".to_string(),
+            thought_signature: Some(
+                r#"{"openai_reasoning": [{"type": "reasoning", "id": "rs_1"}]}"#.to_string(),
+            ),
+        };
+        let msg = Message {
+            role: "assistant".to_string(),
+            content: String::new(),
+            tool_calls: Some(vec![openai_call]),
+            tool_results: None,
+            turn: None,
+        };
+        let out = client().convert_messages(vec![msg]);
+        let content = out[0]["content"].as_array().expect("content array");
+        assert!(
+            !content.iter().any(|b| b["type"] == "thinking"),
+            "an OpenAI reasoning signature is not an Anthropic thinking block: {content:?}"
+        );
+
+        let thinking_call = ToolCall {
+            id: "tc_2".to_string(),
+            name: "list_shells".to_string(),
+            arguments: "{}".to_string(),
+            thought_signature: Some(r#"{"thinking": "t", "signature": "s"}"#.to_string()),
+        };
+        let msg = Message {
+            role: "assistant".to_string(),
+            content: String::new(),
+            tool_calls: Some(vec![thinking_call]),
+            tool_results: None,
+            turn: None,
+        };
+        let out = client().convert_messages(vec![msg]);
+        let content = out[0]["content"].as_array().expect("content array");
+        let thinking: Vec<&Value> = content.iter().filter(|b| b["type"] == "thinking").collect();
+        assert_eq!(thinking.len(), 1, "a real thinking signature still echoes");
+        assert_eq!(thinking[0]["thinking"], "t");
+        assert_eq!(thinking[0]["signature"], "s");
     }
 
     // ── flush_tool_call ──────────────────────────────────────────────────

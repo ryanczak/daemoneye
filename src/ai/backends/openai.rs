@@ -9,6 +9,11 @@ use crate::ai::{AiClient, http};
 
 use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_raw_json};
 
+/// The Responses-API module shares this directory rather than an `openai/`
+/// child directory, so its path is declared explicitly.
+#[path = "openai_responses.rs"]
+pub(crate) mod openai_responses;
+
 /// Parse the `usage` object from an OpenAI SSE event into a `TokenBreakdown`.
 /// Reads `prompt_tokens`, `completion_tokens`, and `prompt_tokens_details.cached_tokens`;
 /// subtracts cached_tokens from the total prompt to yield uncached `input_tokens`.
@@ -281,6 +286,31 @@ impl AiClient for OpenAiClient {
         use_tools: bool,
         tools: ToolSelection,
     ) -> Result<()> {
+        let chat_tools = if use_tools {
+            Some(get_openai_tool_definition(&tools))
+        } else {
+            None
+        };
+        if openai_responses::uses_responses_api(&self.base_url) {
+            let body = openai_responses::request_body(
+                &self.model,
+                system,
+                messages,
+                self.max_tokens,
+                chat_tools.as_ref(),
+            );
+            return drive_sse_stream(
+                || {
+                    http()
+                        .post(format!("{}/responses", self.base_url))
+                        .bearer_auth(&self.api_key)
+                        .json(&body)
+                },
+                || openai_responses::ResponsesFrameHandler::new(&self.model),
+                tx,
+            )
+            .await;
+        }
         let converted = self.convert_messages(messages);
         let mut full_messages = vec![json!({"role": "system", "content": system})];
         full_messages.extend(converted);
@@ -300,8 +330,8 @@ impl AiClient for OpenAiClient {
             "max_tokens"
         };
         body[max_tokens_key] = json!(self.max_tokens);
-        if use_tools {
-            body["tools"] = json!(get_openai_tool_definition(&tools));
+        if let Some(chat_tools) = chat_tools {
+            body["tools"] = chat_tools;
         }
         // With no `tools` in the body the model cannot call any; sending
         // `tool_choice` without `tools` is a 400 on api.openai.com, so the

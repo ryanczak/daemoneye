@@ -153,7 +153,8 @@ A provider-agnostic abstraction over three LLM backends.
   backends (Gemini definitions auto-generated via `render_gemini(TOOLS)`).
 - **`backends/`** — per-provider SSE streaming (Anthropic / OpenAI / Gemini); the
   Anthropic backend marks the system prompt and the conversation cacheable on
-  requests with tools.
+  requests with tools. The OpenAI backend uses the Responses API
+  (`/v1/responses`) on `api.openai.com` and Chat Completions elsewhere.
 - **`filter.rs`** — regex-based sensitive-data masking, initialized at daemon
   start and applied to all captured terminal output and artifact content.
 

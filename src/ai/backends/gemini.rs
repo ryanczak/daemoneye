@@ -340,7 +340,15 @@ impl GeminiClient {
                             "args": args
                         }
                     });
-                    if let Some(ts) = &tc.thought_signature {
+                    // A session can switch models, so the signature may carry
+                    // another provider's value (e.g. OpenAI's
+                    // {"openai_reasoning": [...]}); Gemini rejects an unknown
+                    // object, so only a plain string is sent.
+                    if let Some(ts) = &tc.thought_signature
+                        && serde_json::from_str::<Value>(ts)
+                            .map(|v| !v.is_object())
+                            .unwrap_or(true)
+                    {
                         fc_part["thoughtSignature"] = json!(ts);
                     }
                     parts.push(fc_part);
@@ -476,6 +484,53 @@ mod tests {
             "list_schedules"
         );
         assert_eq!(parts[0]["functionResponse"]["response"]["content"], "[]");
+    }
+
+    #[test]
+    fn an_openai_signature_is_not_sent_to_gemini() {
+        use crate::ai::backends::gemini::GeminiClient;
+        use crate::ai::types::ToolCall;
+        let openai_sig = r#"{"openai_reasoning": [{"type": "reasoning", "id": "rs_1"}]}"#;
+        let msg = Message {
+            role: "assistant".to_string(),
+            content: String::new(),
+            tool_calls: Some(vec![ToolCall {
+                id: "call_1".to_string(),
+                name: "list_shells".to_string(),
+                arguments: "{}".to_string(),
+                thought_signature: Some(openai_sig.to_string()),
+            }]),
+            tool_results: None,
+            turn: None,
+        };
+        let gemini = GeminiClient::new("key".to_string(), "gemini-2.0-flash".to_string(), 4096);
+        let out = gemini.convert_messages(vec![msg]);
+        let parts = out[0]["parts"].as_array().expect("parts array");
+        let fc = &parts[0]["functionCall"];
+        assert_eq!(fc["name"], "list_shells");
+        assert!(
+            parts[0].get("thoughtSignature").is_none(),
+            "an OpenAI reasoning object is not sent as thoughtSignature: {parts:?}"
+        );
+
+        let plain = Message {
+            role: "assistant".to_string(),
+            content: String::new(),
+            tool_calls: Some(vec![ToolCall {
+                id: "call_2".to_string(),
+                name: "list_shells".to_string(),
+                arguments: "{}".to_string(),
+                thought_signature: Some("sig-string".to_string()),
+            }]),
+            tool_results: None,
+            turn: None,
+        };
+        let out = gemini.convert_messages(vec![plain]);
+        let parts = out[0]["parts"].as_array().expect("parts array");
+        assert_eq!(
+            parts[0]["thoughtSignature"], "sig-string",
+            "a plain string signature is still sent"
+        );
     }
 
     // ── parse_malformed_gemini_call ───────────────────────────────────────────

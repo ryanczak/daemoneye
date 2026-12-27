@@ -147,3 +147,40 @@ The fixtures are already in the tree; do not edit them. You have 1200 turns. Mak
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 01:40 (started)
+
+Work begun on phase 02b: the Responses API in the OpenAI backend. Plan: the first
+red fixture test, then the frame handler, the input/tool conversion, the body and
+the host-rule branch in `openai.rs`, the two `thought_signature` guards
+(Anthropic, Gemini), the remaining tests, and the architecture-doc clause.
+
+### Update — 2026-12-27 02:30 (end-to-end verification)
+
+Ran the acceptance criteria against the real artifacts:
+
+```
+$ test -f src/ai/backends/openai_responses.rs && echo present
+present
+
+$ grep -rhoE 'fn (the_responses_stream_emits_the_tool_call_and_its_reasoning|...|an_openai_signature_is_not_sent_to_gemini)\b' src/ai/backends | sort -u | wc -l
+11
+
+$ git diff --stat b38575bb HEAD -- tests/fixtures/openai
+(no output — the fixtures are unchanged)
+```
+
+All 11 pinned tests pass against the real fixture files under
+`tests/fixtures/openai/responses/` (parsed straight from the `.sse` payloads;
+the round-trip test compares its converted `input` item for item against the
+real `round-trip-input.json` the API accepted). Gate tails:
+
+```
+cargo fmt --all -- --check   -> clean
+cargo build                  -> "Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.59s" (zero warnings)
+cargo clippy --all-targets --all-features -- -D warnings -> "Finished `dev` profile ... in 23.11s"
+cargo test                   -> lib: "test result: ok. 5144 passed; 0 failed; 10 ignored"; all targets: 5328 passed, 0 failed
+```
+
+Live check against `api.openai.com` is left to the reviewer (billed, per the
+phase doc).
