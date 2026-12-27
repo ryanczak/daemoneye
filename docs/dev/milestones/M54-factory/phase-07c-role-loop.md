@@ -1,7 +1,7 @@
 # Phase 07c: the role loop core
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07c-1)
+**Status:** done
 **Depends on:** 07a, 07b
 **Estimated diff:** ~650 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -168,7 +168,7 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 - [ ] `grep -rn 'crate::daemon' src/factory/role_loop.rs` prints nothing.
 - [ ] `git diff ceca9c2a -- tests/layering_allowlist.txt` prints nothing.
 - [ ] All four gates pass.
-- [ ] bug-07c-1: `grep -c 'fn an_oversized_brief_alone_is_left_as_it_is' src/factory/role_loop_tests.rs` prints 1, and that test passes. It covers a one-message and a two-message history, each over the cap, each left unchanged with no panic.
+- [x] bug-07c-1: `grep -c 'fn an_oversized_brief_alone_is_left_as_it_is' src/factory/role_loop_tests.rs` prints 1, and that test passes. It covers a one-message and a two-message history, each over the cap, each left unchanged with no panic.
 
 ## Out of scope
 
@@ -379,3 +379,32 @@ kill: (-2553279): No such process
 **Commit:** 4a51bdea82df579fb47e91f093e38a538c645a41
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — 2026-12-27 (bug-07c-1)
+
+Reviewer took over the one-bug bounce. `compact_history` now takes the
+elidable window with `history.get_mut(1..last)` and stops when there is
+none, so a history of one or two messages over the cap is left as it is.
+New test `an_oversized_brief_alone_is_left_as_it_is` covers a lone 700 000-byte
+brief and the brief plus a reminder. Fix commit `161d7d1d`.
+
+Mutation (the unguarded `history[1..last]` slice restored):
+
+```
+thread 'factory::role_loop::tests::an_oversized_brief_alone_is_left_as_it_is' panicked at src/factory/role_loop.rs:460:25:
+slice index starts at 1 but ends at 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5281 filtered out; finished in 0.00s
+```
+
+Restored: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5281 filtered out`.
+Gates: fmt clean, build and clippy clean, `cargo test` lib
+`test result: ok. 5272 passed; 0 failed; 10 ignored`, every other result line ok.
+Leak check against the 07c marker printed nothing; daemon PIDs unchanged.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07c-1, major: `compact_history` panicked on a one- or two-message history over the cap). Taken over by the reviewer.
+- **Executor:** GLM-5.3-Flash (204 turns); fix by Claude Code (direct)
+- **Scope deviations:** none. The tests use `crate::test_home()` instead of `test_home_guard()`. It takes the same lock and also redirects HOME, which the cost events need, so it is accepted.
+- **Calibration:** (1) Range-slicing helpers over "everything but the first and last N" need a short-input test in the spec. The spec named the "nothing elidable" case but not a history shorter than the protected window. (2) For 07e: a call-free reply's text is not pushed to the history, only the reminder, so the role loses what it said and the history has two user turns in a row. Spec rule 8 allowed it; 07e should decide whether to keep the text.

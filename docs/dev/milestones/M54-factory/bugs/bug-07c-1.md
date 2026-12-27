@@ -1,7 +1,7 @@
 # Bug 1 on phase-07c: compact_history panics on a short history over the cap
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (161d7d1d, takeover)
 **Filed:** 2026-12-27
 
 ## What's wrong
@@ -26,6 +26,6 @@ The elidable window `1..len-2` is empty or inverted for `len < 3`. The slice ran
 
 ## Definition of done
 
-- [ ] `grep -c 'fn an_oversized_brief_alone_is_left_as_it_is' src/factory/role_loop_tests.rs` prints 1. It prints 0 today.
-- [ ] `an_oversized_brief_alone_is_left_as_it_is` passes. It covers a one-message history and a two-message history (brief plus reminder), each over the cap, each left unchanged.
-- [ ] The phase's ten named tests and all four gates still pass.
+- [x] `grep -c 'fn an_oversized_brief_alone_is_left_as_it_is' src/factory/role_loop_tests.rs` prints 1. It prints 0 today.
+- [x] `an_oversized_brief_alone_is_left_as_it_is` passes. It covers a one-message history and a two-message history (brief plus reminder), each over the cap, each left unchanged.
+- [x] The phase's ten named tests and all four gates still pass.
