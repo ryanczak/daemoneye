@@ -755,3 +755,210 @@ fn a_reject_without_a_note_redrafts() {
         assert!(!state.reject_pending, "{park}: the reject is spent");
     }
 }
+
+fn quota_parked(park: &str, gate: ParkGate) -> LedgerRecord {
+    LedgerRecord::Parked {
+        ts: ts(),
+        park: park.into(),
+        gate,
+        detail: "rate limited".into(),
+        resume: Action::Step {
+            step: "p01-draft-2".into(),
+            phase: 1,
+            kind: StepKind::Draft,
+            note: None,
+        },
+        budget: None,
+    }
+}
+
+#[test]
+fn a_resumed_record_reopens_a_quota_or_infra_park_only() {
+    let base = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Quota,
+                detail: "rate limited".into(),
+            },
+        },
+        quota_parked("park-1", ParkGate::Quota),
+    ];
+    let state = fold(&base).expect("fold");
+    match auto_resume_delay(&state) {
+        Some(d) => assert_eq!(d, std::time::Duration::from_secs(60), "first backoff"),
+        None => panic!("a quota park resumes itself"),
+    }
+
+    let mut records = base.clone();
+    records.push(LedgerRecord::Resumed {
+        ts: ts(),
+        park: "park-1".into(),
+    });
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.open_park, None, "the park is closed");
+    assert_eq!(
+        state.resumed,
+        Some(Action::Step {
+            step: "p01-draft-2".into(),
+            phase: 1,
+            kind: StepKind::Draft,
+            note: None,
+        }),
+        "the recorded resume redrives"
+    );
+    assert_eq!(state.auto_resumes, 1, "the streak counts one resume");
+
+    let infra = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Infra,
+                detail: "sbx down".into(),
+            },
+        },
+        quota_parked("park-1", ParkGate::Infra),
+        LedgerRecord::Resumed {
+            ts: ts(),
+            park: "park-1".into(),
+        },
+    ];
+    let state = fold(&infra).expect("fold");
+    assert_eq!(state.open_park, None, "an infra park closes too");
+    assert_eq!(state.auto_resumes, 1);
+
+    let blocker = vec![
+        run_started(),
+        quota_parked("park-1", ParkGate::Blocker),
+        LedgerRecord::Resumed {
+            ts: ts(),
+            park: "park-1".into(),
+        },
+    ];
+    let err = fold(&blocker).expect_err("a blocker park never resumes itself");
+    assert!(err.contains("never resumes"), "{err}");
+
+    let wrong_id = vec![
+        run_started(),
+        quota_parked("park-1", ParkGate::Quota),
+        LedgerRecord::Resumed {
+            ts: ts(),
+            park: "park-2".into(),
+        },
+    ];
+    let err = fold(&wrong_id).expect_err("a wrong park id is refused");
+    assert!(err.contains("park-2"), "{err}");
+}
+
+#[test]
+fn auto_resumes_resets_on_progress_and_on_an_answer() {
+    let base = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Quota,
+                detail: "rate limited".into(),
+            },
+        },
+        quota_parked("park-1", ParkGate::Quota),
+        LedgerRecord::Resumed {
+            ts: ts(),
+            park: "park-1".into(),
+        },
+        intent("p01-draft-2", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-2".into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Quota,
+                detail: "still limited".into(),
+            },
+        },
+        quota_parked("park-2", ParkGate::Quota),
+        LedgerRecord::Resumed {
+            ts: ts(),
+            park: "park-2".into(),
+        },
+    ];
+    let state = fold(&base).expect("fold");
+    assert_eq!(state.auto_resumes, 2, "two resumes in the streak");
+
+    let mut progressed = base.clone();
+    progressed.push(intent("p01-draft-3", 1, StepKind::Draft));
+    progressed.push(drafted("p01-draft-3", "phase-03"));
+    let state = fold(&progressed).expect("fold");
+    assert_eq!(state.auto_resumes, 0, "a drafted outcome resets the streak");
+
+    let mut answered = base.clone();
+    answered.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-3".into(),
+        answer: AnswerKind::Approve,
+        note: None,
+    });
+    assert!(
+        fold(&answered).is_err(),
+        "no open park: the streak test uses its own park"
+    );
+    let mut answered = base.clone();
+    answered.push(quota_parked("park-3", ParkGate::Quota));
+    answered.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-3".into(),
+        answer: AnswerKind::Approve,
+        note: None,
+    });
+    let state = fold(&answered).expect("fold");
+    assert_eq!(state.auto_resumes, 0, "a person's answer resets the streak");
+}
+
+#[test]
+fn the_backoff_doubles_to_an_hour() {
+    let parked = |gate, resumes| {
+        let mut records = vec![run_started(), quota_parked("park-1", gate)];
+        for _ in 0..resumes {
+            records.push(LedgerRecord::Resumed {
+                ts: ts(),
+                park: "park-1".into(),
+            });
+            records.push(quota_parked("park-1", gate));
+        }
+        fold(&records).expect("fold")
+    };
+    for (resumes, secs) in [(0, 60), (1, 120), (2, 240)] {
+        let state = parked(ParkGate::Quota, resumes);
+        match auto_resume_delay(&state) {
+            Some(d) => assert_eq!(d, std::time::Duration::from_secs(secs), "{resumes} resumes"),
+            None => panic!("{resumes} resumes: a quota park resumes itself"),
+        }
+    }
+    for resumes in [6u32, u32::MAX] {
+        let state = parked(ParkGate::Quota, 6);
+        let state = RunState {
+            auto_resumes: resumes,
+            ..state
+        };
+        assert_eq!(
+            auto_resume_delay(&state),
+            Some(std::time::Duration::from_secs(3600)),
+            "{resumes} resumes cap at an hour"
+        );
+    }
+    let blocker = parked(ParkGate::Blocker, 0);
+    assert_eq!(auto_resume_delay(&blocker), None, "a blocker never resumes");
+    let no_park = fold(&[run_started()]).expect("fold");
+    assert_eq!(auto_resume_delay(&no_park), None, "no park, no delay");
+}

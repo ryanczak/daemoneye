@@ -602,6 +602,8 @@ async fn run_daemon_after_lock(
     state.mcp.reconcile(&state.config.current().mcp.servers);
     // Factory runs neither parked nor finished pick up where they left off.
     crate::daemon::factory::resume_eligible(&state);
+    // A parked quota or infra run resumes itself after its backoff.
+    crate::daemon::factory::arm_parked(&state);
 
     spawn_scheduler_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_webhook_task(Arc::clone(&shutdown), Arc::clone(&state), &startup_config).await?;

@@ -288,6 +288,7 @@ async fn a_run_drives_to_the_boundary_park() {
             LedgerRecord::StepOutcome { .. } => "step_outcome",
             LedgerRecord::Parked { .. } => "parked",
             LedgerRecord::Answered { .. } => "answered",
+            LedgerRecord::Resumed { .. } => "resumed",
             LedgerRecord::RunFinished { .. } => "run_finished",
         })
         .collect();

@@ -106,3 +106,19 @@ fn cut(text: &str, max: usize) -> String {
     }
     text[..end].to_string()
 }
+
+/// A later park in a self-resume streak: informational, routed nowhere by
+/// default, so it reaches only the journal and `top`.
+pub fn retry_notice(run: &str, park: &str, gate: ParkGate, detail: &str, in_secs: u64) -> Notice {
+    let gate_text = gate_name(gate);
+    let title = format!(
+        "[Factory] {run} retrying ({gate_text}) in {in_secs} s: {}",
+        first_line(detail, TITLE_DETAIL_CHARS)
+    );
+    Notice::new(Severity::Info, Source::Factory, "factory_retry", title)
+        .source_id(run)
+        .fingerprint(format!("{run}/{park}/retry"))
+        .label("run", run)
+        .label("park", park)
+        .label("gate", gate_text)
+}

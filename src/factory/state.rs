@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{
@@ -75,6 +76,8 @@ pub struct OpenPark {
     pub detail: String,
     pub resume: Action,
     pub budget: Option<BudgetKind>,
+    /// When the park was written: a self-resume's backoff starts here.
+    pub since: chrono::DateTime<Utc>,
 }
 
 /// The facts a `run_started` record carries.
@@ -106,6 +109,10 @@ pub struct RunState {
     /// A person rejected the last park: the next action redrafts the current
     /// phase, carrying `pending_note` (which may be `None`).
     pub reject_pending: bool,
+    /// The self-resumes of the current park streak: any step outcome that
+    /// does not park on `quota` or `infra`, and any person's answer, resets
+    /// it to 0.
+    pub auto_resumes: u32,
     /// How many intents each (phase, kind) has had, so step ids are stable.
     pub intents: BTreeMap<(u32, StepKind), u32>,
     /// The steps that already have an outcome, for the duplicate rule.
@@ -129,6 +136,7 @@ impl Default for RunState {
             resumed: None,
             pending_note: None,
             reject_pending: false,
+            auto_resumes: 0,
             intents: BTreeMap::new(),
             outcomes: BTreeMap::new(),
         }
@@ -154,6 +162,22 @@ pub fn fold(records: &[LedgerRecord]) -> Result<RunState, String> {
         apply(&mut state, record).map_err(|e| format!("record {i}: {e}"))?;
     }
     Ok(state)
+}
+
+/// Takes a run's open park, refused unless its id is `park`. Shared by the
+/// `Answered` and `Resumed` arms of [`apply`].
+fn take_open_park(state: &mut RunState, park: &str) -> Result<OpenPark, String> {
+    let open = state
+        .open_park
+        .take()
+        .ok_or_else(|| format!("answer names park {park}, but no park is open"))?;
+    if open.park != park {
+        return Err(format!(
+            "answer names park {park}, but park {} is open",
+            open.park
+        ));
+    }
+    Ok(open)
 }
 
 fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
@@ -237,6 +261,15 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             state.total_cost += cost_usd;
             state.outcomes.insert(step.clone(), result.clone());
             state.last_result = Some((open, result.clone()));
+            if !matches!(
+                result,
+                OutcomeResult::Park {
+                    gate: ParkGate::Quota | ParkGate::Infra,
+                    ..
+                }
+            ) {
+                state.auto_resumes = 0;
+            }
             if let OutcomeResult::Drafted { phase_id, .. } = result {
                 state.phase_id = Some(phase_id.clone());
             }
@@ -247,7 +280,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             detail,
             resume,
             budget,
-            ..
+            ts,
         } => {
             if state.open_park.is_some() {
                 return Err("parked while already parked".to_string());
@@ -258,37 +291,26 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 detail: detail.clone(),
                 resume: resume.clone(),
                 budget: *budget,
+                since: *ts,
             });
             state.resumed = None;
         }
         LedgerRecord::Answered {
             park, answer, note, ..
         } => {
-            let open = state
-                .open_park
-                .take()
-                .ok_or_else(|| "answer names no open park".to_string())?;
-            if open.park != *park {
+            let open = take_open_park(state, park)?;
+            apply_answer(state, open, *answer, note.clone());
+        }
+        LedgerRecord::Resumed { park, .. } => {
+            let open = take_open_park(state, park)?;
+            if !matches!(open.gate, ParkGate::Quota | ParkGate::Infra) {
                 return Err(format!(
-                    "answer names park {park}, but park {} is open",
-                    open.park
+                    "park {} has gate {:?}, which never resumes itself",
+                    open.park, open.gate
                 ));
             }
-            match answer {
-                AnswerKind::Approve => {
-                    match open.budget {
-                        Some(BudgetKind::Assists) => state.assists = 0,
-                        Some(BudgetKind::CostCap) => state.cap_approvals += 1,
-                        None => {}
-                    }
-                    state.resumed = Some(open.resume.clone());
-                }
-                AnswerKind::Reject => {
-                    state.reject_pending = true;
-                    state.pending_note = note.clone();
-                }
-                AnswerKind::Stop => state.stop_requested = true,
-            }
+            state.resumed = Some(open.resume.clone());
+            state.auto_resumes += 1;
         }
         LedgerRecord::RunFinished { .. } => {
             state.finished = true;
@@ -296,6 +318,28 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Applies a person's answer to the taken park: approve redrives the
+/// recorded resume (resetting the budget it names), reject queues the
+/// note, stop requests the stop. Either way the self-resume streak ends.
+fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: Option<String>) {
+    match answer {
+        AnswerKind::Approve => {
+            match open.budget {
+                Some(BudgetKind::Assists) => state.assists = 0,
+                Some(BudgetKind::CostCap) => state.cap_approvals += 1,
+                None => {}
+            }
+            state.resumed = Some(open.resume.clone());
+        }
+        AnswerKind::Reject => {
+            state.reject_pending = true;
+            state.pending_note = note;
+        }
+        AnswerKind::Stop => state.stop_requested = true,
+    }
+    state.auto_resumes = 0;
 }
 
 fn is_assist_trigger(result: &OutcomeResult) -> bool {
@@ -463,4 +507,25 @@ fn kind_name(kind: StepKind) -> &'static str {
         StepKind::Review => "review",
         StepKind::Escalate => "escalate",
     }
+}
+
+/// The first backoff step: a quota or infra park resumes itself after this.
+const AUTO_RESUME_BASE_SECS: u64 = 60;
+/// The backoff's ceiling.
+const AUTO_RESUME_MAX_SECS: u64 = 3600;
+
+/// The delay before a quota or infra park resumes itself: `60 s × 2^auto_resumes`,
+/// capped at an hour. `None` when the open park never resumes itself. The
+/// doubling saturates instead of overflowing.
+pub fn auto_resume_delay(state: &RunState) -> Option<std::time::Duration> {
+    let open = state.open_park.as_ref()?;
+    if !matches!(open.gate, ParkGate::Quota | ParkGate::Infra) {
+        return None;
+    }
+    let delay = AUTO_RESUME_BASE_SECS
+        .checked_shl(state.auto_resumes)
+        .unwrap_or(AUTO_RESUME_MAX_SECS);
+    Some(std::time::Duration::from_secs(
+        delay.min(AUTO_RESUME_MAX_SECS),
+    ))
 }

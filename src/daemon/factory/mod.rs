@@ -17,7 +17,7 @@ use crate::bus::Notice;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
-use crate::factory::state::{Limits, RunState, fold};
+use crate::factory::state::{Limits, RunState, auto_resume_delay, fold};
 use crate::factory::workspace::{create_run_worktree, remove_worktree, run_worktree_path};
 use crate::factory::{RunId, factory_root, ledger_path, read_ledger};
 use crate::util::UnpoisonExt;
@@ -118,6 +118,11 @@ impl FactoryRuns {
     /// The ledger root, for the control functions.
     pub(crate) fn ledger_root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the daemon is shutting down: no run starts or resumes.
+    pub fn shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// The live map's lock, for the control functions' rechecks. The guard
@@ -268,34 +273,51 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
     }
     let task = tokio::spawn(async move {
         let end = drive(&path, &limits, runner.as_ref(), &task_ctl).await;
-        let notice = match end {
-            Err(e) => Some(notices::error_notice(&task_key, &e)),
-            Ok(DriveEnd::Parked { park, gate }) => {
-                let detail = open_park_detail(&path).unwrap_or_default();
-                Some(notices::park_notice(&task_key, &park, gate, &detail))
-            }
-            Ok(DriveEnd::Finished(reason)) => Some(notices::finished_notice(&task_key, reason)),
-            Ok(DriveEnd::Stopped) => {
-                // A person's stop finishes the run, so a restart never
-                // resumes it; a shutdown stop leaves the ledger untouched.
-                if task_finish.load(Ordering::SeqCst) {
-                    if let Err(e) = append(
-                        &path,
-                        &LedgerRecord::RunFinished {
-                            ts: chrono::Utc::now(),
-                            reason: FinishReason::Stopped,
-                        },
-                    ) {
-                        log::warn!("cannot append run_finished to {}: {e}", path.display());
-                        None
-                    } else {
-                        Some(notices::finished_notice(&task_key, FinishReason::Stopped))
+        let mut arm = None;
+        let notice =
+            match end {
+                Err(e) => Some(notices::error_notice(&task_key, &e)),
+                Ok(DriveEnd::Parked { park, gate }) => {
+                    let folded = read_ledger(&path).ok().and_then(|r| fold(&r).ok());
+                    let open = folded.as_ref().and_then(|s| s.open_park.as_ref());
+                    let detail = open.map_or_else(String::new, |p| p.detail.clone());
+                    let delay = folded.as_ref().and_then(auto_resume_delay);
+                    // Only the streak's first park reaches the chat; a later
+                    // one is an informational retry notice.
+                    let notice =
+                        match (folded.as_ref(), delay.as_ref()) {
+                            (Some(s), Some(d)) if s.auto_resumes > 0 => Some(
+                                notices::retry_notice(&task_key, &park, gate, &detail, d.as_secs()),
+                            ),
+                            _ => Some(notices::park_notice(&task_key, &park, gate, &detail)),
+                        };
+                    if let (Some(d), Some(since)) = (delay, open.map(|p| p.since)) {
+                        arm = Some((park.clone(), since, d));
                     }
-                } else {
-                    None
+                    notice
                 }
-            }
-        };
+                Ok(DriveEnd::Finished(reason)) => Some(notices::finished_notice(&task_key, reason)),
+                Ok(DriveEnd::Stopped) => {
+                    // A person's stop finishes the run, so a restart never
+                    // resumes it; a shutdown stop leaves the ledger untouched.
+                    if task_finish.load(Ordering::SeqCst) {
+                        if let Err(e) = append(
+                            &path,
+                            &LedgerRecord::RunFinished {
+                                ts: chrono::Utc::now(),
+                                reason: FinishReason::Stopped,
+                            },
+                        ) {
+                            log::warn!("cannot append run_finished to {}: {e}", path.display());
+                            None
+                        } else {
+                            Some(notices::finished_notice(&task_key, FinishReason::Stopped))
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
         task_state
             .factory
             .live
@@ -304,6 +326,9 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
             .remove(&task_key);
         if let Some(notice) = notice {
             publish(&task_state, notice);
+        }
+        if let Some((park, since, delay)) = arm {
+            arm_resume_timer(&task_state, task_key, park, since, delay);
         }
         resume_eligible(&task_state);
     });
@@ -322,10 +347,82 @@ fn publish(state: &DaemonState, notice: Notice) {
     state.bus.publish(notice);
 }
 
-/// The detail of a ledger's open park, `None` when it has none.
-fn open_park_detail(path: &Path) -> Option<String> {
-    let records = read_ledger(path).ok()?;
-    fold(&records).ok()?.open_park.map(|p| p.detail)
+/// Arms the self-resume timer for one parked run: at `since + delay` the
+/// timer re-folds the ledger and, when the same park is still open and the
+/// daemon is not shutting down, appends `resumed` and starts the run again.
+fn arm_resume_timer(
+    state: &Arc<DaemonState>,
+    run: String,
+    park: String,
+    since: chrono::DateTime<chrono::Utc>,
+    delay: std::time::Duration,
+) {
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let wake = since
+            .signed_duration_since(chrono::Utc::now())
+            .to_std()
+            .unwrap_or_default()
+            + delay;
+        tokio::time::sleep(wake).await;
+        fire_resume_timer(&state, &run, &park);
+    });
+}
+
+/// The timer's body: fold the ledger again, and resume only when the same
+/// park is still open. A person's answer or stop closes the park (or
+/// replaces it with another id), and either wins over the timer.
+fn fire_resume_timer(state: &Arc<DaemonState>, run: &str, park: &str) {
+    let runs = &state.factory;
+    if runs.shutting_down() || runs.is_live(run) {
+        return;
+    }
+    let id = match RunId::parse(run) {
+        Ok(id) => id,
+        Err(_) => return,
+    };
+    let path = ledger_path(runs.ledger_root(), &id);
+    let records = match read_ledger(&path) {
+        Ok(records) => records,
+        Err(_) => return,
+    };
+    let folded = match fold(&records) {
+        Ok(folded) => folded,
+        Err(_) => return,
+    };
+    match folded.open_park {
+        Some(open) if open.park == park && auto_resume_delay(&folded).is_some() => {}
+        _ => return,
+    }
+    if append(
+        &path,
+        &LedgerRecord::Resumed {
+            ts: chrono::Utc::now(),
+            park: park.to_string(),
+        },
+    )
+    .is_err()
+    {
+        return;
+    }
+    resume_eligible(state);
+}
+
+/// Arms a timer for every parked run whose delay is `Some`, at `park ts +
+/// delay`. A time already past fires at once. Startup calls it right after
+/// `resume_eligible`.
+pub fn arm_parked(state: &Arc<DaemonState>) {
+    for (id, folded) in state.factory.scan() {
+        if let (Some(open), Some(delay)) = (&folded.open_park, auto_resume_delay(&folded)) {
+            arm_resume_timer(
+                state,
+                id.as_str().to_string(),
+                open.park.clone(),
+                open.since,
+                delay,
+            );
+        }
+    }
 }
 
 fn git_head(repo: &Path) -> Result<String, String> {
@@ -401,3 +498,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "resume_tests.rs"]
+mod resume_tests;

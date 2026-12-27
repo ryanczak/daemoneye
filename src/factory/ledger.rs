@@ -203,6 +203,10 @@ pub enum LedgerRecord {
         answer: AnswerKind,
         note: Option<String>,
     },
+    Resumed {
+        ts: DateTime<Utc>,
+        park: String,
+    },
     RunFinished {
         ts: DateTime<Utc>,
         reason: FinishReason,
@@ -217,6 +221,7 @@ impl LedgerRecord {
             | LedgerRecord::StepOutcome { ts, .. }
             | LedgerRecord::Parked { ts, .. }
             | LedgerRecord::Answered { ts, .. }
+            | LedgerRecord::Resumed { ts, .. }
             | LedgerRecord::RunFinished { ts, .. } => *ts,
         }
     }

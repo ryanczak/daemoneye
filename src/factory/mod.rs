@@ -15,4 +15,4 @@ pub use ledger::{
     RunId, StepKind, append, factory_root, ledger_path, read_ledger, run_dir,
 };
 pub use placement::{Held, Placement, SandboxLimits, place, place_executor};
-pub use state::{Action, BudgetKind, Limits, RunState, StepRef};
+pub use state::{Action, BudgetKind, Limits, RunState, StepRef, auto_resume_delay};

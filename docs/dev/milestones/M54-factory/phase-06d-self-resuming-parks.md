@@ -128,3 +128,90 @@ Run `cargo build` after each step. The compiler names every exhaustive `match` o
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 16:55 (progress)
+
+Work has begun on the self-resuming parks: the `Resumed` ledger record and its fold arm, `auto_resume_delay`, the `factory_retry` notice, the arming timer in the daemon's run task and `arm_parked` at startup, plus the six fixed tests. Order per the spec's scoping hints; `cargo build` after each step.
+
+### Update — 2026-12-27 17:10 (end-to-end verification)
+
+Two production mutations, each restored and re-shown green. All four gates
+run clean afterwards (tails below).
+
+**Mutation 1 — the timer not checking that the park is still open.** Removed
+the `match folded.open_park { Some(open) if open.park == park && … }`
+guard from `fire_resume_timer` in `src/daemon/factory/mod.rs`:
+
+```
+test daemon::factory::resume_tests::a_person_answer_beats_the_timer FAILED
+thread 'a_person_answer_beats_the_timer' panicked at src/daemon/factory/resume_tests.rs:196:5:
+assertion `left == right` failed: the person's stop finished the run: ["run_started", "parked", "answered", "run_finished", "resumed"]
+  left: Some("resumed")
+ right: Some("run_finished")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5255 filtered out
+```
+
+Restored the guard:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5255 filtered out
+```
+
+**Mutation 2 — the delay without its cap.** Dropped the
+`.min(AUTO_RESUME_MAX_SECS)` from `auto_resume_delay` in
+`src/factory/state.rs`:
+
+```
+test factory::state::tests::the_backoff_doubles_to_an_hour FAILED
+thread 'the_backoff_doubles_to_an_hour' panicked at src/factory/state_tests.rs:954:9:
+assertion `left == right` failed: 6 resumes cap at an hour
+  left: Some(3840s)
+ right: Some(3600s)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5255 filtered out
+```
+
+Restored the cap:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5255 filtered out
+```
+
+**Gate tails** (after both mutations were restored):
+
+```
+cargo fmt --all           → no output (clean)
+cargo build               → Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.22s
+cargo clippy --all-targets --all-features -- -D warnings
+                          → Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.32s
+cargo test:
+test result: ok. 5246 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 266.16s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.05s
+test result: ok. 44 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.28s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.86s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Acceptance-criterion greps:**
+
+```
+$ grep -c 'Resumed' src/factory/ledger.rs
+2
+$ grep -c 'arm_parked' src/daemon/startup.rs
+1
+$ grep -rhoE 'fn (a_resumed_record_reopens_a_quota_or_infra_park_only|auto_resumes_resets_on_progress_and_on_an_answer|the_backoff_doubles_to_an_hour|a_quota_park_resumes_itself_after_the_backoff|a_person_answer_beats_the_timer|a_retry_notice_is_not_routed_by_default)\b' src | sort -u | wc -l
+6
+$ git diff --stat -- tests/hygiene_allowlist.txt
+(no output — unchanged)
+```

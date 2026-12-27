@@ -78,3 +78,37 @@ fn an_error_notice_masks_and_cuts_the_error() {
         cut_error.chars().count()
     );
 }
+
+#[test]
+fn a_retry_notice_is_not_routed_by_default() {
+    let n = retry_notice(
+        "20261227-1200-abcd",
+        "park-2",
+        ParkGate::Quota,
+        "rate limited\nsee backoff",
+        120,
+    );
+    assert_eq!(n.severity, Severity::Info, "severity");
+    assert_eq!(n.source, Source::Factory, "source");
+    assert_eq!(n.name, "factory_retry", "name");
+    assert_eq!(
+        n.title, "[Factory] 20261227-1200-abcd retrying (quota) in 120 s: rate limited",
+        "the title cuts the detail's first line to 120"
+    );
+    assert_eq!(
+        n.labels.get("run").map(String::as_str),
+        Some("20261227-1200-abcd")
+    );
+    assert_eq!(n.labels.get("park").map(String::as_str), Some("park-2"));
+    assert_eq!(n.labels.get("gate").map(String::as_str), Some("quota"));
+
+    let routes = crate::daemon::notice_sinks::default_routes(Severity::Warning);
+    assert!(
+        !crate::daemon::notice_sinks::routes_match(&routes.history, &n),
+        "the history sink does not take a retry notice"
+    );
+    assert!(
+        !crate::daemon::notice_sinks::routes_match(&routes.chat_notice, &n),
+        "the chat-notice sink does not take a retry notice"
+    );
+}
