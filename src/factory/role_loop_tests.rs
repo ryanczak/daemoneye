@@ -541,3 +541,37 @@ fn old_tool_output_is_elided_over_the_cap() {
         "a history with nothing elidable is unchanged"
     );
 }
+
+#[test]
+fn an_oversized_brief_alone_is_left_as_it_is() {
+    let brief = Message {
+        role: "user".to_string(),
+        content: "b".repeat(700_000),
+        tool_calls: None,
+        tool_results: None,
+        turn: Some(1),
+    };
+    let mut alone = vec![brief.clone()];
+    compact_history(&mut alone, 600_000);
+    assert_eq!(alone.len(), 1);
+    assert_eq!(
+        alone[0].content.len(),
+        700_000,
+        "a lone brief is left as it is"
+    );
+    let remind = Message {
+        role: "user".to_string(),
+        content: "Call the `submit_review` tool with your result to end this step.".to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    };
+    let mut two = vec![brief, remind.clone()];
+    compact_history(&mut two, 600_000);
+    assert_eq!(two.len(), 2);
+    assert_eq!(two[0].content.len(), 700_000, "the brief is never touched");
+    assert_eq!(
+        two[1].content, remind.content,
+        "the reminder is left as it is"
+    );
+}

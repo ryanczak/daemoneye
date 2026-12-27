@@ -456,8 +456,11 @@ fn history_bytes(history: &[Message]) -> usize {
 pub(crate) fn compact_history(history: &mut [Message], cap: usize) {
     while history_bytes(history) > cap {
         let last = history.len().saturating_sub(2);
+        let Some(window) = history.get_mut(1..last) else {
+            break;
+        };
         let mut elided = false;
-        for m in history[1..last].iter_mut() {
+        for m in window.iter_mut() {
             let Some(results) = &mut m.tool_results else {
                 continue;
             };
