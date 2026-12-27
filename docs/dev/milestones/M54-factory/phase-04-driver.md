@@ -1,7 +1,7 @@
 # Phase 04: driver
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** done
 **Depends on:** 03
 **Estimated diff:** ~500 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -132,3 +132,47 @@ Make your first edit by turn 10: create `placement.rs` with `place`, `place_exec
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Takeover — 2026-12-27
+
+The dispatch ended `hard_fail` (`NoProgressStall`, 100 read-only turns, 221 turns in all). The tree held the driver, placement, `Owner::Factory` and eight of the nine tests. The architect took it over. Commit 996e571e.
+
+- **The stall:** the fake runner returned the same scripted result for every step of a kind. `a_run_drives_to_the_boundary_park` drafted phase after phase and never ended, and the crash tests expected `Finished` from a run with no script for its gates. Scripted results are now used once, in order, per kind. The boundary and crash tests script a whole phase ending in `milestone_complete`. The crash tests check that the crashed runner ran the draft and the dispatch once each, and that there is exactly one intent for `p01-dispatch-1`.
+- **`StepReport`** loses its `step` field. The outcome is written under the intent's step, so a runner cannot name another one (spec: `StepReport { cost_usd, result }`). The unused `run_dir_for` is removed.
+- **`a_factory_owner_round_trips_and_drives_only_its_own`** is added in `registry_tests.rs`.
+- **`src/shell/registry.rs`** grew past its allowlisted 863 lines (868). The `Owner` doc comments were tightened back to 863 rather than raising the count.
+
+Mutations, each restored afterwards:
+
+```
+Reconcile writes a fresh intent before reconciling:
+  a_crash_mid_step_is_reconciled_without_rerunning_finished_steps  test result: FAILED. 0 passed; 1 failed
+  restored                                                          test result: ok. 1 passed; 0 failed
+the torn-tail repair removed:
+  a_torn_tail_is_repaired_before_appending                          test result: FAILED. 0 passed; 1 failed
+  restored                                                          test result: ok. 1 passed; 0 failed
+```
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: exit 0, lib `test result: ok. 5205 passed; 0 failed; 10 ignored`, every suite ok (`hygiene` `16 passed`).
+
+Acceptance:
+- both files exist;
+- the name grep prints 9;
+- `"factory"` is in `registry.rs`;
+- the forbidden-import grep prints nothing.
+
+Leak check: `find ~/.daemoneye -newer m54-04.marker -not -path '*/var/*'` printed nothing, and `~/.daemoneye/var/factory` does not exist.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** none (one hard_fail, taken over)
+- **Executor:** GLM-5.3-Flash (driver, placement, owner); Claude Code (direct) for the fake runner, the owner test and the cap
+- **Scope deviations:** none
+- **Calibration:**
+  - A spec that has a fake runner script results should say "each scripted result is used once". Otherwise a loop under test never terminates, and GLM reads the hang as slowness.
+  - A phase that grows an allowlisted file should state that file's headroom.
