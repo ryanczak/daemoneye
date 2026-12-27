@@ -1,0 +1,31 @@
+[
+  {
+    "role": "user",
+    "content": "First work out, step by step, which of 391, 397 and 403 is prime. Then call list_shells once. Then reply with the prime and the word done."
+  },
+  {
+    "type": "reasoning",
+    "id": "rs_06f19fc6c51fc3cf016b30686c8f2087d0a096e1b7f22d4eab",
+    "summary": [
+      {
+        "type": "summary_text",
+        "text": "**Checking prime numbers**\n\nI'm verifying if 397 is a prime number by checking divisibility against smaller primes. It appears to be prime since I couldn't find any factors among them."
+      }
+    ],
+    "content": [],
+    "encrypted_content": "gAAAAA-fixture-placeholder"
+  },
+  {
+    "type": "function_call",
+    "id": "fc_06f19fc6c51fc3cf016b30686e68f087d08b871c4a880dc4c7",
+    "call_id": "call_f0d9645c2048491eab0887dc8ca2a7eb",
+    "name": "list_shells",
+    "arguments": "{}",
+    "status": "completed"
+  },
+  {
+    "type": "function_call_output",
+    "call_id": "call_f0d9645c2048491eab0887dc8ca2a7eb",
+    "output": "s0 (idle)"
+  }
+]
