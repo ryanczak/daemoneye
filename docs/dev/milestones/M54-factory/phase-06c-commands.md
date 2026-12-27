@@ -1,7 +1,7 @@
 # Phase 06c: commands
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
