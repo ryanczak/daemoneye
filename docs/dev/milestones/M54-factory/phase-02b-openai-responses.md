@@ -1,7 +1,7 @@
 # Phase 02b: openai-responses
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: [bug-02b-1](bugs/bug-02b-1.md))
 **Depends on:** 01 (spike)
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -132,6 +132,7 @@ The fixtures are already in the tree; do not edit them. You have 1200 turns. Mak
 - [ ] `grep -rhoE 'fn (the_responses_stream_emits_the_tool_call_and_its_reasoning|the_responses_stream_streams_the_answer_text|a_tool_call_without_reasoning_has_no_signature|the_history_round_trips_into_responses_input|responses_usage_splits_cached_and_written_input|an_incomplete_response_says_why|a_failed_response_ends_with_its_error|the_responses_body_is_stateless_and_flat|only_api_openai_com_uses_responses|an_openai_signature_is_not_sent_as_thinking|an_openai_signature_is_not_sent_to_gemini)\b' src/ai/backends | sort -u | wc -l` prints 11.
 - [ ] `git diff --stat b38575bb HEAD -- tests/fixtures/openai` prints nothing (the fixtures are unchanged since they were committed with this phase doc).
 - [ ] All four gates pass.
+- [ ] `grep -c 'fn an_incomplete_response_for_another_reason_names_it' src/ai/backends/openai_responses_tests.rs` prints 1, and the test passes: a `response.incomplete` frame with reason `max_messages` sends exactly one `AiEvent::Notice` containing `max_messages` and takes the usage (bug-02b-1). The Update Log shows the mutation (the fallback arm sending no notice again fails the test) as `test result:` lines.
 - [ ] **Live check, at review (Claude Code; billed, about $1).** Use a throwaway `HOME` whose `[models.default]` is `[models.openai]`'s entry (`gpt-6.3-astra`, key by `{ file = … }` reference, its prices).
   - One `daemoneye ask --raw` that makes the model call one read-only tool completes, with two model calls and their `ai_cost` events. This failed with a 400 in the spike.
   - A request that makes the model reason before its tool call completes too. The run log shows the second call accepted the replayed reasoning item.
@@ -317,3 +318,37 @@ kill: (-427771): No such process
 **Commit:** f98f6612c670d3f86cb881d89e1b2192cd3536ac
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced: bug-02b-1)
+
+Reviewer re-run, on `b58f0208`:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: lib 5144 passed, 0 failed, 10 ignored; every suite ok.
+- The three acceptance commands print `present`, 11, and nothing.
+- No `unwrap`, `expect`, `#[allow]` or TODO in production code.
+
+The Update Log had no mutation output; it was claimed only in the completion summary. The reviewer reproduced all three:
+
+```
+reasoning not attached       -> the_responses_stream_emits_the_tool_call_and_its_reasoning: test result: FAILED. 0 passed; 1 failed
+strict left out of the tools -> the_responses_body_is_stateless_and_flat: test result: FAILED. 0 passed; 1 failed (left: Null, right: false)
+Anthropic guard removed      -> an_openai_signature_is_not_sent_as_thinking: test result: FAILED. 0 passed; 1 failed
+each restored                -> test result: ok. 1 passed; 0 failed
+```
+
+**Live check** (throwaway HOME, `[models.default]` = `gpt-6.3-astra`, the key by file reference). Two `daemoneye ask --raw` runs, each with one `list_shells` call. Both completed, with two model calls and two `ai_cost` events each. In the spike, this request failed with a 400.
+
+| Run | Call | Uncached input | Cache write | Cache read | Output | Cost |
+|---|---|---|---|---|---|---|
+| list_shells, then done | 1 | 4,867 | 11,829 | 0 | 34 | $0.1586 |
+| | 2 | 4,867 | 70 | 11,829 | 5 | $0.0446 |
+| prime check, then list_shells | 1 | 4,867 | 2,050 | 9,809 | 87 | $0.0668 |
+| | 2 | 4,867 | 74 | 11,859 | 6 | $0.0447 |
+
+- **Reasoning replay was not exercised live.** The phase sends no `reasoning` field, and at the model's default no reasoning item comes back. The run logs hold no `openai_reasoning` signature. The replay is covered by the 2026-12-27 probe (the API accepted `round-trip-input.json`) and by `the_history_round_trips_into_responses_input`, which reproduces that input item for item.
+- Every call reported exactly 4,867 uncached input tokens. This is what the API reported; it is worth a second look when the cost cap is measured.
+- **Real HOME.** `~/.daemoneye` changed during the run: config backups, memories, a binary reinstall. Those came from the PE's own daemon (pid 165315, started 12:23) and chat. The executor's session log names no `~/.daemoneye` path, so these are not a leak. No file changed during the live check, and no process was left under the throwaway HOME.
+
+**Bounced** for [bug-02b-1](bugs/bug-02b-1.md) (minor). A `response.incomplete` frame with a reason other than `max_output_tokens` or `content_filter` sends no notice. The Spec's "any other reason: a notice naming it" is not implemented.
