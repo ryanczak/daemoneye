@@ -33,7 +33,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 06c commands, to be drafted.
+**Active phase:** M54 phase 06c commands
+([`phase-06c-commands.md`](milestones/M54-factory/phase-06c-commands.md)), drafted 2026-12-27.
 M54 phase 06b run-control
 ([`phase-06b-run-control.md`](milestones/M54-factory/phase-06b-run-control.md))
 done 2026-12-27, escalated (a near-done stall, then a takeover).
