@@ -962,3 +962,19 @@ fn the_backoff_doubles_to_an_hour() {
     let no_park = fold(&[run_started()]).expect("fold");
     assert_eq!(auto_resume_delay(&no_park), None, "no park, no delay");
 }
+
+#[test]
+fn the_backoff_never_wraps_to_zero() {
+    let parked = fold(&[run_started(), quota_parked("park-1", ParkGate::Quota)]).expect("fold");
+    for resumes in (6u32..=128).chain([u32::MAX]) {
+        let state = RunState {
+            auto_resumes: resumes,
+            ..parked.clone()
+        };
+        assert_eq!(
+            auto_resume_delay(&state),
+            Some(std::time::Duration::from_secs(3600)),
+            "{resumes} resumes stay at the one-hour cap"
+        );
+    }
+}

@@ -522,10 +522,11 @@ pub fn auto_resume_delay(state: &RunState) -> Option<std::time::Duration> {
     if !matches!(open.gate, ParkGate::Quota | ParkGate::Infra) {
         return None;
     }
-    let delay = AUTO_RESUME_BASE_SECS
+    // `checked_shl` checks only the shift, not the value, so the factor
+    // is shifted alone and the product checked: any overflow is the cap.
+    let delay = 1u64
         .checked_shl(state.auto_resumes)
-        .unwrap_or(AUTO_RESUME_MAX_SECS);
-    Some(std::time::Duration::from_secs(
-        delay.min(AUTO_RESUME_MAX_SECS),
-    ))
+        .and_then(|factor| AUTO_RESUME_BASE_SECS.checked_mul(factor))
+        .map_or(AUTO_RESUME_MAX_SECS, |d| d.min(AUTO_RESUME_MAX_SECS));
+    Some(std::time::Duration::from_secs(delay))
 }

@@ -278,7 +278,13 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
             match end {
                 Err(e) => Some(notices::error_notice(&task_key, &e)),
                 Ok(DriveEnd::Parked { park, gate }) => {
-                    let folded = read_ledger(&path).ok().and_then(|r| fold(&r).ok());
+                    let folded = match read_ledger(&path).and_then(|r| fold(&r)) {
+                        Ok(folded) => Some(folded),
+                        Err(e) => {
+                            log::warn!("parked run {task_key}: no self-resume armed: {e}");
+                            None
+                        }
+                    };
                     let open = folded.as_ref().and_then(|s| s.open_park.as_ref());
                     let detail = open.map_or_else(String::new, |p| p.detail.clone());
                     let delay = folded.as_ref().and_then(auto_resume_delay);
@@ -384,25 +390,36 @@ fn fire_resume_timer(state: &Arc<DaemonState>, run: &str, park: &str) {
     let path = ledger_path(runs.ledger_root(), &id);
     let records = match read_ledger(&path) {
         Ok(records) => records,
-        Err(_) => return,
+        Err(e) => {
+            log::warn!("run {run}: self-resume skipped: {e}");
+            return;
+        }
     };
     let folded = match fold(&records) {
         Ok(folded) => folded,
-        Err(_) => return,
+        Err(e) => {
+            log::warn!(
+                "run {run}: self-resume skipped, ledger {} does not fold: {e}",
+                path.display()
+            );
+            return;
+        }
     };
     match folded.open_park {
         Some(open) if open.park == park && auto_resume_delay(&folded).is_some() => {}
         _ => return,
     }
-    if append(
+    if let Err(e) = append(
         &path,
         &LedgerRecord::Resumed {
             ts: chrono::Utc::now(),
             park: park.to_string(),
         },
-    )
-    .is_err()
-    {
+    ) {
+        log::warn!(
+            "run {run}: self-resume skipped, cannot append resumed to {}: {e}",
+            path.display()
+        );
         return;
     }
     resume_eligible(state);
