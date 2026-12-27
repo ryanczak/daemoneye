@@ -1,7 +1,7 @@
 # Phase 06d: self-resuming parks
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced 2026-12-27: [bug-06d-1](bugs/bug-06d-1.md), the self-resume path fails silently and the backoff wraps to 0 s at 62–63 resumes)
+**Status:** done
 **Depends on:** 06b
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -375,3 +375,33 @@ Bounced for [bug-06d-1](bugs/bug-06d-1.md), which has two parts:
 2. `auto_resume_delay`'s `checked_shl` wraps to `0 s` at 62 and 63 resumes, against the spec's "must not overflow".
 
 This bounce covers only that bug's DoD. Change nothing else.
+
+### Takeover — 2026-12-27 (architect, bug-06d-1)
+
+Architect takeover of the bounce, commit `354574a3`:
+- `fire_resume_timer` logs a read, fold or append failure with `log::warn!` (the run, the error, the ledger path) before it returns.
+- The run task's `Parked` arm matches `read_ledger(..).and_then(fold)` and logs `no self-resume armed` on an error, in place of `.ok()`.
+- `auto_resume_delay` shifts `1u64` and checks the product with `checked_mul`, so any overflow gives the 3600 s cap.
+- New test `the_backoff_never_wraps_to_zero`: 6..=128 and `u32::MAX` resumes on a quota park all give `Some(3600 s)`.
+
+Mutation: today's `AUTO_RESUME_BASE_SECS.checked_shl(n).unwrap_or(MAX).min(MAX)` put back:
+```
+assertion `left == right` failed: 62 resumes stay at the one-hour cap
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5256 filtered out; finished in 0.00s
+```
+Fix restored:
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5256 filtered out; finished in 0.00s
+```
+
+Bug DoD greps: `fire_resume_timer` `log::warn!` count 3; the `.ok().and_then(|r| fold(&r).ok())` grep 0; the test-name grep 1. Allowlists unchanged since `cbddba43`.
+
+Gates: `cargo fmt --all -- --check` 0; clippy clean; `cargo test` exit 0, lib `test result: ok. 5247 passed; 0 failed; 10 ignored`, every other suite ok with no failures.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06d-1, taken over by the architect)
+- **Executor:** GLM-5.3-Flash (199 turns), then Claude Code (direct) for the bounce
+- **Scope deviations:** none
+- **Calibration:** the executor named the silent error drop as an open question in its summary and shipped it anyway. A spec that adds a fallible background path (a timer, a task) should say each failure is logged. `checked_shl` is not an overflow check on the value; a spec asking for an overflow-safe doubling should name a test across the wrap point (62–64), not only the cap and `u32::MAX`.

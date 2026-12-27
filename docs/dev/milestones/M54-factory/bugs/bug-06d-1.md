@@ -1,7 +1,7 @@
 # Bug 1 on phase-06d: the self-resume path fails silently, and the backoff wraps to 0 s
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-27, `354574a3`)
 **Filed:** 2026-12-27
 
 ## What's wrong
