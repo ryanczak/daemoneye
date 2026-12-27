@@ -33,8 +33,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 02d repo-config, to be drafted
-(`.daemoneye/factory.toml`, the presets and toolchain detection). M54 phase 02c factory-section
+**Active phase:** M54 phase 02d repo-config
+([`phase-02d-repo-config.md`](milestones/M54-factory/phase-02d-repo-config.md)), drafted 2026-12-27. M54 phase 02c factory-section
 ([`phase-02c-factory-section.md`](milestones/M54-factory/phase-02c-factory-section.md))
 done 2026-12-27, approved first try after a refined re-dispatch (phase 02 split into 02c, 02d and 02e). M54 phase 02b openai-responses
 ([`phase-02b-openai-responses.md`](milestones/M54-factory/phase-02b-openai-responses.md))
