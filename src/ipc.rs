@@ -243,6 +243,32 @@ pub enum Request {
     /// The live chat rows and the runs in flight, for `top` (M52 09b1).
     /// Read-only; answered with `Response::TopState`.
     TopState,
+    /// Start a factory run for `milestone` in `repo` (M54 06b). The client
+    /// resolves `repo` to an absolute path; a relative path is refused.
+    /// Answered with `Response::FactoryStarted`, or `Response::Error`.
+    FactoryStart { repo: String, milestone: String },
+    /// Where the factory runs stand (M54 06b). With `run`, only that run;
+    /// an unknown run is refused. Answered with `Response::FactoryRuns`.
+    FactoryStatus {
+        #[serde(default)]
+        run: Option<String>,
+    },
+    /// Answer a factory run's open park (M54 06b). `answer` is `approve`,
+    /// `reject` or `stop`; any other word is refused with `Response::Error`
+    /// naming the three. Answered with `Response::FactoryDone`.
+    FactoryAnswer {
+        run: String,
+        #[serde(default)]
+        park: Option<String>,
+        answer: String,
+        #[serde(default)]
+        note: Option<String>,
+    },
+    /// Stop a factory run (M54 06b): a live run stops after its current
+    /// step, a parked or queued run finishes at once. A person's stop
+    /// finishes the run, so a restart never resumes it. Answered with
+    /// `Response::FactoryDone`.
+    FactoryStop { run: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -506,6 +532,17 @@ pub enum Response {
     },
     /// One notice streamed to a `Subscribe` connection.
     Notice { notice: crate::bus::Notice },
+    /// A factory run started (response to `Request::FactoryStart`, M54 06b).
+    /// `queued` is true when the run waits for a free slot rather than
+    /// running now.
+    FactoryStarted { run: String, queued: bool },
+    /// The factory runs (response to `Request::FactoryStatus`, M54 06b),
+    /// newest first.
+    FactoryRuns { runs: Vec<FactoryRunSummary> },
+    /// A factory control completed (response to `Request::FactoryAnswer`
+    /// and `Request::FactoryStop`, M54 06b): one sentence naming what
+    /// happened.
+    FactoryDone { message: String },
 }
 
 #[cfg(test)]

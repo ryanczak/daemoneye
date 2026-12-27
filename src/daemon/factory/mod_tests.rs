@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use super::test_support::repo;
 use super::*;
 use crate::bus::{Filter, Source};
 use crate::config::Config;
@@ -81,43 +82,6 @@ fn fixture(max_runs: usize, runner: Arc<dyn StepRunner + Send + Sync>) -> Fixtur
         _workspace: workspace,
         seen,
     }
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .output()
-        .expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// A repo with one commit, a factory.toml and `milestones/M1/README.md`.
-fn repo(parent: &Path, name: &str, with_config: bool) -> PathBuf {
-    let repo = parent.join(name);
-    std::fs::create_dir_all(repo.join("milestones/M1")).expect("mkdir");
-    std::fs::write(repo.join("milestones/M1/README.md"), "# M1\n").expect("readme");
-    if with_config {
-        std::fs::create_dir_all(repo.join(".daemoneye")).expect("mkdir");
-        std::fs::write(
-            repo.join(".daemoneye/factory.toml"),
-            "preset = \"custom\"\n\n[gates]\nformat = \"true\"\nbuild = \"true\"\nlint = \"true\"\ntest = \"true\"\n",
-        )
-        .expect("factory.toml");
-    }
-    git(&repo, &["init", "-q", "-b", "main"]);
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "first"]);
-    repo
 }
 
 async fn wait_until(what: &str, f: impl Fn() -> bool) {

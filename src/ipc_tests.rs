@@ -1592,3 +1592,128 @@ fn approvals_request_and_reply_round_trip() {
         other => panic!("wrong variant: {other:?}"),
     }
 }
+
+// ── Factory control (M54 06b) ────────────────────────────────────────────
+
+/// Every new `Request` and `Response` variant survives `serde_json` to
+/// text and back; a `FactoryStatus` JSON with no `run` field parses as
+/// `run: None`.
+#[test]
+fn factory_requests_round_trip() {
+    let start = Request::FactoryStart {
+        repo: "/repo".to_string(),
+        milestone: "milestones/M1".to_string(),
+    };
+    assert!(matches!(
+        roundtrip_req(&start),
+        Request::FactoryStart { .. }
+    ));
+
+    let status = Request::FactoryStatus { run: None };
+    assert!(
+        matches!(roundtrip_req(&status), Request::FactoryStatus { run: None }),
+        "an absent run stays None"
+    );
+    let parsed: Request = serde_json::from_str(r#"{"FactoryStatus": {}}"#).expect("parses");
+    match parsed {
+        Request::FactoryStatus { run } => assert_eq!(run, None, "no run field reads as None"),
+        other => panic!("wrong variant: {other:?}"),
+    }
+    let status_some = Request::FactoryStatus {
+        run: Some("r20261227-000000-abcd".to_string()),
+    };
+    match roundtrip_req(&status_some) {
+        Request::FactoryStatus { run } => {
+            assert_eq!(run.as_deref(), Some("r20261227-000000-abcd"));
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let answer = Request::FactoryAnswer {
+        run: "r20261227-000000-abcd".to_string(),
+        park: Some("park-1".to_string()),
+        answer: "approve".to_string(),
+        note: Some("go".to_string()),
+    };
+    match roundtrip_req(&answer) {
+        Request::FactoryAnswer {
+            run,
+            park,
+            answer,
+            note,
+        } => {
+            assert_eq!(run, "r20261227-000000-abcd");
+            assert_eq!(park.as_deref(), Some("park-1"));
+            assert_eq!(answer, "approve");
+            assert_eq!(note.as_deref(), Some("go"));
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+    let answer_no_note: Request =
+        serde_json::from_str(r#"{"FactoryAnswer": {"run": "r1", "answer": "stop"}}"#)
+            .expect("parses");
+    match answer_no_note {
+        Request::FactoryAnswer { park, note, .. } => {
+            assert_eq!(park, None, "missing park reads as None");
+            assert_eq!(note, None, "missing note reads as None");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let stop = Request::FactoryStop {
+        run: "r20261227-000000-abcd".to_string(),
+    };
+    assert!(matches!(roundtrip_req(&stop), Request::FactoryStop { .. }));
+
+    let started = Response::FactoryStarted {
+        run: "r20261227-000000-abcd".to_string(),
+        queued: true,
+    };
+    match roundtrip_resp(&started) {
+        Response::FactoryStarted { run, queued } => {
+            assert_eq!(run, "r20261227-000000-abcd");
+            assert!(queued);
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let runs = Response::FactoryRuns {
+        runs: vec![crate::ipc::FactoryRunSummary {
+            run: "r20261227-000000-abcd".to_string(),
+            repo: "/repo".to_string(),
+            milestone: "milestones/M1".to_string(),
+            branch: "factory/r20261227-000000-abcd".to_string(),
+            state_word: "parked".to_string(),
+            phase: 2,
+            phase_id: Some("p02".to_string()),
+            total_cost_usd: 1.5,
+            assists: 3,
+            park: Some("park-1".to_string()),
+            park_gate: Some("blocker".to_string()),
+            park_detail: Some("waiting".to_string()),
+        }],
+    };
+    match roundtrip_resp(&runs) {
+        Response::FactoryRuns { runs } => {
+            assert_eq!(runs.len(), 1);
+            let r = &runs[0];
+            assert_eq!(r.run, "r20261227-000000-abcd");
+            assert_eq!(r.state_word, "parked");
+            assert_eq!(r.phase, 2);
+            assert_eq!(r.total_cost_usd, 1.5);
+            assert_eq!(r.assists, 3);
+            assert_eq!(r.park.as_deref(), Some("park-1"));
+            assert_eq!(r.park_gate.as_deref(), Some("blocker"));
+            assert_eq!(r.park_detail.as_deref(), Some("waiting"));
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let done = Response::FactoryDone {
+        message: "run stopped".to_string(),
+    };
+    match roundtrip_resp(&done) {
+        Response::FactoryDone { message } => assert_eq!(message, "run stopped"),
+        other => panic!("wrong variant: {other:?}"),
+    }
+}

@@ -2,25 +2,33 @@
 //! resumes the eligible ones at startup, and stops every live run on
 //! shutdown. A run parks, finishes or fails onto the notice bus.
 
+pub mod control;
 pub mod notices;
 pub mod runner;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use crate::bus::Notice;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
+use crate::factory::ledger::{FinishReason, LedgerRecord, append};
 use crate::factory::state::{Limits, RunState, fold};
 use crate::factory::workspace::{create_run_worktree, remove_worktree, run_worktree_path};
 use crate::factory::{RunId, factory_root, ledger_path, read_ledger};
 use crate::util::UnpoisonExt;
 
 /// One live run's controls. The task handle is kept so the run's task
-/// lives as long as its entry.
-struct LiveRun {
-    ctl: Arc<DriveControl>,
+/// lives as long as its entry. `finish_on_stop` marks a person's stop:
+/// the task then appends `run_finished`, so a restart never resumes the
+/// run; a shutdown stop leaves it off, so the run stays resumable.
+pub(crate) struct LiveRun {
+    pub ctl: Arc<DriveControl>,
+    pub finish_on_stop: Arc<AtomicBool>,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -36,6 +44,9 @@ pub struct FactoryRuns {
     root: PathBuf,
     runner: Arc<dyn StepRunner + Send + Sync>,
     live: Mutex<BTreeMap<String, LiveRun>>,
+    /// Set by [`FactoryRuns::stop_all`]: the daemon is shutting down, so no
+    /// run starts or resumes in this process again.
+    shutting_down: AtomicBool,
 }
 
 impl Default for FactoryRuns {
@@ -51,6 +62,7 @@ impl FactoryRuns {
             root,
             runner,
             live: Mutex::new(BTreeMap::new()),
+            shutting_down: AtomicBool::new(false),
         }
     }
 
@@ -78,17 +90,46 @@ impl FactoryRuns {
 
     /// Sets every live run's stop flag. The shutdown path calls this before
     /// the MCP shutdown; a step in flight is not awaited, the next startup
-    /// reconciles it.
+    /// reconciles it. The *finish on stop* flag stays off, so each run is
+    /// resumable at the next startup.
     pub fn stop_all(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         for run in self.live.lock().unwrap_or_log().values() {
             run.ctl.stop();
         }
     }
 
+    /// A person's stop: sets the run's stop flag and its *finish on stop*
+    /// flag, so the task appends `run_finished` when the drive returns
+    /// `Stopped` and a restart never resumes the run. Returns `false` when
+    /// the run is not live.
+    pub fn stop_run(&self, run: &str) -> bool {
+        let mut live = self.live.lock().unwrap_or_log();
+        match live.get_mut(run) {
+            None => false,
+            Some(entry) => {
+                entry.finish_on_stop.store(true, Ordering::SeqCst);
+                entry.ctl.stop();
+                true
+            }
+        }
+    }
+
+    /// The ledger root, for the control functions.
+    pub(crate) fn ledger_root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The live map's lock, for the control functions' rechecks. The guard
+    /// must not be held across an `await`.
+    pub(crate) fn live_lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, LiveRun>> {
+        self.live.lock().unwrap_or_log()
+    }
+
     /// Every run in the root whose ledger reads and folds, with its state.
     /// A directory whose ledger cannot be read or folded is skipped and
     /// logged at `warn`; a missing root holds no runs.
-    fn scan(&self) -> Vec<(RunId, RunState)> {
+    pub(crate) fn scan(&self) -> Vec<(RunId, RunState)> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
@@ -217,8 +258,12 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
     let task_state = Arc::clone(state);
     let task_ctl = Arc::clone(&ctl);
     let task_key = key.clone();
+    let finish_on_stop = Arc::new(AtomicBool::new(false));
+    let task_finish = Arc::clone(&finish_on_stop);
     let mut live = runs.live.lock().unwrap_or_log();
-    if live.contains_key(&key) {
+    // A run never starts while the daemon shuts down: a task ending under
+    // `stop_all` must not resume its own run or a queued one.
+    if live.contains_key(&key) || runs.shutting_down.load(Ordering::SeqCst) {
         return;
     }
     let task = tokio::spawn(async move {
@@ -230,7 +275,26 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
                 Some(notices::park_notice(&task_key, &park, gate, &detail))
             }
             Ok(DriveEnd::Finished(reason)) => Some(notices::finished_notice(&task_key, reason)),
-            Ok(DriveEnd::Stopped) => None,
+            Ok(DriveEnd::Stopped) => {
+                // A person's stop finishes the run, so a restart never
+                // resumes it; a shutdown stop leaves the ledger untouched.
+                if task_finish.load(Ordering::SeqCst) {
+                    if let Err(e) = append(
+                        &path,
+                        &LedgerRecord::RunFinished {
+                            ts: chrono::Utc::now(),
+                            reason: FinishReason::Stopped,
+                        },
+                    ) {
+                        log::warn!("cannot append run_finished to {}: {e}", path.display());
+                        None
+                    } else {
+                        Some(notices::finished_notice(&task_key, FinishReason::Stopped))
+                    }
+                } else {
+                    None
+                }
+            }
         };
         task_state
             .factory
@@ -243,7 +307,14 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
         }
         resume_eligible(&task_state);
     });
-    live.insert(key, LiveRun { ctl, _task: task });
+    live.insert(
+        key,
+        LiveRun {
+            ctl,
+            finish_on_stop,
+            _task: task,
+        },
+    );
 }
 
 /// Publishes a notice; callers hold no registry lock.
@@ -281,6 +352,50 @@ fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// A git helper and a repo factory shared by the registry and control
+    /// tests (06a and 06b).
+    use std::path::{Path, PathBuf};
+
+    pub(super) fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A repo with one commit, a factory.toml and `milestones/M1/README.md`.
+    pub(super) fn repo(parent: &Path, name: &str, with_config: bool) -> PathBuf {
+        let repo = parent.join(name);
+        std::fs::create_dir_all(repo.join("milestones/M1")).expect("mkdir");
+        std::fs::write(repo.join("milestones/M1/README.md"), "# M1\n").expect("readme");
+        if with_config {
+            std::fs::create_dir_all(repo.join(".daemoneye")).expect("mkdir");
+            std::fs::write(
+                repo.join(".daemoneye/factory.toml"),
+                "preset = \"custom\"\n\n[gates]\nformat = \"true\"\nbuild = \"true\"\nlint = \"true\"\ntest = \"true\"\n",
+            )
+            .expect("factory.toml");
+        }
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        repo
+    }
 }
 
 #[cfg(test)]
