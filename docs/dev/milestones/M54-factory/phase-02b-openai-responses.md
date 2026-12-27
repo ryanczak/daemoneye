@@ -352,3 +352,36 @@ each restored                -> test result: ok. 1 passed; 0 failed
 - **Real HOME.** `~/.daemoneye` changed during the run: config backups, memories, a binary reinstall. Those came from the PE's own daemon (pid 165315, started 12:23) and chat. The executor's session log names no `~/.daemoneye` path, so these are not a leak. No file changed during the live check, and no process was left under the throwaway HOME.
 
 **Bounced** for [bug-02b-1](bugs/bug-02b-1.md) (minor). A `response.incomplete` frame with a reason other than `max_output_tokens` or `content_filter` sends no notice. The Spec's "any other reason: a notice naming it" is not implemented.
+
+### Update — 2026-12-27 03:45 (bug-02b-1 fixed)
+
+The fallback arm of the `response.incomplete` reason `match` now builds a
+notice from the reason instead of returning early: the frame still takes the
+usage, and the user gets one `AiEvent::Notice` naming any reason the API
+sends (`max_messages`, `steered`, `reasoning_deadline_exceeded`, …).
+`max_output_tokens` and `content_filter` keep their existing notices.
+
+New test `an_incomplete_response_for_another_reason_names_it` (in
+`src/ai/backends/openai_responses_tests.rs`): a `response.incomplete` frame
+with reason `max_messages` yields exactly one `AiEvent::Notice` containing
+`max_messages`, and the usage (input 2500, output 100) is taken.
+
+**Mutation evidence (bug-02b-1 definition of done, item 3):**
+
+```
+fallback arm sending no notice -> an_incomplete_response_for_another_reason_names_it
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5154 filtered out; finished in 0.00s
+restored -> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5154 filtered out; finished in 0.00s
+```
+
+`grep -c 'fn an_incomplete_response_for_another_reason_names_it'
+src/ai/backends/openai_responses_tests.rs` prints 1.
+
+**Gate tails (full run after the fix):**
+
+```
+cargo fmt --all   -> clean
+cargo build       -> Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.57s (zero warnings)
+cargo clippy --all-targets --all-features -- -D warnings -> Finished in 24.34s
+cargo test        -> lib: "test result: ok. 5145 passed; 0 failed; 10 ignored"; every suite ok (0 failed across all targets)
+```
