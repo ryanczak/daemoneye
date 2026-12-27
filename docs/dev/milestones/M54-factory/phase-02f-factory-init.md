@@ -1,7 +1,7 @@
 # Phase 02f: factory-init
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 02d, 02e
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -304,3 +304,20 @@ kill: (-883108): No such process
 **Commit:** ddafda318820a1d9bb85a7c5a680e43b4d21b849
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** none
+
+Reviewer re-run: `cargo fmt --all` left the tree clean, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finished with no warnings, and `cargo test` passed with `test result: ok. 5179 passed; 0 failed; 10 ignored` for the lib and every other suite ok. The test-name grep prints 8. The end-to-end criterion, run from `bash -c` against a scratch HOME, printed `first=0`, `1`, `second=1`, `piped=1`, `written=1`. Under `script` (a real terminal), `n` printed `Write <path>? [y/N] Nothing written.`, exited 0 and created no `.daemoneye/`; `y` printed `Wrote <path>`. Also checked by hand: no `.git` → "not a git repository"; `--preset java` lists the five; no marker → names the four files and `--preset`; `custom` with no import is refused; a bad `rexymcp.toml` refuses before the preset check; an imported command holding a control character is refused with the resolver's message, and no text is shown; a `.git` file (worktree) is accepted. The refusals run in the spec's order, and `commit_init` runs only after the plan and the prompt. The missing-docs note joins the resolved `docs_root`. `confirm` and `stdin_is_terminal` are imported from `skill.rs`, not copied. `file src/main.rs 807` has its phase-and-reason comment, and 807 is the pre-phase 800 plus the seven production lines the phase added to `main.rs`. The mutation evidence names both mutations and pins the `test result:` lines. No files under the real HOME's `~/.daemoneye` (outside `var/`) changed after the dispatch marker.
+
+Non-blocking findings, for a later phase:
+- `import_steps` treats a `rexymcp.toml` it cannot read (not UTF-8, unreadable, a directory) as absent, so `init` goes on with a new id and the preset's commands. Step 3 asks for a refusal.
+- `daemoneye factory --help` reads "… then start, watch, answer and stop (phase 06)". That is a phase number, and commands that do not exist yet, in user-facing help.
+- The executor's end-to-end entry cuts the generated file down to `...`. STANDARDS §1 asks for mechanically captured output. The reviewer's own run matches it line for line.
+- 02e's `generate_factory_toml` still writes a control character as `\u{7}`, which is not valid TOML. 02f's resolve check catches it, as the spec intended.
+- A dangling symlink at `.daemoneye/factory.toml` passes the `exists()` check, and the atomic write would replace the link.
