@@ -1,7 +1,7 @@
 # Phase 06b: run-control
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** done
 **Depends on:** 06a
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -187,3 +187,54 @@ Build after each file. You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 13:55 (started)
+
+Work begun: IPC variants first, then the flag and `stop_run` in the registry, `control.rs`, the handler, the tests.
+
+### Takeover — 2026-12-27
+
+The executor run ended `hard_fail` (`NoProgressStall`) after 460 turns, with the phase nearly done. Its tree built. 15 of its 16 `daemon::factory` tests passed, and it left a `dbg_scratch_resume` test behind. The architect took it over (commit b30b01d4).
+
+**A bug the failing test found.** A task ending under `stop_all` called `resume_eligible` and restarted its own run. A queued run could restart the same way, during shutdown. `FactoryRuns` now has a `shutting_down` flag. `stop_all` sets it, and `spawn` does nothing while it is set.
+
+**Test changes:**
+- `a_shutdown_stop_leaves_the_run_resumable` now pins the ledger at `[run_started, step_intent, step_outcome]` after the stop. It checks that nothing resumes in the stopping process, and that a **fresh state over the same root** (a restart) drives the run to its next park.
+- The status test has the live run the spec asked for: a hanging runner holds the only slot, so the queued run stays queued.
+- The live-stop test waits for the step to be in flight before it stops, and pins the whole ledger.
+- The queued-stop case runs before anything resumes, so it exercises the direct `run_finished` write, which it pins as `[run_started, run_finished]`. Before, the parked run's stop resumed the queued run first and the queued run was stopped through its park.
+- The scratch test is removed. The fixture keeps its temp dirs alive; they were dropped when the fixture returned. 06a's tests use the shared `test_support` helpers instead of their own copies.
+
+Mutations, each restored afterwards:
+
+```
+the task's Stopped arm ignores finish-on-stop:
+  a_stop_finishes_a_live_run_after_its_step     test result: FAILED. 0 passed; 1 failed
+  restored                                       test result: ok. 1 passed; 0 failed
+answer skips the park-id check:
+  an_answer_refuses_what_it_cannot_answer       test result: FAILED. 0 passed; 1 failed
+  restored                                       test result: ok. 1 passed; 0 failed
+spawn ignores shutting_down:
+  a_shutdown_stop_leaves_the_run_resumable      test result: FAILED. 0 passed; 1 failed
+  restored                                       test result: ok. 1 passed; 0 failed
+```
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: 17 suites ok, lib `test result: ok. 5233 passed; 0 failed; 10 ignored`.
+
+Acceptance (all pass):
+- Both files exist.
+- The test-name grep prints 7.
+- The `Factory*` variant grep prints 10. The harness's grep shim needs `-E` for the alternation.
+- `tests/` is unchanged.
+- Leak check: `find ~/.daemoneye -newer m54-06b.marker -not -path '*/var/*'` printed nothing. No `var/factory` exists, and no `factory/*` branch.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** none. One executor run, a near-done stall, then a takeover.
+- **Executor:** GLM-5.3-Flash (the phase); Claude Code (direct) for the shutdown guard and the test fixes.
+- **Scope deviations:** none.
+- **Calibration:** a test of "this stop leaves X resumable" must pin the ledger right after the stop, and must simulate the restart with a fresh state. Calling `resume_eligible` on the same process lets a self-restarting run pass.
