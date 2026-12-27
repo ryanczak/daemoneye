@@ -153,7 +153,7 @@
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
 | 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | done |
 | 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08: the sandbox-off path works end to end first | todo |
-| 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | in-progress |
+| 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | done |
 | 06b | commands: `daemoneye factory` start, status, answer, stop over IPC, `/factory`, the self-resuming quota and infra parks | todo |
 | 07 | role loop: the factory agent loop (long-run budgets, compaction, the result tools, role tool policies, command placement); the architect and reviewer agents | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |

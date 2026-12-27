@@ -1,7 +1,7 @@
 # Phase 06a: run-task
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** done
 **Depends on:** 04, 05a
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -190,3 +190,64 @@ The first run stopped at turn 100 with `NoProgressStall`: 100 read-only calls an
    - run `cargo build`.
 2. Then follow the edit order in Scope. Read only the file you are about to edit, plus the symbols Facts names. Do not read other phase docs, `docs/architecture.md` or the allowlists.
 3. Build after each file. A compiler error is the cheapest way to learn a signature.
+
+### Executor runs — 2026-12-27
+
+- **Run 1:** `hard_fail` (`NoProgressStall`) at turn 100, with 100 read-only calls and no edit. It was hunting for where `<home>` comes from and for every `Source` match; Facts now answers both.
+- **Run 2** (re-dispatch with a first edit fixed by turn 5): `hard_fail` (`VerifierFailurePersistent`) at turn 142. By then it had written the `Source` sites, the default route and its test, `notices.rs` and its tests, `runner.rs`, the state field, and a `mod.rs` that stayed stuck on four borrow errors (E0521, E0382). The core problem was that `spawn` took `&DaemonState` where the task needs an owned `Arc`.
+
+### Takeover — 2026-12-27
+
+The architect took the phase over from run 2's tree (commit 11192bd1).
+
+`src/daemon/factory/mod.rs` was rewritten:
+- `start`, `resume_eligible` and the spawn are free functions over `&Arc<DaemonState>`.
+- One `scan` reads every ledger. A missing root holds no runs, and an unreadable or unfoldable ledger is skipped with a `warn`.
+- The live lock is held across `tokio::spawn` and the insert, so a fast task cannot remove its entry before the entry exists.
+- A notice is published only after the task's entry is removed, never under the lock.
+- `git rev-parse` runs bounded, with `GIT_TERMINAL_PROMPT=0`.
+- An absolute milestone path is refused, as well as `..`.
+- **A parked run counts as unfinished** for the one-run-per-repo rule (run 2 skipped parked runs). Only a finished run frees the repo.
+- `stop_all` is a method; startup calls `resume_eligible` after the MCP reconcile and `stop_all` before the MCP shutdown.
+
+Smaller fixes:
+- `notices.rs` masks before it cuts, so a cut cannot split a secret past the masker. The unused `park_from_outcome` is dropped.
+- `runner.rs` loses a reference to a missing test file.
+- The driver re-export run 2 added to `src/factory/mod.rs` is dropped.
+- The status handler test's `DaemonState` literal gains `factory`.
+- `assets/memory/knowledge/config-reference.md` is re-blessed: `notifications.route[].sources` now lists `factory`.
+
+`src/daemon/factory/mod_tests.rs` holds the five registry tests. They use a parking runner (each call counted) and a hanging runner, `crate::test_home()` (the bus journals each notice), an inline bus subscriber, and a 5 s / 20 ms poll on the live map.
+
+Mutations, each restored afterwards:
+
+```
+the factory_park filter removed from the history defaults:
+  factory_parks_route_to_the_chat_by_default                        test result: FAILED. 0 passed; 1 failed
+  restored                                                           test result: ok. 1 passed; 0 failed
+resume_eligible resumes a parked run (the open_park check removed):
+  an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not    test result: FAILED. 0 passed; 1 failed
+  restored                                                           test result: ok. 1 passed; 0 failed
+```
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: 17 suites ok, lib `test result: ok. 5226 passed; 0 failed; 10 ignored`.
+
+Acceptance (all pass):
+- The three files exist.
+- The test-name grep prints 7.
+- `grep -c Factory src/bus/notice.rs` prints 2.
+- `tests/` is unchanged.
+- Leak check: `find ~/.daemoneye -newer m54-06a.marker -not -path '*/var/*'` printed nothing. No `~/.daemoneye/var/factory` exists, and no `factory/*` branch is in the real repo.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** none; two executor runs (a read stall, then borrow errors), then a takeover
+- **Executor:** GLM-5.3-Flash (runs 1 and 2); Claude Code (direct) for the registry and its tests
+- **Scope deviations:** none
+- **Calibration:**
+  - A spec that sends a value through the daemon state into a spawned task must say the state is an `Arc<DaemonState>` and that the task takes a clone. GLM cannot get out of E0521 by patching.
+  - Every `<placeholder>` in a phase doc needs its source named. An unnamed `<home>` cost run 1 its whole budget.

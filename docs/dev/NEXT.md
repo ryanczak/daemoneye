@@ -33,8 +33,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 06a run-task
-([`phase-06a-run-task.md`](milestones/M54-factory/phase-06a-run-task.md)), drafted 2026-12-27. Phase 05b, the sandbox gates, now comes after phase 08, so the host path works end to end first.
+**Active phase:** M54 phase 06b commands, to be drafted.
+M54 phase 06a run-task
+([`phase-06a-run-task.md`](milestones/M54-factory/phase-06a-run-task.md))
+done 2026-12-27, escalated (two executor runs, then a takeover). Phase 05b, the sandbox gates, now comes after phase 08, so the host path works end to end first.
 M54 phase 05a host-gates
 ([`phase-05a-host-gates.md`](milestones/M54-factory/phase-05a-host-gates.md))
 done 2026-12-27, escalated (one bounce, taken over). M54 phase 04 driver
