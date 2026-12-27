@@ -600,6 +600,8 @@ async fn run_daemon_after_lock(
     );
 
     state.mcp.reconcile(&state.config.current().mcp.servers);
+    // Factory runs neither parked nor finished pick up where they left off.
+    crate::daemon::factory::resume_eligible(&state);
 
     spawn_scheduler_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_webhook_task(Arc::clone(&shutdown), Arc::clone(&state), &startup_config).await?;
@@ -608,7 +610,9 @@ async fn run_daemon_after_lock(
     spawn_session_cleanup_task(Arc::clone(&shutdown), Arc::clone(&state), log_file);
 
     let mcp = Arc::clone(&state.mcp);
+    let factory_state = Arc::clone(&state);
     let served = bind_and_serve_ipc(state, shutdown).await;
+    factory_state.factory.stop_all();
     mcp.shutdown().await;
     served
 }

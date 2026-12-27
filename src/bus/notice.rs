@@ -32,6 +32,7 @@ pub enum Source {
     Background,
     Shell,
     Daemon,
+    Factory,
 }
 
 impl Source {
@@ -45,6 +46,7 @@ impl Source {
             Source::Background => "background",
             Source::Shell => "shell",
             Source::Daemon => "daemon",
+            Source::Factory => "factory",
         }
     }
 }

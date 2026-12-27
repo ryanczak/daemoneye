@@ -17,6 +17,7 @@ pub mod context;
 pub mod counters;
 pub mod digest;
 pub mod executor;
+pub mod factory;
 pub mod ghost;
 pub mod memory_prompt;
 

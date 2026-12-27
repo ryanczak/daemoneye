@@ -338,7 +338,7 @@ registry is not routed: it records every webhook alert at every severity.
 | `notifications.route[].min_severity` | `Severity` | none | reload |  |
 | `notifications.route[].names` | array of string | `[]` | reload |  |
 | `notifications.route[].sink` | `RouteSink` | none | reload |  |
-| `notifications.route[].sources` | array of one of `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell`, `daemon` | `[]` | reload |  |
+| `notifications.route[].sources` | array of one of `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell`, `daemon`, `factory` | `[]` | reload |  |
 | `notifications.route[].statuses` | array of one of `firing`, `resolved`, `event` | `[]` | reload |  |
 
 ## `[retention]`

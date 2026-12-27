@@ -94,7 +94,7 @@ fn notice_line(notice: &Notice) -> String {
 /// The lowercase severity names, longest last, for column padding.
 const SEVERITY_NAMES: [&str; 5] = ["debug", "info", "warning", "error", "critical"];
 /// The lowercase source names, for column padding and `--source` parsing.
-const SOURCE_NAMES: [&str; 7] = [
+const SOURCE_NAMES: [&str; 8] = [
     "webhook",
     "scheduler",
     "watchdog",
@@ -102,6 +102,7 @@ const SOURCE_NAMES: [&str; 7] = [
     "background",
     "shell",
     "daemon",
+    "factory",
 ];
 
 /// The lowercase name a [`NoticeStatus`] serialises as.
@@ -243,6 +244,8 @@ fn parse_source(s: &str) -> Option<Source> {
             "ghost" => Source::Ghost,
             "background" => Source::Background,
             "shell" => Source::Shell,
+            "daemon" => Source::Daemon,
+            "factory" => Source::Factory,
             _ => Source::Daemon,
         })
 }

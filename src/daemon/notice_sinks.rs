@@ -117,13 +117,25 @@ pub fn default_routes(threshold: Severity) -> SinkRoutes {
         sources: vec![Source::Watchdog],
         ..Filter::default()
     };
+    let factory_park = Filter {
+        sources: vec![Source::Factory],
+        names: vec!["factory_park".to_string()],
+        ..Filter::default()
+    };
     SinkRoutes {
         history: vec![
             webhook_at_or_above.clone(),
             ghost_any.clone(),
             background_any,
+            factory_park.clone(),
         ],
-        chat_notice: vec![webhook_at_or_above, ghost_any, scheduler_any, watchdog_any],
+        chat_notice: vec![
+            webhook_at_or_above,
+            ghost_any,
+            scheduler_any,
+            watchdog_any,
+            factory_park,
+        ],
         alert_registry: vec![Filter {
             sources: vec![Source::Webhook],
             statuses: vec![
@@ -1474,5 +1486,45 @@ async fn command_sink_child_sees_no_provider_keys() {
         text.trim(),
         "K=[] KEEP=[kept] JOB=[probe-job]",
         "the child must keep unrelated env, lose the keys, and see the notice's name"
+    );
+}
+
+/// The default routes send a `factory_park` notice to the history and
+/// chat-notice sinks, and nothing else from the factory source; a
+/// `Source::Factory` notice serializes as `"factory"`.
+#[test]
+fn factory_parks_route_to_the_chat_by_default() {
+    let defaults = default_routes(Severity::Warning);
+    let park = Notice::new(
+        Severity::Warning,
+        Source::Factory,
+        "factory_park",
+        "[Factory] R1 parked (infra): no runner",
+    );
+    let finished = Notice::new(
+        Severity::Info,
+        Source::Factory,
+        "factory_finished",
+        "[Factory] R1 finished",
+    );
+    assert!(
+        routes_match(&defaults.history, &park),
+        "the park reaches the history sink"
+    );
+    assert!(
+        routes_match(&defaults.chat_notice, &park),
+        "the park reaches the chat-notice sink"
+    );
+    assert!(
+        !routes_match(&defaults.history, &finished),
+        "no other factory notice reaches the history sink"
+    );
+    assert!(
+        !routes_match(&defaults.chat_notice, &finished),
+        "no other factory notice reaches the chat-notice sink"
+    );
+    assert_eq!(
+        serde_json::to_value(&park).expect("serializable")["source"],
+        "factory"
     );
 }

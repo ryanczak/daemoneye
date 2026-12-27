@@ -1,0 +1,411 @@
+//! The run registry's tests: start, refuse, queue, resume, all against a
+//! temp repo, a temp ledger root and a test runner.
+
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+
+use super::*;
+use crate::bus::{Filter, Source};
+use crate::config::Config;
+use crate::factory::driver::StepReport;
+use crate::factory::state::{Action, StepRef};
+use crate::factory::{
+    FinishReason, LedgerRecord, OutcomeResult, ParkGate, StepKind, append, ledger_path,
+};
+
+/// Parks every step as `infra`, as the daemon's runner does, and counts its calls.
+#[derive(Default)]
+struct ParkingRunner {
+    calls: Mutex<u32>,
+}
+
+#[async_trait]
+impl StepRunner for ParkingRunner {
+    async fn run(&self, _s: &RunState, _step: &StepRef, _note: Option<&str>) -> StepReport {
+        *self.calls.lock().expect("calls") += 1;
+        StepReport {
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Infra,
+                detail: "test runner parks".to_string(),
+            },
+        }
+    }
+}
+
+/// Never returns from a step, so its run stays live.
+struct HangingRunner;
+
+#[async_trait]
+impl StepRunner for HangingRunner {
+    async fn run(&self, _s: &RunState, _step: &StepRef, _note: Option<&str>) -> StepReport {
+        std::future::pending::<()>().await;
+        unreachable!("pending never resolves")
+    }
+}
+
+struct Fixture {
+    state: Arc<DaemonState>,
+    root: tempfile::TempDir,
+    _workspace: tempfile::TempDir,
+    seen: Arc<Mutex<Vec<Notice>>>,
+}
+
+fn fixture(max_runs: usize, runner: Arc<dyn StepRunner + Send + Sync>) -> Fixture {
+    let root = tempfile::tempdir().expect("root");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let mut config = Config::default();
+    config.factory.workspace_root = workspace.path().to_string_lossy().into_owned();
+    config.factory.max_concurrent_runs = max_runs;
+    let mut state = DaemonState::new_for_test(config);
+    Arc::get_mut(&mut state)
+        .expect("the only reference")
+        .factory
+        .replace(root.path().join("factory"), runner);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    state.bus.subscribe_inline(
+        "factory-test",
+        Filter {
+            sources: vec![Source::Factory],
+            ..Filter::default()
+        },
+        move |n| sink.lock().expect("seen").push(n.clone()),
+    );
+    Fixture {
+        state,
+        root,
+        _workspace: workspace,
+        seen,
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repo with one commit, a factory.toml and `milestones/M1/README.md`.
+fn repo(parent: &Path, name: &str, with_config: bool) -> PathBuf {
+    let repo = parent.join(name);
+    std::fs::create_dir_all(repo.join("milestones/M1")).expect("mkdir");
+    std::fs::write(repo.join("milestones/M1/README.md"), "# M1\n").expect("readme");
+    if with_config {
+        std::fs::create_dir_all(repo.join(".daemoneye")).expect("mkdir");
+        std::fs::write(
+            repo.join(".daemoneye/factory.toml"),
+            "preset = \"custom\"\n\n[gates]\nformat = \"true\"\nbuild = \"true\"\nlint = \"true\"\ntest = \"true\"\n",
+        )
+        .expect("factory.toml");
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    repo
+}
+
+async fn wait_until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..250 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting: {what}");
+}
+
+fn events(state: &DaemonState, run: &RunId) -> Vec<String> {
+    crate::factory::read_ledger(&ledger_path(state.factory.root(), run))
+        .expect("ledger")
+        .iter()
+        .map(|r| {
+            serde_json::to_value(r).expect("json")["event"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect()
+}
+
+fn run_of(outcome: &StartOutcome) -> RunId {
+    match outcome {
+        StartOutcome::Running(r) | StartOutcome::Queued(r) => r.clone(),
+    }
+}
+
+#[tokio::test]
+async fn a_started_run_parks_and_says_so() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let outcome = start(&fx.state, &repo, "milestones/M1").expect("start");
+    assert!(matches!(outcome, StartOutcome::Running(_)), "{outcome:?}");
+    let run = run_of(&outcome);
+    let state = Arc::clone(&fx.state);
+    let id = run.as_str().to_string();
+    wait_until("the run task ends", move || !state.factory.is_live(&id)).await;
+
+    let records =
+        crate::factory::read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
+    let kinds = events(&fx.state, &run);
+    assert_eq!(
+        kinds,
+        ["run_started", "step_intent", "step_outcome", "parked"],
+        "{kinds:?}"
+    );
+    assert!(
+        matches!(&records[1], LedgerRecord::StepIntent { step, .. } if step == "p01-draft-1"),
+        "{:?}",
+        records[1]
+    );
+    assert!(
+        matches!(
+            &records[2],
+            LedgerRecord::StepOutcome {
+                result: OutcomeResult::Park { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        records[2]
+    );
+    assert!(
+        matches!(
+            &records[3],
+            LedgerRecord::Parked {
+                gate: ParkGate::Infra,
+                ..
+            }
+        ),
+        "{:?}",
+        records[3]
+    );
+
+    let config = fx.state.config.current();
+    let worktree = run_worktree_path(
+        &config
+            .factory
+            .workspace_root_against(Path::new("/nonexistent")),
+        &std::fs::canonicalize(&repo).expect("canonical"),
+        run.as_str(),
+    );
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&worktree)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .expect("git runs");
+    assert_eq!(
+        String::from_utf8_lossy(&head.stdout).trim(),
+        format!("factory/{}", run.as_str()),
+        "the worktree is on the run's branch"
+    );
+
+    let seen = fx.seen.lock().expect("seen");
+    let names: Vec<&str> = seen.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, ["factory_started", "factory_park"], "{names:?}");
+    assert_eq!(
+        seen[1].labels.get("gate").map(String::as_str),
+        Some("infra")
+    );
+    assert!(
+        seen[1].title.contains("test runner parks"),
+        "{}",
+        seen[1].title
+    );
+}
+
+#[tokio::test]
+async fn start_refuses_what_it_cannot_run() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let bare = repo(repos.path(), "bare", false);
+    let good = repo(repos.path(), "good", true);
+
+    let err = start(&fx.state, &bare, "milestones/M1").expect_err("no factory.toml");
+    assert!(err.contains("daemoneye factory init"), "{err}");
+    let err = start(&fx.state, &good, "milestones/M2").expect_err("no README");
+    assert!(err.contains("README"), "{err}");
+    let err = start(&fx.state, &good, "milestones/../milestones/M1").expect_err("..");
+    assert!(err.contains(".."), "{err}");
+    let err = start(&fx.state, &good, "/etc").expect_err("absolute");
+    assert!(err.contains("inside the repo"), "{err}");
+
+    assert!(
+        !fx.root.path().join("factory").exists(),
+        "a refusal writes no ledger"
+    );
+    assert!(
+        fx.seen.lock().expect("seen").is_empty(),
+        "a refusal publishes nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_second_run_on_the_same_repo_is_refused() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(2, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let first = start(&fx.state, &repo, "milestones/M1").expect("first start");
+    assert!(matches!(first, StartOutcome::Running(_)), "{first:?}");
+    let err = start(&fx.state, &repo, "milestones/M1").expect_err("second start");
+    assert!(err.contains("unfinished run"), "{err}");
+    assert!(
+        err.contains(run_of(&first).as_str()),
+        "names the run: {err}"
+    );
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn runs_past_the_cap_queue_and_start_when_a_slot_frees() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let a = repo(repos.path(), "a", true);
+    let b = repo(repos.path(), "b", true);
+    let first = start(&fx.state, &a, "milestones/M1").expect("first");
+    let second = start(&fx.state, &b, "milestones/M1").expect("second");
+    assert!(matches!(first, StartOutcome::Running(_)), "{first:?}");
+    assert!(matches!(second, StartOutcome::Queued(_)), "{second:?}");
+    let queued = run_of(&second);
+    assert_eq!(
+        events(&fx.state, &queued),
+        ["run_started"],
+        "the queued run waits"
+    );
+
+    let state = Arc::clone(&fx.state);
+    let q = queued.clone();
+    wait_until("the queued run parks", move || {
+        events(&state, &q).len() >= 4
+    })
+    .await;
+    let kinds = events(&fx.state, &queued);
+    assert_eq!(
+        kinds[1], "step_intent",
+        "the queued run gained its first intent: {kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not() {
+    let (_guard, _home) = crate::test_home();
+    let runner = Arc::new(ParkingRunner::default());
+    let fx = fixture(3, runner.clone());
+    let root = fx.state.factory.root().to_path_buf();
+    let ts = chrono::Utc::now();
+    let started = |run: &RunId| LedgerRecord::RunStarted {
+        ts,
+        run: run.as_str().to_string(),
+        repo: format!("/repo/{}", run.as_str()),
+        milestone: "milestones/M1".to_string(),
+        branch: format!("factory/{}", run.as_str()),
+        base_sha: "abc".to_string(),
+    };
+    let intent = LedgerRecord::StepIntent {
+        ts,
+        step: "p01-draft-1".to_string(),
+        phase: 1,
+        kind: StepKind::Draft,
+    };
+    let open = RunId::new(ts, "aaaa");
+    let parked = RunId::new(ts, "bbbb");
+    let finished = RunId::new(ts, "cccc");
+    for record in [started(&open), intent.clone()] {
+        append(&ledger_path(&root, &open), &record).expect("append");
+    }
+    for record in [
+        started(&parked),
+        intent.clone(),
+        LedgerRecord::StepOutcome {
+            ts,
+            step: "p01-draft-1".to_string(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Park {
+                gate: ParkGate::Blocker,
+                detail: "waiting".to_string(),
+            },
+        },
+        LedgerRecord::Parked {
+            ts,
+            park: "park-1".to_string(),
+            gate: ParkGate::Blocker,
+            detail: "waiting".to_string(),
+            resume: Action::Done,
+            budget: None,
+        },
+    ] {
+        append(&ledger_path(&root, &parked), &record).expect("append");
+    }
+    for record in [
+        started(&finished),
+        LedgerRecord::RunFinished {
+            ts,
+            reason: FinishReason::Finished,
+        },
+    ] {
+        append(&ledger_path(&root, &finished), &record).expect("append");
+    }
+    let parked_before = std::fs::read(ledger_path(&root, &parked)).expect("read");
+    let finished_before = std::fs::read(ledger_path(&root, &finished)).expect("read");
+
+    resume_eligible(&fx.state);
+    assert!(
+        fx.state.factory.is_live(open.as_str()),
+        "the open run resumes"
+    );
+    assert!(
+        !fx.state.factory.is_live(parked.as_str()),
+        "the parked run stays"
+    );
+    assert!(
+        !fx.state.factory.is_live(finished.as_str()),
+        "the finished run stays"
+    );
+    let state = Arc::clone(&fx.state);
+    wait_until("the resumed run ends", move || {
+        state.factory.live_count() == 0
+    })
+    .await;
+
+    let kinds = events(&fx.state, &open);
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "step_intent").count(),
+        1,
+        "the open intent is reconciled, not repeated: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "step_outcome").count(),
+        1,
+        "the open intent gets one outcome: {kinds:?}"
+    );
+    assert_eq!(*runner.calls.lock().expect("calls"), 1, "one step ran");
+    assert_eq!(
+        std::fs::read(ledger_path(&root, &parked)).expect("read"),
+        parked_before
+    );
+    assert_eq!(
+        std::fs::read(ledger_path(&root, &finished)).expect("read"),
+        finished_before
+    );
+}

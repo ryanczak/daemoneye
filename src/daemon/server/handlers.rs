@@ -708,6 +708,7 @@ mod tests {
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
             restart_notice: std::sync::Mutex::new(None),
+            factory: Default::default(),
         };
 
         let mut tx: Vec<u8> = Vec::new();

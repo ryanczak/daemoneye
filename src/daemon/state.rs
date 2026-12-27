@@ -37,6 +37,8 @@ pub struct DaemonState {
     /// The restart notice this daemon's startup took, undelivered until a
     /// chat attach takes it.
     pub restart_notice: Mutex<Option<crate::daemon::restart_notice::PendingNotice>>,
+    /// The factory's run registry: live runs, their ledgers and runner.
+    pub factory: crate::daemon::factory::FactoryRuns,
 }
 
 impl DaemonState {
@@ -73,6 +75,7 @@ impl DaemonState {
             counters: Mutex::new(CountersTracker::default()),
             started_at,
             restart_notice: Mutex::new(None),
+            factory: crate::daemon::factory::FactoryRuns::default(),
         })
     }
 
@@ -127,6 +130,7 @@ impl DaemonState {
             counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),
             restart_notice: Mutex::new(None),
+            factory: crate::daemon::factory::FactoryRuns::default(),
         })
     }
 }
