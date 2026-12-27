@@ -134,6 +134,12 @@ enum Commands {
         #[command(subcommand)]
         cmd: cli::SkillCommands,
     },
+    /// Initialise and run the factory: propose a repo's factory.toml (init),
+    /// then start, watch, answer and stop (phase 06).
+    Factory {
+        #[command(subcommand)]
+        cmd: cli::FactoryCommands,
+    },
     /// Install a NOPASSWD sudoers rule for a script in ~/.daemoneye/scripts/.
     ///
     /// Copies the script to a root-owned path,
@@ -539,6 +545,7 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
         },
         Commands::Config { cmd } => cli::run_config(cmd).await?,
         Commands::Skill { cmd } => cli::run_skill(cmd)?,
+        Commands::Factory { cmd } => cli::run_factory(cmd)?,
         Commands::InstallSudoers { script_name } => scripts::install_sudoers(&script_name)?,
         Commands::Session { cmd } => match cmd {
             SessionCommands::Import {

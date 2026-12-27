@@ -102,3 +102,9 @@ Make your first edit by turn 10: create `src/cli/commands/factory.rs` with the e
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 07:05 (started)
+
+Work on `daemoneye factory init` has begun: the `FactoryCommands` enum, the
+plan function (steps 1–7), the commit function (step 9) and the prompt (step
+8), plus the eight pinned tests.
