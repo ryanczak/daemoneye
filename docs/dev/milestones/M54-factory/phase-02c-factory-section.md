@@ -130,3 +130,97 @@ If a test elsewhere fails because it enumerates the config sections, update that
 ### Escalation — 2026-12-27 (refined re-dispatch, assist 1)
 
 The first run (`606f2346`) hard-failed with `NoProgressStall` after 100 read-only turns and no edit. It was searching for how defaults reach the schema (`x-default`, `schemars(default`), a mechanism that does not exist. The Scope section now has a "Facts, so you need not look them up" block: the analogue to copy (`SkillsConfig`, the `skills` field, `host_diagnostics`), an edit order, and a 10-tool-call first-write limit. The behaviour, the tests and the acceptance criteria are unchanged.
+
+### Update — 2026-12-27 04:49 (progress)
+
+Implemented the phase end to end. `src/config/factory.rs` holds `FactoryConfig`,
+`FactoryRoles`, `FactorySandboxes` (each `deny_unknown_fields`, `Default`, doc
+comment per field, `default_*` fn per field after the `SkillsConfig` shape),
+`workspace_root_against(&Path)` for the `~/` resolution, and
+`factory_diagnostics(&Config, file, text)` producing `Diagnostic`s at located
+key paths. The `factory` field went into `Config` copying the `skills` field
+(`#[serde(default)]`, `#[schemars(extend("x-reload" = "live"))]`); the Default
+impl initialises it; `load.rs` gathers the diagnostics beside `mcp_diagnostics`;
+the reference asset was regenerated with `DAEMONEYE_BLESS_REFERENCE=1` and the
+unblessed test now passes. All eight named tests exist and pass, plus a ninth
+(`a_local_profile_no_profile_configured_warns_when_sandboxing_is_on`) pinning
+the warning rule; the test helper `warnings()` filters to `factory.` paths so
+the unrelated no-pricing warning on the test's `[models.default]` entry cannot
+mask the assertion. No test elsewhere needed updating —
+`unknown_key::every_config_table_refuses_an_unknown_key` sweeps tables
+generically and passes with `[factory]` added.
+
+Two mutation runs (pinned `test result:` lines only):
+
+1. The no-`cloud`-table Error arm removed (`Some(profile) if profile.cloud.is_none()`
+   arm deleted from `sandbox_diagnostics`):
+   ```
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5163 filtered out; finished in 0.00s
+   ```
+   Restored — the arm back in place:
+   ```
+   test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5163 filtered out; finished in 0.00s
+   ```
+
+2. The default `max_concurrent_runs` set to 2:
+   ```
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5163 filtered out; finished in 0.00s
+   ```
+   Restored — the default back at 1, both mutated tests run together:
+   ```
+   test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5162 filtered out; finished in 0.00s
+   ```
+
+Gate tails:
+
+```
+cargo build 2>&1 | tail -3
+    Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.67s
+
+cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -3
+    Checking daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.46s
+
+cargo test (whole run: the lib binary's summary line, then the doc-tests tail)
+test result: ok. 5154 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 265.62s
+   Doc-tests daemoneye
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(`cargo fmt --all` ran clean immediately before staging; `cargo fmt --all --
+--check` prints nothing.)
+
+### Update — 2026-12-27 04:49 (end-to-end verification)
+
+Positive control: `daemoneye config explain no.such.key` in the same session
+exits 1 with "unknown config key" — the explain path is live and would have
+failed against a schema without the section. Criterion 4 against the built
+binary with a throwaway `HOME` (a temp dir; the session's destructive-command
+guard refused `rm -rf` on it, so the dirs were left for tmp cleanup — no host
+state touched):
+
+```
+$ T=$(mktemp -d); HOME=$T ./target/debug/daemoneye config explain factory.max_concurrent_runs; echo "exit: $?"
+factory.max_concurrent_runs
+  type: integer ≥ 0
+  default: `1`
+  takes effect: live (applies on `daemoneye reload`)
+  How many factory runs may execute at once; further starts wait.
+  Default: 1.
+exit: 0
+$ HOME=$T ./target/debug/daemoneye config explain factory.sandboxes.cloud_profile; echo "exit: $?"
+factory.sandboxes.cloud_profile
+  type: string
+  default: none
+  takes effect: live (applies on `daemoneye reload`)
+  The `[sandbox.profile.<name>]` a factory run's cloud sandbox is
+  created from. A cloud profile is a profile with a `cloud` table.
+  Required when `cloud` is above zero.
+exit: 0
+```
+
+Criterion 1: `test -f src/config/factory.rs` — succeeds.
+Criterion 2: the eight-name grep prints `8`.
+Criterion 3: `grep -q 'factory.sandboxes.cloud_profile' assets/memory/knowledge/config-reference.md` — succeeds (1 match).
+Criterion 5: all four gates pass (tails in the previous entry).
