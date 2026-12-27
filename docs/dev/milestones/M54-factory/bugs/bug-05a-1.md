@@ -1,7 +1,7 @@
 # Bug 1 on phase-05a: the throwaway-HOME assertion is vacuous — a gate that sees the real HOME passes
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-27
 
 ## What's wrong

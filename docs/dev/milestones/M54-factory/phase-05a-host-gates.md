@@ -1,7 +1,7 @@
 # Phase 05a: host-gates
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced 2026-12-27: [bug-05a-1](bugs/bug-05a-1.md), the throwaway-HOME assertion is vacuous)
+**Status:** done
 **Depends on:** 02d, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -303,3 +303,49 @@ Findings recorded for later phases (not this bounce's work):
 - `remove_run_workspace` does not remove leftover gate checkouts; the step directories that hold them are not defined until phases 06 to 08.
 - The protected-path and manifest details name only the first matching path, not up to three then `and N more`.
 - `run_gates` leaves the throwaway `HOME` behind if creating `logs` fails, and does not empty a `HOME` that already exists.
+
+### Takeover — 2026-12-27 (bug-05a-1)
+
+The architect took bug-05a-1 over directly (a test-only fix), together with three of the review's findings that broke this phase's own Behaviour. Commit 700e69b6.
+
+- **bug-05a-1:** `a_gate_sees_a_throwaway_home_and_no_secrets` now compares `$HOME` against the stand-in home's literal path. `REAL_HOME` is gone from the test (`grep -c REAL_HOME` prints 0).
+- **Signal kills:** a signal-killed gate now reads as `failed(128 + signal)`, with the log's tail (`ExitStatusExt::signal`). Before, it read as `spawn_error` with no output. New test `a_signal_killed_gate_reads_as_a_failure`.
+- **Timed-out gates:** a timed-out gate leaves a log saying the output was discarded. Behaviour 5 wants a log for every command, and `bounded_output_with` drops the output. `a_hung_gate_times_out` checks the log.
+- **`remove_worktree`** prunes even when the directory is already gone, so a later create at that path works. New test `a_vanished_worktree_is_pruned_so_its_path_can_be_used_again`.
+- **Setup order:** the throwaway `HOME` is created after the logs directory, so a logs failure leaves no `HOME` behind.
+
+Left for later phases, as the review recorded:
+- the protected and manifest details name only their first path;
+- `remove_run_workspace` and step-directory checkouts (step directories arrive in phases 06–08).
+
+Mutations, each restored afterwards:
+
+```
+gate_env pushes the base HOME instead of the throwaway one:
+  a_gate_sees_a_throwaway_home_and_no_secrets                     test result: FAILED. 0 passed; 1 failed
+  restored                                                         test result: ok. 1 passed; 0 failed
+a signal kill mapped back to spawn_error:
+  a_signal_killed_gate_reads_as_a_failure                          test result: FAILED. 0 passed; 1 failed
+  restored                                                         test result: ok. 1 passed; 0 failed
+remove_worktree returns early when the path is gone:
+  a_vanished_worktree_is_pruned_so_its_path_can_be_used_again     test result: FAILED. 0 passed; 1 failed
+  restored                                                         test result: ok. 1 passed; 0 failed
+```
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: exit 0, lib `test result: ok. 5216 passed; 0 failed; 10 ignored`, every suite ok.
+
+Acceptance (all pass):
+- `grep -c daemoneye src/factory/gates.rs` prints 0.
+- The name grep prints 8.
+- Leak check: `find ~/.daemoneye -newer m54-05a.marker -not -path '*/var/*'` printed nothing, and no `factory/*` branch exists in the real repo.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05a-1: the HOME test could not fail; taken over)
+- **Executor:** GLM-5.3-Flash (the phase); Claude Code (direct) for bug-05a-1 and the three findings
+- **Scope deviations:** none
+- **Calibration:** a test that checks a value the code under test filters out must name the value literally. A variable carrying it can be filtered too, and then the test compares against nothing.
