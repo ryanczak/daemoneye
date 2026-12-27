@@ -1,7 +1,7 @@
 # Phase 03: run-record
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced again 2026-12-27: [bugs/bug-03-2.md](bugs/bug-03-2.md))
+**Status:** done
 **Depends on:** 02c
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -583,3 +583,41 @@ the fold refusals still hold. One stated rule fails: a reject without a note
 re-parks instead of redrafting. The new cost-cap test also cannot catch an
 assists reset. See [bugs/bug-03-2.md](bugs/bug-03-2.md). Acceptance criteria
 refreshed; the new ones fail on this tree.
+
+### Takeover — 2026-12-27 (bug-03-2)
+
+The architect took bug-03-2 over directly (a two-field fix and a test rewrite). Fix commit 6121eb61.
+
+- **Item 1:** `RunState` gains `reject_pending`. A reject sets it, with or without a note. `next_action` redrafts the current phase when it is set, carrying `pending_note` (which may be `None`), and the redraft's intent clears it. New test `a_reject_without_a_note_redrafts` covers both ledgers from the bug: a park from a step's `park` outcome, and an assist-budget park raised by `next_action`. Each gives `p01-draft-2` with `note: None`.
+- **Item 2:** `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` now runs:
+  - a failed gate, so assists are 1;
+  - a bounced review costing 5.0, which gives a cost-cap park resuming `p01-dispatch-3`;
+  - an approval, after which assists are still 1, `cap_approvals` is 1, and the next action is `p01-dispatch-3`;
+  - a further 5.0, which gives a second park whose `next_action` detail names `10.00`.
+
+Mutations, each restored afterwards:
+
+```
+reject redrafts only with a note (`reject_pending && pending_note.is_some()`):
+  a_reject_without_a_note_redrafts                         test result: FAILED. 0 passed; 1 failed
+  restored                                                  test result: ok. 1 passed; 0 failed
+a cost-cap approval also resets assists:
+  an_approved_cost_cap_park_after_a_bounce_raises_the_cap  test result: FAILED. 0 passed; 1 failed
+  restored                                                  test result: ok. 1 passed; 0 failed
+```
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`.
+- `cargo test`: exit 0, lib `test result: ok. 5196 passed; 0 failed; 10 ignored`, every integration suite ok.
+- `cargo test --lib factory::`: `ok. 34 passed; 0 failed`.
+
+Leak check: `find ~/.daemoneye -newer m54-03.marker -not -path '*/var/*'` printed nothing, and `~/.daemoneye/var/factory` does not exist.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 2 (bug-03-1: the cost-cap approval, duplicate outcomes and the answered shape, fixed by the executor; bug-03-2: a reject without a note, taken over)
+- **Executor:** GLM-5.3-Flash (dispatch and bounce 1); Claude Code (direct) for bug-03-2
+- **Scope deviations:** `Action::Park` and `parked` carry a `budget` field, added at review 1 because the fold could not otherwise tell an assists park from a cost-cap park
+- **Calibration:** the spec stated "the fold counts the assist" and "a cost-cap approval raises the cap" without saying how the fold tells the two budget parks apart. A state-machine spec should name every piece of state that each answer needs, recorded in the ledger itself.
