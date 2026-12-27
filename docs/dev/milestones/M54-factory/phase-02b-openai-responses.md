@@ -1,7 +1,7 @@
 # Phase 02b: openai-responses
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 01 (spike)
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -509,3 +509,23 @@ kill: (-485049): No such process
 **Commit:** 7cdda670519139dfbb6b6fecf02499ac288f53d3
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (second review, bug-02b-1 fix)
+
+Reviewer re-run, on `c1f3b063`, each gate a separate invocation:
+- `cargo fmt --all`: exit 0, tree unchanged.
+- `cargo build`: exit 0, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: exit 0. lib `test result: ok. 5145 passed; 0 failed; 10 ignored`; every other suite `test result: ok` with 0 failed (integration 44 passed, 2 ignored; mcp_client 29 passed; hygiene 16; doc_truth 14; layering 13).
+- The acceptance commands print `present`, 11, nothing (fixtures unchanged since `b38575bb`), and 1 for the new test's grep. `an_incomplete_response_for_another_reason_names_it` and `an_incomplete_response_says_why` pass.
+- The fix (`73e5140e`) changes one match arm: the fallback now sends `the provider stopped this response early (<reason>)`. It adds no `unwrap`, `expect`, `panic!`, `#[allow]`, TODO or debug print. The new test would fail on the old arm, which sent no notice (`notices.len() == 0`). The Update Log's mutation output shows that red run: `test result: FAILED. 0 passed; 1 failed`, then `ok. 1 passed` once restored.
+- **Live check.** Accepted as still standing from the first review on `b58f0208` (the table above). The fix touches only the `response.incomplete` notice arm, and no live request in that check reaches it. It was not re-run or billed again.
+- **Real HOME.** `find ~/.daemoneye -newer <marker> -not -path '*/var/*'` printed nothing, before and after the gates. The executor's session log names `~/.daemoneye` once, and only inside quoted phase-doc text. No leak.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1 ([bug-02b-1](bugs/bug-02b-1.md), minor, false_completion: the Spec's "any other reason: a notice naming it" was not implemented; fixed in `73e5140e`)
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** The live criterion's reasoning-replay half cannot be exercised as written. The phase sends no `reasoning` field, and at the model's default `gpt-6.3-astra` returns no reasoning item, so no request has one to replay. The replay is covered by the 2026-12-27 direct probe (the API accepted `round-trip-input.json`) and by `the_history_round_trips_into_responses_input`. This is a spec calibration, not a defect. A future live criterion for replay should first set a reasoning effort that makes the model return an item, or rely on the probe fixture.

@@ -1,7 +1,7 @@
 # Bug 1 on phase-02b: an incomplete response for any other reason sends no notice
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-27
 
 ## What's wrong
