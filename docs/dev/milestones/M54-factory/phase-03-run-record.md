@@ -1,7 +1,7 @@
 # Phase 03: run-record
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-27: [bugs/bug-03-1.md](bugs/bug-03-1.md))
 **Depends on:** 02c
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -28,8 +28,8 @@ Add a factory run's durable record and the pure state machine that reads it. A r
     - `refined`, for the escalation step: re-dispatch with a refined doc;
     - `park { gate, detail }`: any step can end in a park (a blocker the role raised, a diff check);
     - `error { detail }`: the step could not run.
-  - `parked`: `park` (an id), `gate`, `detail`, `resume` (the action an approval resumes, as an `Action`).
-  - `answered`: `park`, `answer` (`approve`, `reject` or `stop`), `note` (optional).
+  - `parked`: `park` (an id), `gate`, `detail`, `resume` (the action an approval resumes, as an `Action`). A `budget` park also names which budget it is (the phase's assists or the cost cap) in one added field, on `parked` and on `Action::Park` alike, so the fold can attribute an approval from the ledger alone, without `Limits` (added at review, bug-03-1).
+  - `answered`: `park`, `answer` (`approve`, `reject` or `stop`), `note` (optional). The record is flat: `answer` is a JSON string and `note` a top-level field; a reject without a note gives a draft whose `note` is `None`.
   - `run_finished`: `reason` (`finished` or `stopped`).
 - **Gate kinds** (`ParkGate`): `boundary`, `ship`, `dependency`, `contract_doc`, `blocker`, `budget`, `quota`, `infra`.
 - **`append(path, &record)`** creates the parent directories, opens the file for append, writes the record's JSON and a newline in **one** `write_all`, then calls `sync_data`.
@@ -69,7 +69,7 @@ Add a factory run's durable record and the pure state machine that reads it. A r
   1. A finished run gives `Done`.
   2. An open park gives `Wait`.
   3. An open step (an intent with no outcome) gives `Reconcile`.
-  4. If the total cost is at or over `cost_cap_usd × (1 + cost-cap approvals)`, the result is `Park { budget, … }`, its detail naming the cost and the cap, and its `resume` the action rule 5 would give.
+  4. If the total cost is at or over `cost_cap_usd × (1 + cost-cap approvals)`, the result is `Park { budget, … }`, its detail naming the cost and the cap in force, and its `resume` the action rule 5 would give.
   5. Otherwise the last result decides:
      - no step yet: draft phase 1;
      - `drafted`: dispatch;
@@ -136,6 +136,7 @@ Make your first edit by turn 10: create `src/factory/mod.rs`, `ledger.rs` with `
        - an answer with no park;
        - a record after `run_finished`;
        - a ledger not starting with `run_started`.
+   - **Bounce 1 ([bugs/bug-03-1.md](bugs/bug-03-1.md))**: `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` and `a_duplicate_outcome_of_an_earlier_step_is_ignored` in `state_tests.rs`, `an_answer_serializes_flat_with_an_optional_note` in `ledger_tests.rs`, each as the bug's Definition of done describes. In the Update Log, show each failing against the current code before the fix, pinning only the `test result:` line.
 3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
 4. **Evidence**: in the Update Log, give two production mutations with their failing output, pinning only the `test result:` lines:
    - the duplicate-outcome rule removed (a duplicate refused instead), which fails `a_duplicate_outcome_is_ignored`;
@@ -146,7 +147,12 @@ Make your first edit by turn 10: create `src/factory/mod.rs`, `ledger.rs` with `
 ## Acceptance criteria
 
 - [ ] `test -f src/factory/state.rs && test -f src/factory/ledger.rs` succeeds.
-- [ ] `grep -rhoE 'fn (a_run_id_round_trips_and_refuses_bad_text|records_round_trip_through_the_ledger|a_torn_last_line_is_skipped|the_happy_path_drafts_the_next_phase|a_finished_milestone_parks_at_the_boundary|an_intent_without_an_outcome_is_reconciled|a_bounce_spends_an_assist_and_redispatches|failed_gates_go_back_to_the_executor|assists_past_the_budget_park_the_run|the_cost_cap_parks_the_run|a_park_waits_for_a_person|a_duplicate_outcome_is_ignored|out_of_order_records_are_refused)\b' src/factory | sort -u | wc -l` prints 13.
+- [ ] `grep -rhoE 'fn (a_run_id_round_trips_and_refuses_bad_text|records_round_trip_through_the_ledger|a_torn_last_line_is_skipped|the_happy_path_drafts_the_next_phase|a_finished_milestone_parks_at_the_boundary|an_intent_without_an_outcome_is_reconciled|a_bounce_spends_an_assist_and_redispatches|failed_gates_go_back_to_the_executor|assists_past_the_budget_park_the_run|the_cost_cap_parks_the_run|a_park_waits_for_a_person|a_duplicate_outcome_is_ignored|out_of_order_records_are_refused|an_approved_cost_cap_park_after_a_bounce_raises_the_cap|a_duplicate_outcome_of_an_earlier_step_is_ignored|an_answer_serializes_flat_with_an_optional_note)\b' src/factory | sort -u | wc -l` prints 16 (bug-03-1 added three).
+- [ ] `cargo test --lib -- --exact factory::state::tests::an_approved_cost_cap_park_after_a_bounce_raises_the_cap` prints `test result: ok. 1 passed` (bug-03-1 item 1).
+- [ ] `cargo test --lib -- --exact factory::state::tests::a_duplicate_outcome_of_an_earlier_step_is_ignored` prints `test result: ok. 1 passed` (bug-03-1 item 2).
+- [ ] `cargo test --lib -- --exact factory::ledger::tests::an_answer_serializes_flat_with_an_optional_note` prints `test result: ok. 1 passed` (bug-03-1 item 3).
+- [ ] The cost-cap park's detail names the cap in force (`10.00` at the second park after one approval), asserted by a test (bug-03-1 item 4).
+- [ ] `cargo test --lib factory:: 2>&1 | grep 'test result:'` shows 0 failed and at least 33 passed.
 - [ ] `grep -rnE 'crate::(config|daemon|cli)' src/factory` prints nothing.
 - [ ] All four gates pass.
 
@@ -343,3 +349,15 @@ kill: (-960193): No such process
 **Commit:** c178df1adf82e95b579c34dae67b91d971c45728
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced)
+
+Gates all pass (lib `5192 passed; 0 failed; 10 ignored`, every integration
+suite ok, `layering` `13 passed`). Rule-by-rule throwaway tests found three
+divergences and one misleading detail: an approved cost-cap park after an
+assist-triggering result resets assists instead of raising the cap, so the run
+re-parks forever; a duplicate outcome of an earlier step is refused; the
+`answered` record nests `answer` as an object with the note inside `reject`
+only; the cost-cap detail names the base cap. See
+[bugs/bug-03-1.md](bugs/bug-03-1.md). Acceptance criteria refreshed; the new
+ones fail on this tree.
