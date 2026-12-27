@@ -16,7 +16,7 @@
 ## Decisions (PE, 2026-12-26)
 
 1. **The roles are DaemonEye agents on provider API tokens.** Claude Code and Codex runners are deferred; the role-runner interface stays so they can be added later.
-2. **Models:** architect Claude Opus, reviewer OpenAI 6.3 Astra, executor rexyMCP on GLM.
+2. **Models:** architect Claude Opus, reviewer OpenAI 6.2 Sol (6.3 Astra until 2026-12-27), executor rexyMCP on GLM.
 3. **Cost:** a cost cap per run parks the run when reached. Its default is set at the live close, after real runs have been measured.
 4. **Sandboxes on and off.** Every role states where it runs in both modes.
 5. **Any toolchain, Rust by default.**
@@ -27,7 +27,7 @@
 10. **The driver runs the gates and the reviewer judges.** Parks are answered only by a person.
 11. **Worktrees** live under `~/src/daemoneye-factory/<repo>/<run>` by default.
 12. **Measure first.** The milestone opens with a spike, which also proves the API keys work.
-13. **Two backend fixes join M54** (PE, 2026-12-27, after the spike): Anthropic prompt caching (02a) and the OpenAI Responses API (02b). The reviewer's entry is `[models.openai]` (`gpt-6.3-astra`; $8 input, $0.40 cached read, $10 cache write, $40 output per million tokens, from OpenAI's pricing page; requests over 272K input tokens bill higher).
+13. **Two backend fixes join M54** (PE, 2026-12-27, after the spike): Anthropic prompt caching (02a) and the OpenAI Responses API (02b). The reviewer's entry is `[models.openai]` (`gpt-6.3-astra`; $8 input, $0.40 cached read, $10 cache write, $40 output per million tokens, from OpenAI's pricing page; requests over 272K input tokens bill higher). **PE, 2026-12-27, later:** the reviewer is `gpt-6.2-sol` instead, on the same `[models.openai]` entry ($2 input, $0.10 cached read, $2.50 cache write, $10 output per million tokens). It goes through the Responses API too, which the backend picks by host (`api.openai.com`), not by model.
 
 ## Findings at scoping (2026-12-26)
 
