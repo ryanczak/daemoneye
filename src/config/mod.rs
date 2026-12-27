@@ -8,6 +8,7 @@ pub mod diagnostic;
 pub mod edit;
 pub mod explain;
 mod factory;
+mod factory_repo;
 pub mod fit_apply;
 pub mod fit_drafts;
 pub mod fit_grants;
@@ -49,6 +50,9 @@ pub use chat::*;
 pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
 pub use edit::masked_text;
 pub use factory::{FactoryConfig, FactoryRoles, FactorySandboxes, factory_diagnostics};
+pub use factory_repo::{
+    RepoConfig, RepoPreset, detect_preset, load_factory_repo, resolve_factory_repo,
+};
 pub use handle::*;
 pub use kits::*;
 pub use lifecycle::*;

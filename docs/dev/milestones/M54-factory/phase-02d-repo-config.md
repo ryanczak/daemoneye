@@ -124,3 +124,37 @@ Make your first edit by turn 10: create `src/config/factory_repo.rs` with the pr
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 05:15 (started)
+
+Phase 02d begun. Created `src/config/factory_repo.rs` with the `RepoPreset` enum, the raw
+serde types (`deny_unknown_fields` everywhere, every field `Option`), the resolved
+`RepoConfig`, the four presets pinned as exact strings, resolution with the preset
+defaults and explicit overrides, the refusals (each naming its dotted key), the
+`<repo>/.daemoneye/factory.toml` loader and marker-file detection; tests in sibling
+`factory_repo_tests.rs` under the nine fixed names. Wired the module into
+`src/config/mod.rs` with re-exports.
+
+### Update — 2026-12-27 05:30 (end-to-end verification)
+
+Two production mutations, each pinned to its test's `test result:` line, then restored
+and shown passing:
+
+1. The `..` check removed (`if false && p.components().any(…ParentDir)` in
+   `path_problem`):
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5172 filtered out; finished in 0.00s`
+   — `repo_paths_stay_inside_the_repo` fails.
+   Restored: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5172 filtered out; finished in 0.00s`
+
+2. Detection order swapped so `package.json` is checked before `Cargo.toml`:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5172 filtered out; finished in 0.00s`
+   — `toolchain_detection_reads_the_marker_files` fails.
+   Restored: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5172 filtered out; finished in 0.00s`
+
+Gate tails (final run, after `cargo fmt --all`):
+
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 7.39s`
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 23.28s`
+- `cargo test` → `passed: 5347  failed: 0` (sum of every `test result: ok` line; no failures)
+- acceptance greps: `test -f src/config/factory_repo.rs` OK; fixed-name grep count = 9;
+  `grep -c 'npx tsc --noEmit'` = 1.
