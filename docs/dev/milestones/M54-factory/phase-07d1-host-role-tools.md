@@ -1,7 +1,7 @@
 # Phase 07d1: the host role tools
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 07c
 **Estimated diff:** ~600 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
