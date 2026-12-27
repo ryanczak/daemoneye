@@ -231,6 +231,7 @@ async fn dispatch_local_or_slash(
         Command::Runs => slash::cmd_runs(renderer),
         Command::Run => slash::cmd_run(renderer, rest),
         Command::Stop => slash::cmd_stop(renderer, rest),
+        Command::Factory => slash::cmd_factory(ctx, rest).await,
     }
     QueryDispatch::Handled
 }

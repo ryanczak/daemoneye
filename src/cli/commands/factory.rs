@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
+use super::factory_run::{answer_word, render_runs, resolve_repo};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
 use crate::config::{
     RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, resolve_factory_repo,
 };
+use crate::ipc::{Request, Response};
+
+use super::ipc_client::request_once;
 
 /// The `daemoneye factory` subcommands.
 #[derive(Subcommand)]
@@ -27,16 +31,158 @@ pub enum FactoryCommands {
         #[arg(long)]
         yes: bool,
     },
+    /// Start a factory run for `<milestone>` in `<repo>`.
+    Start {
+        /// The repository to run in: an absolute path, or one relative to
+        /// the current directory
+        repo: String,
+        /// The milestone to drive, e.g. `milestones/M2-chat`
+        milestone: String,
+    },
+    /// Show where the factory runs stand; with `run`, only that run.
+    Status {
+        /// Only this run's summary
+        run: Option<String>,
+    },
+    /// Answer a parked run's open gate.
+    Answer {
+        /// The parked run's id
+        run: String,
+        /// `approve`, `reject` or `stop`
+        answer: String,
+        /// The park id the run's status line names (defaults to the open one)
+        #[arg(long, value_name = "ID")]
+        park: Option<String>,
+        /// A note for the run's ledger
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+    /// Stop a factory run.
+    Stop {
+        /// The run's id
+        run: String,
+    },
 }
 
 /// A refusal: the message the caller prints before a non-zero exit.
 pub(crate) type Refusal = Vec<String>;
 
 /// `daemoneye factory <cmd>` — dispatch.
-pub fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
+pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
     match cmd {
         FactoryCommands::Init { repo, preset, yes } => run_init(&repo, preset.as_deref(), yes),
+        FactoryCommands::Start { repo, milestone } => run_start(&repo, &milestone).await,
+        FactoryCommands::Status { run } => run_status(run.as_deref()).await,
+        FactoryCommands::Answer {
+            run,
+            answer,
+            park,
+            note,
+        } => run_answer(&run, &answer, park.as_deref(), note.as_deref()).await,
+        FactoryCommands::Stop { run } => run_stop(&run).await,
     }
+}
+
+/// One IPC request, printed; a daemon that cannot be reached prints the same
+/// line `daemoneye mcp list` prints. `sub` names the subcommand in the
+/// refusal line.
+async fn factory_request<F>(sub: &str, request: Request, print: F) -> anyhow::Result<()>
+where
+    F: FnOnce(Response),
+{
+    match request_once(request).await {
+        Ok(Response::Error(message)) => {
+            eprintln!("factory {sub} refused: {message}");
+            std::process::exit(1);
+        }
+        Ok(response) => print(response),
+        Err(_) => {
+            eprintln!("daemon not running — start it with `daemoneye daemon`");
+            std::process::exit(1);
+        }
+    }
+    Ok(())
+}
+
+/// `daemoneye factory start <repo> <milestone>`.
+async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
+    let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("cwd: {e}"))?;
+    let repo = resolve_repo(&cwd, repo).map_err(|m| anyhow::anyhow!("{m}"))?;
+    let repo = repo.to_string_lossy().into_owned();
+    factory_request(
+        "start",
+        Request::FactoryStart {
+            repo,
+            milestone: milestone.to_string(),
+        },
+        |response| {
+            if let Response::FactoryStarted { run, queued } = response {
+                if queued {
+                    println!("queued {run} (waits for a free slot)");
+                } else {
+                    println!("started {run}");
+                }
+            }
+        },
+    )
+    .await
+}
+
+/// `daemoneye factory status [run]`.
+async fn run_status(run: Option<&str>) -> anyhow::Result<()> {
+    factory_request(
+        "status",
+        Request::FactoryStatus {
+            run: run.map(str::to_string),
+        },
+        |response| {
+            if let Response::FactoryRuns { runs } = response {
+                print!("{}", render_runs(&runs))
+            }
+        },
+    )
+    .await
+}
+
+/// `daemoneye factory answer <run> <answer> [--park <id>] [--note <text>]`.
+async fn run_answer(
+    run: &str,
+    answer: &str,
+    park: Option<&str>,
+    note: Option<&str>,
+) -> anyhow::Result<()> {
+    let word = answer_word(answer).map_err(|m| anyhow::anyhow!("{m}"))?;
+    factory_request(
+        "answer",
+        Request::FactoryAnswer {
+            run: run.to_string(),
+            park: park.map(str::to_string),
+            answer: word.to_string(),
+            note: note.map(str::to_string),
+        },
+        |response| {
+            if let Response::FactoryDone { message } = response {
+                println!("{message}")
+            }
+        },
+    )
+    .await
+}
+
+/// `daemoneye factory stop <run>`.
+async fn run_stop(run: &str) -> anyhow::Result<()> {
+    factory_request(
+        "stop",
+        Request::FactoryStop {
+            run: run.to_string(),
+        },
+        |response| {
+            if let Response::FactoryDone { message } = response {
+                println!("{message}")
+            }
+        },
+    )
+    .await
 }
 
 /// `daemoneye factory init <repo> [--preset <name>] [--yes]`.

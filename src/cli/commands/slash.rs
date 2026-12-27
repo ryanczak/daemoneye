@@ -539,6 +539,10 @@ pub(super) use session::{cmd_run, cmd_runs, cmd_session, cmd_stop};
 #[path = "slash_sandbox.rs"]
 pub(crate) mod sandbox;
 
+#[path = "slash_factory.rs"]
+pub(crate) mod factory_cmd;
+pub(crate) use factory_cmd::cmd_factory;
+
 #[cfg(test)]
 mod tests {
     use super::*;

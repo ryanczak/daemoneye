@@ -1,0 +1,194 @@
+//! The `/factory` slash command (M54 06c): the parse, then one `Factory*`
+//! request through the same pieces `daemoneye factory` uses.
+
+use super::*;
+
+/// What a `/factory …` line asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FactoryAction {
+    /// A bare `/factory`, or `/factory <run>`: the runs, or one run.
+    Status(Option<String>),
+    /// `/factory answer <run> <word> [note words…]`.
+    Answer {
+        run: String,
+        word: String,
+        note: Option<String>,
+    },
+    /// `/factory stop <run>`.
+    Stop(String),
+    /// `/factory start <repo> <milestone>`.
+    Start { repo: String, milestone: String },
+}
+
+/// Parse a `/factory` line's arguments. `None` is a usage error.
+pub(crate) fn factory_action(rest: &str) -> Option<FactoryAction> {
+    let rest = rest.trim();
+    let (head, tail) = match rest.split_once(char::is_whitespace) {
+        Some((h, t)) => (h, t.trim()),
+        None => (rest, ""),
+    };
+    match head {
+        "" => Some(FactoryAction::Status(None)),
+        "answer" => {
+            let (run, tail) = tail.split_once(char::is_whitespace)?;
+            let (run, tail) = (run.trim(), tail.trim());
+            let (word, note) = match tail.split_once(char::is_whitespace) {
+                Some((w, n)) => {
+                    let n = n.trim();
+                    (w, (!n.is_empty()).then(|| n.to_string()))
+                }
+                None => (tail, None),
+            };
+            if run.is_empty() || word.is_empty() {
+                return None;
+            }
+            Some(FactoryAction::Answer {
+                run: run.to_string(),
+                word: word.to_string(),
+                note,
+            })
+        }
+        "stop" => (!tail.is_empty()).then(|| FactoryAction::Stop(tail.to_string())),
+        "start" => {
+            let (repo, milestone) = tail.split_once(char::is_whitespace)?;
+            let (repo, milestone) = (repo.trim(), milestone.trim());
+            if repo.is_empty() || milestone.is_empty() {
+                return None;
+            }
+            Some(FactoryAction::Start {
+                repo: repo.to_string(),
+                milestone: milestone.to_string(),
+            })
+        }
+        run => match tail.is_empty() {
+            // One word is a run id; anything longer that is not a known
+            // subcommand is a usage error.
+            true => Some(FactoryAction::Status(Some(run.to_string()))),
+            false => None,
+        },
+    }
+}
+
+/// `/factory [args]`.
+pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
+    let action = match factory_action(rest) {
+        Some(action) => action,
+        None => {
+            note(
+                ctx.renderer,
+                &crate::slash_commands::usage(row(Command::Factory)),
+            );
+            return;
+        }
+    };
+    let request = match action {
+        FactoryAction::Status(run) => Request::FactoryStatus { run },
+        FactoryAction::Answer { run, word, note } => {
+            match crate::cli::commands::factory_run::answer_word(&word) {
+                Ok(word) => Request::FactoryAnswer {
+                    run,
+                    park: None,
+                    answer: word.to_string(),
+                    note,
+                },
+                Err(e) => {
+                    super::note(ctx.renderer, &format!("✗ {e}"));
+                    return;
+                }
+            }
+        }
+        FactoryAction::Stop(run) => Request::FactoryStop { run },
+        FactoryAction::Start { repo, milestone } => {
+            let cwd = match std::env::current_dir() {
+                Ok(cwd) => cwd,
+                Err(e) => {
+                    note(ctx.renderer, &format!("✗ the current directory: {e}"));
+                    return;
+                }
+            };
+            match crate::cli::commands::factory_run::resolve_repo(&cwd, &repo) {
+                Ok(path) => Request::FactoryStart {
+                    repo: path.to_string_lossy().into_owned(),
+                    milestone,
+                },
+                Err(e) => {
+                    note(ctx.renderer, &format!("✗ {e}"));
+                    return;
+                }
+            }
+        }
+    };
+    match request_once(request).await {
+        Ok(Response::FactoryRuns { runs }) => {
+            let body = crate::cli::commands::factory_run::render_runs(&runs);
+            let body: Vec<String> = body.lines().map(str::to_string).collect();
+            let _ = ctx.renderer.commit_panel("factory", &body, false);
+        }
+        Ok(reply) => {
+            let line = match reply {
+                Response::FactoryStarted { run, queued } => {
+                    if queued {
+                        format!("queued {run} (waits for a free slot)")
+                    } else {
+                        format!("started {run}")
+                    }
+                }
+                Response::FactoryDone { message } => message,
+                other => format!("✗ unexpected reply from daemon ({})", other.kind()),
+            };
+            note(ctx.renderer, &line);
+        }
+        Err(e) => note(ctx.renderer, &format!("✗ {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn factory_action_parses_every_form() {
+        assert_eq!(factory_action(""), Some(FactoryAction::Status(None)));
+        assert_eq!(
+            factory_action("r20261227-000000-abcd"),
+            Some(FactoryAction::Status(Some(
+                "r20261227-000000-abcd".to_string()
+            )))
+        );
+        assert_eq!(
+            factory_action("answer r20261227-000000-abcd approve"),
+            Some(FactoryAction::Answer {
+                run: "r20261227-000000-abcd".to_string(),
+                word: "approve".to_string(),
+                note: None,
+            })
+        );
+        assert_eq!(
+            factory_action("answer r1 reject the gate is stale now"),
+            Some(FactoryAction::Answer {
+                run: "r1".to_string(),
+                word: "reject".to_string(),
+                note: Some("the gate is stale now".to_string()),
+            })
+        );
+        assert_eq!(
+            factory_action("stop r1"),
+            Some(FactoryAction::Stop("r1".to_string()))
+        );
+        assert_eq!(
+            factory_action("start /repo milestones/M2-chat"),
+            Some(FactoryAction::Start {
+                repo: "/repo".to_string(),
+                milestone: "milestones/M2-chat".to_string(),
+            })
+        );
+        assert_eq!(factory_action("answer r1"), None, "a missing word refuses");
+        assert_eq!(factory_action("stop"), None, "stop needs a run");
+        assert_eq!(factory_action("start /repo"), None, "start needs two words");
+        assert_eq!(
+            factory_action("frobnicate r1"),
+            None,
+            "an unknown two-word form is a usage error"
+        );
+    }
+}

@@ -8,6 +8,8 @@ mod chat_presence;
 mod config_cmd;
 mod costs;
 mod factory;
+#[path = "factory_run.rs"]
+mod factory_run;
 pub(crate) mod help;
 mod interrupt;
 pub(crate) mod ipc_client;

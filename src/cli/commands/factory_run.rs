@@ -1,0 +1,89 @@
+//! The pieces `daemoneye factory` and `/factory` share (M54 06c): the run
+//! renderer, the repo resolver and the answer-word check. Pure, so both the
+//! CLI and the chat render one factory run the same way.
+
+use std::path::{Path, PathBuf};
+
+use crate::ipc::FactoryRunSummary;
+
+/// The runs, one block per run, in the order given (the daemon sends newest
+/// first). Every piece of outside text goes through `mask_sensitive` then
+/// `escape_controls`.
+pub(crate) fn render_runs(runs: &[FactoryRunSummary]) -> String {
+    if runs.is_empty() {
+        return "no factory runs\n".to_string();
+    }
+    let mut out = String::new();
+    for r in runs {
+        out.push_str(&format!(
+            "{}  {}  {}  phase {}",
+            r.run,
+            r.state_word,
+            safe(&r.milestone),
+            r.phase
+        ));
+        if let Some(phase_id) = &r.phase_id {
+            out.push_str(&format!(" ({})", safe(phase_id)));
+        }
+        out.push_str(&format!(
+            "  ${:.2}  assists {}\n",
+            r.total_cost_usd, r.assists
+        ));
+        out.push_str(&format!(
+            "  repo {}  branch {}\n",
+            safe(&r.repo),
+            safe(&r.branch)
+        ));
+        if let (Some(park), Some(gate)) = (&r.park, &r.park_gate) {
+            let detail = r.park_detail.as_deref().unwrap_or("");
+            out.push_str(&format!(
+                "  park {park} ({gate}): {}\n",
+                safe(detail.lines().next().unwrap_or_default())
+            ));
+            out.push_str(&format!(
+                "  answer: daemoneye factory answer {r} approve|reject|stop [--note <text>]\n",
+                r = r.run
+            ));
+        }
+    }
+    out
+}
+
+/// Outside text a model may have written: masked, then escape-stripped.
+fn safe(text: &str) -> String {
+    crate::util::escape_controls(&crate::ai::mask_sensitive(text))
+}
+
+/// `repo` resolved against `cwd` and canonicalised; a missing path is
+/// refused with a message naming it.
+pub(crate) fn resolve_repo(cwd: &Path, arg: &str) -> Result<PathBuf, String> {
+    let path = Path::new(arg);
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    joined.canonicalize().map_err(|e| {
+        format!(
+            "repo {} does not exist ({e}); give the path to the repository",
+            joined.display()
+        )
+    })
+}
+
+/// `approve`, `reject` or `stop`, in any case; anything else is refused
+/// naming the three.
+pub(crate) fn answer_word(word: &str) -> Result<&'static str, String> {
+    match word.to_ascii_lowercase().as_str() {
+        "approve" => Ok("approve"),
+        "reject" => Ok("reject"),
+        "stop" => Ok("stop"),
+        _ => Err(format!(
+            "answer {word:?} is not one of approve, reject, stop"
+        )),
+    }
+}
+
+#[cfg(test)]
+#[path = "factory_run_tests.rs"]
+mod tests;

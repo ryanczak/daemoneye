@@ -145,4 +145,12 @@ Build after each file. You have 1200 turns; use them efficiently.
 
 ## Update Log
 
-<!-- entries appended below this line -->
+<!-- entries below this line -->
+
+### Update — 2026-12-27 15:35 (started)
+
+Work begun on phase 06c: the shared `factory_run.rs` pieces (`render_runs`,
+`resolve_repo`, `answer_word`), the four `factory` CLI subcommands, `/factory`
+in the chat (table row, parse, command, dispatch arm) and the README row, with
+the five pinned tests and the two production mutations as evidence.
+

@@ -545,7 +545,7 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
         },
         Commands::Config { cmd } => cli::run_config(cmd).await?,
         Commands::Skill { cmd } => cli::run_skill(cmd)?,
-        Commands::Factory { cmd } => cli::run_factory(cmd)?,
+        Commands::Factory { cmd } => cli::run_factory(cmd).await?,
         Commands::InstallSudoers { script_name } => scripts::install_sudoers(&script_name)?,
         Commands::Session { cmd } => match cmd {
             SessionCommands::Import {

@@ -29,6 +29,7 @@ pub enum Command {
     Runs,
     Run,
     Stop,
+    Factory,
 }
 
 /// The `/help` group a command sits under.
@@ -119,7 +120,7 @@ pub enum Complete {
 pub const NONE_COMPLETIONS: &[Complete] = &[];
 
 /// Every chat slash command, in `/help` order, which is the order of [`Command`].
-pub static TABLE: [Row; 23] = [
+pub static TABLE: [Row; 24] = [
     Row {
         id: Command::Help,
         name: "/help",
@@ -430,6 +431,28 @@ pub static TABLE: [Row; 23] = [
         summary: "ask a run to stop",
         see: Some("/runs"),
         forms: &[],
+        completions: NONE_COMPLETIONS,
+    },
+    Row {
+        id: Command::Factory,
+        name: "/factory",
+        aliases: &[],
+        args: "[action] [args]",
+        group: Group::Runs,
+        summary: "factory: status, answer a park, stop, start",
+        see: Some("/runs"),
+        forms: &[
+            ("/factory [run]", "the factory runs, or one run's summary"),
+            (
+                "/factory answer <run> <word> [note]",
+                "answer a parked run's open gate",
+            ),
+            ("/factory stop <run>", "stop a factory run"),
+            (
+                "/factory start <repo> <milestone>",
+                "start a factory run in a repo",
+            ),
+        ],
         completions: NONE_COMPLETIONS,
     },
 ];
