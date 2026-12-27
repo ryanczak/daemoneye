@@ -1,7 +1,7 @@
 # Phase 07a: role results and briefs
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced 2026-12-27: [bug-07a-1](bugs/bug-07a-1.md), the diff cut panics when the cap falls inside a multi-byte character, and the spec test misses that case)
+**Status:** done
 **Depends on:** 03, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -439,3 +439,33 @@ Bounced for [bug-07a-1](bugs/bug-07a-1.md):
 3. A finding's `file` is not stripped of control characters.
 
 This bounce covers only that bug's DoD. Change nothing else.
+
+### Takeover — 2026-12-27 (architect, bug-07a-1)
+
+Architect takeover of the bounce, commit `d804dcf2`:
+- `cut_diff` walks `end` back from `REVIEW_DIFF_CAP` to a char boundary before it slices, and the marker counts `diff.len() - end`.
+- `review_log_entry` starts with `\n`; `finding_line` strips the finding's `file` of control characters and joins it onto one line.
+- `the_reviewer_brief_never_carries_a_transcript` builds its diff as `REVIEW_DIFF_CAP - 1` `x`s then `é`s, asserts `!is_char_boundary(REVIEW_DIFF_CAP)`, and checks the marker's exact byte count. The dead tail is gone.
+- `the_review_log_entry_reads_as_markdown` asserts the leading newline and a file `"src/\u{7}b\n.rs"` coming out as `src/b .rs`. Its reviewer model string is now `gpt-6.2-sol`, the PE's reviewer since 2026-12-27.
+
+Mutation: the old `String::from(&diff[..REVIEW_DIFF_CAP])` slice put back:
+```
+end byte index 200000 is not a char boundary; it is inside 'é' (bytes 199999..200001 of string)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5263 filtered out; finished in 0.00s
+```
+Fix restored:
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5263 filtered out; finished in 0.00s
+```
+
+Bug criteria: `is_char_boundary(REVIEW_DIFF_CAP)` grep 1; the raw-cap slice grep 0; `let mut strict` 0; the `starts_with('\n')` grep 1; the control-character `file:` grep 1. Allowlists unchanged since `3b02fe3d`.
+
+Gates: `cargo fmt --all -- --check` 0; clippy clean; `cargo test` exit 0, lib `test result: ok. 5254 passed; 0 failed; 10 ignored`, every other suite ok with no failures.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07a-1, taken over by the architect)
+- **Executor:** GLM-5.3-Flash (81 turns), then Claude Code (direct) for the bounce
+- **Scope deviations:** none
+- **Calibration:** the executor wrote a "multi-byte at the cap" test whose fixture never put a character across the cap, and the Update Log claimed the case covered. A spec asking for a boundary case should require the test to assert the precondition (`!is_char_boundary(CAP)`) so a wrong fixture fails loudly. The flaky `instance::tests::acquire_succeeds_after_drop` (a held flock after `drop`, likely a forked child inheriting the fd) is pre-existing; the reviewer confirmed it uses a temp path, not the real pid file.

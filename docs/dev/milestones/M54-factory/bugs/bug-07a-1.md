@@ -1,7 +1,7 @@
 # Bug 1 on phase-07a: the reviewer brief's diff cut panics inside a multi-byte character
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-27, `d804dcf2`)
 **Filed:** 2026-12-27
 
 ## What's wrong
