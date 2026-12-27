@@ -1,0 +1,612 @@
+//! Config section: `[factory]`. The daemon-wide factory settings — where run
+//! worktrees go, the run limits, the role agent names and the sandbox
+//! placement. Nothing reads the section yet; the run driver (M54 phase 04)
+//! and sandbox placement do later.
+
+use serde::{Deserialize, Serialize};
+
+use super::Config;
+use super::diagnostic::{Diagnostic, KeyPath, Severity};
+
+/// Factory settings (`[factory]`). Daemon-wide: one factory per daemon, its
+/// runs across all configured repos.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FactoryConfig {
+    /// Where run worktrees go: `<workspace_root>/<repo>/<run>`. A leading
+    /// `~/` is the user's home. Default: `"~/src/daemoneye-factory"`.
+    #[serde(default = "default_workspace_root")]
+    pub workspace_root: String,
+    /// How many factory runs may execute at once; further starts wait.
+    /// Default: 1.
+    #[serde(default = "default_max_concurrent_runs")]
+    pub max_concurrent_runs: usize,
+    /// The spend cap per run, in USD: a run that reaches it parks for a
+    /// person. Unset means no cap (the default until measured).
+    #[serde(default)]
+    pub cost_cap_usd: Option<f64>,
+    /// Escalation round trips a phase may take before the run parks.
+    /// Default: 3.
+    #[serde(default = "default_max_assists")]
+    pub max_assists: usize,
+    /// Model turns one role step may take before the run parks.
+    /// Default: 200.
+    #[serde(default = "default_max_step_turns")]
+    pub max_step_turns: usize,
+    /// The role agents (`[factory.roles]`).
+    #[serde(default)]
+    pub roles: FactoryRoles,
+    /// The sandbox placement (`[factory.sandboxes]`).
+    #[serde(default)]
+    pub sandboxes: FactorySandboxes,
+}
+
+fn default_workspace_root() -> String {
+    "~/src/daemoneye-factory".to_string()
+}
+
+fn default_max_concurrent_runs() -> usize {
+    1
+}
+
+fn default_max_assists() -> usize {
+    3
+}
+
+fn default_max_step_turns() -> usize {
+    200
+}
+
+impl Default for FactoryConfig {
+    fn default() -> Self {
+        Self {
+            workspace_root: default_workspace_root(),
+            max_concurrent_runs: default_max_concurrent_runs(),
+            cost_cap_usd: None,
+            max_assists: default_max_assists(),
+            max_step_turns: default_max_step_turns(),
+            roles: FactoryRoles::default(),
+            sandboxes: FactorySandboxes::default(),
+        }
+    }
+}
+
+impl FactoryConfig {
+    /// `workspace_root` with a leading `~/` replaced by `home`. An absolute
+    /// path is unchanged; anything else is taken as relative to `home`'s
+    /// current directory convention is not applied — the path is returned
+    /// as-is.
+    pub fn workspace_root_against(&self, home: &std::path::Path) -> std::path::PathBuf {
+        match self.workspace_root.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => std::path::PathBuf::from(&self.workspace_root),
+        }
+    }
+}
+
+/// The factory's role agents (`[factory.roles]`). Phase 07 seeds these
+/// agents; the names are not checked here.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FactoryRoles {
+    /// The agent name the architect role runs as. Default:
+    /// `"factory-architect"`.
+    #[serde(default = "default_architect")]
+    pub architect: String,
+    /// The agent name the reviewer role runs as. Default:
+    /// `"factory-reviewer"`.
+    #[serde(default = "default_reviewer")]
+    pub reviewer: String,
+    /// The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the
+    /// executor's own configuration applies. Must name an OpenAI-compatible
+    /// provider (`openai`, `ollama` or `lmstudio`).
+    #[serde(default)]
+    pub executor_model: Option<String>,
+}
+
+fn default_architect() -> String {
+    "factory-architect".to_string()
+}
+
+fn default_reviewer() -> String {
+    "factory-reviewer".to_string()
+}
+
+impl Default for FactoryRoles {
+    fn default() -> Self {
+        Self {
+            architect: default_architect(),
+            reviewer: default_reviewer(),
+            executor_model: None,
+        }
+    }
+}
+
+/// Where factory runs place their sandboxes (`[factory.sandboxes]`). The
+/// local and cloud limits are independent: zero local with many cloud is a
+/// valid configuration.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FactorySandboxes {
+    /// The `[sandbox.profile.<name>]` a factory run's local sandbox is
+    /// created from. Default: `"factory"`. Used only while `[sandbox]
+    /// enabled` is on and `local` is above zero.
+    #[serde(default = "default_local_profile")]
+    pub local_profile: String,
+    /// How many local sandboxes factory runs may hold at once. Default: 2.
+    #[serde(default = "default_local")]
+    pub local: usize,
+    /// The `[sandbox.profile.<name>]` a factory run's cloud sandbox is
+    /// created from. A cloud profile is a profile with a `cloud` table.
+    /// Required when `cloud` is above zero.
+    #[serde(default)]
+    pub cloud_profile: Option<String>,
+    /// How many cloud sandboxes factory runs may hold at once. Default: 0.
+    #[serde(default = "default_cloud")]
+    pub cloud: usize,
+}
+
+fn default_local_profile() -> String {
+    "factory".to_string()
+}
+
+fn default_local() -> usize {
+    2
+}
+
+fn default_cloud() -> usize {
+    0
+}
+
+impl Default for FactorySandboxes {
+    fn default() -> Self {
+        Self {
+            local_profile: default_local_profile(),
+            local: default_local(),
+            cloud_profile: None,
+            cloud: default_cloud(),
+        }
+    }
+}
+
+/// Every `[factory]` diagnostic: the impossible limits, the executor model
+/// that names no OpenAI-compatible entry, the cloud placement with no cloud
+/// profile, and the dangling local profile (a warning). Each names its
+/// dotted key, as the other load diagnostics do.
+pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let factory = &cfg.factory;
+    let mut out = Vec::new();
+    if factory.max_concurrent_runs == 0 {
+        out.push(pathed(
+            Severity::Error,
+            KeyPath::new().key("factory").key("max_concurrent_runs"),
+            file,
+            text,
+            "max_concurrent_runs = 0 — a factory needs at least one run at a time".to_string(),
+        ));
+    }
+    if let Some(cap) = factory.cost_cap_usd
+        && cap <= 0.0
+    {
+        out.push(pathed(
+            Severity::Error,
+            KeyPath::new().key("factory").key("cost_cap_usd"),
+            file,
+            text,
+            format!(
+                "cost_cap_usd ({cap}) is not positive — unset it for no cap, or set one above 0"
+            ),
+        ));
+    }
+    if factory.max_step_turns == 0 {
+        out.push(pathed(
+            Severity::Error,
+            KeyPath::new().key("factory").key("max_step_turns"),
+            file,
+            text,
+            "max_step_turns = 0 — a role step needs at least one model turn".to_string(),
+        ));
+    }
+    out.extend(executor_model_diagnostics(cfg, file, text));
+    out.extend(sandbox_diagnostics(cfg, file, text));
+    out
+}
+
+/// The `factory.roles.executor_model` diagnostics: the name must resolve to
+/// a `[models.*]` entry whose provider speaks the OpenAI-compatible API.
+fn executor_model_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let Some(name) = &cfg.factory.roles.executor_model else {
+        return Vec::new();
+    };
+    let path = KeyPath::new()
+        .key("factory")
+        .key("roles")
+        .key("executor_model");
+    let Some(entry) = cfg.models.get(name) else {
+        return vec![pathed(
+            Severity::Error,
+            path,
+            file,
+            text,
+            format!("executor_model `{name}` names no [models.{name}] entry"),
+        )];
+    };
+    if matches!(
+        entry.provider,
+        crate::config::ModelProvider::Anthropic | crate::config::ModelProvider::Gemini
+    ) {
+        return vec![pathed(
+            Severity::Error,
+            path,
+            file,
+            text,
+            format!(
+                "executor_model `{name}` uses provider {}, which rexyMCP cannot \
+                 speak — use an OpenAI-compatible one (openai, ollama or lmstudio)",
+                entry.provider.name()
+            ),
+        )];
+    }
+    Vec::new()
+}
+
+/// The `factory.sandboxes` diagnostics: a cloud count with no usable cloud
+/// profile is an `Error`; a local count against a profile that does not
+/// exist (while sandboxing is on) is a `Warning`.
+fn sandbox_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let sandboxes = &cfg.factory.sandboxes;
+    let mut out = Vec::new();
+    let cloud_path = KeyPath::new()
+        .key("factory")
+        .key("sandboxes")
+        .key("cloud_profile");
+    if sandboxes.cloud > 0 {
+        let Some(profile_name) = &sandboxes.cloud_profile else {
+            out.push(pathed(
+                Severity::Error,
+                cloud_path,
+                file,
+                text,
+                format!(
+                    "cloud = {} with no cloud_profile — set cloud_profile to a \
+                     [sandbox.profile.<name>] with a cloud table",
+                    sandboxes.cloud
+                ),
+            ));
+            return out.extend_with_local(cfg, file, text);
+        };
+        match cfg.sandbox.profile.get(profile_name) {
+            None => out.push(pathed(
+                Severity::Error,
+                cloud_path,
+                file,
+                text,
+                format!("cloud_profile `{profile_name}` names no [sandbox.profile.{profile_name}]"),
+            )),
+            Some(profile) if profile.cloud.is_none() => out.push(pathed(
+                Severity::Error,
+                cloud_path,
+                file,
+                text,
+                format!(
+                    "cloud_profile `{profile_name}` names a profile with no cloud table — \
+                     a cloud profile is a profile with a cloud table"
+                ),
+            )),
+            Some(_) => {}
+        }
+    }
+    out.extend_with_local(cfg, file, text)
+}
+
+/// The local-profile warning: `[sandbox] enabled = true`, `local` above
+/// zero, and a `local_profile` no configured profile answers to.
+trait ExtendWithLocal {
+    fn extend_with_local(self, cfg: &Config, file: &str, text: &str) -> Self;
+}
+
+impl ExtendWithLocal for Vec<Diagnostic> {
+    fn extend_with_local(mut self, cfg: &Config, file: &str, text: &str) -> Self {
+        let sandboxes = &cfg.factory.sandboxes;
+        if cfg.sandbox.enabled
+            && sandboxes.local > 0
+            && !cfg.sandbox.profile.contains_key(&sandboxes.local_profile)
+        {
+            self.push(pathed(
+                Severity::Warning,
+                KeyPath::new()
+                    .key("factory")
+                    .key("sandboxes")
+                    .key("local_profile"),
+                file,
+                text,
+                format!(
+                    "local_profile `{}` names no configured [sandbox.profile.{}] — \
+                     local factory sandboxes fall back to the default profile",
+                    sandboxes.local_profile, sandboxes.local_profile
+                ),
+            ));
+        }
+        self
+    }
+}
+
+/// One diagnostic, located at its key's position in `text` when it is there.
+fn pathed(
+    severity: Severity,
+    path: KeyPath,
+    file: &str,
+    text: &str,
+    message: String,
+) -> Diagnostic {
+    let mut diagnostic = Diagnostic::new(severity, path.clone(), file, message);
+    if let Some((line, col)) = super::diagnostic::locate(text, &path) {
+        diagnostic = diagnostic.at(line, col);
+    }
+    diagnostic
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::schema::{ReloadClass, reload_class};
+    use super::super::{Config, Severity};
+    use super::*;
+
+    fn check(text: &str) -> crate::config::load::ConfigCheck {
+        crate::config::load::check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    fn errors(text: &str) -> Vec<String> {
+        check(text)
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.to_string())
+            .collect()
+    }
+
+    fn warnings(text: &str) -> Vec<String> {
+        check(text)
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                d.severity == Severity::Warning && d.path.to_string().starts_with("factory.")
+            })
+            .map(|d| d.to_string())
+            .collect()
+    }
+
+    const BASE: &str = "[models.default]\nprovider = \"anthropic\"\n\
+                        model = \"claude-sonnet-4-6\"\napi_key = \"k\"\n";
+
+    #[test]
+    fn factory_defaults_match_the_milestone() {
+        let factory = Config::default().factory;
+        assert_eq!(factory.workspace_root, "~/src/daemoneye-factory");
+        assert_eq!(factory.max_concurrent_runs, 1);
+        assert_eq!(factory.cost_cap_usd, None, "no cap until one is measured");
+        assert_eq!(factory.max_assists, 3);
+        assert_eq!(factory.max_step_turns, 200);
+        assert_eq!(factory.roles.architect, "factory-architect");
+        assert_eq!(factory.roles.reviewer, "factory-reviewer");
+        assert_eq!(factory.roles.executor_model, None);
+        assert_eq!(factory.sandboxes.local_profile, "factory");
+        assert_eq!(factory.sandboxes.local, 2);
+        assert_eq!(factory.sandboxes.cloud_profile, None);
+        assert_eq!(factory.sandboxes.cloud, 0);
+    }
+
+    #[test]
+    fn a_factory_section_parses_every_key() {
+        let text = BASE.to_string()
+            + "[factory]\n\
+               workspace_root = \"/srv/factory\"\n\
+               max_concurrent_runs = 4\n\
+               cost_cap_usd = 12.5\n\
+               max_assists = 5\n\
+               max_step_turns = 90\n\
+               [factory.roles]\n\
+               architect = \"a1\"\n\
+               reviewer = \"r1\"\n\
+               executor_model = \"m1\"\n\
+               [factory.sandboxes]\n\
+               local_profile = \"ci\"\n\
+               local = 7\n\
+               cloud_profile = \"cloudy\"\n\
+               cloud = 3\n\
+               [models.m1]\n\
+               provider = { openai = { base_url = \"http://x/v1\" } }\n\
+               model = \"m\"\n";
+        let cfg: Config = toml::from_str(&text).expect("every key parses");
+        let factory = &cfg.factory;
+        assert_eq!(factory.workspace_root, "/srv/factory");
+        assert_eq!(factory.max_concurrent_runs, 4);
+        assert_eq!(factory.cost_cap_usd, Some(12.5));
+        assert_eq!(factory.max_assists, 5);
+        assert_eq!(factory.max_step_turns, 90);
+        assert_eq!(factory.roles.architect, "a1");
+        assert_eq!(factory.roles.reviewer, "r1");
+        assert_eq!(factory.roles.executor_model.as_deref(), Some("m1"));
+        assert_eq!(factory.sandboxes.local_profile, "ci");
+        assert_eq!(factory.sandboxes.local, 7);
+        assert_eq!(factory.sandboxes.cloud_profile.as_deref(), Some("cloudy"));
+        assert_eq!(factory.sandboxes.cloud, 3);
+    }
+
+    #[test]
+    fn an_unknown_factory_key_is_refused() {
+        let out = check(&format!("{}[factory]\nmax_runs = 2\n", BASE));
+        let error = out
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .expect("the unknown key is refused");
+        assert_eq!(error.path.to_string(), "factory.max_runs", "{:?}", error);
+
+        let out = check(&format!("{}[factory.sandboxes]\nlocales = 2\n", BASE));
+        let error = out
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .expect("the unknown sandboxes key is refused");
+        assert_eq!(
+            error.path.to_string(),
+            "factory.sandboxes.locales",
+            "{:?}",
+            error
+        );
+    }
+
+    #[test]
+    fn the_workspace_root_expands_home() {
+        let home = std::path::Path::new("/h");
+        let mut factory = FactoryConfig {
+            workspace_root: "~/src/x".to_string(),
+            ..FactoryConfig::default()
+        };
+        assert_eq!(
+            factory.workspace_root_against(home),
+            std::path::PathBuf::from("/h/src/x")
+        );
+        factory.workspace_root = "/abs/x".to_string();
+        assert_eq!(
+            factory.workspace_root_against(home),
+            std::path::PathBuf::from("/abs/x")
+        );
+    }
+
+    #[test]
+    fn factory_diagnostics_refuse_impossible_limits() {
+        for (key, table) in [
+            (
+                "factory.max_concurrent_runs",
+                "[factory]\nmax_concurrent_runs = 0\n",
+            ),
+            ("factory.max_step_turns", "[factory]\nmax_step_turns = 0\n"),
+            ("factory.cost_cap_usd", "[factory]\ncost_cap_usd = 0.0\n"),
+        ] {
+            let text = format!("{BASE}{table}");
+            let found = errors(&text);
+            assert_eq!(found.len(), 1, "{key}: {found:?}");
+            assert!(
+                found[0].contains(key),
+                "the error names {key}: {:?}",
+                found[0]
+            );
+        }
+        let clean = errors(&format!("{BASE}[factory]\nmax_concurrent_runs = 2\n"));
+        assert!(clean.is_empty(), "an over-limit value is fine: {clean:?}");
+        assert!(
+            errors(BASE).is_empty(),
+            "the default section gives no diagnostic"
+        );
+    }
+
+    #[test]
+    fn the_executor_model_must_be_openai_compatible() {
+        let unknown = errors(&format!(
+            "{BASE}[factory.roles]\nexecutor_model = \"no-such\"\n"
+        ));
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert!(
+            unknown[0].contains("factory.roles.executor_model") && unknown[0].contains("no-such"),
+            "{unknown:?}"
+        );
+
+        let anthropic = errors(&format!(
+            "{BASE}[factory.roles]\nexecutor_model = \"default\"\n"
+        ));
+        assert_eq!(anthropic.len(), 1, "{anthropic:?}");
+        assert!(
+            anthropic[0].contains("anthropic"),
+            "the error names the refused provider: {anthropic:?}"
+        );
+
+        let text = BASE.to_string()
+            + "[models.local]\n\
+               provider = { lmstudio = { base_url = \"http://localhost:1234/v1\" } }\n\
+               model = \"m\"\n\
+               [factory.roles]\n\
+               executor_model = \"local\"\n";
+        assert!(
+            errors(&text).is_empty(),
+            "an lmstudio executor model is fine: {:?}",
+            errors(&text)
+        );
+    }
+
+    #[test]
+    fn cloud_sandboxes_need_a_cloud_profile() {
+        let no_profile = errors(&format!("{BASE}[factory.sandboxes]\ncloud = 2\n"));
+        assert_eq!(no_profile.len(), 1, "{no_profile:?}");
+        assert!(
+            no_profile[0].contains("factory.sandboxes.cloud_profile"),
+            "{no_profile:?}"
+        );
+
+        let unconfigured = errors(&format!(
+            "{BASE}[factory.sandboxes]\ncloud_profile = \"nope\"\ncloud = 1\n"
+        ));
+        assert_eq!(unconfigured.len(), 1, "{unconfigured:?}");
+        assert!(
+            unconfigured[0].contains("no [sandbox.profile.nope]"),
+            "{unconfigured:?}"
+        );
+
+        let not_cloud = errors(&format!(
+            "{BASE}[sandbox.profile.plain]\n\n\
+             [factory.sandboxes]\ncloud_profile = \"plain\"\ncloud = 1\n"
+        ));
+        assert_eq!(not_cloud.len(), 1, "{not_cloud:?}");
+        assert!(not_cloud[0].contains("no cloud table"), "{not_cloud:?}");
+
+        let text = BASE.to_string()
+            + "[sandbox.profile.cloudy]\ncloud = {}\n\n\
+               [factory.sandboxes]\nlocal = 0\ncloud_profile = \"cloudy\"\ncloud = 3\n";
+        let found = errors(&text);
+        assert!(
+            found.is_empty(),
+            "zero local with a valid cloud profile is valid: {found:?}"
+        );
+    }
+
+    #[test]
+    fn a_local_profile_no_profile_configured_warns_when_sandboxing_is_on() {
+        let text = BASE.to_string()
+            + "[sandbox]\nenabled = true\n\n\
+               [factory.sandboxes]\nlocal_profile = \"missing\"\n";
+        let found = warnings(&text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("factory.sandboxes.local_profile") && found[0].contains("missing"),
+            "{found:?}"
+        );
+
+        let off = warnings(&format!(
+            "{BASE}[factory.sandboxes]\nlocal_profile = \"missing\"\n"
+        ));
+        assert!(
+            off.is_empty(),
+            "sandboxing off means no local-profile warning: {off:?}"
+        );
+
+        let configured = warnings(&format!(
+            "{BASE}[sandbox]\nenabled = true\n\n\
+             [sandbox.profile.factory]\n\n\
+             [factory.sandboxes]\n"
+        ));
+        assert!(
+            configured.is_empty(),
+            "a configured profile is fine: {configured:?}"
+        );
+    }
+
+    #[test]
+    fn factory_is_live_reloaded() {
+        assert_eq!(
+            reload_class("factory.max_concurrent_runs"),
+            ReloadClass::Live
+        );
+        assert_eq!(reload_class("factory.sandboxes.cloud"), ReloadClass::Live);
+    }
+}

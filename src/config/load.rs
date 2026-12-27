@@ -264,6 +264,7 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
         }
         diagnostics.extend(host_diagnostics(cfg, &file, text));
         diagnostics.extend(mcp_diagnostics(cfg, &file, text));
+        diagnostics.extend(factory_diagnostics(cfg, &file, text));
         for d in cfg.sandbox.diagnostics(&file) {
             diagnostics.push(at_path(d, text));
         }

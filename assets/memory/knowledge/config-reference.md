@@ -173,6 +173,26 @@ Event log rotation and retention configuration (`[events]` in config.toml).
 |---|---|---|---|---|
 | `events.retention` | `ConfigDuration` | `90d` | reload | Delete dated event segments whose day is older than the date of `now − retention`. `"0s"` = keep forever. The legacy single-file event log is never deleted. Default: `"90d"`. |
 
+## `[factory]`
+
+Factory settings (`[factory]`). Daemon-wide: one factory per daemon, its
+runs across all configured repos.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `factory.cost_cap_usd` | number | none | reload | The spend cap per run, in USD: a run that reaches it parks for a person. Unset means no cap (the default until measured). |
+| `factory.max_assists` | integer ≥ 0 | `3` | reload | Escalation round trips a phase may take before the run parks. Default: 3. |
+| `factory.max_concurrent_runs` | integer ≥ 0 | `1` | reload | How many factory runs may execute at once; further starts wait. Default: 1. |
+| `factory.max_step_turns` | integer ≥ 0 | `200` | reload | Model turns one role step may take before the run parks. Default: 200. |
+| `factory.roles.architect` | string | `factory-architect` | reload | The agent name the architect role runs as. Default: `"factory-architect"`. |
+| `factory.roles.executor_model` | string | none | reload | The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the executor's own configuration applies. Must name an OpenAI-compatible provider (`openai`, `ollama` or `lmstudio`). |
+| `factory.roles.reviewer` | string | `factory-reviewer` | reload | The agent name the reviewer role runs as. Default: `"factory-reviewer"`. |
+| `factory.sandboxes.cloud` | integer ≥ 0 | `0` | reload | How many cloud sandboxes factory runs may hold at once. Default: 0. |
+| `factory.sandboxes.cloud_profile` | string | none | reload | The `[sandbox.profile.<name>]` a factory run's cloud sandbox is created from. A cloud profile is a profile with a `cloud` table. Required when `cloud` is above zero. |
+| `factory.sandboxes.local` | integer ≥ 0 | `2` | reload | How many local sandboxes factory runs may hold at once. Default: 2. |
+| `factory.sandboxes.local_profile` | string | `factory` | reload | The `[sandbox.profile.<name>]` a factory run's local sandbox is created from. Default: `"factory"`. Used only while `[sandbox] enabled` is on and `local` is above zero. |
+| `factory.workspace_root` | string | `~/src/daemoneye-factory` | reload | Where run worktrees go: `<workspace_root>/<repo>/<run>`. A leading `~/` is the user's home. Default: `"~/src/daemoneye-factory"`. |
+
 ## `[ghost]`
 
 Daemon-wide limits for autonomous Ghost Shells.

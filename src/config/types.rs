@@ -105,6 +105,12 @@ pub struct Config {
     #[serde(default)]
     #[schemars(extend("x-reload" = "live"))]
     pub chat: ChatConfig,
+    /// The `[factory]` section: the daemon-wide factory settings — where run
+    /// worktrees go, the run limits, the role agent names and the sandbox
+    /// placement. Live.
+    #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
+    pub factory: FactoryConfig,
 }
 
 impl Default for Config {
@@ -133,6 +139,7 @@ impl Default for Config {
             skills: SkillsConfig::default(),
             budget: BudgetConfig::default(),
             chat: ChatConfig::default(),
+            factory: FactoryConfig::default(),
         }
     }
 }
