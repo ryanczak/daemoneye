@@ -146,7 +146,7 @@
 | 02a | anthropic-caching ([phase-02a-anthropic-caching.md](phase-02a-anthropic-caching.md)): prompt caching in the Anthropic backend (the stable prefix of system prompt, tools and history marked cacheable), with cache reads and writes counted in `ai_cost` | done |
 | 02b | openai-responses ([phase-02b-openai-responses.md](phase-02b-openai-responses.md)): the Responses API in the OpenAI backend (request and stream shapes, tool calls as output items, reasoning carried across turns), chosen for models that need it; the reviewer on `gpt-6.3-astra` | done |
 | 02c | factory-section ([phase-02c-factory-section.md](phase-02c-factory-section.md)): `[factory]` in `config.toml` (schema, reference, load-time diagnostics) | done |
-| 02d | repo-config ([phase-02d-repo-config.md](phase-02d-repo-config.md)): `.daemoneye/factory.toml`, the Rust/Go/Python/TypeScript presets, toolchain detection | in-progress |
+| 02d | repo-config ([phase-02d-repo-config.md](phase-02d-repo-config.md)): `.daemoneye/factory.toml`, the Rust/Go/Python/TypeScript presets, toolchain detection | review      |
 | 02e | init: the `rexymcp.toml` generation, `daemoneye factory init` | todo |
 | 03 | run record: the ledger, the pure state machine and its fold | todo |
 | 04 | driver: the run task, restart recovery, `Owner::Factory`, placement and limits, a fake runner, executor and gate runner | todo |
