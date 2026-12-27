@@ -1,7 +1,7 @@
 # Phase 02d: repo-config
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 02c
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -287,3 +287,15 @@ kill: (-695835): No such process
 **Commit:** a23edcdfdd1d840f016cbed4000ad725923df583
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** none
+- **Gates (reviewer re-run):** `cargo fmt --all` clean; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0 (lib `test result: ok. 5163 passed; 0 failed; 10 ignored`, every other binary ok). Acceptance: file exists, fixed-name count 9, `npx tsc --noEmit` 1.
+- **Checked against the Spec:** every preset string matches the table; an explicit gate overrides one gate and explicit `manifests` / `protected` lists replace the defaults whole; the default `protected` follows `docs.root`; detection order Cargo.toml → go.mod → pyproject.toml → package.json; the missing-file message names `<repo>/.daemoneye/factory.toml` and `daemoneye factory init`. A reviewer probe (a throwaway test, removed) confirmed: bare `custom` names all four of `gates.format/build/lint/test`; `setup = ["ok", " "]` names `gates.setup[1]`; `docs.root = "a/../b"` and `docs.architecture = "/x.md"` are each refused by key. Tests are hermetic (tempdirs; only `CARGO_MANIFEST_DIR` read). Mutation evidence in the Update Log accepted.
+- **Minor observations (not bugs, for 02e to weigh):** a missing `custom` gate reads "is empty" rather than "is missing"; a bad `docs.root` also yields derived `watch.protected` refusals; toml's unknown-key text names the bare key (`tests`) with source context, not `gates.tests` (as the phase doc's facts allowed); `load_factory_repo` reports any read error (permission, a directory) as the missing-file message.
+- **Real-HOME check:** three files under `~/.daemoneye` newer than the marker (`etc/config.toml`, `memory/knowledge/brain-host-glm53fp4.md`) were written 21:41–21:42, after the run ended, by the PE's own daemon; the session log has no command writing under `~/.daemoneye`. No leak.
