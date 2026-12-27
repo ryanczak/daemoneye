@@ -1,7 +1,7 @@
 # Phase 06a: run-task
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 04, 05a
 **Estimated diff:** ~600 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
