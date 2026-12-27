@@ -1474,3 +1474,14 @@ fn adoption_restores_the_profile() {
     assert_eq!(sandbox.as_deref(), Some("de-shell-0123456789ab"));
     assert_eq!(profile.as_deref(), Some("dev"), "the profile is restored");
 }
+
+#[test]
+fn a_factory_owner_round_trips_and_drives_only_its_own() {
+    let owner = Owner::Factory("r1".into());
+    assert_eq!(owner.key(), "factory:r1");
+    assert_eq!(Owner::from_key("factory:r1"), Some(owner.clone()));
+    assert_eq!(Owner::from_key("factory:"), None, "an empty run id");
+    assert!(owner.may_drive("factory:r1"), "its own shell");
+    assert!(!owner.may_drive("factory:r2"), "another run's shell");
+    assert!(!owner.may_drive("user"), "never the user's shell");
+}

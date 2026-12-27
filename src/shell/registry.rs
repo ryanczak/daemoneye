@@ -53,14 +53,13 @@ pub enum Owner {
     Ghost(String),
     /// A scheduled job's shells (`ActionOn::Script`), keyed by the job id.
     Scheduler(String),
-    /// A shell adopted at daemon startup from a live host left behind by a
-    /// previous daemon. When the shell was spawned by this release or a
-    /// later one, its owner and host were recorded in the `<id>.owner`
-    /// sidecar and adoption restores both; a shell spawned before the
-    /// sidecar existed keeps this value and the implicit local host, so a
-    /// shell adopted with neither record is owned by nobody — which is why
-    /// any chat session may close it, while a ghost, scheduler or user caller
-    /// may not.
+    /// A factory run's shells, keyed by the run id (survives adoption).
+    Factory(String),
+    /// A shell adopted at startup from a live host a previous daemon left.
+    /// Adoption restores the owner and host its `<id>.owner` sidecar records;
+    /// with no sidecar (a pre-sidecar shell) it keeps this value and the local
+    /// host, owned by nobody, so any chat session may close it, while a
+    /// ghost, scheduler or user caller may not.
     Adopted,
     /// A shell the user opened with `/shell` (M23), from any chat session.
     User,
@@ -74,6 +73,7 @@ impl Owner {
             Owner::Chat(id) => format!("chat:{id}"),
             Owner::Ghost(id) => format!("ghost:{id}"),
             Owner::Scheduler(id) => format!("scheduler:{id}"),
+            Owner::Factory(id) => format!("factory:{id}"),
             Owner::Adopted => "adopted".to_string(),
             Owner::User => "user".to_string(),
         }
@@ -88,12 +88,11 @@ impl Owner {
             || (shell_owner == Owner::User.key() && matches!(self, Owner::Chat(_)))
     }
 
-    /// The inverse of [`key`](Self::key) for the four kinds a spawn can
-    /// have: `chat:<id>`, `ghost:<id>`, `scheduler:<id>` and `user`.
-    /// Anything else is `None` — an unknown kind, an id that is empty, no
-    /// colon on a kind that carries an id, or `adopted`, which a spawn never
-    /// writes (adoption derives it when the sidecar is absent, never from a
-    /// key).
+    /// The inverse of [`key`](Self::key) for the five kinds a spawn can have
+    /// (`chat:`, `ghost:`, `scheduler:`, `factory:` with an id, and `user`).
+    /// Anything else is `None`: an unknown kind, an empty id, a missing colon,
+    /// or `adopted`, which a spawn never writes (adoption derives it when the
+    /// sidecar is absent).
     pub fn from_key(key: &str) -> Option<Owner> {
         if key == Owner::User.key() {
             return Some(Owner::User);
@@ -107,6 +106,7 @@ impl Owner {
             "chat" => Some(Owner::Chat(id.to_string())),
             "ghost" => Some(Owner::Ghost(id.to_string())),
             "scheduler" => Some(Owner::Scheduler(id.to_string())),
+            "factory" => Some(Owner::Factory(id.to_string())),
             _ => None,
         }
     }

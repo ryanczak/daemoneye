@@ -1,11 +1,15 @@
-//! The factory run record: an append-only ledger per run and the pure state
-//! machine that folds it.
+//! The factory run record: an append-only ledger per run, the pure state
+//! machine that folds it, the drive loop that turns it into steps, and the
+//! pure sandbox placement rule.
 
+pub mod driver;
 pub mod ledger;
+pub mod placement;
 pub mod state;
 
 pub use ledger::{
     AnswerKind, DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict,
     RunId, StepKind, append, factory_root, ledger_path, read_ledger, run_dir,
 };
+pub use placement::{Held, Placement, SandboxLimits, place, place_executor};
 pub use state::{Action, BudgetKind, Limits, RunState, StepRef};
