@@ -1,0 +1,294 @@
+//! The host gate runner: setup and the four gates against one commit, in a
+//! fresh detached checkout, with a throwaway `HOME` and a cleared environment.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::config::RepoConfig;
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_GATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const TAIL_LINES: usize = 40;
+
+/// The knobs a test or caller may set; production uses the daemon's own
+/// environment as the base and the default timeout.
+pub struct GateOptions {
+    /// The environment the gate environment is taken from. Defaults to the
+    /// daemon's own.
+    pub base_env: Vec<(String, String)>,
+    /// Each gate's wall-clock ceiling.
+    pub timeout: Duration,
+    /// Set last, over everything the runner itself names.
+    pub extra_env: Vec<(String, String)>,
+}
+
+impl Default for GateOptions {
+    fn default() -> Self {
+        Self {
+            base_env: std::env::vars().collect(),
+            timeout: DEFAULT_GATE_TIMEOUT,
+            extra_env: Vec::new(),
+        }
+    }
+}
+
+/// How one gate ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateOutcome {
+    Passed,
+    Failed(i32),
+    TimedOut,
+    SpawnError(String),
+}
+
+impl std::fmt::Display for GateOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GateOutcome::Passed => write!(f, "passed"),
+            GateOutcome::Failed(code) => write!(f, "failed({code})"),
+            GateOutcome::TimedOut => write!(f, "timed_out"),
+            GateOutcome::SpawnError(msg) => write!(f, "spawn_error({msg})"),
+        }
+    }
+}
+
+/// One gate's record.
+#[derive(Debug, Clone)]
+pub struct GateRun {
+    pub name: String,
+    pub command: String,
+    pub outcome: GateOutcome,
+    pub duration: Duration,
+    pub log: PathBuf,
+    pub tail: String,
+}
+
+/// The whole run's gate verdict.
+#[derive(Debug, Clone)]
+pub struct GateReport {
+    pub passed: bool,
+    pub gates: Vec<GateRun>,
+}
+
+impl GateReport {
+    /// One line per gate, then the first failing gate's tail.
+    pub fn summary(&self) -> String {
+        let mut lines: Vec<String> = self
+            .gates
+            .iter()
+            .map(|g| format!("{}: {}", g.name, g.outcome))
+            .collect();
+        if let Some(failed) = self
+            .gates
+            .iter()
+            .find(|g| !matches!(g.outcome, GateOutcome::Passed))
+        {
+            lines.push(failed.tail.clone());
+        }
+        lines.join("\n")
+    }
+}
+
+/// Run the repo's setup commands and its four gates against `commit`.
+///
+/// The `Err` case is only for a checkout that cannot be made; a failing gate
+/// is a report, not an error.
+pub fn run_gates(
+    repo: &Path,
+    commit: &str,
+    config: &RepoConfig,
+    work: &Path,
+    opts: &GateOptions,
+) -> Result<GateReport, String> {
+    let checkout = work.join("checkout");
+    let home = work.join("home");
+    let logs = work.join("logs");
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    let out = git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &checkout.to_string_lossy(),
+            commit,
+        ],
+    );
+    let report = match out {
+        Ok(o) if o.status.success() => run_all(config, &checkout, &home, &logs, opts),
+        Ok(o) => Err(format!(
+            "git worktree add --detach failed: {}",
+            stderr_of(&o)
+        )),
+        Err(e) => Err(e.to_string()),
+    };
+    let _ = crate::factory::workspace::remove_worktree(repo, &checkout);
+    let _ = std::fs::remove_dir_all(&home);
+    report
+}
+
+fn run_all(
+    config: &RepoConfig,
+    checkout: &Path,
+    home: &Path,
+    logs: &Path,
+    opts: &GateOptions,
+) -> Result<GateReport, String> {
+    let mut steps: Vec<(String, String)> = config
+        .setup
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (format!("setup-{}", i + 1), c.clone()))
+        .collect();
+    steps.push(("format".to_string(), config.format.clone()));
+    steps.push(("build".to_string(), config.build.clone()));
+    steps.push(("lint".to_string(), config.lint.clone()));
+    steps.push(("test".to_string(), config.test.clone()));
+
+    let env = gate_env(&opts.base_env, home, &opts.extra_env);
+    let mut gates = Vec::new();
+    let mut passed = true;
+    for (index, (name, command)) in steps.iter().enumerate() {
+        let log = logs.join(format!("{index:02}-{name}.log"));
+        let (outcome, duration) = run_one(command, checkout, &env, &log, opts.timeout);
+        let text = match &outcome {
+            GateOutcome::SpawnError(msg) => msg.clone(),
+            _ => String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned(),
+        };
+        let tail = crate::ai::filter::mask_sensitive(&tail_lines(&text, TAIL_LINES));
+        if !matches!(outcome, GateOutcome::Passed) {
+            passed = false;
+        }
+        gates.push(GateRun {
+            name: name.clone(),
+            command: command.clone(),
+            outcome: outcome.clone(),
+            duration,
+            log,
+            tail,
+        });
+        if !passed {
+            break;
+        }
+    }
+    Ok(GateReport { passed, gates })
+}
+
+fn run_one(
+    command: &str,
+    checkout: &Path,
+    env: &[(String, String)],
+    log_path: &Path,
+    timeout: Duration,
+) -> (GateOutcome, Duration) {
+    let mut cmd = Command::new("nice");
+    cmd.arg("-n").arg("10").arg("sh").arg("-c").arg(command);
+    cmd.current_dir(checkout);
+    cmd.env_clear();
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let start = std::time::Instant::now();
+    match crate::process::bounded_output_with(&mut cmd, timeout) {
+        Ok(out) => {
+            let duration = start.elapsed();
+            let mut combined = out.stdout.clone();
+            combined.extend_from_slice(&out.stderr);
+            if let Err(e) = std::fs::write(log_path, &combined) {
+                return (GateOutcome::SpawnError(e.to_string()), duration);
+            }
+            if let Some(code) = out.status.code() {
+                if code == 0 {
+                    (GateOutcome::Passed, duration)
+                } else {
+                    (GateOutcome::Failed(code), duration)
+                }
+            } else {
+                (
+                    GateOutcome::SpawnError("terminated by a signal".to_string()),
+                    duration,
+                )
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => (GateOutcome::TimedOut, start.elapsed()),
+        Err(e) => (GateOutcome::SpawnError(e.to_string()), start.elapsed()),
+    }
+}
+
+fn tail_lines(text: &str, lines: usize) -> String {
+    let collected: Vec<&str> = text.lines().collect();
+    let start = collected.len().saturating_sub(lines);
+    collected[start..].join("\n")
+}
+
+/// The command environment: the pass-through names from the base, the
+/// throwaway `HOME`, the toolchain caches and the extras.
+fn gate_env(
+    base: &[(String, String)],
+    home: &Path,
+    extra: &[(String, String)],
+) -> Vec<(String, String)> {
+    let get = |name: &str| base.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    let mut env: Vec<(String, String)> = Vec::new();
+    for name in ["PATH", "LANG", "TERM", "TZ"] {
+        if let Some(v) = get(name) {
+            env.push((name.to_string(), v));
+        }
+    }
+    env.push(("HOME".to_string(), home.to_string_lossy().into_owned()));
+    for name in [
+        "RUSTUP_HOME",
+        "CARGO_HOME",
+        "GOPATH",
+        "GOMODCACHE",
+        "npm_config_cache",
+    ] {
+        if let Some(v) = get(name) {
+            env.push((name.to_string(), v));
+        }
+    }
+    let real_home = get("HOME");
+    for (name, dir) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+        if get(name).is_some() {
+            continue;
+        }
+        if let Some(real) = &real_home {
+            let candidate = Path::new(real).join(dir);
+            if candidate.is_dir() {
+                env.push((name.to_string(), candidate.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    for (k, v) in extra {
+        env.retain(|(name, _)| name != k);
+        env.push((k.clone(), v.clone()));
+    }
+    env
+}
+
+fn git(repo: &Path, args: &[&str]) -> io::Result<std::process::Output> {
+    crate::process::bounded_output_with(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0"),
+        GIT_TIMEOUT,
+    )
+}
+
+fn stderr_of(out: &std::process::Output) -> String {
+    let text = String::from_utf8_lossy(&out.stderr);
+    let mut cut = text.len().min(2048);
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    text[..cut].to_string()
+}
+
+#[cfg(test)]
+#[path = "gates_tests.rs"]
+mod tests;

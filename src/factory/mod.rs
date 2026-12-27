@@ -2,10 +2,13 @@
 //! machine that folds it, the drive loop that turns it into steps, and the
 //! pure sandbox placement rule.
 
+pub mod diffcheck;
 pub mod driver;
+pub mod gates;
 pub mod ledger;
 pub mod placement;
 pub mod state;
+pub mod workspace;
 
 pub use ledger::{
     AnswerKind, DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict,

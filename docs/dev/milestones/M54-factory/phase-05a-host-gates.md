@@ -150,3 +150,8 @@ Make your first edit by turn 10: `diffcheck.rs` with `check` and `the_diff_check
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 11:30 (progress)
+
+Work begun. Reading the existing factory modules (`ledger`, `state`, `driver`, `placement`) and `crate::process::bounded_output_with` to confirm the seams, then implementing in spec order: `diffcheck.rs` (pure) first, then `workspace.rs`, then `gates.rs`, each with its sibling `_tests.rs`.
+
