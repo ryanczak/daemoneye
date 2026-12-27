@@ -367,9 +367,10 @@ fn strip_controls(text: &str) -> String {
 
 /// One line per finding, each `\n` inside the summary joined onto one line.
 fn finding_line(f: &Finding) -> String {
+    let file = strip_controls(&f.file).replace('\n', " ");
     let location = match f.line {
-        Some(line) => format!("{}:{line}", f.file),
-        None => f.file.clone(),
+        Some(line) => format!("{file}:{line}"),
+        None => file,
     };
     let summary = strip_controls(&f.summary).replace('\n', " ");
     format!("- **{}** `{location}`: {summary}", f.severity)
@@ -381,7 +382,7 @@ pub fn review_log_entry(
     date: chrono::NaiveDate,
     reviewer_model: &str,
 ) -> String {
-    let mut out = String::new();
+    let mut out = String::from("\n");
     out.push_str(&format!(
         "### Review — {date} (factory reviewer, {})\n",
         strip_controls(reviewer_model)
@@ -430,13 +431,14 @@ fn cut_diff(diff: &str) -> String {
     if diff.len() <= REVIEW_DIFF_CAP {
         return diff.to_string();
     }
-    let mut head = String::from(&diff[..REVIEW_DIFF_CAP]);
-    while !diff.is_char_boundary(head.len()) {
-        head.pop();
+    let mut end = REVIEW_DIFF_CAP;
+    while !diff.is_char_boundary(end) {
+        end -= 1;
     }
+    let mut head = String::from(&diff[..end]);
     head.push_str(&format!(
         "[diff cut: {} more bytes not shown]",
-        diff.len() - REVIEW_DIFF_CAP
+        diff.len() - end
     ));
     head
 }

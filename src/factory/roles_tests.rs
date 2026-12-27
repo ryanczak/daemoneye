@@ -2,9 +2,9 @@
 
 use crate::factory::ledger::{ParkGate, ReviewVerdict};
 use crate::factory::roles::{
-    ArchitectBrief, ArchitectResult, Finding, PhaseLine, ReviewResult, ReviewerBrief, Role,
-    Severity, architect_brief, architect_outcome, parse_architect_result, parse_review_result,
-    result_tools, review_log_entry, review_outcome, reviewer_brief,
+    ArchitectBrief, ArchitectResult, Finding, PhaseLine, REVIEW_DIFF_CAP, ReviewResult,
+    ReviewerBrief, Role, Severity, architect_brief, architect_outcome, parse_architect_result,
+    parse_review_result, result_tools, review_log_entry, review_outcome, reviewer_brief,
 };
 
 fn drafted(path: &str, phase_id: &str) -> serde_json::Value {
@@ -232,7 +232,7 @@ fn the_review_log_entry_reads_as_markdown() {
                 severity: Severity::Major,
             },
             Finding {
-                file: "src/b.rs".into(),
+                file: "src/\u{7}b\n.rs".into(),
                 line: None,
                 summary: "no line here".into(),
                 severity: Severity::Minor,
@@ -241,9 +241,10 @@ fn the_review_log_entry_reads_as_markdown() {
         checks_run: vec!["cargo test".into(), "cargo clippy".into()],
     };
     let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 27).expect("a valid date");
-    let entry = review_log_entry(&result, date, "gpt-6.3-astra");
+    let entry = review_log_entry(&result, date, "gpt-6.2-sol");
+    assert!(entry.starts_with('\n'), "the entry starts with a newline");
     assert!(
-        entry.contains("### Review — 2026-12-27 (factory reviewer, gpt-6.3-astra)"),
+        entry.contains("### Review — 2026-12-27 (factory reviewer, gpt-6.2-sol)"),
         "the heading: {entry:?}"
     );
     assert!(entry.contains("- **Verdict:** bounced"), "the verdict line");
@@ -252,6 +253,11 @@ fn the_review_log_entry_reads_as_markdown() {
     assert!(entry.contains("- cargo test"), "the first check");
     assert!(entry.contains("- cargo clippy"), "the second check");
     assert!(!entry.contains('\u{1b}'), "no control characters survive");
+    assert!(!entry.contains('\u{7}'), "a finding's file is stripped too");
+    assert!(
+        entry.contains("`src/b .rs`"),
+        "a finding's file stays on one line"
+    );
     let line_count = entry.lines().count();
     let finding_lines = entry
         .lines()
@@ -264,7 +270,13 @@ fn the_review_log_entry_reads_as_markdown() {
 
 #[test]
 fn the_reviewer_brief_never_carries_a_transcript() {
-    let big_diff = "x".repeat(100_000) + &"é".repeat(100_000) + &"y".repeat(100_000);
+    // 'é' is two bytes: starting it one byte before the cap puts the cap
+    // inside it.
+    let big_diff = "x".repeat(REVIEW_DIFF_CAP - 1) + &"é".repeat(1_000) + &"y".repeat(100_000);
+    assert!(
+        !big_diff.is_char_boundary(REVIEW_DIFF_CAP),
+        "the cap falls inside a character"
+    );
     let brief = ReviewerBrief {
         phase_doc: "# Phase 01".into(),
         commit: "abc123".into(),
@@ -274,7 +286,11 @@ fn the_reviewer_brief_never_carries_a_transcript() {
     let text = reviewer_brief(&brief);
     let len = text.len();
     assert!(len < 210_000, "the brief is under 210_000 bytes, got {len}");
-    assert!(text.contains("[diff cut: "), "the cut marker");
+    let dropped = big_diff.len() - (REVIEW_DIFF_CAP - 1);
+    assert!(
+        text.contains(&format!("[diff cut: {dropped} more bytes not shown]")),
+        "the marker counts every byte not shown"
+    );
     assert!(text.contains("# Phase 01"), "the phase doc section");
     assert!(text.contains("abc123"), "the commit");
     assert!(text.contains("build: pass"), "the gates");
@@ -293,15 +309,6 @@ fn the_reviewer_brief_never_carries_a_transcript() {
     let mut sorted = positions.clone();
     sorted.sort_unstable();
     assert_eq!(positions, sorted, "the sections come in order: {order:?}");
-
-    let mut strict = ReviewerBrief {
-        phase_doc: String::new(),
-        commit: String::new(),
-        diff: big_diff,
-        gates: String::new(),
-    };
-    strict.phase_doc = String::new();
-    let _ = std::mem::take(&mut strict.diff);
 }
 
 #[test]
