@@ -1,7 +1,7 @@
 # Phase 07b: provider seams for the role loop
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 07a
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
