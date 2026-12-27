@@ -19,6 +19,17 @@ pub enum RepoPreset {
 }
 
 impl RepoPreset {
+    /// The lowercase name the file writes, matching the serde rename.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RepoPreset::Rust => "rust",
+            RepoPreset::Go => "go",
+            RepoPreset::Python => "python",
+            RepoPreset::TypeScript => "typescript",
+            RepoPreset::Custom => "custom",
+        }
+    }
+
     /// The toolchain named by a marker file, if any.
     fn from_marker(file: &str) -> Option<Self> {
         match file {
@@ -76,6 +87,15 @@ struct RawFactoryRepo {
     docs: Option<RawDocs>,
     watch: Option<RawWatch>,
     sandbox: Option<RawSandbox>,
+    executor: Option<RawExecutor>,
+}
+
+/// The `[executor]` table as written: rexyMCP's stable telemetry id for
+/// the repo.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExecutor {
+    project_id: Option<String>,
 }
 
 /// A resolved factory configuration: every value filled in, either from the
@@ -104,6 +124,8 @@ pub struct RepoConfig {
     pub manifests: Vec<String>,
     /// The `[sandbox.profile.<name>]` override, if any.
     pub sandbox_profile: Option<String>,
+    /// rexyMCP's stable telemetry id for the repo, when `[executor]` sets one.
+    pub project_id: Option<String>,
 }
 
 const DEFAULT_DOCS_ROOT: &str = "docs/dev";
@@ -224,6 +246,15 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
     }
 
     let docs = raw.docs.unwrap_or_default();
+    let executor = raw.executor.unwrap_or_default();
+    if let Some(id) = &executor.project_id
+        && uuid::Uuid::parse_str(id).is_err()
+    {
+        refusals.push(format!(
+            "executor.project_id `{id}` is not a UUID — use rexyMCP's \
+                 telemetry id for the repo"
+        ));
+    }
     let docs_root = docs
         .root
         .clone()
@@ -279,6 +310,7 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         protected,
         manifests,
         sandbox_profile: raw.sandbox.and_then(|s| s.profile),
+        project_id: executor.project_id,
     })
 }
 

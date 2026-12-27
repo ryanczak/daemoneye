@@ -9,6 +9,7 @@ pub mod edit;
 pub mod explain;
 mod factory;
 mod factory_repo;
+mod factory_rexymcp;
 pub mod fit_apply;
 pub mod fit_drafts;
 pub mod fit_grants;
@@ -52,6 +53,9 @@ pub use edit::masked_text;
 pub use factory::{FactoryConfig, FactoryRoles, FactorySandboxes, factory_diagnostics};
 pub use factory_repo::{
     RepoConfig, RepoPreset, detect_preset, load_factory_repo, resolve_factory_repo,
+};
+pub use factory_rexymcp::{
+    RexymcpImport, generate_factory_toml, generate_rexymcp_toml, import_rexymcp_toml,
 };
 pub use handle::*;
 pub use kits::*;

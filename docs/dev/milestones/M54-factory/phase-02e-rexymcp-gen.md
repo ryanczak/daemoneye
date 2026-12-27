@@ -112,3 +112,11 @@ Make your first edit by turn 10: add the `[executor]` table and `project_id` to 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-26 22:42 (started)
+
+Work begun on the Spec items: the `[executor] project_id` table in
+`factory_repo.rs`, the preset's lowercase name, the new
+`src/config/factory_rexymcp.rs` (generation, factory.toml text, import) and
+its tests, plus the `a_project_id_must_be_a_uuid` tests in
+`factory_repo_tests.rs`.
