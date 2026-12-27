@@ -1,7 +1,7 @@
 # Phase 07c: the role loop core
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07c-1)
 **Depends on:** 07a, 07b
 **Estimated diff:** ~650 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -168,6 +168,7 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 - [ ] `grep -rn 'crate::daemon' src/factory/role_loop.rs` prints nothing.
 - [ ] `git diff ceca9c2a -- tests/layering_allowlist.txt` prints nothing.
 - [ ] All four gates pass.
+- [ ] bug-07c-1: `grep -c 'fn an_oversized_brief_alone_is_left_as_it_is' src/factory/role_loop_tests.rs` prints 1, and that test passes. It covers a one-message and a two-message history, each over the cap, each left unchanged with no panic.
 
 ## Out of scope
 
