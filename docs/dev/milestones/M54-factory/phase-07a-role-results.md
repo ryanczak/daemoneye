@@ -204,3 +204,9 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 19:00 (started)
+
+Work on phase 07a has begun: `Role` + `result_tools`, the two parsers with the
+ledger mapping, the review Update Log entry, and the two briefs, with the fixed
+test set in `src/factory/roles_tests.rs`.
