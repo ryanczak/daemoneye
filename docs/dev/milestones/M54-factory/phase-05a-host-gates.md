@@ -1,7 +1,7 @@
 # Phase 05a: host-gates
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-27: [bug-05a-1](bugs/bug-05a-1.md), the throwaway-HOME assertion is vacuous)
 **Depends on:** 02d, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -139,6 +139,8 @@ Make your first edit by turn 10: `diffcheck.rs` with `check` and `the_diff_check
 - [ ] `grep -rhoE 'fn (the_diff_checks_name_their_park|changed_paths_lists_both_names_of_a_rename|a_run_worktree_is_made_on_its_branch_and_removed|gates_run_in_order_and_stop_at_the_first_failure|a_gate_sees_a_throwaway_home_and_no_secrets|a_hung_gate_times_out|a_failing_gate_tail_is_masked|the_checkout_is_the_commit_not_the_branch_tip)\b' src/factory | sort -u | wc -l` prints 8.
 - [ ] `grep -nE 'crate::(daemon|cli)' src/factory/*.rs` prints nothing, and `grep -nE 'crate::config' src/factory/ledger.rs src/factory/state.rs src/factory/driver.rs` prints nothing.
 - [ ] `grep -c 'daemoneye' src/factory/gates.rs` prints 0. The gate runner never names DaemonEye's own directory.
+- [ ] `grep -c 'REAL_HOME' src/factory/gates_tests.rs` prints 0 ([bug-05a-1](bugs/bug-05a-1.md): `REAL_HOME` is cleared by the allow-list, so the gate compared `HOME` with an empty string).
+- [ ] With `gate_env`'s `HOME` entry taken from the base environment instead of the throwaway `HOME`, `cargo test --lib a_gate_sees_a_throwaway_home_and_no_secrets` fails, and restored it passes. A new Update Log entry pins both `test result:` lines.
 - [ ] All four gates pass.
 
 ## Out of scope
@@ -287,3 +289,17 @@ kill: (-1186382): No such process
 **Commit:** 626a388541f9da0b5da37197f32bf7cd00962512
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced: bug-05a-1)
+
+Gates re-run by the reviewer: `cargo fmt --all -- --check` clean, `cargo build` clean, clippy clean, `cargo test` 5398 passed, 0 failed, 17 ignored (lib: `test result: ok. 5214 passed; 0 failed; 10 ignored`).
+
+Bounced for one thing, [bug-05a-1](bugs/bug-05a-1.md): with the gate's `HOME` taken from the base environment, every test in `factory::gates::tests` still passes. Only that bug's DoD is this bounce's work; change nothing else.
+
+Findings recorded for later phases (not this bounce's work):
+- A timed-out gate writes no log (`bounded_output_with` drops the output on timeout), so its `log` path names a missing file and its tail is empty.
+- A gate killed by a signal reports `spawn_error(terminated by a signal)` and its tail is that message, not the log's last lines. On unix `ExitStatusExt::signal` is stable and could name the signal.
+- `remove_worktree` returns early when the path is gone and never prunes, so a worktree removed outside git stays registered and a later create at that path fails.
+- `remove_run_workspace` does not remove leftover gate checkouts; the step directories that hold them are not defined until phases 06 to 08.
+- The protected-path and manifest details name only the first matching path, not up to three then `and N more`.
+- `run_gates` leaves the throwaway `HOME` behind if creating `logs` fails, and does not empty a `HOME` that already exists.

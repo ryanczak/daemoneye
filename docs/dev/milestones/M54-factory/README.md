@@ -151,7 +151,7 @@
 | 02f | factory-init ([phase-02f-factory-init.md](phase-02f-factory-init.md)): `daemoneye factory init` | done        |
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
-| 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | review      |
+| 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | in-progress |
 | 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule | todo |
 | 06 | parks and notices: the run task in the daemon (`max_concurrent_runs`, startup recovery), `Source::Factory`, the default routes, `daemoneye factory` (start, status, answer, stop), `/factory`, the self-resuming quota and infra parks | todo |
 | 07 | role loop: the factory agent loop (long-run budgets, compaction, the result tools, role tool policies, command placement); the architect and reviewer agents | todo |
