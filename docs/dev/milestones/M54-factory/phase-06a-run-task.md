@@ -122,6 +122,12 @@ You have 1200 turns.
     - the config's `[factory] workspace_root` set to another temp dir.
   - Wait for a task to end by polling the live map, at most 5 s in 20 ms steps. Never sleep longer.
 - **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in the test files.
+- **`<home>`** is `std::env::var_os("HOME")` as a `PathBuf` (empty if unset). Tests set `[factory] workspace_root` to an absolute temp path, so the home is never used there.
+- **The `Source` sites, all of them:**
+  - `src/bus/notice.rs`: the enum, and `as_str`.
+  - `src/cli/commands/notices.rs`: `SOURCE_NAMES`, and `parse_source`'s match.
+  - There are no others; `cargo build` would name one. Do not search for more.
+- **Layering:** `src/daemon/factory/` is in the daemon layer, which may use `crate::factory`, `crate::bus` and `crate::config`. Every edge points down; do not read `tests/layering*`.
 
 ## Spec
 
@@ -173,3 +179,14 @@ You have 1200 turns.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Notes for executor — re-dispatch 1 (2026-12-27)
+
+The first run stopped at turn 100 with `NoProgressStall`: 100 read-only calls and no edit. It went looking for where `<home>` comes from and for every `Source` match. Facts now answers both. On this run:
+
+1. **Make your first edit by turn 5, before reading anything other than `src/bus/notice.rs`:**
+   - add `Factory` to `Source`, and `Source::Factory => "factory"` in `as_str`;
+   - in `src/cli/commands/notices.rs`, add `"factory"` to `SOURCE_NAMES` and a `"factory" => Source::Factory` arm to `parse_source`;
+   - run `cargo build`.
+2. Then follow the edit order in Scope. Read only the file you are about to edit, plus the symbols Facts names. Do not read other phase docs, `docs/architecture.md` or the allowlists.
+3. Build after each file. A compiler error is the cheapest way to learn a signature.
