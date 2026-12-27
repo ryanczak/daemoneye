@@ -210,3 +210,55 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 Work on phase 07a has begun: `Role` + `result_tools`, the two parsers with the
 ledger mapping, the review Update Log entry, and the two briefs, with the fixed
 test set in `src/factory/roles_tests.rs`.
+
+### Update — 2026-12-27 20:10 (end-to-end verification)
+
+**Mutations** (each pinned against the fixed test set, then restored):
+
+1. The path check replaced with a `&str` prefix comparison
+   (`parent.to_string_lossy().starts_with(milestone_dir)` early-returning
+   `Ok(())`):
+
+   ```
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5263 filtered out; finished in 0.00s
+   ```
+
+   with `docs/dev/STANDARDS.md` accepted as `Drafted { path:
+   "docs/dev/STANDARDS.md", phase_id: "01" }` — the sibling-directory
+   refusal `M2-chat-old` relies on the component comparison. Restored;
+   `test result: ok. 1 passed`.
+
+2. The bounce rule removed (`let serious = false;`):
+
+   ```
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5263 filtered out; finished in 0.00s
+   ```
+
+   with `approved` carrying a `major` finding accepted. Restored;
+   `test result: ok. 1 passed`.
+
+**Acceptance-criterion greps** (run as given in the phase doc):
+
+- test-name grep prints `7`
+- `grep -c 'pub mod roles' src/factory/mod.rs` prints `1`
+- `grep -cE '"submit_phase_doc"|"submit_review"' src/ai/tools/defs.rs` prints `0`
+- `git diff --stat` on `tests/hygiene_allowlist.txt` and
+  `tests/layering_allowlist.txt`: no change
+
+**Gate tails:**
+
+```
+cargo build:
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.68s
+
+cargo clippy --all-targets --all-features -- -D warnings:
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.77s
+
+cargo test:
+test result: ok. 5254 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 267.05s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+   (plus the remaining suites, all `ok`, 0 failed; total passed 5438, failed 0)
+
+cargo fmt --all: no output (clean)
+```
