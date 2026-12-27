@@ -157,7 +157,9 @@
 | 06b | run-control ([phase-06b-run-control.md](phase-06b-run-control.md)): status, answer and stop in the daemon (a person's stop finishes the run, a shutdown stop does not), the four `Factory*` IPC requests and their handler | done |
 | 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | done |
 | 06d | self-resuming parks ([phase-06d-self-resuming-parks.md](phase-06d-self-resuming-parks.md)): a quota or infra park resumes itself after a backoff | done |
-| 07 | role loop: the factory agent loop (long-run budgets, compaction, the result tools, role tool policies, command placement); the architect and reviewer agents | todo |
+| 07a | role-results ([phase-07a-role-results.md](phase-07a-role-results.md)): the result tools (`submit_phase_doc`, `submit_review`), their schema checks, the mapping to the ledger, the review's Update Log entry, the architect and reviewer briefs (pure) | todo |
+| 07b | role loop: the factory agent loop (long-run budgets, compaction, the result tools in the loop with one retry, role tool policies, command placement); the factory-architect and factory-reviewer agents seeded | todo |
+| 07c | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, quota parks from provider errors) | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
 | 10 | visibility: `top`'s factory section and run detail, `factory status`, `status` | todo |

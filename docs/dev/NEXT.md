@@ -33,8 +33,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 06d self-resuming parks
-([`phase-06d-self-resuming-parks.md`](milestones/M54-factory/phase-06d-self-resuming-parks.md)), drafted 2026-12-27.
+**Active phase:** M54 phase 07a role results
+([`phase-07a-role-results.md`](milestones/M54-factory/phase-07a-role-results.md)), drafted 2026-12-27.
+M54 phase 06d self-resuming parks
+([`phase-06d-self-resuming-parks.md`](milestones/M54-factory/phase-06d-self-resuming-parks.md))
+done 2026-12-27, escalated (a first-try complete, one bounce, then a takeover).
 M54 phase 06c commands
 ([`phase-06c-commands.md`](milestones/M54-factory/phase-06c-commands.md))
 done 2026-12-27, escalated (a first-try complete, one bounce, then a takeover).

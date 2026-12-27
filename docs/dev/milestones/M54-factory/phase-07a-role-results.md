@@ -1,0 +1,206 @@
+# Phase 07a: role results and briefs
+
+**Milestone:** M54 — Factory foundations
+**Status:** todo
+**Depends on:** 03, 04
+**Estimated diff:** ~550 lines, more than half tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+Two of the factory's roles, the architect and the reviewer, are DaemonEye agents. Each step starts fresh from a brief the driver builds and ends with a structured result, which the role submits through a result tool and the driver checks against a schema. This is rules 7 and 8 of the milestone README.
+
+This phase builds the pure half of that contract, with no model, task or I/O:
+- the two result tools;
+- the parsers that check a submitted result;
+- the mapping from a result to the ledger's `OutcomeResult`;
+- the review's Update Log entry;
+- the two briefs.
+
+Phase 07b runs the agent loop that calls them, and 07c wires that loop into the daemon's runner.
+
+## Behaviour
+
+Everything lives in a new module `src/factory/roles.rs`, declared in `src/factory/mod.rs`, with its tests in `src/factory/roles_tests.rs` (`#[cfg(test)] #[path = "roles_tests.rs"] mod tests;`, as `state.rs` does).
+
+### The roles and their result tools
+
+`pub enum Role { Architect, Reviewer }`.
+
+`result_tools(role: Role) -> Vec<crate::ai::DynamicTool>` gives each role exactly one tool, with `group: "factory"` and `always: true`.
+
+**The architect's `submit_phase_doc`.** Its JSON schema is an object with `additionalProperties: false` and these fields:
+- `outcome`, required: one of `"drafted"`, `"milestone_complete"` or `"blocked"`;
+- `path`: the phase doc, repo-relative;
+- `phase_id`: the phase's short id, such as `07a`;
+- `blocker`: why the architect cannot go on.
+
+**The reviewer's `submit_review`.** Its JSON schema is an object with `additionalProperties: false` and these fields:
+- `verdict`, required: `"approved"` or `"bounced"`;
+- `summary`, required: a short paragraph;
+- `findings`, required: an array of objects, each with `file` (required), `line` (an optional integer), `summary` (required) and `severity` (required: `"blocker"`, `"major"`, `"minor"` or `"nit"`);
+- `checks_run`, required: an array of strings naming what the reviewer checked.
+
+Each tool's description says that this call ends the step, and that a refused result comes back as the tool's error to be corrected once.
+
+### Checking a result
+
+Each parser returns `Result<_, String>`. The error is sent back to the model verbatim for its one retry, so it names the field and what was wrong.
+
+Deserialize through `serde` structs with `#[serde(deny_unknown_fields)]`. An unknown field is refused, and serde's message names it.
+
+**`parse_architect_result(args: &serde_json::Value, milestone_dir: &str) -> Result<ArchitectResult, String>`.** `ArchitectResult` is an enum:
+- `Drafted { path, phase_id }`;
+- `MilestoneComplete`;
+- `Blocked { blocker }`.
+
+`milestone_dir` is the milestone's repo-relative directory, such as `docs/dev/milestones/M2-chat`. The checks:
+- `drafted` needs `path` and `phase_id`, and refuses `blocker`.
+  - `path` is relative and has no `..` component.
+  - It sits directly inside `milestone_dir` and ends in `.md`.
+  - It is not the milestone's `README.md`.
+  - Compare path components with `std::path::Path`, not string prefixes: `docs/dev/milestones/M2-chat-old/x.md` is not inside `docs/dev/milestones/M2-chat`.
+- `phase_id` is 1 to 16 characters of `[a-z0-9-]`.
+- `milestone_complete` refuses `path`, `phase_id` and `blocker`.
+- `blocked` needs a `blocker` that is not empty after trimming, and refuses `path` and `phase_id`.
+
+**`parse_review_result(args: &serde_json::Value) -> Result<ReviewResult, String>`.** `ReviewResult` holds:
+- `verdict: ReviewVerdict` (the ledger's own enum);
+- `summary`;
+- `findings: Vec<Finding>`, where `Finding` holds `file`, `line: Option<u32>`, `summary` and `severity: Severity`, its own enum;
+- `checks_run: Vec<String>`.
+
+The checks:
+- `summary` and each finding's `file` and `summary` are not empty after trimming;
+- `checks_run` is not empty, and no entry is empty;
+- a `bounced` verdict needs at least one finding whose severity is `blocker` or `major`;
+- an `approved` verdict may carry `minor` and `nit` findings, but no `blocker` or `major` one.
+
+### Mapping a result to the ledger
+
+- `architect_outcome(&ArchitectResult) -> OutcomeResult`:
+  - `Drafted` maps to `OutcomeResult::Drafted { phase_id, doc: path }`;
+  - `MilestoneComplete` maps to `OutcomeResult::MilestoneComplete`;
+  - `Blocked` maps to `OutcomeResult::Park { gate: ParkGate::Blocker, detail: blocker }`.
+- `review_outcome(&ReviewResult, commit: Option<String>) -> OutcomeResult` gives `OutcomeResult::Reviewed { verdict, commit }`.
+
+### The review's Update Log entry
+
+The driver writes the person-readable part of a review into the phase doc's Update Log (07c does the write). `review_log_entry(result: &ReviewResult, date: chrono::NaiveDate, reviewer_model: &str) -> String` is Markdown:
+- a heading `### Review — <YYYY-MM-DD> (factory reviewer, <reviewer_model>)`;
+- the line `- **Verdict:** <approved|bounced>`;
+- the summary;
+- a `**Findings:**` list, one line per finding as `- **<severity>** \`<file>:<line>\`: <summary>`, or `<file>` alone when there is no line. With no findings, the list reads `- none`;
+- a `**Checks run:**` list.
+
+The entry starts and ends with a newline. Every text the model wrote has its control characters removed, except `\n`. A finding's summary is joined onto one line: each `\n` becomes a space.
+
+### The briefs
+
+Rule 7: roles share nothing in memory, and each step starts from a brief.
+
+**`ArchitectBrief`** holds:
+- `milestone_dir`;
+- `readme: String`, the milestone README's text;
+- `phases: Vec<PhaseLine>`, where `PhaseLine` holds `phase_id`, `doc` and `outcome: String`, a short word such as `approved` or `bounced 1×`;
+- `next_phase: u32`;
+- `note: Option<String>`, a person's note from a rejected park.
+
+`architect_brief(&ArchitectBrief) -> String` has these sections, in order:
+- `## Milestone`, which names the directory and gives the README;
+- `## Phases so far`, one line per phase, or `none yet`;
+- `## A person's note`, only when `note` is `Some`. It says the person rejected the last proposal and gives the note;
+- `## Your task`. It asks for phase `<next_phase>`'s doc to be written inside the milestone directory, or for `milestone_complete` when every in-scope phase is done. It also says the step ends with `submit_phase_doc`.
+
+**`ReviewerBrief`** holds `phase_doc: String`, `commit: String`, `diff: String` and `gates: String`, the driver's gate summary. It has no field for the executor's transcript: rule 7 says the reviewer never sees it.
+
+`reviewer_brief(&ReviewerBrief) -> String` has these sections, in order:
+- `## Phase doc`;
+- `## Commit`;
+- `## Gate results (run by the driver)`;
+- `## Diff`;
+- `## Your task`. It says to review the commit against the phase doc and the gates, to change no file, and to end with `submit_review`.
+
+The diff is cut at `REVIEW_DIFF_CAP` = 200_000 bytes. The cut keeps the head and ends with `[diff cut: <n> more bytes not shown]`. It falls on a char boundary, so a multi-byte character at the cap never panics.
+
+## Scope
+
+**Scoping hints.** The closed file list:
+- `src/factory/roles.rs` (new) and `src/factory/roles_tests.rs` (new);
+- `src/factory/mod.rs`: the `pub mod roles;` line, plus re-exports if you want them;
+- this phase doc.
+
+Touch nothing else. This phase adds no AI tool to `TOOLS`, so `CLAUDE.md` and the README tables do not change. The result tools are `DynamicTool`s only.
+
+**File caps.** `roles.rs` is new. Keep it under 800 production lines, and keep each function under 150 lines.
+
+Make your first edit by turn 10, then work in this order:
+1. `Role`, `result_tools`;
+2. the architect parser and outcome;
+3. the review parser and outcome;
+4. `review_log_entry`;
+5. the two briefs.
+
+Run `cargo build` after each step. You have 1200 turns; use them efficiently.
+
+**Facts, so you need not look them up.**
+- **`DynamicTool`** is `crate::ai::tools::dynamic::DynamicTool`, also reachable as `crate::ai::DynamicTool` (check with `grep -n 'pub use' src/ai/mod.rs`). Its fields are `name`, `description`, `input_schema: serde_json::Value`, `group: String` and `always: bool`.
+- **The ledger types** are `crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict}`. `ReviewVerdict` is `Approved | Bounced` and serializes as snake_case.
+- **`src/factory` is in the domain layer.** It may use `crate::ai` and `crate::config`, but not `crate::daemon` or `crate::cli`, so `escape_controls` is out of reach. Write the control-character strip with `char::is_control`.
+- **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in `roles_tests.rs`.
+- **The real daemon:** never stop, start or restart the real daemon. Nothing in this phase needs one.
+
+## Spec
+
+1. **Break down** the work: the tools, the two parsers, the outcome mapping, the log entry, the briefs, the tests.
+2. **Implement** it. The tests in `src/factory/roles_tests.rs` have fixed names:
+   - `result_tools_give_each_role_its_own_submit_tool`:
+     - the architect's list is exactly `[submit_phase_doc]` and the reviewer's exactly `[submit_review]`;
+     - both have `always: true`;
+     - each schema's `required` lists `outcome`, or `verdict`, `summary`, `findings` and `checks_run`.
+   - `a_drafted_result_must_name_a_doc_inside_the_milestone`, with `milestone_dir` `docs/dev/milestones/M2-chat`:
+     - it accepts `docs/dev/milestones/M2-chat/phase-01-a.md` with `phase_id` `01`;
+     - it refuses, each with an error naming `path`: an absolute path, a path with `..`, `docs/dev/STANDARDS.md`, `docs/dev/milestones/M2-chat-old/x.md`, `docs/dev/milestones/M2-chat/sub/x.md`, a `.txt` file and the milestone's `README.md`;
+     - it refuses a missing `phase_id` and `phase_id` `"Phase 1"`, each with an error naming `phase_id`.
+   - `architect_outcomes_map_to_the_ledger`:
+     - `drafted` maps to `Drafted`, `milestone_complete` to `MilestoneComplete`, and `blocked` to `Park { gate: Blocker, .. }` carrying the blocker text;
+     - it refuses `blocked` with a blocker of `"  "`, `milestone_complete` with a `path`, and an unknown field `ready`. The last error names `ready`.
+   - `a_bounce_needs_a_finding`:
+     - it refuses `bounced` with no findings, and `bounced` with only a `nit`;
+     - it refuses `approved` with a `major` finding, a severity `"critical"`, and an empty `checks_run`;
+     - it accepts `approved` with no findings, and `review_outcome` with `Some("abc123")` gives `Reviewed { verdict: Approved, commit: Some("abc123") }`.
+   - `the_review_log_entry_reads_as_markdown`. A bounced result with a finding on `src/a.rs` line 12 (whose summary holds a `\n` and a `\u{1b}`), a finding with no line, and two checks gives an entry that:
+     - contains `### Review — 2026-12-27 (factory reviewer, gpt-6.3-astra)`, `- **Verdict:** bounced`, `**major**`, `\`src/a.rs:12\`` and both checks;
+     - contains no `\u{1b}`;
+     - keeps each finding on its own single line.
+   - `the_reviewer_brief_never_carries_a_transcript`:
+     - the brief holds the phase doc, the commit and the gate summary, in the section order of the Behaviour section;
+     - a 300_000-byte diff whose byte 200_000 falls inside a multi-byte character is cut with the `[diff cut: ` marker, with no panic;
+     - the brief is under 210_000 bytes.
+   - `the_architect_brief_carries_the_note_and_the_phases`:
+     - with two phases and a note, the brief names both phases' ids and the note, and `## A person's note` comes before `## Your task`;
+     - with no note and no phases, it has no `## A person's note` section and reads `none yet`.
+3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
+4. **Evidence**: in the Update Log, give two production mutations with their failing output, pinning only the `test result:` lines:
+   - the path check done with a string prefix (`starts_with` on `&str`), which fails `a_drafted_result_must_name_a_doc_inside_the_milestone`;
+   - the bounce rule removed, which fails `a_bounce_needs_a_finding`.
+
+   Restore each and show the test passing. Then give the four gate tails.
+
+## Acceptance criteria
+
+- [ ] `grep -rhoE 'fn (result_tools_give_each_role_its_own_submit_tool|a_drafted_result_must_name_a_doc_inside_the_milestone|architect_outcomes_map_to_the_ledger|a_bounce_needs_a_finding|the_review_log_entry_reads_as_markdown|the_reviewer_brief_never_carries_a_transcript|the_architect_brief_carries_the_note_and_the_phases)\b' src/factory | sort -u | wc -l` prints 7.
+- [ ] `grep -c 'pub mod roles' src/factory/mod.rs` prints 1.
+- [ ] `grep -cE '"submit_phase_doc"|"submit_review"' src/ai/tools/defs.rs` prints 0: the result tools are not in `TOOLS`. This is a preservation criterion.
+- [ ] `git diff --stat` shows no change to `tests/hygiene_allowlist.txt` or `tests/layering_allowlist.txt`.
+- [ ] All four gates pass.
+
+## Out of scope
+
+- The agent loop, the role tool policies, command placement and the factory agents' seeding (07b).
+- Calling the parsers, writing the Update Log and the runner wiring (07c).
+- The executor (phase 08).
+
+## Update Log
+
+<!-- entries appended below this line -->
