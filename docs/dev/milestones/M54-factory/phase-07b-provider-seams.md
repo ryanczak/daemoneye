@@ -1,7 +1,7 @@
 # Phase 07b: provider seams for the role loop
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07a
 **Estimated diff:** ~450 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -291,3 +291,12 @@ kill: (-2233409): No such process
 **Commit:** 4cb9617ef8f183e1f377caa3dd053df8d9c93ea3
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (rexyMCP run 225dc4d9, 168 turns)
+- **Scope deviations:** `tests/prompt_eval.rs` got one `only: None,` line outside the closed file list (compiler-forced; accepted).
+- **Review (Opus subagent):** gates green (lib 5261 passed); no real-HOME leak; daemon, chat and top untouched. The Update Log carried mutation prose without pasted output, so the reviewer reproduced both: 429 before quota codes gives `test result: FAILED. 0 passed; 1 failed` (RateLimited vs Quota); `source` returning `None` gives `test result: FAILED. 0 passed; 1 failed`; both restored to `ok. 1 passed`. `only: None` renders byte-identically by construction.
+- **Calibration:** the spec's "allowlist changes only by added lines" criterion forced a shadowed duplicate (`tests/hygiene.rs` reads the allowlist into a map, so the later line silently wins); the architect folded it into one in-place `2229` line at approval (spec_bug, mine). Carried to 07c: `classify` ignores a numeric `error.code` (a Gemini frame `{"code": 503}` with no status string reads `Rejected` while `is_transient` calls it transient) — 07c must handle that before parking runs by kind.
