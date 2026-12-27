@@ -165,15 +165,6 @@ pub enum OutcomeResult {
     },
 }
 
-/// A person's answer to a park, with the optional note a reject carries.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "answer", rename_all = "snake_case")]
-pub enum ParkAnswer {
-    Approve,
-    Reject { note: String },
-    Stop,
-}
-
 /// One line of the ledger, tagged `event`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -204,11 +195,13 @@ pub enum LedgerRecord {
         gate: ParkGate,
         detail: String,
         resume: super::state::Action,
+        budget: Option<super::state::BudgetKind>,
     },
     Answered {
         ts: DateTime<Utc>,
         park: String,
-        answer: ParkAnswer,
+        answer: AnswerKind,
+        note: Option<String>,
     },
     RunFinished {
         ts: DateTime<Utc>,

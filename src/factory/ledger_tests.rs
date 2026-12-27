@@ -145,23 +145,25 @@ fn one_of_each() -> Vec<LedgerRecord> {
             gate: ParkGate::Budget,
             detail: "cap".into(),
             resume,
+            budget: None,
         },
         LedgerRecord::Answered {
             ts,
             park: "park-1".into(),
-            answer: ParkAnswer::Approve,
+            answer: AnswerKind::Approve,
+            note: None,
         },
         LedgerRecord::Answered {
             ts,
             park: "park-1".into(),
-            answer: ParkAnswer::Reject {
-                note: "redo it".into(),
-            },
+            answer: AnswerKind::Reject,
+            note: Some("redo it".into()),
         },
         LedgerRecord::Answered {
             ts,
             park: "park-1".into(),
-            answer: ParkAnswer::Stop,
+            answer: AnswerKind::Stop,
+            note: None,
         },
         LedgerRecord::RunFinished {
             ts,
@@ -223,4 +225,44 @@ fn a_torn_last_line_is_skipped() {
     .expect("write bad middle");
     let err = read_ledger(&path).expect_err("bad middle line refused");
     assert!(err.contains("line 2"), "error names line 2: {err}");
+}
+
+#[test]
+fn an_answer_serializes_flat_with_an_optional_note() {
+    let reject = LedgerRecord::Answered {
+        ts: fixed_ts(),
+        park: "k1".into(),
+        answer: AnswerKind::Reject,
+        note: Some("redo it".into()),
+    };
+    let line = serde_json::to_string(&reject).expect("serialize");
+    let value: serde_json::Value = serde_json::from_str(&line).expect("line is JSON");
+    assert_eq!(
+        value["answer"],
+        serde_json::json!("reject"),
+        "answer is a JSON string, not an object"
+    );
+    assert_eq!(
+        value["note"],
+        serde_json::json!("redo it"),
+        "note is a top-level field"
+    );
+    let back: LedgerRecord = serde_json::from_str(&line).expect("round-trip");
+    assert_eq!(back, reject);
+
+    let approve = LedgerRecord::Answered {
+        ts: fixed_ts(),
+        park: "k1".into(),
+        answer: AnswerKind::Approve,
+        note: None,
+    };
+    let line = serde_json::to_string(&approve).expect("serialize");
+    let value: serde_json::Value = serde_json::from_str(&line).expect("line is JSON");
+    assert_eq!(
+        value["answer"],
+        serde_json::json!("approve"),
+        "approve is a JSON string, not an object"
+    );
+    let back: LedgerRecord = serde_json::from_str(&line).expect("round-trip");
+    assert_eq!(back, approve);
 }

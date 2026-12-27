@@ -361,3 +361,79 @@ re-parks forever; a duplicate outcome of an earlier step is refused; the
 only; the cost-cap detail names the base cap. See
 [bugs/bug-03-1.md](bugs/bug-03-1.md). Acceptance criteria refreshed; the new
 ones fail on this tree.
+
+### Update — 2026-12-27 08:40 (started, bounce fix)
+
+Resuming phase 03 to fix [bugs/bug-03-1.md](bugs/bug-03-1.md): the three new
+fixed-name tests are written first and shown failing against the current tree,
+then the production fixes land — the `budget` field on `Action::Park` and
+`parked`, the fold keeping every finished step (not just the last), the flat
+`answered` record, and the cost-cap detail naming the cap in force.
+
+### Update — 2026-12-27 08:55 (end-to-end verification)
+
+**bug-03-1 items, against the real tree:**
+
+- The three new tests were written first and shown failing against the bounced
+  tree: `an_approved_cost_cap_park_after_a_bounce_raises_the_cap`
+  (`test result: FAILED. 0 passed; 1 failed` — `cap_approvals` stayed 0),
+  `a_duplicate_outcome_of_an_earlier_step_is_ignored`
+  (`test result: FAILED. 0 passed; 1 failed` — `fold: "record 5: outcome for
+  step p01-draft-1 with no open intent"`), `an_answer_serializes_flat_with_an_optional_note`
+  (`test result: FAILED. 0 passed; 1 failed` — `answer` was a nested object).
+  After the fixes: all three print `test result: ok. 1 passed; 0 failed`.
+- Cost-cap detail names the cap in force: `the_cost_cap_parks_the_run` now
+  asserts the second park's detail contains `10.00` (after one approval) —
+  passed; `an_approved_cost_cap_park_after_a_bounce_raises_the_cap` asserts
+  the same. `cargo test --lib -- --exact
+  factory::state::tests::the_cost_cap_parks_the_run` → `test result: ok.
+  1 passed; 0 failed`.
+- Acceptance greps: fixed-name count `16` (was 13); files present; the three
+  `--exact` runs print `test result: ok. 1 passed`; `cargo test --lib
+  factory::` → `test result: ok. 33 passed; 0 failed` (≥33);
+  `grep -rnE 'crate::(config|daemon|cli)' src/factory` → no output (exit 1).
+
+**Production mutation 1 — duplicate-outcome rule removed** (`has_outcome`
+check disabled, so a duplicate of any finished step is refused):
+
+```
+thread 'factory::state::tests::a_duplicate_outcome_is_ignored' panicked at
+src/factory/state_tests.rs:434:32:
+fold: "record 5: outcome for step p01-dispatch-1 with no open intent"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5204 filtered out
+```
+
+Restored → `test result: ok. 1 passed; 0 failed; ... 5204 filtered out`.
+
+**Production mutation 2 — assist check removed** (the fold no longer parks at
+the assist budget):
+
+```
+thread 'factory::state::tests::assists_past_the_budget_park_the_run' panicked
+at src/factory/state_tests.rs:234:18:
+expected Park(budget), got Step { step: "p01-dispatch-3", phase: 1, kind:
+Dispatch, note: None }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5204 filtered out
+```
+
+Restored → `test result: ok. 1 passed; 0 failed; ... 5204 filtered out`.
+
+**Gate tails:**
+
+- `cargo fmt --all`: clean (no output).
+- `cargo build`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 30.28s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 24.66s` — zero warnings.
+- `cargo test`: lib `ok. 5195 passed; 0 failed; 10 ignored` (including all 33
+  factory tests) plus every integration suite green, including
+  `tests/layering.rs`: `ok. 13 passed; 0 failed`.
+
+**Fixes for bug-03-1:** `BudgetKind { Assists, CostCap }` added to
+`Action::Park` and the `parked` record (the authorization in the phase doc),
+so the fold attributes an approval from the ledger alone — the heuristic on
+the previous result is deleted. The fold now keeps every step's outcome
+(`RunState.outcomes`), so a duplicate of any step, not just the last, is
+ignored first-wins with its cost uncounted. `answered` is flat:
+`answer` a JSON string, `note` a top-level optional field; `ParkAnswer` (the
+nested enum) is deleted, and `AnswerKind` is the field type. Rule 4's detail
+names `cost_cap_usd × (1 + cap_approvals)`.

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{
-    DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkAnswer, ParkGate, ReviewVerdict,
+    AnswerKind, DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict,
     StepKind,
 };
 
@@ -20,6 +20,15 @@ mod tests;
 pub struct Limits {
     pub max_assists: u32,
     pub cost_cap_usd: Option<f64>,
+}
+
+/// Which budget a `budget` park is against, recorded on the park so the fold
+/// can attribute an approval from the ledger alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetKind {
+    Assists,
+    CostCap,
 }
 
 /// What the driver does next.
@@ -39,6 +48,7 @@ pub enum Action {
         gate: ParkGate,
         detail: String,
         resume: Box<Action>,
+        budget: Option<BudgetKind>,
     },
     Wait {
         park: String,
@@ -64,6 +74,7 @@ pub struct OpenPark {
     pub gate: ParkGate,
     pub detail: String,
     pub resume: Action,
+    pub budget: Option<BudgetKind>,
 }
 
 /// The facts a `run_started` record carries.
@@ -94,6 +105,8 @@ pub struct RunState {
     pub pending_note: Option<String>,
     /// How many intents each (phase, kind) has had, so step ids are stable.
     pub intents: BTreeMap<(u32, StepKind), u32>,
+    /// The steps that already have an outcome, for the duplicate rule.
+    pub outcomes: BTreeMap<String, OutcomeResult>,
 }
 
 impl Default for RunState {
@@ -113,7 +126,15 @@ impl Default for RunState {
             resumed: None,
             pending_note: None,
             intents: BTreeMap::new(),
+            outcomes: BTreeMap::new(),
         }
+    }
+}
+
+impl RunState {
+    /// Whether the step already has an outcome (the duplicate rule).
+    fn has_outcome(&self, step: &str) -> bool {
+        self.outcomes.contains_key(step)
     }
 }
 
@@ -192,11 +213,9 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             result,
             ..
         } => {
-            if let Some((last_step, _)) = &state.last_result
-                && last_step.step == *step
-            {
-                // A duplicate outcome: the first wins, so running a step
-                // twice is safe.
+            if state.has_outcome(step) {
+                // A duplicate outcome: the first wins, its cost is not
+                // counted, and running a step twice is safe.
                 return Ok(());
             }
             let open = match &state.open_step {
@@ -211,6 +230,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             };
             state.open_step = None;
             state.total_cost += cost_usd;
+            state.outcomes.insert(step.clone(), result.clone());
             state.last_result = Some((open, result.clone()));
             if let OutcomeResult::Drafted { phase_id, .. } = result {
                 state.phase_id = Some(phase_id.clone());
@@ -221,6 +241,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             gate,
             detail,
             resume,
+            budget,
             ..
         } => {
             if state.open_park.is_some() {
@@ -231,10 +252,13 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 gate: *gate,
                 detail: detail.clone(),
                 resume: resume.clone(),
+                budget: *budget,
             });
             state.resumed = None;
         }
-        LedgerRecord::Answered { park, answer, .. } => {
+        LedgerRecord::Answered {
+            park, answer, note, ..
+        } => {
             let open = state
                 .open_park
                 .take()
@@ -246,16 +270,16 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 ));
             }
             match answer {
-                ParkAnswer::Approve => {
-                    if is_assist_park(state, &open) {
-                        state.assists = 0;
-                    } else if open.gate == ParkGate::Budget {
-                        state.cap_approvals += 1;
+                AnswerKind::Approve => {
+                    match open.budget {
+                        Some(BudgetKind::Assists) => state.assists = 0,
+                        Some(BudgetKind::CostCap) => state.cap_approvals += 1,
+                        None => {}
                     }
                     state.resumed = Some(open.resume.clone());
                 }
-                ParkAnswer::Reject { note } => state.pending_note = Some(note.clone()),
-                ParkAnswer::Stop => state.stop_requested = true,
+                AnswerKind::Reject => state.pending_note = note.clone(),
+                AnswerKind::Stop => state.stop_requested = true,
             }
         }
         LedgerRecord::RunFinished { .. } => {
@@ -264,24 +288,6 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// A budget park is an assist park when it resumes a dispatch after an
-/// assist-triggering result; any other budget park is a cost-cap park.
-fn is_assist_park(state: &RunState, park: &OpenPark) -> bool {
-    let assist_result = state
-        .last_result
-        .as_ref()
-        .is_some_and(|(_, r)| is_assist_trigger(r));
-    park.gate == ParkGate::Budget
-        && assist_result
-        && matches!(
-            park.resume,
-            Action::Step {
-                kind: StepKind::Dispatch,
-                ..
-            }
-        )
 }
 
 fn is_assist_trigger(result: &OutcomeResult) -> bool {
@@ -328,9 +334,11 @@ pub fn next_action(state: &RunState, limits: &Limits) -> Action {
             gate: ParkGate::Budget,
             detail: format!(
                 "cost {:.2} USD is at or over the {:.2} USD cap",
-                state.total_cost, cap
+                state.total_cost,
+                cap * (1.0 + state.cap_approvals as f64)
             ),
             resume,
+            budget: Some(BudgetKind::CostCap),
         };
     }
     if let Some(action) = &state.resumed {
@@ -360,6 +368,7 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
                 resume: Box::new(Action::Finish {
                     reason: FinishReason::Finished,
                 }),
+                budget: None,
             },
             OutcomeResult::Dispatched {
                 status: DispatchStatus::Complete,
@@ -373,6 +382,7 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
                 gate: ParkGate::Blocker,
                 detail: "dispatch cancelled — awaiting a person".to_string(),
                 resume: Box::new(step_action(state, phase, StepKind::Dispatch, None)),
+                budget: None,
             },
             OutcomeResult::Gates { passed: true, .. } => {
                 step_action(state, phase, StepKind::Review, None)
@@ -391,11 +401,13 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
                 gate: *gate,
                 detail: detail.clone(),
                 resume: Box::new(step_action(state, last.phase, last.kind, None)),
+                budget: None,
             },
             OutcomeResult::Error { detail } => Action::Park {
                 gate: ParkGate::Infra,
                 detail: detail.clone(),
                 resume: Box::new(step_action(state, last.phase, last.kind, None)),
+                budget: None,
             },
         },
     }
@@ -414,6 +426,7 @@ fn assist_dispatch(state: &RunState, limits: &Limits) -> Action {
                 state.phase, state.assists, limits.max_assists
             ),
             resume: Box::new(dispatch),
+            budget: Some(BudgetKind::Assists),
         }
     } else {
         dispatch

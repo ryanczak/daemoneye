@@ -1,7 +1,7 @@
 // Included by `state.rs` behind `#[cfg(test)]`, so this file is test code
 // even though it has no `#[cfg(test)]` of its own.
 use super::*;
-use crate::factory::ledger::ParkAnswer as ParkAnswerKind;
+use crate::factory::ledger::AnswerKind;
 use chrono::TimeZone;
 
 fn ts() -> chrono::DateTime<chrono::Utc> {
@@ -246,11 +246,13 @@ fn assists_past_the_budget_park_the_run() {
             kind: StepKind::Dispatch,
             note: None,
         },
+        budget: Some(BudgetKind::Assists),
     });
     records.push(LedgerRecord::Answered {
         ts: ts(),
         park: "park-budget".into(),
-        answer: ParkAnswerKind::Approve,
+        answer: AnswerKind::Approve,
+        note: None,
     });
     let state = fold(&records).expect("fold");
     assert_eq!(state.assists, 0);
@@ -295,11 +297,13 @@ fn the_cost_cap_parks_the_run() {
             kind: StepKind::Gates,
             note: None,
         },
+        budget: Some(BudgetKind::CostCap),
     });
     records.push(LedgerRecord::Answered {
         ts: ts(),
         park: "park-cap".into(),
-        answer: ParkAnswerKind::Approve,
+        answer: AnswerKind::Approve,
+        note: None,
     });
     let state = fold(&records).expect("fold");
     assert_step(
@@ -312,7 +316,13 @@ fn the_cost_cap_parks_the_run() {
     records.push(cost("p01-gates-1", 5.0));
     let state = fold(&records).expect("fold");
     match next_action(&state, &capped) {
-        Action::Park { gate, .. } => assert_eq!(gate, ParkGate::Budget),
+        Action::Park { gate, detail, .. } => {
+            assert_eq!(gate, ParkGate::Budget);
+            assert!(
+                detail.contains("10.00"),
+                "the second park names the cap in force (10.00): {detail}"
+            );
+        }
         other => panic!("expected Park(budget) at 10.0, got {other:?}"),
     }
 }
@@ -337,11 +347,12 @@ fn a_park_waits_for_a_person() {
             gate: ParkGate::Dependency,
             detail: "upstream is down".into(),
             resume: Action::Step {
-                step: "p01-dispatch-1".into(),
+                step: "p01-draft-2".into(),
                 phase: 1,
-                kind: StepKind::Dispatch,
+                kind: StepKind::Draft,
                 note: None,
             },
+            budget: None,
         },
     ];
     let state = fold(&base).expect("fold");
@@ -355,15 +366,16 @@ fn a_park_waits_for_a_person() {
         r.push(LedgerRecord::Answered {
             ts: ts(),
             park: "park-1".into(),
-            answer: ParkAnswerKind::Approve,
+            answer: AnswerKind::Approve,
+            note: None,
         });
         r
     })
     .expect("fold");
     assert_step(
         &next_action(&approved, &limits()),
-        "p01-dispatch-1",
-        StepKind::Dispatch,
+        "p01-draft-2",
+        StepKind::Draft,
     );
 
     let rejected = fold(&{
@@ -371,9 +383,8 @@ fn a_park_waits_for_a_person() {
         r.push(LedgerRecord::Answered {
             ts: ts(),
             park: "park-1".into(),
-            answer: ParkAnswerKind::Reject {
-                note: "use the other gate".into(),
-            },
+            answer: AnswerKind::Reject,
+            note: Some("use the other gate".into()),
         });
         r
     })
@@ -391,7 +402,8 @@ fn a_park_waits_for_a_person() {
         r.push(LedgerRecord::Answered {
             ts: ts(),
             park: "park-1".into(),
-            answer: ParkAnswerKind::Stop,
+            answer: AnswerKind::Stop,
+            note: None,
         });
         r
     })
@@ -464,7 +476,8 @@ fn out_of_order_records_are_refused() {
         LedgerRecord::Answered {
             ts: ts(),
             park: "park-1".into(),
-            answer: ParkAnswerKind::Approve,
+            answer: AnswerKind::Approve,
+            note: None,
         },
     ];
     assert!(fold(&answer_no_park).is_err(), "answer with no park");
@@ -482,4 +495,166 @@ fn out_of_order_records_are_refused() {
     let no_run_started = vec![intent("p01-draft-1", 1, StepKind::Draft)];
     let err = fold(&no_run_started).expect_err("ledger must start with run_started");
     assert!(err.contains("record 0"), "error names the index: {err}");
+}
+
+#[test]
+fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
+    let capped = Limits {
+        max_assists: 3,
+        cost_cap_usd: Some(5.0),
+    };
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", true),
+        intent("p01-review-1", 1, StepKind::Review),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-review-1".into(),
+            cost_usd: 5.0,
+            result: OutcomeResult::Reviewed {
+                verdict: ReviewVerdict::Bounced,
+                commit: None,
+            },
+        },
+    ];
+    let state = fold(&records).expect("fold");
+    match next_action(&state, &capped) {
+        Action::Park { gate, resume, .. } => {
+            assert_eq!(gate, ParkGate::Budget);
+            assert_step(&resume, "p01-dispatch-2", StepKind::Dispatch);
+        }
+        other => panic!("expected Park(budget), got {other:?}"),
+    }
+
+    let mut records = records;
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-cap".into(),
+        gate: ParkGate::Budget,
+        detail: "cost 5.00 USD is at or over the 5.00 USD cap".into(),
+        resume: Action::Step {
+            step: "p01-dispatch-2".into(),
+            phase: 1,
+            kind: StepKind::Dispatch,
+            note: None,
+        },
+        budget: Some(BudgetKind::CostCap),
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-cap".into(),
+        answer: AnswerKind::Approve,
+        note: None,
+    });
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.cap_approvals, 1, "the approval raises the cap");
+    assert_eq!(
+        state.assists, 0,
+        "a cost-cap approval does not touch assists"
+    );
+    assert_step(
+        &next_action(&state, &capped),
+        "p01-dispatch-2",
+        StepKind::Dispatch,
+    );
+    let records = {
+        let mut r = records;
+        r.push(LedgerRecord::Parked {
+            ts: ts(),
+            park: "park-cap-2".into(),
+            gate: ParkGate::Budget,
+            detail: "cost 10.00 USD is at or over the 10.00 USD cap".into(),
+            resume: Action::Step {
+                step: "p01-dispatch-2".into(),
+                phase: 1,
+                kind: StepKind::Dispatch,
+                note: None,
+            },
+            budget: Some(BudgetKind::CostCap),
+        });
+        r
+    };
+    let state = fold(&records).expect("fold");
+    assert!(
+        state
+            .open_park
+            .as_ref()
+            .is_some_and(|p| p.detail.contains("10.00")),
+        "the second park names the raised cap: {:?}",
+        state.open_park.as_ref().map(|p| p.detail.clone())
+    );
+
+    let assist = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        intent("p01-gates-1", 1, StepKind::Gates),
+        gates("p01-gates-1", false),
+        intent("p01-dispatch-2", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-2", DispatchStatus::Complete),
+        intent("p01-gates-2", 1, StepKind::Gates),
+        gates("p01-gates-2", false),
+        LedgerRecord::Parked {
+            ts: ts(),
+            park: "park-assists".into(),
+            gate: ParkGate::Budget,
+            detail: "assists".into(),
+            resume: Action::Step {
+                step: "p01-dispatch-3".into(),
+                phase: 1,
+                kind: StepKind::Dispatch,
+                note: None,
+            },
+            budget: Some(BudgetKind::Assists),
+        },
+        LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-assists".into(),
+            answer: AnswerKind::Approve,
+            note: None,
+        },
+    ];
+    let state = fold(&assist).expect("fold");
+    assert_eq!(state.assists, 0, "an assist-park approval resets assists");
+    assert_eq!(
+        state.cap_approvals, 0,
+        "an assist-park approval does not raise the cap"
+    );
+}
+
+#[test]
+fn a_duplicate_outcome_of_an_earlier_step_is_ignored() {
+    let records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-03"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", DispatchStatus::Complete),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 4.0,
+            result: OutcomeResult::Drafted {
+                phase_id: "phase-03".into(),
+                doc: "doc 2".into(),
+            },
+        },
+    ];
+    let state = fold(&records).expect("the duplicate folds");
+    let (_, result) = state.last_result.clone().expect("last result");
+    assert_eq!(
+        result,
+        OutcomeResult::Dispatched {
+            status: DispatchStatus::Complete
+        },
+        "the last result stays the dispatch"
+    );
+    assert_eq!(state.total_cost, 0.0, "the duplicate cost is not counted");
 }
