@@ -1,7 +1,7 @@
 # Phase 02a: anthropic-caching
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 01 (spike)
 **Estimated diff:** ~150 lines, about two-thirds tests
 **Tags:** language=rust, kind=feature, size=s
@@ -92,3 +92,127 @@ You have 1200 turns. Make your first edit by turn 15: write `a_tool_request_cach
 Work has begun on the caching markers in the Anthropic request body: the first
 red test, then `request_body` + the `chat` call site, the remaining tests, and
 the architecture line.
+
+### Update — 2026-12-27 01:01 (complete, server-authored)
+
+**Summary:** Built Anthropic prompt caching per the phase spec. The request body moved out of `chat` into a pure `pub(crate) fn request_body(&self, system, messages, tools) -> Value` on `AnthropicClient` (grep count 1); with tools the system prompt becomes one text block carrying `{"type":"ephemeral"}` `cache_control` (caching tools+system together) and a top-level `"cache_control": {"type": "ephemeral"}` lets the API advance the second breakpoint over the conversation, with no TTL field; an empty system keeps `"system": ""` but still gets the top-level marker; requests without tools keep the plain string system and no marker. `chat` calls `request_body` with `use_tools.then(|| get_tool_definition(&tools))`; headers (incl. `anthropic-version: 2023-06-01`) untouched, as are `src/cost.rs`, `src/ai/types/wire.rs`, and `conversation_helpers.rs` (`git diff --stat e67e916c HEAD` on those prints nothing). All four fixed-name tests added to the module's `mod tests` (grep count 4); the architecture line 154 got the one added clause; the README row and Status were left `in-progress` for the server to finalize.
+
+**Notes for review:** Mutation evidence — (1) top-level marker removed: `a_tool_request_caches_the_system_prompt_and_the_conversation` FAILED ("the top-level marker lets the API move the second breakpoint forward", `test result: FAILED. 0 passed; 1 failed`), then restored, `test result: ok. 1 passed`; (2) marker added to the no-tools branch too: `a_request_without_tools_carries_no_cache_marker` FAILED ("a one-shot request must not pay for a cache write: {…\"cache_control\":{\"type\":\"ephemeral\"}…}", `test result: FAILED. 0 passed; 1 failed`), then restored, `test result: ok. 1 passed`. Gate tails: `cargo fmt --all` clean; `cargo build` — "Finished `dev` profile … in 7.18s", zero warnings; `cargo clippy --all-targets --all-features -- -D warnings` — "Finished … in 23.43s"; `cargo test` — "test result: ok. 5133 passed; 0 failed; 10 ignored" plus all integration suites ok (16 result lines, 0 failures). The live billed check (~$0.25) is deferred to review per the spec's "Live check, at review" criterion. One clippy pass flagged a leftover unused test helper (`tool_selection`, left from the red-test stub) which I deleted; no lint suppressions added. Committed as `4d976124 feat: mark the anthropic request cacheable on tool requests`; `git status --short` is clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.84s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (277634): No such process
+kill: (-278333): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/architecture.md` — +3 -1
+- `docs/dev/milestones/M54-factory/phase-02a-anthropic-caching.md` — +6 -0
+- `src/ai/backends/anthropic.rs` — +135 -12
+
+**Commit:** 4d97612421dcab7d70421c12434e1efefa6a4137
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
