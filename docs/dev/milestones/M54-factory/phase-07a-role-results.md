@@ -1,7 +1,7 @@
 # Phase 07a: role results and briefs
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-27: [bug-07a-1](bugs/bug-07a-1.md), the diff cut panics when the cap falls inside a multi-byte character, and the spec test misses that case)
 **Depends on:** 03, 04
 **Estimated diff:** ~550 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -193,6 +193,12 @@ Run `cargo build` after each step. You have 1200 turns; use them efficiently.
 - [ ] `grep -c 'pub mod roles' src/factory/mod.rs` prints 1.
 - [ ] `grep -cE '"submit_phase_doc"|"submit_review"' src/ai/tools/defs.rs` prints 0: the result tools are not in `TOOLS`. This is a preservation criterion.
 - [ ] `git diff --stat` shows no change to `tests/hygiene_allowlist.txt` or `tests/layering_allowlist.txt`.
+- [ ] `grep -c 'is_char_boundary(REVIEW_DIFF_CAP)' src/factory/roles_tests.rs` prints at least 1. `the_reviewer_brief_never_carries_a_transcript` asserts that its diff's byte `REVIEW_DIFF_CAP` is **not** a char boundary, then cuts it with no panic, and checks the marker's byte count ([bug-07a-1](bugs/bug-07a-1.md)).
+- [ ] `grep -cF '&diff[..REVIEW_DIFF_CAP]' src/factory/roles.rs` prints 0: no slice at the raw cap ([bug-07a-1](bugs/bug-07a-1.md)).
+- [ ] `grep -c 'let mut strict' src/factory/roles_tests.rs` prints 0: the dead tail of the reviewer-brief test is gone ([bug-07a-1](bugs/bug-07a-1.md)).
+- [ ] `grep -cF "entry.starts_with('\n')" src/factory/roles_tests.rs` prints 1, and `the_review_log_entry_reads_as_markdown` passes: the entry starts with a newline ([bug-07a-1](bugs/bug-07a-1.md)).
+- [ ] `grep -cE 'file: "[^"]*\\u\{' src/factory/roles_tests.rs` prints at least 1. A finding's `file` holding a control character and a `\n` comes out stripped, on one line ([bug-07a-1](bugs/bug-07a-1.md)).
+- [ ] With today's `&diff[..REVIEW_DIFF_CAP]` slice put back, `cargo test --lib the_reviewer_brief_never_carries_a_transcript` fails. With the fix restored, it passes. A new Update Log entry pins both `test result:` lines.
 - [ ] All four gates pass.
 
 ## Out of scope
@@ -406,3 +412,30 @@ kill: (-1856008): No such process
 **Commit:** c9434d06dd7ba8678d6af407606dea201da833ce
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-27 (bounced: bug-07a-1)
+
+The reviewer re-ran the gates, once each:
+- `cargo fmt --all` was clean and changed nothing.
+- `cargo build` and clippy were clean.
+- `cargo test` exited 0:
+  - lib: `test result: ok. 5254 passed; 0 failed; 10 ignored`;
+  - `doc_truth`: 14 passed;
+  - `hygiene`: 16 passed;
+  - `layering`: 13 passed;
+  - `integration`: 44 passed, 2 ignored.
+
+The five original acceptance criteria pass (7, 1, 0, no allowlist change, gates green). Both allowlists are unchanged since `3b02fe3d`.
+
+The executor's two mutations are accepted: each names its mutation and pastes a failing and a restored `test result:` line. The prose of the first one is off. It says `docs/dev/STANDARDS.md` was accepted, which the `starts_with(milestone_dir)` mutation it describes would not do. The failing line stands anyway.
+
+A bad severity's error reads `invalid result: unknown variant \`critical\`, expected one of …`. It names the bad value and the allowed set, which is enough for the model's retry.
+
+The executor's `instance::tests::acquire_succeeds_after_drop` failure is pre-existing and not this phase's. The test locks a per-test `TempDir` path (`src/instance.rs:189-193`), never the real pid file. Its "foreign" pid `1790758` is almost certainly the test binary's own pid (the panicking thread was tid 1804252). That points to a flock still held through a descriptor that a concurrently forked child inherited, not to a second `cargo test` run.
+
+Bounced for [bug-07a-1](bugs/bug-07a-1.md):
+1. `cut_diff` slices `&diff[..REVIEW_DIFF_CAP]` before its boundary search, so it panics when the cap falls inside a character, the exact case the spec names. The spec test's diff puts the cap on a boundary, so it never reaches that path.
+2. `review_log_entry` does not start with a newline.
+3. A finding's `file` is not stripped of control characters.
+
+This bounce covers only that bug's DoD. Change nothing else.
