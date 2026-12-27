@@ -130,7 +130,7 @@ The fixtures are already in the tree; do not edit them. You have 1200 turns. Mak
 
 - [ ] `test -f src/ai/backends/openai_responses.rs` succeeds.
 - [ ] `grep -rhoE 'fn (the_responses_stream_emits_the_tool_call_and_its_reasoning|the_responses_stream_streams_the_answer_text|a_tool_call_without_reasoning_has_no_signature|the_history_round_trips_into_responses_input|responses_usage_splits_cached_and_written_input|an_incomplete_response_says_why|a_failed_response_ends_with_its_error|the_responses_body_is_stateless_and_flat|only_api_openai_com_uses_responses|an_openai_signature_is_not_sent_as_thinking|an_openai_signature_is_not_sent_to_gemini)\b' src/ai/backends | sort -u | wc -l` prints 11.
-- [ ] `git diff --stat f3eec1ac HEAD -- tests/fixtures/openai` prints nothing (the fixtures are unchanged since they were committed with this phase doc).
+- [ ] `git diff --stat b38575bb HEAD -- tests/fixtures/openai` prints nothing (the fixtures are unchanged since they were committed with this phase doc).
 - [ ] All four gates pass.
 - [ ] **Live check, at review (Claude Code; billed, about $1).** Use a throwaway `HOME` whose `[models.default]` is `[models.openai]`'s entry (`gpt-6.3-astra`, key by `{ file = … }` reference, its prices).
   - One `daemoneye ask --raw` that makes the model call one read-only tool completes, with two model calls and their `ai_cost` events. This failed with a 400 in the spike.
