@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07e2-1 to bug-07e2-9)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -125,6 +125,15 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [ ] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
 - [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
 - [ ] All four gates pass.
+- [ ] bug-07e2-1: `grep -cE 'fn (a_restore_keeps_what_new_ignore_rules_hide)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-2: `grep -cE 'fn (a_restore_keeps_a_nested_repository)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git before the dispatch.
+- [ ] bug-07e2-3: `grep -cE 'fn (a_restore_keeps_commits_head_is_not_on)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-4: `grep -cE 'fn (a_dropped_patch_applies_under_any_git_config)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-5: `grep -cE 'fn (changed_files_lists_both_names_of_a_rename|changed_files_gives_usable_paths|changed_files_lists_a_commit_the_tree_undid)\b' src/factory/step_git_tests.rs` prints 3 (0 at the bounce), and they pass.
+- [ ] bug-07e2-6: `grep -cE 'fn (a_step_runs_no_filter|a_step_never_fetches)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass. The architect settles the rule for filters in § The step's git before the dispatch.
+- [ ] bug-07e2-7: `grep -cE 'fn (a_restore_never_leaves_the_worktree|a_step_commit_is_not_misled_by_a_tag)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [ ] bug-07e2-8: `grep -cE 'fn (a_hidden_untracked_file_stops_a_step|flagged_files_are_seen)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [ ] bug-07e2-9: `grep -cE 'fn (architect|reviewer)_blocked' src/factory/step_outcome.rs` prints 0 (2 at the bounce), and `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
 
 ## Out of scope
 
