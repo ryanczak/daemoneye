@@ -1,7 +1,7 @@
 # Phase 07e3b: the architect's step in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** review
 **Depends on:** 07e3a
 **Estimated diff:** ~800 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -120,13 +120,13 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (a_draft_is_committed_and_reported|a_draft_that_leaves_the_docs_is_proposed|a_step_with_no_result_leaves_no_change|a_submitted_doc_must_be_in_the_commit|a_rejected_change_is_undone_first|a_step_that_cannot_start_parks_for_a_person|a_finished_step_is_not_run_again|the_cost_left_is_what_the_cap_allows|the_other_steps_still_wait_for_their_runner|a_milestone_name_holds_one_line)\b' src/daemon/factory | sort -u | wc -l` prints 10.
-- [ ] `grep -c 'pub struct RoleRunner' src/daemon/factory/role_runner.rs` prints 1, and `grep -c 'spawn_blocking' src/daemon/factory/role_runner.rs` prints at least 1.
-- [ ] `grep -cE 'resolve_model\(|off_runtime|\.unwrap\(\)|\.expect\(|panic!\(' src/daemon/factory/role_runner.rs` prints 0.
-- [ ] `grep -c 'UnavailableRunner' src/daemon/factory/mod.rs` prints 1: the runner is not installed yet.
-- [ ] `git diff 06123ab0 -- tests/layering_allowlist.txt Cargo.toml src/factory/state.rs src/factory/driver.rs src/factory/step_git.rs src/factory/role_loop.rs src/daemon/state.rs` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3b-architect-step.md` prints 1.
-- [ ] All four gates pass.
+- [x] `grep -rhoE 'fn (a_draft_is_committed_and_reported|a_draft_that_leaves_the_docs_is_proposed|a_step_with_no_result_leaves_no_change|a_submitted_doc_must_be_in_the_commit|a_rejected_change_is_undone_first|a_step_that_cannot_start_parks_for_a_person|a_finished_step_is_not_run_again|the_cost_left_is_what_the_cap_allows|the_other_steps_still_wait_for_their_runner|a_milestone_name_holds_one_line)\b' src/daemon/factory | sort -u | wc -l` prints 10.
+- [x] `grep -c 'pub struct RoleRunner' src/daemon/factory/role_runner.rs` prints 1, and `grep -c 'spawn_blocking' src/daemon/factory/role_runner.rs` prints at least 1.
+- [x] `grep -cE 'resolve_model\(|off_runtime|\.unwrap\(\)|\.expect\(|panic!\(' src/daemon/factory/role_runner.rs` prints 0.
+- [x] `grep -c 'UnavailableRunner' src/daemon/factory/mod.rs` prints 1: the runner is not installed yet.
+- [x] `git diff 06123ab0 -- tests/layering_allowlist.txt Cargo.toml src/factory/state.rs src/factory/driver.rs src/factory/step_git.rs src/factory/role_loop.rs src/daemon/state.rs` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3b-architect-step.md` prints 1.
+- [x] All four gates pass.
 
 ## Out of scope
 
@@ -138,3 +138,67 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-28 (architect takeover)
+
+The executor's run ended after 100 read-only turns with no file changed. The
+phase joins about a dozen modules, so the architect wrote it directly.
+
+Beyond the spec: `step_outcome::blocked`, one place for the parks the driver
+raises itself, and four more tests (a finished milestone, work that cannot be
+committed, the cost cap reaching the loop, the turn limit). A home left by a
+crash that cannot be removed is passed over for a new one.
+
+### Update — 2026-12-28 (end-to-end verification)
+
+**Mutations**, each run with `cargo test --lib daemon::factory::role_runner`.
+All ten are caught.
+
+The boundary check skipped:
+
+```
+thread 'daemon::factory::role_runner::tests::a_draft_that_leaves_the_docs_is_proposed' (2222221) panicked at src/daemon/factory/role_runner_tests.rs:355:13:
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 5400 filtered out; finished in 10.12s
+```
+
+No restore after a step that is not kept:
+
+```
+thread 'daemon::factory::role_runner::tests::a_step_with_no_result_leaves_no_change' (2225292) panicked at src/daemon/factory/role_runner_tests.rs:215:9:
+thread 'daemon::factory::role_runner::tests::a_submitted_doc_must_be_in_the_commit' (2225293) panicked at src/daemon/factory/role_runner_tests.rs:215:9:
+thread 'daemon::factory::role_runner::tests::work_that_cannot_be_committed_is_undone' (2225297) panicked at src/daemon/factory/role_runner_tests.rs:216:9:
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 5400 filtered out; finished in 6.96s
+```
+
+The undo of a rejected change skipped:
+
+```
+thread 'daemon::factory::role_runner::tests::a_rejected_change_is_undone_first' (2227541) panicked at src/daemon/factory/role_runner_tests.rs:459:5:
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 5400 filtered out; finished in 10.19s
+```
+
+The undo repeated although the step had started:
+
+```
+thread 'daemon::factory::role_runner::tests::a_finished_step_is_not_run_again' (2230598) panicked at src/daemon/factory/role_runner_tests.rs:532:5:
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 5400 filtered out; finished in 9.89s
+```
+
+The submitted doc not looked for in the commit:
+
+```
+thread 'daemon::factory::role_runner::tests::a_submitted_doc_must_be_in_the_commit' (2236689) panicked at src/daemon/factory/role_runner_tests.rs:291:18:
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 5400 filtered out; finished in 8.16s
+```
+
+The other five: a symbolic link taken for the doc, the agent's turns above the
+configured limit, the run's cost not passed to the loop, `result.json` not
+written, the step's home left behind.
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0.
+`cargo test` exits 0:
+
+```
+test result: ok. 5403 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 322.62s
+```
