@@ -80,9 +80,21 @@ You have 1200 turns; use them efficiently.
 - **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in the test files.
 - Never start, stop or restart the daemon. Nothing here needs it.
 
+**State at the second dispatch.** The first run stalled on a test, not on the runner: `tokio::pin!(fut)` rebinds `fut` to a reference, so `drop(fut)` dropped nothing. The architect fixed the test with `Box::pin` and committed the partial work. These parts are done, in the tree and passing. Do not redesign them or probe them again:
+- `make_step_home`, `link_once`, `real_cargo_home` and `gate_env` in `gates.rs`, but **not** their two tests;
+- both edges of the command runner in `role_tools.rs`, with their two tests.
+
+What is left, in this order:
+1. the two tests in `gates_tests.rs` (make your first edit there, by turn 10);
+2. the quoted blocks with their two tests, and `factory.md`;
+3. the blocked verdict through `roles.rs` and `role_loop.rs` with its two tests, and the reviewer's prompt;
+4. the gates and the evidence.
+
+When a test fails for a reason you cannot name after three tries, write what you saw in the Update Log and go on to the next item.
+
 ## Spec
 
-1. **Break down** the work: the cargo home, the runner's edges, the quoted blocks, the blocked verdict.
+1. **Break down** the work that is left: the cargo home's tests, the quoted blocks, the blocked verdict.
 2. **Implement** it. The tests have fixed names:
    - `a_step_home_shares_the_caches_and_no_login` in `gates_tests.rs`: the fake `.cargo` holds `registry/marker`, an empty `git`, `credentials.toml`, `config.toml` and `bin/tool`. After `run_gates` with a gate that records `$CARGO_HOME`, the listing of it and the text of `$CARGO_HOME/registry/marker` to a file outside the checkout: the path is under the step's `home`, the listing is exactly the five names, the marker reads, and a file the gate wrote to `$CARGO_HOME/registry/new` is in the fake `.cargo`. Afterwards the fake `.cargo` still holds everything it had.
    - `no_cargo_home_without_a_real_one` in `gates_tests.rs`: with a base `HOME` that has no `.cargo`, `gate_env` has no `CARGO_HOME` and `make_step_home` makes no `.cargo`; a base `CARGO_HOME` that exists is preferred over the one under `HOME`; a real cargo home without `git` gives no `git` link, while the three lock files are linked although they do not exist; and a second `make_step_home` on the same `home` succeeds.
@@ -119,3 +131,12 @@ You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-28 03:35 (progress)
+
+Work has begun on phase 07e1. Plan, in the spec's order: (1) `make_step_home`
+and the `gate_env` change in `gates.rs`; (2) the two runner edges in
+`role_tools.rs` (a non-blocking drop, and the output limit read through a
+pre-opened handle); (3) the quoted blocks in the briefs plus the `factory.md`
+note; (4) the `blocked` review verdict through `roles.rs` and `role_loop.rs`
+and the reviewer agent's prompt. The eight fixed test names land with each
+step.

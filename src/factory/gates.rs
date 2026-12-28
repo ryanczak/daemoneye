@@ -107,7 +107,7 @@ pub fn run_gates(
     let home = work.join("home");
     let logs = work.join("logs");
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    make_step_home(&home, &opts.base_env).map_err(|e| e.to_string())?;
     let out = git(
         repo,
         &[
@@ -227,6 +227,59 @@ fn run_one(
     }
 }
 
+/// The real cargo directory a base environment points at: its `CARGO_HOME`,
+/// else `.cargo` under its `HOME`, and only when that directory exists.
+fn real_cargo_home(base: &[(String, String)]) -> Option<PathBuf> {
+    let get = |name: &str| base.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    if let Some(home) = get("CARGO_HOME") {
+        let path = PathBuf::from(&home);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let home = get("HOME")?;
+    let path = Path::new(&home).join(".cargo");
+    if path.is_dir() { Some(path) } else { None }
+}
+
+/// The names of the real cargo home a step's own shares: the two cache
+/// directories when they exist, and the lock and index files always, so a
+/// step and the person's own cargo take the same locks.
+const CARGO_SHARE: [&str; 2] = ["registry", "git"];
+const CARGO_SHARE_ALWAYS: [&str; 3] = [".package-cache", ".package-cache-mutate", ".global-cache"];
+
+/// Make a step's own `home`: created, with a `.cargo` inside it that shares
+/// the person's caches but none of their login when the base environment
+/// leads to a real cargo home. Running it again on the same `home` is not an
+/// error.
+pub fn make_step_home(home: &Path, base_env: &[(String, String)]) -> std::io::Result<()> {
+    std::fs::create_dir_all(home)?;
+    let Some(real) = real_cargo_home(base_env) else {
+        return Ok(());
+    };
+    let step_cargo = home.join(".cargo");
+    std::fs::create_dir_all(&step_cargo)?;
+    for name in CARGO_SHARE {
+        let source = real.join(name);
+        if source.is_dir() {
+            link_once(&source, &step_cargo.join(name))?;
+        }
+    }
+    for name in CARGO_SHARE_ALWAYS {
+        link_once(&real.join(name), &step_cargo.join(name))?;
+    }
+    Ok(())
+}
+
+/// Links `link` to `source`, leaving alone whatever is already there: an
+/// earlier call's link, or a directory cargo made itself.
+fn link_once(source: &Path, link: &Path) -> std::io::Result<()> {
+    if link.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    std::os::unix::fs::symlink(source, link)
+}
+
 fn tail_lines(text: &str, lines: usize) -> String {
     let collected: Vec<&str> = text.lines().collect();
     let start = collected.len().saturating_sub(lines);
@@ -234,7 +287,8 @@ fn tail_lines(text: &str, lines: usize) -> String {
 }
 
 /// The command environment: the pass-through names from the base, the
-/// throwaway `HOME`, the toolchain caches and the extras.
+/// throwaway `HOME`, the toolchain caches, the step's own cargo home, and
+/// the extras. `home` must be a directory `make_step_home` made.
 pub(crate) fn gate_env(
     base: &[(String, String)],
     home: &Path,
@@ -248,28 +302,31 @@ pub(crate) fn gate_env(
         }
     }
     env.push(("HOME".to_string(), home.to_string_lossy().into_owned()));
-    for name in [
-        "RUSTUP_HOME",
-        "CARGO_HOME",
-        "GOPATH",
-        "GOMODCACHE",
-        "npm_config_cache",
-    ] {
+    for name in ["RUSTUP_HOME", "GOPATH", "GOMODCACHE", "npm_config_cache"] {
         if let Some(v) = get(name) {
             env.push((name.to_string(), v));
         }
     }
-    let real_home = get("HOME");
-    for (name, dir) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
-        if get(name).is_some() {
-            continue;
+    if get("RUSTUP_HOME").is_none()
+        && let Some(real_home) = get("HOME")
+    {
+        let candidate = Path::new(&real_home).join(".rustup");
+        if candidate.is_dir() {
+            env.push((
+                "RUSTUP_HOME".to_string(),
+                candidate.to_string_lossy().into_owned(),
+            ));
         }
-        if let Some(real) = &real_home {
-            let candidate = Path::new(real).join(dir);
-            if candidate.is_dir() {
-                env.push((name.to_string(), candidate.to_string_lossy().into_owned()));
-            }
-        }
+    }
+    // A step's own cargo home: the person's caches, not their login. Set
+    // only when the base environment leads to a real cargo home, and then
+    // only to the `.cargo` `make_step_home` made inside the step's `home` —
+    // never to the real path.
+    if real_cargo_home(base).is_some() {
+        env.push((
+            "CARGO_HOME".to_string(),
+            home.join(".cargo").to_string_lossy().into_owned(),
+        ));
     }
     for (k, v) in extra {
         env.retain(|(name, _)| name != k);

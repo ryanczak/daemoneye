@@ -24,7 +24,8 @@ pub struct DocsScope {
 }
 
 /// The tools a step running on the host gets. `home` is a throwaway `HOME`
-/// the caller made outside `root`; the command environment is taken from
+/// the caller made outside `root` with [`make_step_home`], which gives the
+/// step its own cargo home; the command environment is taken from
 /// `base_env`, which must carry a `PATH`.
 pub struct HostTools {
     root: PathBuf,
@@ -494,6 +495,16 @@ impl HostTools {
             Err(e) => return format!("Error: cannot open the command output file: {e}"),
         };
         let _out_file = RemoveFile(&out_path);
+        // Opened by path before the spawn, a separate descriptor from the two
+        // writers: the size and the bytes are measured through it, so a
+        // command that deletes the file by path cannot dodge the limit, and
+        // its last bytes are still readable.
+        let mut reader = match std::fs::File::open(&out_path) {
+            Ok(f) => f,
+            Err(e) => {
+                return format!("Error: cannot open the command output file: {e}");
+            }
+        };
         let err_file = match file.try_clone() {
             Ok(f) => f,
             Err(e) => {
@@ -516,7 +527,7 @@ impl HostTools {
             ],
         ));
         command.process_group(0);
-        let mut child = match command.spawn() {
+        let child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
                 return format!("Error: cannot run the command: {e}");
@@ -525,40 +536,44 @@ impl HostTools {
         let Some(pgid) = child.id() else {
             return "Error: the command has no process id.".to_string();
         };
-        let mut group = KillGroup { pgid: Some(pgid) };
+        let mut running = Running {
+            pgid,
+            child,
+            ended: false,
+        };
         let deadline = Instant::now() + Duration::from_secs(timeout);
         let end = loop {
-            match child.try_wait() {
+            match running.child.try_wait() {
                 Ok(Some(status)) => break End::Exited(status),
                 Ok(None) => {}
                 Err(e) => {
                     kill_group(pgid);
-                    let _ = child.wait().await;
+                    let _ = running.child.wait().await;
                     return format!("Error: cannot wait for the command: {e}");
                 }
             }
-            let written = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+            let written = reader.metadata().map(|m| m.len()).unwrap_or(0);
             if written > MAX_OUTPUT_BYTES {
                 kill_group(pgid);
-                let _ = child.wait().await;
+                let _ = running.child.wait().await;
                 break End::OverLimit;
             }
             if Instant::now() >= deadline {
                 kill_group(pgid);
-                let _ = child.wait().await;
+                let _ = running.child.wait().await;
                 break End::TimedOut;
             }
             tokio::time::sleep(POLL).await;
         };
         // A command that exited may have left writers behind, and may have
         // passed the limit since the last look.
-        group.end();
-        let written = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+        running.kill_and_wait();
+        let written = reader.metadata().map(|m| m.len()).unwrap_or(0);
         let end = match end {
             End::Exited(_) if written > MAX_OUTPUT_BYTES => End::OverLimit,
             end => end,
         };
-        let output = read_output(&out_path)
+        let output = read_output_file(&mut reader)
             .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
         let first = match end {
             End::Exited(status) => match status.code() {
@@ -597,30 +612,43 @@ fn signal_group(pgid: u32, signal: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Ends the group once: by `end` when the wait is over, or when dropped, for
-/// a call whose future is dropped half-way through the wait.
-struct KillGroup {
-    pgid: Option<u32>,
+/// The command's process group and its `bash`, killed and reaped on every way
+/// out of the call. The guard owns the child so its `Drop` can reap `bash`
+/// with `try_wait` — without it, a dropped call leaves `bash` a zombie in its
+/// own group and the wait for the group blocks for `KILL_WAIT`.
+struct Running {
+    pgid: u32,
+    child: tokio::process::Child,
+    /// The group was killed and waited for. Its id may belong to another
+    /// process by now, so it is never signalled again.
+    ended: bool,
 }
 
-impl KillGroup {
+impl Running {
     /// Kills what is left of the group and waits for it to be gone, so
-    /// nothing writes any more.
-    fn end(&mut self) {
-        let Some(pgid) = self.pgid.take() else { return };
-        if !kill_group(pgid) {
+    /// nothing writes any more. Only the first call does anything.
+    fn kill_and_wait(&mut self) {
+        if std::mem::replace(&mut self.ended, true) {
+            return;
+        }
+        if !kill_group(self.pgid) {
             return;
         }
         let deadline = Instant::now() + KILL_WAIT;
-        while signal_group(pgid, "0") && Instant::now() < deadline {
+        loop {
+            // Reaps `bash` without blocking: a zombie keeps its group alive.
+            let _ = self.child.try_wait();
+            if !signal_group(self.pgid, "0") || Instant::now() >= deadline {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
 }
 
-impl Drop for KillGroup {
+impl Drop for Running {
     fn drop(&mut self) {
-        self.end();
+        self.kill_and_wait();
     }
 }
 
@@ -683,16 +711,17 @@ fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
 
 /// A command's output, masked, then cut to its head and tail when it is long.
 /// At most the two kept parts and their margins are read, whatever the size.
-fn read_output(path: &Path) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
+/// Read through the pre-opened handle, so a command that deletes its output
+/// file by path still has its bytes and its size measured.
+fn read_output_file(file: &mut std::fs::File) -> std::io::Result<String> {
     let len = file.metadata()?.len();
     let head_read = (RESULT_HEAD_BYTES + MASK_MARGIN_BYTES) as u64;
     let tail_read = (RESULT_TAIL_BYTES + MASK_MARGIN_BYTES) as u64;
     if len <= head_read + tail_read {
-        return Ok(keep_head_and_tail(&read_masked(&mut file, 0, len)?));
+        return Ok(keep_head_and_tail(&read_masked(file, 0, len)?));
     }
-    let head = read_masked(&mut file, 0, head_read)?;
-    let tail = read_masked(&mut file, len - tail_read, tail_read)?;
+    let head = read_masked(file, 0, head_read)?;
+    let tail = read_masked(file, len - tail_read, tail_read)?;
     let head_end = RESULT_HEAD_BYTES.min(head.len().saturating_sub(MASK_EDGE_BYTES));
     let tail_start = tail
         .len()

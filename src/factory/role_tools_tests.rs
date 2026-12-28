@@ -807,3 +807,90 @@ async fn file_operations_open_only_regular_files() {
     assert!(meta.is_file(), "a.md is still a regular file");
     assert_eq!(std::fs::read(docs.join("a.md")).expect("a.md"), b"new");
 }
+
+#[tokio::test]
+async fn a_dropped_command_ends_at_once() {
+    let f = fixture();
+    let pid_file = f.home.join("dropped.pid");
+    let call = cmd_call(
+        "sleep 300 & echo $! > $HOME/dropped.pid; sleep 300",
+        None,
+        None,
+        None,
+    );
+    // Boxed, so that `drop` drops the future itself. `tokio::pin!` would leave
+    // a reference here, and dropping that ends nothing.
+    let mut fut = Box::pin(f.tools.run(&call));
+    let mut pid = String::new();
+    for _ in 0..500 {
+        let polled = tokio::time::timeout(Duration::from_millis(10), fut.as_mut()).await;
+        assert!(polled.is_err(), "the command ended by itself: {polled:?}");
+        pid = std::fs::read_to_string(&pid_file)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !pid.is_empty() {
+            break;
+        }
+    }
+    assert!(!pid.is_empty(), "the background pid was written");
+    let start = Instant::now();
+    drop(fut);
+    let drop_took = start.elapsed();
+    assert!(
+        drop_took < Duration::from_millis(300),
+        "the drop took {drop_took:?}"
+    );
+    // The pid is gone, or it is a zombie: killed, not yet reaped, so it
+    // cannot outlive the call. Its state is the third field of
+    // /proc/<pid>/stat, after the `)` that closes the command name.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+        let running = stat.is_some_and(|s| {
+            matches!(
+                s.rsplit(')').next().unwrap_or("").split_whitespace().next(),
+                Some("S") | Some("R") | Some("T") | Some("D")
+            )
+        });
+        if !running {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pid {pid} is still running after the drop: {:?}",
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let left: Vec<_> = std::fs::read_dir(&f.home)
+        .expect("home listed")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("cmd-"))
+        .collect();
+    assert!(left.is_empty(), "an output file is left: {left:?}");
+}
+
+#[tokio::test]
+async fn deleting_the_output_file_keeps_the_limit() {
+    let f = fixture();
+    let start = Instant::now();
+    let result = f
+        .tools
+        .run(&cmd_call(
+            "rm -f \"$HOME\"/cmd-*; yes",
+            None,
+            None,
+            Some(60),
+        ))
+        .await;
+    assert!(
+        start.elapsed() < Duration::from_secs(30),
+        "took {:?}",
+        start.elapsed()
+    );
+    assert!(
+        result.contains("over 64 MiB"),
+        "the limit ends the command: {result}"
+    );
+}
