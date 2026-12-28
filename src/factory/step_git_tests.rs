@@ -1664,3 +1664,105 @@ fn a_deeper_ignore_file_wins_in_a_restore() {
     }
     assert_eq!(read(&worktree, "top.gen"), "built");
 }
+
+#[test]
+fn a_link_to_a_repository_is_no_repository() {
+    // What `start` has, and where the step's link in its place leads.
+    for (at, to_worktree) in [("d", false), ("d", true), ("d/e", false), ("sm", false)] {
+        let (tmp, worktree, dir, first) = repo();
+        let other = tmp.path().join("other");
+        put(&other, "e/theirs.txt", "theirs");
+        // At both levels, so a link two directories up is met as well.
+        git(&other, &["init", "-q"]);
+        git(&other.join("e"), &["init", "-q"]);
+        put(&worktree, "d/e/a.txt", "a");
+        std::fs::create_dir(worktree.join("sm")).expect("mkdir");
+        git(&worktree, &["add", "d"]);
+        let entry = format!("160000,{first},sm");
+        git(&worktree, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&worktree, &["commit", "-q", "-m", "d"]);
+        let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+        remove(&worktree.join(at)).expect("rm");
+        let target = match to_worktree {
+            true => std::path::PathBuf::from("."),
+            false => other.clone(),
+        };
+        std::os::unix::fs::symlink(&target, worktree.join(at)).expect("link");
+
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "d/e/a.txt"), "a", "{at}");
+        assert!(!worktree.join(at).is_symlink(), "{at}");
+        assert_eq!(read(&other, "e/theirs.txt"), "theirs");
+        assert!(other.join(".git/HEAD").is_file());
+        let patch = std::fs::read_to_string(dir.drop_patch_path(1)).expect("patch");
+        let line = format!("+{}\n", target.display());
+        assert!(patch.contains("120000") && patch.contains(&line), "{patch}");
+    }
+}
+
+#[test]
+fn no_ignore_file_of_the_person_means_none() {
+    let (tmp, worktree, dir, _) = repo();
+    let person = person(&worktree);
+    let mut tree = StepTree::open(&person, &worktree, &dir).expect("open");
+    tree.excludes = None;
+    let home = tmp.path().join("home");
+    put(&home, ".config/git/ignore", "*.swp\n");
+    put(&worktree, "a.swp", "editor");
+    // The driver's git, with a home whose default ignore file hides it.
+    let args = ["ls-files", "-o", "--exclude-standard"];
+    let mut cmd = tree.own_git();
+    cmd.env("HOME", &home).env_remove("XDG_CONFIG_HOME");
+    let seen = run(cmd.args(args), &args).expect("git");
+    assert!(trimmed(&seen).contains("a.swp"));
+    // The control: git by itself does read that file.
+    let mut plain = base_git(&worktree);
+    plain.env("HOME", &home).env_remove("XDG_CONFIG_HOME");
+    let seen = run(plain.args(args), &args).expect("git");
+    assert!(!trimmed(&seen).contains("a.swp"));
+}
+
+#[test]
+fn a_restore_stops_when_git_cannot_read_head() {
+    for head in ["", "garbage\n"] {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        let admin = std::path::PathBuf::from(out(&worktree, &["rev-parse", "--absolute-git-dir"]));
+        put(&worktree, "base.txt", "changed");
+        put(&admin, "HEAD", head);
+        let err = restore_step(&worktree, BRANCH, &start, &dir).expect_err("unreadable");
+        assert!(err.ends_with("nothing was reset"), "{err}");
+        assert_eq!(read(&worktree, "base.txt"), "changed");
+        put(&admin, "HEAD", &format!("ref: {}\n", full(BRANCH)));
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert!(kept(&worktree, &dir, &start, "base.txt", "changed"));
+    }
+}
+
+#[test]
+fn a_branch_that_is_another_name_stops_a_step() {
+    let (_tmp, worktree, dir, _) = repo();
+    git(&worktree, &["branch", "other"]);
+    git(&worktree, &["symbolic-ref", &full(BRANCH), &full("other")]);
+    // Checked out by its own name, so only the branch itself is a link.
+    let admin = std::path::PathBuf::from(out(&worktree, &["rev-parse", "--absolute-git-dir"]));
+    put(&admin, "HEAD", &format!("ref: {}\n", full(BRANCH)));
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(err.contains("HEAD is on other"), "{err}");
+}
+
+#[test]
+fn the_repositorys_ignore_files_win_over_the_persons() {
+    let (tmp, worktree, dir, _) = repo();
+    put(tmp.path(), "global", "!keep.log\n");
+    put(&worktree, ".gitignore", "*.log\n");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "rules"]);
+    let person = person(&worktree);
+    let mut tree = StepTree::open(&person, &worktree, &dir).expect("open");
+    tree.excludes = Some(tmp.path().join("global"));
+    put(&worktree, "keep.log", "built");
+    let start = tree.begin(BRANCH).expect("begin");
+    tree.restore(BRANCH, &start).expect("restore");
+    assert_eq!(read(&worktree, "keep.log"), "built");
+}

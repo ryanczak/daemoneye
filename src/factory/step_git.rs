@@ -292,6 +292,7 @@ impl<'a> StepTree<'a> {
         if !self.linked() {
             return Err("the worktree's .git no longer leads to its repository".to_string());
         }
+        // Read to its end, so a branch that is another name for one shows too.
         match self.symbolic("HEAD")? {
             Some(name) if name == full(branch) => {}
             Some(name) => {
@@ -299,9 +300,6 @@ impl<'a> StepTree<'a> {
                 return Err(format!("HEAD is on {name}, not {branch}"));
             }
             None => return Err(format!("HEAD is detached, not on {branch}")),
-        }
-        if let Some(other) = self.symbolic(&full(branch))? {
-            return Err(format!("{branch} is only another name for {other}"));
         }
         if let Some(name) = HALF_DONE.iter().find(|n| self.admin.join(n).exists()) {
             return Err(format!("a merge, pick or rebase is unfinished ({name})"));
@@ -447,6 +445,7 @@ impl<'a> StepTree<'a> {
             };
             let name = Path::new(OsStr::from_bytes(&entry[tab + 1..]));
             let filled = entry.starts_with(b"160000 ")
+                && !self.behind_link(name)
                 && std::fs::read_dir(self.worktree.join(name))
                     .is_ok_and(|mut entries| entries.next().is_some());
             if filled {
@@ -457,12 +456,22 @@ impl<'a> StepTree<'a> {
                 if dir.as_os_str().is_empty() || !seen.insert(dir.to_path_buf()) {
                     break;
                 }
-                if std::fs::symlink_metadata(self.worktree.join(dir).join(".git")).is_ok() {
+                let git = self.worktree.join(dir).join(".git");
+                if std::fs::symlink_metadata(git).is_ok() && !self.behind_link(dir) {
                     return Err(nested_error(dir.as_os_str().as_bytes()));
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether `name` is a link or below one, and so not in the worktree. To
+    /// git a link is one file, wherever it leads.
+    fn behind_link(&self, name: &Path) -> bool {
+        // The last is empty: the worktree itself.
+        name.ancestors()
+            .filter(|path| !path.as_os_str().is_empty())
+            .any(|path| self.worktree.join(path).is_symlink())
     }
 
     /// Writes the difference from `start` to `tree` as the next
@@ -641,11 +650,10 @@ impl<'a> StepTree<'a> {
     fn own_git(&self) -> Command {
         let mut cmd = base_git(&self.worktree);
         cmd.args(["-c", "core.attributesFile=/dev/null"]);
-        if let Some(excludes) = &self.excludes {
-            let mut setting = OsString::from("core.excludesFile=");
-            setting.push(excludes);
-            cmd.arg("-c").arg(setting);
-        }
+        // Always set, or git reads the one in its default place.
+        let mut excludes = OsString::from("core.excludesFile=");
+        excludes.push(self.excludes.as_deref().unwrap_or(Path::new("/dev/null")));
+        cmd.arg("-c").arg(excludes);
         cmd.env("GIT_DIR", &self.own)
             .env("GIT_WORK_TREE", &self.worktree)
             .env("GIT_OBJECT_DIRECTORY", self.common.join("objects"))
