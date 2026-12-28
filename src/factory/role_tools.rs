@@ -4,6 +4,7 @@
 //! every refusal and failure comes back as `Error:` text, never a panic.
 
 use std::ffi::OsStr;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -52,6 +53,16 @@ const RESULT_MAX_BYTES: usize = 60_000;
 const RESULT_HEAD_BYTES: usize = 15_000;
 const RESULT_TAIL_BYTES: usize = 45_000;
 
+/// What is read, and masked, past each end of a long output's kept parts, so
+/// a secret that crosses a cut is whole when it is masked.
+const MASK_MARGIN_BYTES: usize = 64 * 1024;
+/// A secret can still cross the outer edge of what was read. This much of the
+/// masked text at that edge is never shown: more than any key's length.
+const MASK_EDGE_BYTES: usize = 16 * 1024;
+
+/// How long a killed process group is waited for.
+const KILL_WAIT: Duration = Duration::from_secs(1);
+
 /// How often a running command is polled for exit, timeout and output size.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -99,22 +110,21 @@ impl HostTools {
         if !joined.starts_with(&self.root) && !joined.starts_with(&canon) {
             return Err(format!("Error: {raw} is outside the checkout."));
         }
-        let display = joined
+        let rel = joined
             .strip_prefix(&self.root)
             .or_else(|_| joined.strip_prefix(&canon))
-            .unwrap_or(&joined)
-            .to_string_lossy()
-            .into_owned();
+            .unwrap_or(&joined);
         Ok(Resolved {
-            joined,
-            display,
+            joined: canon.join(rel),
+            display: rel.to_string_lossy().into_owned(),
             canon,
         })
     }
 }
 
-/// A resolved path: where it lands, how it is named in results (relative to
-/// `root`), and the checkout's canonical form to compare against.
+/// A resolved path: where it lands below the checkout's canonical form, how it
+/// is named in results (relative to `root`), and that canonical form. Every
+/// check compares against `canon`, whichever form the call used.
 struct Resolved {
     joined: PathBuf,
     display: String,
@@ -182,32 +192,9 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        let real = match std::fs::canonicalize(&resolved.joined) {
-            Ok(p) => p,
-            Err(e) => return format!("Error: cannot read {}: {e}", resolved.display),
-        };
-        if !real.starts_with(&self.root) && !real.starts_with(&resolved.canon) {
-            return format!("Error: {} resolves outside the checkout.", resolved.display);
-        }
-        let meta = match std::fs::metadata(&real) {
-            Ok(m) => m,
-            Err(e) => return format!("Error: cannot read {}: {e}", resolved.display),
-        };
-        if !meta.is_file() {
-            return format!(
-                "Error: {} is not a regular file (read_file reads only regular files).",
-                resolved.display
-            );
-        }
-        if meta.len() > READ_CAP_BYTES {
-            return format!(
-                "Error: {} is over the 8 MiB read cap; use run_terminal_command to inspect it.",
-                resolved.display
-            );
-        }
-        let bytes = match std::fs::read(&real) {
+        let bytes = match read_source(&resolved) {
             Ok(b) => b,
-            Err(e) => return format!("Error: cannot read {}: {e}", resolved.display),
+            Err(e) => return e,
         };
         let text = String::from_utf8_lossy(&bytes);
         let lines: Vec<&str> = text.lines().collect();
@@ -295,40 +282,42 @@ impl HostTools {
     /// components, outside `protected`, never through `.git` or `.daemoneye`,
     /// and no component of it below `root` (the last one included) may be a
     /// symlink. Checked before anything is touched.
-    fn check_write(&self, docs: &DocsScope, raw: &str, joined: &Path) -> Result<(), String> {
-        if joined.components().any(|c| is_special_dir(c.as_os_str())) {
+    fn check_write(&self, docs: &DocsScope, path: &Resolved) -> Result<(), String> {
+        let Resolved {
+            joined,
+            display,
+            canon,
+        } = path;
+        let below = joined.strip_prefix(canon).unwrap_or(joined);
+        if below.components().any(|c| is_special_dir(c.as_os_str())) {
             return Err(format!(
-                "Error: {raw} goes through .git or .daemoneye; those are never edited."
+                "Error: {display} goes through .git or .daemoneye; those are never edited."
             ));
         }
-        let docs_root = self.root.join(&docs.root);
-        if !joined.starts_with(&docs_root) {
+        if !joined.starts_with(canon.join(&docs.root)) {
             return Err(format!(
-                "Error: {raw} is outside the docs root ({}); this step edits only files under it.",
+                "Error: {display} is outside the docs root ({}); this step edits only files under it.",
                 docs.root
             ));
         }
-        for p in &docs.protected {
-            if joined.starts_with(self.root.join(p)) {
-                return Err(format!(
-                    "Error: {raw} is protected: a person must approve that change. \
-                     Submit a `blocked` result naming it."
-                ));
-            }
+        if docs
+            .protected
+            .iter()
+            .any(|p| joined.starts_with(canon.join(p)))
+        {
+            return Err(format!(
+                "Error: {display} is protected: a person must approve that change. \
+                 Submit a `blocked` result naming it."
+            ));
         }
-        let base = if joined.starts_with(&self.root) {
-            &self.root
-        } else {
-            &self.canon_root()?
-        };
-        let mut cur = base.clone();
-        for comp in joined.strip_prefix(base).unwrap_or(joined).components() {
+        let mut cur = PathBuf::new();
+        for comp in below.components() {
             cur.push(comp);
-            if let Ok(meta) = std::fs::symlink_metadata(&cur)
+            if let Ok(meta) = std::fs::symlink_metadata(canon.join(&cur))
                 && meta.file_type().is_symlink()
             {
                 return Err(format!(
-                    "Error: {raw} goes through the symlink {}: refusing to write.",
+                    "Error: {display} goes through the symlink {}: refusing to write.",
                     cur.display()
                 ));
             }
@@ -347,18 +336,25 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, raw, &resolved.joined) {
+        if let Err(e) = self.check_write(docs, &resolved) {
             return e;
         }
         let Some(old) = old_string.filter(|s| !s.is_empty()) else {
             return "Error: edit needs a non-empty old_string.".to_string();
         };
-        let new = new_string.unwrap_or("");
-        let bytes = match std::fs::read(&resolved.joined) {
-            Ok(b) => b,
-            Err(e) => return format!("Error: cannot read {}: {e}", resolved.display),
+        let Some(new) = new_string else {
+            return "Error: edit needs new_string (an empty one deletes the match).".to_string();
         };
-        let original = String::from_utf8_lossy(&bytes).into_owned();
+        let bytes = match read_source(&resolved) {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let Ok(original) = String::from_utf8(bytes) else {
+            return format!(
+                "Error: {} is not UTF-8 text, so edit leaves it alone.",
+                resolved.display
+            );
+        };
         let count = original.matches(old).count();
         if count == 0 {
             return format!("Error: old_string not found in {}.", resolved.display);
@@ -370,7 +366,7 @@ impl HostTools {
             );
         }
         let updated = original.replacen(old, new, 1);
-        match crate::config::atomic_write(&resolved.joined, &updated) {
+        match replace_file(&resolved.joined, updated.as_bytes()) {
             Ok(()) => format!("Edited {} (replaced 1 occurrence).", resolved.display),
             Err(e) => format!("Error: cannot write {}: {e}", resolved.display),
         }
@@ -384,7 +380,7 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, raw, &resolved.joined) {
+        if let Err(e) = self.check_write(docs, &resolved) {
             return e;
         }
         if resolved.joined.exists() {
@@ -401,7 +397,7 @@ impl HostTools {
                 resolved.display
             );
         }
-        match std::fs::write(&resolved.joined, content) {
+        match write_new(&resolved.joined, content.as_bytes()) {
             Ok(()) => format!("Created {}.", resolved.display),
             Err(e) => format!("Error: cannot write {}: {e}", resolved.display),
         }
@@ -412,7 +408,7 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, raw, &resolved.joined) {
+        if let Err(e) = self.check_write(docs, &resolved) {
             return e;
         }
         match std::fs::symlink_metadata(&resolved.joined) {
@@ -439,32 +435,15 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        let real = match std::fs::canonicalize(&source.joined) {
-            Ok(p) => p,
-            Err(e) => return format!("Error: cannot read {}: {e}", source.display),
-        };
-        if !real.starts_with(&self.root) && !real.starts_with(&source.canon) {
-            return format!("Error: {} resolves outside the checkout.", source.display);
-        }
-        let meta = match std::fs::metadata(&real) {
-            Ok(m) => m,
-            Err(e) => return format!("Error: cannot read {}: {e}", source.display),
-        };
-        if !meta.is_file() {
-            return format!(
-                "Error: {} is not a regular file; copy copies only regular files.",
-                source.display
-            );
-        }
-        let bytes = match std::fs::read(&real) {
+        let bytes = match read_source(&source) {
             Ok(b) => b,
-            Err(e) => return format!("Error: cannot read {}: {e}", source.display),
+            Err(e) => return e,
         };
         let dest = match self.resolve(dest_raw) {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, dest_raw, &dest.joined) {
+        if let Err(e) = self.check_write(docs, &dest) {
             return e;
         }
         if dest.joined.exists() {
@@ -478,7 +457,7 @@ impl HostTools {
                 dest.display
             );
         }
-        match std::fs::write(&dest.joined, &bytes) {
+        match write_new(&dest.joined, &bytes) {
             Ok(()) => format!("Copied {} to {}.", source.display, dest.display),
             Err(e) => format!("Error: cannot write {}: {e}", dest.display),
         }
@@ -514,10 +493,10 @@ impl HostTools {
             Ok(f) => f,
             Err(e) => return format!("Error: cannot open the command output file: {e}"),
         };
+        let _out_file = RemoveFile(&out_path);
         let err_file = match file.try_clone() {
             Ok(f) => f,
             Err(e) => {
-                let _ = std::fs::remove_file(&out_path);
                 return format!("Error: cannot open the command output file: {e}");
             }
         };
@@ -540,15 +519,13 @@ impl HostTools {
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = std::fs::remove_file(&out_path);
                 return format!("Error: cannot run the command: {e}");
             }
         };
         let Some(pgid) = child.id() else {
-            let _ = std::fs::remove_file(&out_path);
             return "Error: the command has no process id.".to_string();
         };
-        let _guard = KillGroup { pgid: Some(pgid) };
+        let mut group = KillGroup { pgid: Some(pgid) };
         let deadline = Instant::now() + Duration::from_secs(timeout);
         let end = loop {
             match child.try_wait() {
@@ -557,7 +534,6 @@ impl HostTools {
                 Err(e) => {
                     kill_group(pgid);
                     let _ = child.wait().await;
-                    let _ = std::fs::remove_file(&out_path);
                     return format!("Error: cannot wait for the command: {e}");
                 }
             }
@@ -574,11 +550,16 @@ impl HostTools {
             }
             tokio::time::sleep(POLL).await;
         };
-        let output = match std::fs::read(&out_path) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => format!("[the command output could not be read: {e}]"),
+        // A command that exited may have left writers behind, and may have
+        // passed the limit since the last look.
+        group.end();
+        let written = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+        let end = match end {
+            End::Exited(_) if written > MAX_OUTPUT_BYTES => End::OverLimit,
+            end => end,
         };
-        let _ = std::fs::remove_file(&out_path);
+        let output = read_output(&out_path)
+            .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
         let first = match end {
             End::Exited(status) => match status.code() {
                 Some(code) => format!("exit {code}"),
@@ -590,7 +571,7 @@ impl HostTools {
             End::TimedOut => format!("timed out after {timeout} s"),
             End::OverLimit => "stopped: over 64 MiB of output".to_string(),
         };
-        format!("{first}\n{}", keep_head_and_tail(&output))
+        format!("{first}\n{output}")
     }
 }
 
@@ -602,28 +583,132 @@ enum End {
 }
 
 /// Kill the command's whole process group, so a forked child that outlives
-/// the command does not outlive the call.
-fn kill_group(pgid: u32) {
-    let _ = std::process::Command::new("kill")
-        .args(["-s", "KILL", "--", &format!("-{pgid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+/// the command does not outlive the call. False when no process was left.
+fn kill_group(pgid: u32) -> bool {
+    signal_group(pgid, "KILL")
 }
 
-/// Runs `kill -s KILL -- -<pgid>` when dropped: the group dies when the call
-/// ends normally, on timeout or over the output limit, and when the call's
-/// future is dropped half-way through the wait.
+fn signal_group(pgid: u32, signal: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-s", signal, "--", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Ends the group once: by `end` when the wait is over, or when dropped, for
+/// a call whose future is dropped half-way through the wait.
 struct KillGroup {
     pgid: Option<u32>,
 }
 
-impl Drop for KillGroup {
-    fn drop(&mut self) {
-        if let Some(pgid) = self.pgid.take() {
-            kill_group(pgid);
+impl KillGroup {
+    /// Kills what is left of the group and waits for it to be gone, so
+    /// nothing writes any more.
+    fn end(&mut self) {
+        let Some(pgid) = self.pgid.take() else { return };
+        if !kill_group(pgid) {
+            return;
+        }
+        let deadline = Instant::now() + KILL_WAIT;
+        while signal_group(pgid, "0") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+impl Drop for KillGroup {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Removes the command's output file on every way out of the call.
+struct RemoveFile<'a>(&'a Path);
+
+impl Drop for RemoveFile<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+/// The bytes of a file a call reads from: inside the checkout once its
+/// symlinks are followed, a regular file (checked before it is opened, so a
+/// FIFO cannot block), and within the read cap.
+fn read_source(path: &Resolved) -> Result<Vec<u8>, String> {
+    let name = &path.display;
+    let cannot = |e: std::io::Error| format!("Error: cannot read {name}: {e}");
+    let real = std::fs::canonicalize(&path.joined).map_err(cannot)?;
+    if !real.starts_with(&path.canon) {
+        return Err(format!("Error: {name} resolves outside the checkout."));
+    }
+    let meta = std::fs::metadata(&real).map_err(cannot)?;
+    if !meta.is_file() {
+        return Err(format!("Error: {name} is not a regular file."));
+    }
+    if meta.len() > READ_CAP_BYTES {
+        return Err(format!(
+            "Error: {name} is over the 8 MiB read cap; use run_terminal_command to inspect it."
+        ));
+    }
+    std::fs::read(&real).map_err(cannot)
+}
+
+/// Writes a file that must not exist yet. Nothing at `path`, a symlink
+/// included, is opened.
+fn write_new(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(content)
+}
+
+/// Replaces a file through a new temp file beside it, keeping its mode. Not
+/// `config::atomic_write`: its temp name can be guessed, and a symlink of
+/// that name in the checkout would be written through.
+fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mode = std::fs::metadata(path)?.permissions();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.de_tmp", uuid::Uuid::new_v4()));
+    let done = write_new(&tmp, content)
+        .and_then(|()| std::fs::set_permissions(&tmp, mode))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// A command's output, masked, then cut to its head and tail when it is long.
+/// At most the two kept parts and their margins are read, whatever the size.
+fn read_output(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let head_read = (RESULT_HEAD_BYTES + MASK_MARGIN_BYTES) as u64;
+    let tail_read = (RESULT_TAIL_BYTES + MASK_MARGIN_BYTES) as u64;
+    if len <= head_read + tail_read {
+        return Ok(keep_head_and_tail(&read_masked(&mut file, 0, len)?));
+    }
+    let head = read_masked(&mut file, 0, head_read)?;
+    let tail = read_masked(&mut file, len - tail_read, tail_read)?;
+    let head_end = RESULT_HEAD_BYTES.min(head.len().saturating_sub(MASK_EDGE_BYTES));
+    let tail_start = tail
+        .len()
+        .saturating_sub(RESULT_TAIL_BYTES)
+        .max(MASK_EDGE_BYTES.min(tail.len()));
+    let head = &head[..cut_back(&head, head_end)];
+    let tail = &tail[cut_forward(&tail, tail_start)..];
+    let hidden = len.saturating_sub((head.len() + tail.len()) as u64);
+    Ok(join_cut(head, hidden, tail))
+}
+
+fn read_masked(file: &mut std::fs::File, from: u64, len: u64) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(from))?;
+    file.take(len).read_to_end(&mut bytes)?;
+    Ok(mask_sensitive(&String::from_utf8_lossy(&bytes)))
 }
 
 /// A result over [`RESULT_MAX_BYTES`] keeps its first 15,000 and last 45,000
@@ -634,12 +719,15 @@ fn keep_head_and_tail(output: &str) -> String {
     }
     let head_end = cut_back(output, RESULT_HEAD_BYTES);
     let tail_start = cut_forward(output, output.len() - RESULT_TAIL_BYTES);
-    let hidden = tail_start - head_end;
-    format!(
-        "{}[… {hidden} bytes not shown …]{}",
+    join_cut(
         &output[..head_end],
-        &output[tail_start..]
+        (tail_start - head_end) as u64,
+        &output[tail_start..],
     )
+}
+
+fn join_cut(head: &str, hidden: u64, tail: &str) -> String {
+    format!("{head}[… {hidden} bytes not shown …]{tail}")
 }
 
 fn cut_back(s: &str, mut i: usize) -> usize {

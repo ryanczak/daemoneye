@@ -517,11 +517,10 @@ async fn nothing_outlives_a_command() {
 #[tokio::test]
 async fn long_output_keeps_its_head_and_tail() {
     let f = fixture();
-    let filler = "x".repeat(10);
     let result = f
         .tools
         .run(&cmd_call(
-            "echo FIRST_MARKER; for i in $(seq 1 20000); do echo $(printf 'x%.0s' $(seq 1 10)); done; echo LAST_MARKER",
+            "echo FIRST_MARKER; seq 1 40000; echo LAST_MARKER",
             None,
             None,
             None,
@@ -539,7 +538,6 @@ async fn long_output_keeps_its_head_and_tail() {
     );
     assert!(result.contains("LAST_MARKER"), "{result}");
     assert!(result.contains("bytes not shown"), "{result}");
-    drop(filler);
 }
 
 #[tokio::test]
@@ -587,4 +585,225 @@ async fn a_call_aimed_elsewhere_is_refused() {
         ))
         .await;
     assert!(sudo_edit.starts_with("Error:"), "{sudo_edit}");
+}
+
+#[tokio::test]
+async fn a_background_writer_stops_at_the_output_limit() {
+    let f = fixture();
+    let start = Instant::now();
+    let result = f
+        .tools
+        .run(&cmd_call(
+            "(yes | head -c 400000000) & sleep 0.005",
+            None,
+            None,
+            None,
+        ))
+        .await;
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "returned in {:?}",
+        start.elapsed()
+    );
+    if let Some(note) = result.split("[… ").nth(1) {
+        let hidden: u64 = note
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .expect("a hidden byte count");
+        assert!(hidden < 200_000_000, "{hidden} bytes were written");
+    }
+    let left = std::fs::read_dir(&f.home).expect("home").count();
+    assert_eq!(left, 0, "the output file is removed");
+}
+
+#[tokio::test]
+async fn edit_never_damages_a_file() {
+    let f = fixture();
+    let path = f.root.join("docs/dev/a.md");
+    let edit = |new: Option<&str>| {
+        edit_call(
+            "docs/dev/a.md",
+            "edit",
+            Some("DROP "),
+            new,
+            None,
+            None,
+            None,
+        )
+    };
+    std::fs::write(&path, "keep DROP keep").expect("a.md");
+    let missing = f.tools.run(&edit(None)).await;
+    assert!(
+        missing.starts_with("Error:") && missing.contains("new_string"),
+        "{missing}"
+    );
+    assert_eq!(std::fs::read(&path).expect("a.md"), b"keep DROP keep");
+    let empty = f.tools.run(&edit(Some(""))).await;
+    assert!(empty.starts_with("Edited"), "{empty}");
+    assert_eq!(std::fs::read(&path).expect("a.md"), b"keep keep");
+    let latin1 = b"caf\xe9 DROP keep";
+    std::fs::write(&path, latin1).expect("a.md");
+    let refused = f.tools.run(&edit(Some("new "))).await;
+    assert!(
+        refused.starts_with("Error:") && refused.contains("UTF-8"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(&path).expect("a.md"), latin1);
+}
+
+#[tokio::test]
+async fn edit_file_takes_a_symlinked_checkout() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
+    // The checkout sits below a `.daemoneye` directory, and a link leads to it.
+    let real = base.join(".daemoneye/checkout");
+    let link = base.join("link");
+    let outside = base.join("outside");
+    let home = base.join("home");
+    for d in [&real.join("docs/dev"), &outside, &home] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    std::os::unix::fs::symlink(&outside, real.join("docs/dev/out")).expect("symlink");
+    std::fs::write(real.join("docs/dev/STANDARDS.md"), "rules").expect("protected");
+    let forms = |name: &str| {
+        let rel = format!("docs/dev/{name}");
+        [
+            rel.clone(),
+            link.join(&rel).to_string_lossy().into_owned(),
+            real.join(&rel).to_string_lossy().into_owned(),
+        ]
+    };
+    for root in [&link, &real] {
+        let docs = DocsScope {
+            root: "docs/dev".to_string(),
+            protected: vec!["docs/dev/STANDARDS.md".to_string()],
+        };
+        let tools = HostTools::new(root.clone(), home.clone(), Some(docs), path_env());
+        let create = |path: &str| edit_call(path, "create", None, None, Some("new"), None, None);
+        for (i, path) in forms("n.md").iter().enumerate() {
+            // The link's own path is outside a checkout given in its real form.
+            if root == &real && i == 1 {
+                continue;
+            }
+            let created = tools.run(&create(path)).await;
+            assert_eq!(created, "Created docs/dev/n.md.", "{path}");
+            std::fs::remove_file(real.join("docs/dev/n.md")).expect("n.md was created");
+        }
+        for path in forms("STANDARDS.md") {
+            let edit = edit_call(&path, "edit", Some("rules"), Some("x"), None, None, None);
+            let refused = tools.run(&edit).await;
+            assert!(refused.starts_with("Error:"), "{path}: {refused}");
+            let kept = std::fs::read_to_string(real.join("docs/dev/STANDARDS.md"));
+            assert_eq!(kept.expect("protected"), "rules", "{path}");
+        }
+        let git = tools.run(&create("docs/dev/.git/x")).await;
+        assert!(git.starts_with("Error:"), "{git}");
+        assert!(!real.join("docs/dev/.git").exists());
+        let through = tools.run(&create("docs/dev/out/x")).await;
+        assert!(through.contains("symlink"), "{through}");
+        assert!(
+            !through.contains(&*base.to_string_lossy()),
+            "the refusal names a relative path: {through}"
+        );
+        assert_eq!(std::fs::read_dir(&outside).expect("outside").count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_secret_across_the_cut_is_masked() {
+    let f = fixture();
+    let key_block = format!(
+        "-----BEGIN RSA PRIVATE KEY-----\n{}-----END RSA PRIVATE KEY-----\n",
+        format!("{}\n", "Q".repeat(64)).repeat(40)
+    );
+    // The middle is short enough to be read whole, then too long for that.
+    for middle in [100_000, 1_000_000] {
+        for (secret, tail) in [(KEY, 44_980), (key_block.as_str(), 44_000)] {
+            let text = format!(
+                "FIRST {} {secret} {} {secret} {} LAST",
+                "h".repeat(14_970),
+                "m".repeat(middle),
+                "t".repeat(tail)
+            );
+            std::fs::write(f.root.join("long.txt"), text).expect("long.txt");
+            let result = f
+                .tools
+                .run(&cmd_call("cat long.txt", None, None, None))
+                .await;
+            assert!(result.starts_with("exit 0\nFIRST"), "the head is kept");
+            assert!(result.ends_with("LAST"), "the tail is kept");
+            assert!(result.contains("bytes not shown"));
+            assert!(
+                !result.contains("AAAAAAAA") && !result.contains("QQQQQQQQ"),
+                "part of a secret is shown (middle {middle}, tail {tail})"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_operations_open_only_regular_files() {
+    let f = fixture();
+    let docs = f.root.join("docs/dev");
+    let made = std::process::Command::new("mkfifo")
+        .arg(docs.join("pipe"))
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    // A writer comes after 3 s, so a tree that opens the pipe fails, not hangs.
+    let pipe = docs.join("pipe");
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = std::process::Command::new("timeout")
+            .args(["2", "bash", "-c", "echo a > \"$0\""])
+            .arg(&pipe)
+            .status();
+    });
+    let call = edit_call(
+        "docs/dev/pipe",
+        "edit",
+        Some("a"),
+        Some("b"),
+        None,
+        None,
+        None,
+    );
+    let start = Instant::now();
+    let piped = f.tools.run(&call).await;
+    let took = start.elapsed();
+    writer.join().expect("writer");
+    assert!(took < Duration::from_secs(2), "blocked for {took:?}");
+    assert!(piped.contains("not a regular file"), "{piped}");
+
+    let big = std::fs::File::create(f.root.join("big")).expect("big");
+    big.set_len(8 * 1024 * 1024 + 1).expect("set_len");
+    let copy = edit_call("big", "copy", None, None, None, Some("docs/dev/big"), None);
+    let copied = f.tools.run(&copy).await;
+    assert!(copied.contains("8 MiB"), "{copied}");
+    assert!(!docs.join("big").exists());
+
+    let outside = tempfile::tempdir().expect("tempdir");
+    let target = outside.path().join("target");
+    std::os::unix::fs::symlink(&target, docs.join(".a.md.de_tmp")).expect("symlink");
+    std::fs::write(docs.join("a.md"), "old").expect("a.md");
+    let call = edit_call(
+        "docs/dev/a.md",
+        "edit",
+        Some("old"),
+        Some("new"),
+        None,
+        None,
+        None,
+    );
+    let edited = f.tools.run(&call).await;
+    assert!(edited.starts_with("Edited"), "{edited}");
+    assert!(
+        !target.exists(),
+        "the edit was written outside the checkout"
+    );
+    let meta = std::fs::symlink_metadata(docs.join("a.md")).expect("a.md");
+    assert!(meta.is_file(), "a.md is still a regular file");
+    assert_eq!(std::fs::read(docs.join("a.md")).expect("a.md"), b"new");
 }
