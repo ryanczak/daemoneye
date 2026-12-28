@@ -1,7 +1,7 @@
 # Phase 07e3a: a parked change is kept or undone
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** review
 **Depends on:** 07e2
 **Estimated diff:** ~550 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -118,3 +118,65 @@ When a test fails for a reason you cannot name after three tries, write what you
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-28 17:58
+
+Work begun: the `Proposed` variant, park/approve/reject folding, the note rules, `run_facts.rs` and `proposed`.
+
+### Update — 2026-12-28 (architect takeover)
+
+The executor run was stopped by the person after 553 turns. It was chasing a
+test whose ledger gave `p01-draft-2` a second outcome, which the fold ignores
+by design. The architect kept the `Proposed` variant, rewrote `state.rs` and
+its tests, and wrote the rest. The state tests now take each park from
+`next_action`, as the driver does, so a test cannot invent one.
+
+Beyond the spec: a second reject without a note keeps the first's note, and
+`an_approved_last_change_goes_on_to_the_boundary` is an extra test.
+
+### Update — 2026-12-28 (end-to-end verification)
+
+**Mutations**, each run with `cargo test --lib factory::`.
+
+Approving leaves `last_result` as the `Proposed`:
+
+```
+thread 'factory::run_facts::tests::an_unapproved_change_is_no_draft' (1864253) panicked at src/factory/run_facts_tests.rs:153:5:
+thread 'factory::state::tests::a_cap_over_a_proposed_change_decides_nothing' (1864257) panicked at src/factory/state_tests.rs:1341:5:
+thread 'factory::state::tests::approving_a_proposed_change_keeps_it' (1864270) panicked at src/factory/state_tests.rs:1186:5:
+test result: FAILED. 207 passed; 3 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 8.06s
+```
+
+`undo_to` cleared by every step outcome:
+
+```
+thread 'factory::state::tests::rejecting_a_proposed_change_asks_for_its_undo' (1884121) panicked at src/factory/state_tests.rs:1260:5:
+test result: FAILED. 209 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 7.98s
+```
+
+Step ids compared as text:
+
+```
+thread 'factory::run_facts::tests::the_phase_lines_follow_the_latest_draft' (1903860) panicked at src/factory/run_facts_tests.rs:97:5:
+test result: FAILED. 209 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 7.98s
+```
+
+Restored:
+
+```
+test result: ok. 210 passed; 0 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 8.01s
+```
+
+Ten more were run and nine are caught (the note after a crash, a park and the
+cap; a second reject; the undo; `phase_id`; `outcomes`; an approved cap; the
+phase of the gates; the raw detail). The one no test catches is the comparison
+of the park's gate with the change's own: the driver writes no ledger in which
+they differ.
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0.
+`cargo test` exits 0:
+
+```
+test result: ok. 5389 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 305.94s
+```
