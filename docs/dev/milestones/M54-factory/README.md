@@ -33,12 +33,12 @@
     - Each commit under review gets one fresh sandbox, shared by the gates and then the reviewer's commands, and removed after the review.
     - The executor never shares a sandbox with the checks, and no sandbox is shared between runs.
 15. **The project is the unit people work with** (PE, 2026-12-27). A user names a project and never needs a run id or a repo path. The chat is the front door, one overview shows every project, and the work lands in M54 (phases 10a to 10d) so the live close tests it. Behaviour 21 to 24 has the detail.
-16. **A takeover role** (PE, 2026-12-27). When the executor cannot finish a phase, a DaemonEye agent on a stronger model finishes it, before the run parks for a person. Phase 08b builds it. Phases 07c and 07d1 both needed one. Proposed detail, settled when 08b is drafted:
-    - The agent is `factory-takeover`, named by `[factory.roles] takeover`, on `opus` by default. An empty name turns the role off.
-    - It works where the executor works: in the run's executor sandbox, or in the run's worktree with the sandbox off. It may edit code, but not the protected paths or the dependency manifests.
-    - It starts fresh from the phase doc, the current diff, the open findings and the gate results. It never sees the executor's transcript.
-    - Its work gets no shortcut: the driver runs the gates and the diff checks, and a fresh reviewer judges it.
-    - It counts against the phase's assists and the run's cost cap. If its work bounces too and no assist is left, the run parks.
+16. **The architect takes over the code when it escalates** (PE, 2026-12-27). In a factory run the architect is what Claude Code is in a rexyMCP run: it drafts, decides each escalation, and finishes a phase itself when the executor cannot. There is no separate takeover role. Phases 07c and 07d1 both needed a takeover. Phase 08b builds it:
+    - After a bounce or a failed executor run, the architect chooses: refine the phase doc and send it back, take the phase over, or submit `blocked`, which parks.
+    - A takeover is a step of its own, run by `factory-architect`. In that step it may edit code as well as docs. In a drafting step it still edits only docs, and the diff check holds each step to its own rule.
+    - Protected paths and dependency manifests still park the run, whoever changes them.
+    - The architect never approves its own work: the driver runs the gates and the diff checks, and the reviewer, a different agent, judges the takeover like any other commit.
+    - Each escalation counts against the phase's assists and the run's cost cap.
 
 ## Findings at scoping (2026-12-26)
 
@@ -189,7 +189,7 @@
 | 07d2 | factory agents ([phase-07d2-factory-agents.md](phase-07d2-factory-agents.md)): the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | review      |
 | 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks) | todo |
 | 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
-| 08b | escalation and takeover: the choice after a bounce or a failed run (send it back, take it over, or park), and the `factory-takeover` role with its agent, prompt and code-editing tools | todo |
+| 08b | escalation and takeover: the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
 | 10a | projects: the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | todo |
 | 10b | project setup: `factory new` and `factory add`, seeding the missing workflow docs, starting a run from a goal (the architect drafts the milestone README, then the scope park) | todo |
