@@ -30,7 +30,8 @@ pub struct StepReport {
 /// runner never writes the ledger; the driver is its only writer.
 #[async_trait]
 pub trait StepRunner {
-    /// Runs one step and reports its outcome.
+    /// Runs one step and reports its outcome. `note` is a person's, and is
+    /// the same when a crash made the step run again.
     async fn run(&self, state: &RunState, step: &super::StepRef, note: Option<&str>) -> StepReport;
 
     /// Asked about an open step left by a crash. `Some` means the step's
@@ -146,7 +147,7 @@ pub async fn drive<R: StepRunner + Sync + ?Sized>(
                     )
                     .map_err(|e| append_error(path, e))?;
                 } else {
-                    let report = runner.run(&state, &open, None).await;
+                    let report = runner.run(&state, &open, state.step_note.as_deref()).await;
                     append(
                         path,
                         &LedgerRecord::StepOutcome {

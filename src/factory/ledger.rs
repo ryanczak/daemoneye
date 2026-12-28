@@ -163,6 +163,15 @@ pub enum OutcomeResult {
     Error {
         detail: String,
     },
+    /// The step finished and its work is committed, but the change needs a
+    /// person. `start` is the commit the step started from, and `outcome` is
+    /// what this outcome becomes when a person approves it.
+    Proposed {
+        gate: ParkGate,
+        detail: String,
+        start: String,
+        outcome: Box<OutcomeResult>,
+    },
 }
 
 /// One line of the ledger, tagged `event`.

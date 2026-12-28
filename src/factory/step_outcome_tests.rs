@@ -193,3 +193,31 @@ fn a_detail_of_5000_bytes_is_cut_to_2000_on_a_character_boundary() {
     assert!(detail.is_char_boundary(detail.len()), "on a boundary");
     assert!(detail.chars().all(|c| c == 'é'), "only é");
 }
+
+#[test]
+fn a_proposed_detail_is_masked_and_cut() {
+    let _masking =
+        crate::util::UnpoisonExt::unwrap_or_log(crate::ai::filter::MASKING_TEST_LOCK.lock());
+    init_masking(&[]);
+    let text = format!(
+        "ghp_ABCDEFGHIJ\0KLMNOPQRSTUVWXYZabcdefgh01 {}",
+        "é".repeat(5000)
+    );
+    let as_a_park = step_outcome(&StepEnd::Infra(text.clone()), None);
+    let detail = detail_of(&as_a_park).expect("a park");
+    assert!(detail.starts_with("<GITHUB_TOKEN>") && detail.len() <= 2000);
+    assert_eq!(
+        proposed(
+            OutcomeResult::MilestoneComplete,
+            ParkGate::Dependency,
+            &text,
+            "c0ffee"
+        ),
+        OutcomeResult::Proposed {
+            gate: ParkGate::Dependency,
+            detail: detail.to_string(),
+            start: "c0ffee".into(),
+            outcome: Box::new(OutcomeResult::MilestoneComplete),
+        }
+    );
+}

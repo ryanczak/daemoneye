@@ -1055,3 +1055,367 @@ fn a_cap_reached_inside_a_step_parks_once() {
         other => panic!("expected a park, got {other:?}"),
     }
 }
+
+fn outcome(step: &str, cost_usd: f64, result: OutcomeResult) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd,
+        result,
+    }
+}
+
+fn proposed(gate: ParkGate, outcome: OutcomeResult) -> OutcomeResult {
+    OutcomeResult::Proposed {
+        gate,
+        detail: "a watched file changed".into(),
+        start: "c0ffee".into(),
+        outcome: Box::new(outcome),
+    }
+}
+
+fn a_draft() -> OutcomeResult {
+    OutcomeResult::Drafted {
+        phase_id: "phase-03".into(),
+        doc: "doc".into(),
+    }
+}
+
+fn parked_on(gate: ParkGate) -> OutcomeResult {
+    OutcomeResult::Park {
+        gate,
+        detail: "stopped".into(),
+    }
+}
+
+fn capped(cap: f64) -> Limits {
+    Limits {
+        max_assists: 3,
+        cost_cap_usd: Some(cap),
+    }
+}
+
+/// Writes the park the driver would write now, which must be at `gate`, and
+/// a person's answer to it.
+fn park_and_answer(
+    records: &mut Vec<LedgerRecord>,
+    limits: &Limits,
+    gate: ParkGate,
+    answer: AnswerKind,
+    note: Option<&str>,
+) {
+    let state = fold(records).expect("fold");
+    let Action::Park {
+        gate: found,
+        detail,
+        resume,
+        budget,
+    } = next_action(&state, limits)
+    else {
+        panic!("no park: {:?}", next_action(&state, limits));
+    };
+    assert_eq!(found, gate, "{detail}");
+    let park = format!("park-{}", records.len());
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: park.clone(),
+        gate: found,
+        detail,
+        resume: *resume,
+        budget,
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park,
+        answer,
+        note: note.map(str::to_string),
+    });
+}
+
+/// The next action, which must be the step `step`, and its note.
+fn next_note(records: &[LedgerRecord], limits: &Limits, step: &str) -> Option<String> {
+    let state = fold(records).expect("fold");
+    match next_action(&state, limits) {
+        Action::Step { step: s, note, .. } => {
+            assert_eq!(s, step);
+            note
+        }
+        other => panic!("expected {step}, got {other:?}"),
+    }
+}
+
+fn undo_of(records: &[LedgerRecord]) -> Option<String> {
+    fold(records).expect("fold").undo_to
+}
+
+#[test]
+fn approving_a_proposed_change_keeps_it() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome(
+            "p01-draft-1",
+            0.0,
+            proposed(ParkGate::ContractDoc, a_draft()),
+        ),
+    ];
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.phase_id, None, "nobody approved it yet");
+    match next_action(&state, &limits()) {
+        Action::Park {
+            gate,
+            detail,
+            resume,
+            budget,
+        } => {
+            assert_eq!(gate, ParkGate::ContractDoc);
+            assert_eq!(detail, "a watched file changed");
+            assert_eq!(budget, None);
+            assert_step(&resume, "p01-dispatch-1", StepKind::Dispatch);
+        }
+        other => panic!("expected a park, got {other:?}"),
+    }
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::ContractDoc,
+        AnswerKind::Approve,
+        None,
+    );
+    let state = fold(&records).expect("fold");
+    assert_eq!(state.phase_id.as_deref(), Some("phase-03"));
+    assert_eq!(state.outcomes.get("p01-draft-1"), Some(&a_draft()));
+    assert_eq!(state.last_result.map(|(_, r)| r), Some(a_draft()));
+    assert_eq!(undo_of(&records), None);
+    assert_eq!(next_note(&records, &limits(), "p01-dispatch-1"), None);
+
+    let done = OutcomeResult::Dispatched {
+        status: DispatchStatus::Complete,
+    };
+    records.push(intent("p01-dispatch-1", 1, StepKind::Dispatch));
+    records.push(outcome(
+        "p01-dispatch-1",
+        0.0,
+        proposed(ParkGate::Dependency, done),
+    ));
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::Dependency,
+        AnswerKind::Approve,
+        None,
+    );
+    assert_eq!(next_note(&records, &limits(), "p01-gates-1"), None);
+}
+
+#[test]
+fn an_approved_last_change_goes_on_to_the_boundary() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome(
+            "p01-draft-1",
+            0.0,
+            proposed(ParkGate::ContractDoc, OutcomeResult::MilestoneComplete),
+        ),
+    ];
+    for gate in [ParkGate::ContractDoc, ParkGate::Boundary] {
+        park_and_answer(&mut records, &limits(), gate, AnswerKind::Approve, None);
+    }
+    let action = next_action(&fold(&records).expect("fold"), &limits());
+    assert_eq!(
+        action,
+        Action::Finish {
+            reason: FinishReason::Finished
+        }
+    );
+}
+
+#[test]
+fn rejecting_a_proposed_change_asks_for_its_undo() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome(
+            "p01-draft-1",
+            0.0,
+            proposed(ParkGate::ContractDoc, a_draft()),
+        ),
+    ];
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::ContractDoc,
+        AnswerKind::Reject,
+        Some("leave it alone"),
+    );
+    assert_eq!(undo_of(&records).as_deref(), Some("c0ffee"));
+    assert_eq!(
+        next_note(&records, &limits(), "p01-draft-2").as_deref(),
+        Some("leave it alone")
+    );
+    records.push(intent("p01-draft-2", 1, StepKind::Draft));
+    assert_eq!(undo_of(&records).as_deref(), Some("c0ffee"), "not done yet");
+    records.push(outcome("p01-draft-2", 0.0, parked_on(ParkGate::Quota)));
+    assert_eq!(undo_of(&records).as_deref(), Some("c0ffee"), "a park");
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::Quota,
+        AnswerKind::Approve,
+        None,
+    );
+    records.push(intent("p01-draft-3", 1, StepKind::Draft));
+    let error = OutcomeResult::Error {
+        detail: "broken".into(),
+    };
+    records.push(outcome("p01-draft-3", 0.0, error));
+    assert_eq!(undo_of(&records).as_deref(), Some("c0ffee"), "an error");
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::Infra,
+        AnswerKind::Approve,
+        None,
+    );
+    records.push(intent("p01-draft-4", 1, StepKind::Draft));
+    records.push(drafted("p01-draft-4", "phase-03"));
+    assert_eq!(undo_of(&records), None, "the step finished");
+
+    let mut blocked = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome("p01-draft-1", 0.0, parked_on(ParkGate::Blocker)),
+    ];
+    park_and_answer(
+        &mut blocked,
+        &limits(),
+        ParkGate::Blocker,
+        AnswerKind::Reject,
+        None,
+    );
+    assert_eq!(undo_of(&blocked), None, "no change to undo");
+}
+
+#[test]
+fn a_cap_over_a_proposed_change_decides_nothing() {
+    let cap = capped(1.0);
+    let over = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome(
+            "p01-draft-1",
+            1.5,
+            proposed(ParkGate::ContractDoc, a_draft()),
+        ),
+    ];
+    let approve = AnswerKind::Approve;
+    let mut records = over.clone();
+    park_and_answer(&mut records, &cap, ParkGate::Budget, approve, None);
+    assert_eq!(fold(&records).expect("fold").phase_id, None);
+    park_and_answer(&mut records, &cap, ParkGate::ContractDoc, approve, None);
+    assert_eq!(next_note(&records, &cap, "p01-dispatch-1"), None);
+
+    let mut rejected = over;
+    park_and_answer(
+        &mut rejected,
+        &cap,
+        ParkGate::Budget,
+        AnswerKind::Reject,
+        None,
+    );
+    assert_eq!(undo_of(&rejected).as_deref(), Some("c0ffee"));
+
+    // The cap is only reached for a run whose change is already approved.
+    let mut later = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome(
+            "p01-draft-1",
+            1.5,
+            proposed(ParkGate::ContractDoc, a_draft()),
+        ),
+    ];
+    park_and_answer(&mut later, &limits(), ParkGate::ContractDoc, approve, None);
+    park_and_answer(&mut later, &cap, ParkGate::Budget, AnswerKind::Reject, None);
+    assert_eq!(undo_of(&later), None, "the change was approved");
+}
+
+#[test]
+fn a_reject_over_the_cost_cap_is_not_lost() {
+    let cap = capped(1.0);
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome("p01-draft-1", 0.5, parked_on(ParkGate::Blocker)),
+    ];
+    let reject = AnswerKind::Reject;
+    let note = Some("split it");
+    park_and_answer(&mut records, &cap, ParkGate::Blocker, reject, note);
+    let mut again = records.clone();
+
+    // The person lowered the cap meanwhile.
+    let cap = capped(0.4);
+    park_and_answer(
+        &mut records,
+        &cap,
+        ParkGate::Budget,
+        AnswerKind::Approve,
+        None,
+    );
+    assert_eq!(
+        next_note(&records, &cap, "p01-draft-2").as_deref(),
+        Some("split it")
+    );
+
+    // A second reject, at the cap's park: without a note it keeps the first's.
+    park_and_answer(&mut again, &cap, ParkGate::Budget, reject, None);
+    let state = fold(&again).expect("fold");
+    assert_eq!(state.pending_note.as_deref(), Some("split it"));
+}
+
+#[test]
+fn a_step_that_parks_keeps_its_note() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome("p01-draft-1", 0.0, parked_on(ParkGate::Blocker)),
+    ];
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::Blocker,
+        AnswerKind::Reject,
+        Some("split it"),
+    );
+    // Twice: the note must also survive the resumed step's own park.
+    for n in 2..4 {
+        let step = format!("p01-draft-{n}");
+        assert_eq!(
+            next_note(&records, &limits(), &step).as_deref(),
+            Some("split it")
+        );
+        records.push(intent(&step, 1, StepKind::Draft));
+        records.push(outcome(&step, 0.0, parked_on(ParkGate::Quota)));
+        park_and_answer(
+            &mut records,
+            &limits(),
+            ParkGate::Quota,
+            AnswerKind::Approve,
+            None,
+        );
+    }
+    records.push(intent("p01-draft-4", 1, StepKind::Draft));
+    records.push(drafted("p01-draft-4", "phase-03"));
+    assert_eq!(next_note(&records, &limits(), "p01-dispatch-1"), None);
+    records.push(intent("p01-dispatch-1", 1, StepKind::Dispatch));
+    records.push(outcome("p01-dispatch-1", 0.0, parked_on(ParkGate::Quota)));
+    park_and_answer(
+        &mut records,
+        &limits(),
+        ParkGate::Quota,
+        AnswerKind::Approve,
+        None,
+    );
+    assert_eq!(next_note(&records, &limits(), "p01-dispatch-2"), None);
+}

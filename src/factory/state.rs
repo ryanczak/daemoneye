@@ -117,6 +117,12 @@ pub struct RunState {
     pub intents: BTreeMap<(u32, StepKind), u32>,
     /// The steps that already have an outcome, for the duplicate rule.
     pub outcomes: BTreeMap<String, OutcomeResult>,
+    /// The commit a rejected change is undone to. The next step does it, so
+    /// this stays until a step finishes without a park or an error.
+    pub undo_to: Option<String>,
+    /// The note the newest step was started with. The step gets it again when
+    /// it runs again, after a park as after a crash.
+    pub step_note: Option<String>,
 }
 
 impl Default for RunState {
@@ -139,6 +145,8 @@ impl Default for RunState {
             auto_resumes: 0,
             intents: BTreeMap::new(),
             outcomes: BTreeMap::new(),
+            undo_to: None,
+            step_note: None,
         }
     }
 }
@@ -232,6 +240,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 phase: *phase,
                 kind: *kind,
             });
+            state.step_note = starting_note(state);
             state.resumed = None;
             state.pending_note = None;
             state.reject_pending = false;
@@ -272,6 +281,12 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             }
             if let OutcomeResult::Drafted { phase_id, .. } = result {
                 state.phase_id = Some(phase_id.clone());
+            }
+            if !matches!(
+                result,
+                OutcomeResult::Park { .. } | OutcomeResult::Error { .. }
+            ) {
+                state.undo_to = None;
             }
         }
         LedgerRecord::Parked {
@@ -329,17 +344,52 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
             match open.budget {
                 Some(BudgetKind::Assists) => state.assists = 0,
                 Some(BudgetKind::CostCap) => state.cap_approvals += 1,
-                None => {}
+                None => keep_proposed(state, open.gate),
             }
             state.resumed = Some(open.resume.clone());
         }
         AnswerKind::Reject => {
+            // A second reject without a note does not take back the first's.
+            let earlier = state.pending_note.take();
+            state.pending_note = note.or(earlier);
             state.reject_pending = true;
-            state.pending_note = note;
+            if let Some((_, OutcomeResult::Proposed { start, .. })) = &state.last_result {
+                state.undo_to = Some(start.clone());
+            }
         }
         AnswerKind::Stop => state.stop_requested = true,
     }
     state.auto_resumes = 0;
+}
+
+/// The note the step whose intent is being applied was started with.
+fn starting_note(state: &RunState) -> Option<String> {
+    match &state.resumed {
+        Some(Action::Step { note, .. }) => note.clone(),
+        _ if state.reject_pending => state.pending_note.clone(),
+        _ => None,
+    }
+}
+
+/// A person approved the park at `gate`. When it stood for a proposed
+/// change, the change's own outcome takes the place of the `Proposed`.
+fn keep_proposed(state: &mut RunState, gate: ParkGate) {
+    let Some((step, result)) = &mut state.last_result else {
+        return;
+    };
+    let kept = match result {
+        OutcomeResult::Proposed {
+            gate: asked,
+            outcome,
+            ..
+        } if *asked == gate => (**outcome).clone(),
+        _ => return,
+    };
+    if let OutcomeResult::Drafted { phase_id, .. } = &kept {
+        state.phase_id = Some(phase_id.clone());
+    }
+    state.outcomes.insert(step.step.clone(), kept.clone());
+    *result = kept;
 }
 
 fn is_assist_trigger(result: &OutcomeResult) -> bool {
@@ -378,10 +428,7 @@ pub fn next_action(state: &RunState, limits: &Limits) -> Action {
     if let Some(cap) = limits.cost_cap_usd
         && state.total_cost >= cap * (1.0 + state.cap_approvals as f64)
     {
-        let next = match &state.resumed {
-            Some(action) => action.clone(),
-            None => next_step_action(state, limits),
-        };
+        let next = uncapped_action(state, limits);
         // A step that reached the cap itself parked `Budget` already. This park
         // stands for that one, so one approval resumes the step. A park with
         // any other gate stays: a person must still see it.
@@ -405,17 +452,18 @@ pub fn next_action(state: &RunState, limits: &Limits) -> Action {
             budget: Some(BudgetKind::CostCap),
         };
     }
+    uncapped_action(state, limits)
+}
+
+/// What the run does next when its cost is no obstacle: the action a park
+/// held back, else the redraft after a reject, else the next step.
+fn uncapped_action(state: &RunState, limits: &Limits) -> Action {
     if let Some(action) = &state.resumed {
         return action.clone();
     }
     if state.reject_pending {
-        let phase = state.phase;
-        return Action::Step {
-            step: next_step_id(state, phase, StepKind::Draft),
-            phase,
-            kind: StepKind::Draft,
-            note: state.pending_note.clone(),
-        };
+        let note = state.pending_note.clone();
+        return step_action(state, state.phase, StepKind::Draft, note);
     }
     next_step_action(state, limits)
 }
@@ -461,19 +509,35 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
                 ..
             } => assist_dispatch(state, limits),
             OutcomeResult::Refined => assist_dispatch(state, limits),
-            OutcomeResult::Park { gate, detail } => Action::Park {
-                gate: *gate,
-                detail: detail.clone(),
-                resume: Box::new(step_action(state, last.phase, last.kind, None)),
-                budget: None,
-            },
-            OutcomeResult::Error { detail } => Action::Park {
-                gate: ParkGate::Infra,
-                detail: detail.clone(),
-                resume: Box::new(step_action(state, last.phase, last.kind, None)),
-                budget: None,
-            },
+            OutcomeResult::Proposed {
+                gate,
+                detail,
+                outcome,
+                ..
+            } => {
+                let mut approved = state.clone();
+                approved.last_result = Some((last.clone(), (**outcome).clone()));
+                Action::Park {
+                    gate: *gate,
+                    detail: detail.clone(),
+                    resume: Box::new(next_step_action(&approved, limits)),
+                    budget: None,
+                }
+            }
+            OutcomeResult::Park { gate, detail } => park_and_retry(state, last, *gate, detail),
+            OutcomeResult::Error { detail } => park_and_retry(state, last, ParkGate::Infra, detail),
         },
+    }
+}
+
+/// A park that runs the step `last` again, with the note it had.
+fn park_and_retry(state: &RunState, last: &StepRef, gate: ParkGate, detail: &str) -> Action {
+    let note = state.step_note.clone();
+    Action::Park {
+        gate,
+        detail: detail.to_string(),
+        resume: Box::new(step_action(state, last.phase, last.kind, note)),
+        budget: None,
     }
 }
 

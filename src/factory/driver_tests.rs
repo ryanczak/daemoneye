@@ -27,6 +27,8 @@ struct Script {
 struct FakeRunner {
     script: Mutex<Vec<Script>>,
     runs: Mutex<BTreeMap<String, u32>>,
+    /// The note each `run` was given, in order.
+    notes: Mutex<Vec<Option<String>>>,
     reconciles: Mutex<BTreeMap<String, u32>>,
     hang_step: Option<String>,
     /// What `reconcile` reports for an open step: `None` runs it again.
@@ -43,6 +45,7 @@ impl FakeRunner {
                     .collect(),
             ),
             runs: Mutex::new(BTreeMap::new()),
+            notes: Mutex::new(Vec::new()),
             reconciles: Mutex::new(BTreeMap::new()),
             hang_step: None,
             reconcile_reports: BTreeMap::new(),
@@ -95,8 +98,12 @@ impl crate::factory::driver::StepRunner for FakeRunner {
         &self,
         _state: &RunState,
         step: &crate::factory::StepRef,
-        _note: Option<&str>,
+        note: Option<&str>,
     ) -> crate::factory::driver::StepReport {
+        self.notes
+            .lock()
+            .expect("notes")
+            .push(note.map(str::to_string));
         *self
             .runs
             .lock()
@@ -623,4 +630,45 @@ async fn start_run_refuses_an_existing_directory() {
         "the same instant and suffix is refused: {again:?}"
     );
     assert!(run_dir(&root, &run).join("ledger.jsonl").exists());
+}
+
+#[tokio::test]
+async fn a_step_run_again_after_a_crash_gets_its_note() {
+    let (_tmp, root) = scratch();
+    let run = new_run(&root);
+    let path = ledger_path(&root, &run);
+    let blocked = FakeRunner::new(vec![(
+        StepKind::Draft,
+        OutcomeResult::Park {
+            gate: ParkGate::Blocker,
+            detail: "stuck".into(),
+        },
+    )]);
+    drive_ok(&root, &run, &blocked).await;
+    crate::factory::append(
+        &path,
+        &LedgerRecord::Answered {
+            ts: pinned(),
+            park: "park-1".into(),
+            answer: crate::factory::AnswerKind::Reject,
+            note: Some("split it".into()),
+        },
+    )
+    .expect("the answer");
+    crate::factory::append(
+        &path,
+        &LedgerRecord::StepIntent {
+            ts: pinned(),
+            step: "p01-draft-2".into(),
+            phase: 1,
+            kind: StepKind::Draft,
+        },
+    )
+    .expect("the intent of the step that crashed");
+
+    let again = FakeRunner::new(vec![(StepKind::Draft, OutcomeResult::MilestoneComplete)]);
+    drive_ok(&root, &run, &again).await;
+    assert_eq!(again.runs_of("p01-draft-2"), 1);
+    let notes = again.notes.lock().expect("notes");
+    assert_eq!(*notes, [Some("split it".to_string())]);
 }

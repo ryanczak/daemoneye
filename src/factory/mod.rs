@@ -13,6 +13,7 @@ pub mod role_loop;
 pub mod role_prompt;
 pub mod role_tools;
 pub mod roles;
+pub mod run_facts;
 pub mod state;
 pub mod step_dir;
 pub mod step_git;

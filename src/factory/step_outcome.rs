@@ -40,13 +40,35 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
     }
 }
 
-/// A park whose detail says what happened: stripped of control characters
+/// The outcome of a step that finished but changed something a person must
+/// approve. `start` is the commit the step started from.
+pub fn proposed(
+    outcome: OutcomeResult,
+    gate: ParkGate,
+    detail: &str,
+    start: &str,
+) -> OutcomeResult {
+    OutcomeResult::Proposed {
+        gate,
+        detail: safe_detail(detail),
+        start: start.to_string(),
+        outcome: Box::new(outcome),
+    }
+}
+
+fn park(gate: ParkGate, detail: impl std::fmt::Display) -> OutcomeResult {
+    OutcomeResult::Park {
+        gate,
+        detail: safe_detail(&detail.to_string()),
+    }
+}
+
+/// What a park says happened: stripped of control characters
 /// except `\n`, masked, and cut to 2,000 bytes on a character boundary. The
 /// strip comes first, so a control character inside a secret cannot hide it
 /// from the mask.
-fn park(gate: ParkGate, detail: impl std::fmt::Display) -> OutcomeResult {
+fn safe_detail(detail: &str) -> String {
     let stripped: String = detail
-        .to_string()
         .chars()
         .filter(|&c| c == '\n' || !c.is_control())
         .collect();
@@ -58,10 +80,7 @@ fn park(gate: ParkGate, detail: impl std::fmt::Display) -> OutcomeResult {
     while cut > 0 && !masked.is_char_boundary(cut) {
         cut -= 1;
     }
-    OutcomeResult::Park {
-        gate,
-        detail: masked[..cut].to_string(),
-    }
+    masked[..cut].to_string()
 }
 
 #[cfg(test)]
