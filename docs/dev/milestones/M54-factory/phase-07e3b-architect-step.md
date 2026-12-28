@@ -1,7 +1,7 @@
 # Phase 07e3b: the architect's step in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07e3b-1 to bug-07e3b-5)
 **Depends on:** 07e3a
 **Estimated diff:** ~800 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -127,6 +127,11 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 - [x] `git diff 06123ab0 -- tests/layering_allowlist.txt Cargo.toml src/factory/state.rs src/factory/driver.rs src/factory/step_git.rs src/factory/role_loop.rs src/daemon/state.rs` prints nothing.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3b-architect-step.md` prints 1.
 - [x] All four gates pass.
+- [ ] bug-07e3b-1: `grep -cE 'fn a_milestone_can_be_given_with_a_dot\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3b-2: `grep -cE 'fn a_readme_outside_the_worktree_is_not_read\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3b-3: `grep -cE 'fn a_persons_commit_after_the_undo_stays\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3b-4: `grep -cE 'fn a_brief_holds_no_secret\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3b-5: `grep -cE 'fn a_brief_says_where_the_run_is\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. The Update Log pastes the six mutations of the bug doc, each failing a test.
 
 ## Out of scope
 
