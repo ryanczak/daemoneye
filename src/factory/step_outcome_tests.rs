@@ -169,6 +169,18 @@ fn a_secret_in_a_detail_is_masked() {
 }
 
 #[test]
+fn a_control_character_does_not_hide_a_secret() {
+    let _masking =
+        crate::util::UnpoisonExt::unwrap_or_log(crate::ai::filter::MASKING_TEST_LOCK.lock());
+    init_masking(&[]);
+    let end = StepEnd::Infra("a\x1b[31m\r\nghp_ABCDEFGHIJ\0KLMNOPQRSTUVWXYZabcdefgh01".into());
+    let outcome = step_outcome(&end, None);
+    assert_eq!(detail_of(&outcome), Some("a[31m\n<GITHUB_TOKEN>"));
+    let outcome = step_outcome(&StepEnd::Infra(String::new()), None);
+    assert!(detail_of(&outcome).is_some_and(|d| !d.is_empty()));
+}
+
+#[test]
 fn a_detail_of_5000_bytes_is_cut_to_2000_on_a_character_boundary() {
     let long = "é".repeat(5000);
     let outcome = step_outcome(&StepEnd::Infra(long), None);

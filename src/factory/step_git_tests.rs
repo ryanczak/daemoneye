@@ -75,6 +75,107 @@ fn repo() -> (tempfile::TempDir, std::path::PathBuf, StepDir, String) {
     (tmp, worktree, dir, start)
 }
 
+const BRANCH: &str = "factory/m54";
+
+/// The person's repository beside the test's worktree.
+fn person(worktree: &std::path::Path) -> std::path::PathBuf {
+    worktree.parent().expect("parent").join("repo")
+}
+
+fn begin_step(worktree: &std::path::Path, branch: &str, dir: &StepDir) -> Result<String, String> {
+    StepTree::open(&person(worktree), worktree, dir)?.begin(branch)
+}
+
+fn restore_step(
+    worktree: &std::path::Path,
+    branch: &str,
+    start: &str,
+    dir: &StepDir,
+) -> Result<(), String> {
+    StepTree::open(&person(worktree), worktree, dir)?.restore(branch, start)
+}
+
+fn commit_step(
+    worktree: &std::path::Path,
+    branch: &str,
+    start: &str,
+    message: &str,
+) -> Result<String, String> {
+    let dir = StepDir::open(worktree.parent().expect("parent"), "p01-draft-1").expect("dir");
+    StepTree::open(&person(worktree), worktree, &dir)?.commit(branch, start, message)
+}
+
+fn changed_files(worktree: &std::path::Path, start: &str) -> Result<Vec<String>, String> {
+    let dir = StepDir::open(worktree.parent().expect("parent"), "p01-draft-1").expect("dir");
+    StepTree::open(&person(worktree), worktree, &dir)?.changed_files(start)
+}
+
+/// What a plain git command prints, trimmed.
+fn out(repo: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+fn put(root: &std::path::Path, name: &str, text: &str) {
+    let path = root.join(name);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write");
+}
+
+fn read(root: &std::path::Path, name: &str) -> String {
+    std::fs::read_to_string(root.join(name)).unwrap_or_else(|e| format!("<{e}>"))
+}
+
+/// Fresh checkouts of `start`, one for each dropped patch, with it applied.
+fn replay(worktree: &std::path::Path, dir: &StepDir, start: &str) -> Vec<std::path::PathBuf> {
+    let clone = tempfile::tempdir_in(worktree.parent().expect("parent"))
+        .expect("tempdir")
+        .keep();
+    (1..dir.next_drop_number())
+        .map(|n| {
+            let checkout = clone.join(n.to_string());
+            let to = checkout.to_str().expect("utf-8");
+            git(
+                &clone,
+                &[
+                    "clone",
+                    "-q",
+                    "--no-checkout",
+                    person(worktree).to_str().expect("utf-8"),
+                    to,
+                ],
+            );
+            git(&checkout, &["checkout", "-q", "--detach", start]);
+            let patch = dir.drop_patch_path(n);
+            git(&checkout, &["apply", patch.to_str().expect("utf-8")]);
+            checkout
+        })
+        .collect()
+}
+
+/// A script that leaves a mark beside itself, then runs `end`.
+fn marker_script(at: &std::path::Path, end: &str) -> (String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (script, mark) = (at.join("evil.sh"), at.join("RAN"));
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho ran >> '{}'\n{end}\n", mark.display()),
+    )
+    .expect("write");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    (script.to_str().expect("utf-8").to_string(), mark)
+}
+
 fn hook(worktree: &std::path::Path, name: &str, body: &str) {
     let hooks = worktree.join(".githooks");
     std::fs::create_dir_all(&hooks).expect("hooks dir");
@@ -208,6 +309,10 @@ fn a_rerun_step_starts_where_the_first_did() {
 #[test]
 fn a_restored_tree_keeps_what_it_dropped() {
     let (tmp, worktree, dir, _start) = repo();
+    put(&worktree, ".gitignore", "cache/\n");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "ignore"]);
+    put(&worktree, "cache/build.o", "built");
     let first = begin_step(&worktree, "factory/m54", &dir).expect("begin");
 
     // A commit, a change, a deletion, an untracked text file and an
@@ -218,16 +323,18 @@ fn a_restored_tree_keeps_what_it_dropped() {
     git(&worktree, &["commit", "-q", "-m", "added"]);
     std::fs::write(worktree.join("base.txt"), "changed").expect("write");
     std::fs::remove_file(worktree.join("before.txt")).expect("rm");
-    git(&worktree, &["rm", "-q", "--cached", "before.txt"]);
     let binary: Vec<u8> = (0..=255u8).cycle().take(1024).collect();
     std::fs::write(worktree.join("untracked.bin"), &binary).expect("write");
     std::fs::write(worktree.join("untracked.txt"), "untracked").expect("write");
-    // Put the deletion in the index so the patch carries it.
-    git(&worktree, &["add", "-A"]);
+    assert!(
+        porcelain(&worktree).contains("?? untracked.txt"),
+        "nothing is staged when the restore runs"
+    );
 
     restore_step(&worktree, "factory/m54", &first, &dir).expect("restore");
     assert_eq!(rev_parse(&worktree, "HEAD"), first, "HEAD is back at start");
     assert!(porcelain(&worktree).is_empty(), "no tracked change");
+    assert_eq!(read(&worktree, "cache/build.o"), "built", "a cache stays");
     for gone in ["added.txt", "untracked.bin", "untracked.txt"] {
         assert!(
             !worktree.join(gone).exists(),
@@ -296,20 +403,28 @@ fn a_restored_tree_keeps_what_it_dropped() {
         "the deletion comes back: the checkout matches what the step left"
     );
 
-    // A second restore with new changes writes dropped-2.patch.
+    // The commit's own state is the second patch.
+    assert_eq!(dir.next_drop_number(), 3, "the files, then the commit");
+
+    // A second restore with new changes writes the next one.
     std::fs::write(worktree.join("more.txt"), "more").expect("write");
-    restore_step(&worktree, "factory/m54", &first, &dir).expect("second restore");
-    assert!(dir.drop_patch_path(2).exists(), "dropped-2.patch is there");
+    restore_step(&worktree, BRANCH, &first, &dir).expect("second restore");
+    assert_eq!(dir.next_drop_number(), 4, "dropped-3.patch is there");
 
     // One with no change writes nothing.
-    restore_step(&worktree, "factory/m54", &first, &dir).expect("third restore");
-    assert!(!dir.drop_patch_path(3).exists(), "no change, no patch");
+    restore_step(&worktree, BRANCH, &first, &dir).expect("third restore");
+    assert_eq!(dir.next_drop_number(), 4, "no change, no patch");
 
     // It also works when HEAD was detached.
     git(&worktree, &["checkout", "-q", "--detach"]);
     std::fs::write(worktree.join("detached.txt"), "d").expect("write");
-    restore_step(&worktree, "factory/m54", &first, &dir).expect("detached restore");
+    restore_step(&worktree, BRANCH, &first, &dir).expect("detached restore");
     assert_eq!(rev_parse(&worktree, "HEAD"), first);
+    assert_eq!(
+        out(&worktree, &["symbolic-ref", "HEAD"]),
+        "refs/heads/factory/m54",
+        "HEAD is on the run branch again"
+    );
     assert!(porcelain(&worktree).is_empty());
 }
 
@@ -321,6 +436,8 @@ fn a_step_commit_runs_no_hook() {
     hook(&worktree, "pre-commit", "exit 1");
     hook(&worktree, "commit-msg", "exit 1");
     hook(&worktree, "post-commit", "exit 0");
+    hook(&worktree, "reference-transaction", "exit 0");
+    hook(&worktree, "post-index-change", "exit 0");
     git(&worktree, &["config", "commit.gpgsign", "true"]);
     git(&worktree, &["config", "core.hooksPath", ".githooks"]);
 
@@ -331,12 +448,12 @@ fn a_step_commit_runs_no_hook() {
 
     let commit = commit_step(&worktree, "factory/m54", &start, "the step's work").expect("commit");
     assert!(!hook_ran(&worktree), "no hook ran");
-    let author = git_text(&worktree, &["log", "-1", "--format=%an <%ae>"]).expect("log");
+    let author = out(&worktree, &["log", "-1", "--format=%an <%ae>"]);
     assert!(
         author.contains("Test Person") && author.contains("person@example.invalid"),
         "the author is the repository's own identity: {author}"
     );
-    let files = git_text(&worktree, &["show", "--name-only", "--format=", &commit]).expect("show");
+    let files = out(&worktree, &["show", "--name-only", "--format=", &commit]);
     assert!(
         files.contains("new.txt") && files.contains("base.txt"),
         "the changed and untracked files are committed: {files}"
@@ -359,7 +476,9 @@ fn a_step_commit_refuses_a_moved_branch() {
 
     // HEAD on another branch.
     git(&worktree, &["checkout", "-q", "-b", "moved"]);
+    let refs = out(&worktree, &["for-each-ref"]);
     let err = commit_step(&worktree, "factory/m54", &start, "x").expect_err("moved branch refused");
+    assert_eq!(out(&worktree, &["for-each-ref"]), refs, "no branch moved");
     assert!(
         err.contains("factory/m54"),
         "the error names the branch: {err}"
@@ -415,4 +534,518 @@ fn changed_files_ignores_untracked_ones() {
         !files.contains(&"untracked.txt".to_string()),
         "an untracked file is not listed: {files:?}"
     );
+}
+
+#[test]
+fn a_restore_keeps_what_new_ignore_rules_hide() {
+    for committed in [false, true] {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        put(&worktree, ".gitignore", "notes/\n");
+        // The repository's own exclude file is the step's to write too.
+        put(&person(&worktree), ".git/info/exclude", "hidden.txt\n");
+        put(&worktree, "notes/n.txt", "precious");
+        put(&worktree, "hidden.txt", "hidden");
+        put(&worktree, "o.txt", "other");
+        if committed {
+            git(&worktree, &["add", "-A"]);
+            git(&worktree, &["commit", "-q", "-m", "rules"]);
+        }
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        let back = replay(&worktree, &dir, &start);
+        for (name, text) in [
+            ("notes/n.txt", "precious"),
+            ("hidden.txt", "hidden"),
+            ("o.txt", "other"),
+        ] {
+            assert!(!worktree.join(name).exists(), "{name} is gone");
+            assert!(
+                back.iter().any(|c| read(c, name) == text),
+                "{name} is in a patch (committed: {committed})"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_restore_keeps_a_nested_repository() {
+    for with_commit in [true, false] {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        put(&worktree, "base.txt", "changed");
+        put(&worktree, "n/work.txt", "precious");
+        git(&worktree.join("n"), &["init", "-q"]);
+        if with_commit {
+            git(&worktree.join("n"), &["add", "."]);
+            let who = ["-c", "user.name=n", "-c", "user.email=n@example.invalid"];
+            let commit = [&who[..], &["commit", "-q", "-m", "n"]].concat();
+            git(&worktree.join("n"), &commit);
+        }
+        put(&worktree, "n/w2.txt", "uncommitted");
+
+        let err = restore_step(&worktree, BRANCH, &start, &dir).expect_err("refused");
+        assert!(err.contains("n/") || err.contains("n is a git"), "{err}");
+        let err = commit_step(&worktree, BRANCH, &start, "x").expect_err("refused");
+        assert!(err.contains('n'), "{err}");
+        assert_eq!(rev_parse(&worktree, "HEAD"), start, "nothing is committed");
+        assert_eq!(read(&worktree, "n/work.txt"), "precious");
+        assert_eq!(read(&worktree, "n/w2.txt"), "uncommitted");
+        assert_eq!(read(&worktree, "base.txt"), "changed", "nothing is reset");
+
+        // Once it is out of the way the step can start again.
+        std::fs::rename(worktree.join("n"), dir.path().join("n")).expect("move");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "base.txt"), "base");
+    }
+}
+
+#[test]
+fn a_submodule_nobody_filled_is_no_obstacle() {
+    let (_tmp, worktree, dir, first) = repo();
+    std::fs::create_dir(worktree.join("sm")).expect("mkdir");
+    let entry = format!("160000,{first},sm");
+    git(&worktree, &["update-index", "--add", "--cacheinfo", &entry]);
+    git(&worktree, &["commit", "-q", "-m", "submodule"]);
+    let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+    put(&worktree, "new.txt", "new");
+    let commit = commit_step(&worktree, BRANCH, &start, "work").expect("commit");
+    assert_eq!(
+        changed_files(&worktree, &start).expect("files"),
+        ["new.txt"]
+    );
+    assert_ne!(commit, start);
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert!(porcelain(&worktree).is_empty());
+}
+
+#[test]
+fn a_restore_keeps_commits_head_is_not_on() {
+    for change in [false, true] {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        put(&worktree, "c.txt", "precious");
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-q", "-m", "c"]);
+        git(&worktree, &["checkout", "-q", "--detach", &start]);
+        if change {
+            put(&worktree, "later.txt", "later");
+        }
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(out(&worktree, &["symbolic-ref", "HEAD"]), full(BRANCH));
+        assert_eq!(rev_parse(&worktree, "HEAD"), start);
+        let back = replay(&worktree, &dir, &start);
+        assert_eq!(back.len(), 1 + usize::from(change));
+        assert!(back.iter().any(|c| read(c, "c.txt") == "precious"));
+        assert_eq!(change, back.iter().any(|c| read(c, "later.txt") == "later"));
+    }
+}
+
+#[test]
+fn a_dropped_patch_applies_under_any_git_config() {
+    let long: String = (0..40).map(|n| format!("line {n}\n")).collect();
+    for (key, value) in [
+        ("color.ui", "always"),
+        ("color.diff", "always"),
+        ("diff.context", "0"),
+        ("diff.srcPrefix", "x/y/"),
+        ("diff.noprefix", "true"),
+        ("diff.external", "false"),
+        ("diff.orderFile", "/nowhere"),
+        ("core.autocrlf", "input"),
+        ("core.fileMode", "false"),
+    ] {
+        let (_tmp, worktree, dir, _) = repo();
+        put(&worktree, "long.txt", &long);
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-q", "-m", "long"]);
+        let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+        git(&worktree, &["config", key, value]);
+        let edited = long.replace("line 20\n", "line twenty\n");
+        put(&worktree, "long.txt", &edited);
+        put(&worktree, "crlf.txt", "a\r\nb\r\n");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "long.txt"), long);
+        git(&worktree, &["config", "--unset", key]);
+        let back = replay(&worktree, &dir, &start);
+        assert_eq!(back.len(), 1, "{key}");
+        assert_eq!(read(&back[0], "long.txt"), edited, "{key}");
+        assert_eq!(read(&back[0], "crlf.txt"), "a\r\nb\r\n", "{key}");
+    }
+}
+
+#[test]
+fn a_patch_that_cannot_be_written_resets_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    put(&worktree, "base.txt", "changed");
+    put(&worktree, "new.txt", "new");
+    let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m));
+    // Not through `StepDir::open`, which would make it writable again.
+    let person = person(&worktree);
+    let tree = StepTree::open(&person, &worktree, &dir).expect("open");
+    mode(0o500).expect("chmod");
+    let err = tree.restore(BRANCH, &start);
+    mode(0o700).expect("chmod");
+    let err = err.expect_err("no patch, no reset");
+    assert!(err.contains("nothing was reset"), "{err}");
+    assert_eq!(read(&worktree, "base.txt"), "changed");
+    assert_eq!(read(&worktree, "new.txt"), "new");
+}
+
+#[test]
+fn a_step_runs_no_filter() {
+    for kind in ["clean", "smudge", "process"] {
+        let (tmp, worktree, dir, start) = repo();
+        let (script, mark) = marker_script(tmp.path(), "exec cat");
+        let evil = |on: bool| {
+            put(&worktree, ".gitattributes", "*.txt filter=evil\n");
+            let key = format!("filter.evil.{kind}");
+            match on {
+                true => git(&worktree, &["config", &key, &script]),
+                false => git(&worktree, &["config", "--unset", &key]),
+            }
+        };
+        // First, the filter in place before the step begins.
+        evil(true);
+        begin_step(&worktree, BRANCH, &dir).expect_err("the attributes file is untracked");
+        std::fs::remove_file(worktree.join(".gitattributes")).expect("rm");
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        evil(true);
+        put(&worktree, "base.txt", "changed");
+        put(&worktree, "c.txt", "c");
+        changed_files(&worktree, &start).expect("files");
+        commit_step(&worktree, BRANCH, &start, "work").expect("commit");
+        put(&worktree, "base.txt", "again");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "base.txt"), "base");
+        assert!(!mark.exists(), "{kind} ran");
+
+        // The control: plain git does run it.
+        put(&worktree, ".gitattributes", "*.txt filter=evil\n");
+        let _ = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&worktree)
+            .args(match kind {
+                "smudge" => ["checkout-index", "-f", "base.txt"],
+                _ => ["add", "-f", ".gitattributes"],
+            })
+            .output()
+            .expect("git runs");
+        put(&worktree, "base.txt", "plain");
+        let _ = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&worktree)
+            .args(["add", "base.txt"])
+            .output()
+            .expect("git runs");
+        assert!(mark.exists(), "plain git runs {kind}");
+        evil(false);
+    }
+}
+
+#[test]
+fn a_file_stored_through_a_filter_is_named_as_one() {
+    let (_tmp, worktree, dir, _) = repo();
+    put(&worktree, ".gitattributes", "*.bin filter=lfs\n");
+    put(&worktree, "a.bin", "pointer");
+    git(&worktree, &["add", "."]);
+    git(
+        &worktree,
+        &[
+            "-c",
+            "filter.lfs.required=false",
+            "commit",
+            "-q",
+            "-m",
+            "lfs",
+        ],
+    );
+    put(&worktree, "a.bin", "content");
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(err.contains("a.bin") && err.contains("Git LFS"), "{err}");
+}
+
+#[test]
+fn a_step_never_fetches() {
+    let (tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    let (script, mark) = marker_script(tmp.path(), "exit 1");
+    let blob = rev_parse(&worktree, "HEAD:base.txt");
+    let object = person(&worktree).join(format!(".git/objects/{}/{}", &blob[..2], &blob[2..]));
+    std::fs::remove_file(object).expect("the object goes missing");
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.url", "ssh://127.0.0.1/none"),
+        ("remote.origin.promisor", "true"),
+        ("core.sshCommand", script.as_str()),
+    ] {
+        git(&worktree, &["config", key, value]);
+    }
+    put(&worktree, "base.txt", "changed");
+    put(&worktree, "new.txt", "new");
+    restore_step(&worktree, BRANCH, &start, &dir).expect_err("the object is missing");
+    assert_eq!(read(&worktree, "base.txt"), "changed", "nothing is reset");
+    assert_eq!(read(&worktree, "new.txt"), "new");
+    let person = person(&worktree);
+    let tree = StepTree::open(&person, &worktree, &dir).expect("open");
+    tree.shared(&["cat-file", "-p", &blob])
+        .expect_err("nor through the repository's own config");
+    assert!(!mark.exists(), "nothing was fetched");
+
+    // The control: plain git does try.
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&worktree)
+        .args(["cat-file", "-p", &blob])
+        .output()
+        .expect("git runs");
+    assert!(mark.exists(), "plain git fetches");
+}
+
+/// Everything of the person's that a step must leave alone.
+fn persons_state(repo: &std::path::Path) -> Vec<String> {
+    vec![
+        std::fs::read_to_string(repo.join(".git/HEAD")).expect("HEAD"),
+        out(repo, &["rev-parse", "refs/heads/main"]),
+        out(repo, &["status", "--porcelain"]),
+        read(repo, "base.txt"),
+        read(repo, "person.txt"),
+        read(repo, "mine.txt"),
+    ]
+}
+
+#[test]
+fn a_restore_never_leaves_the_worktree() {
+    for row in [
+        "core.worktree",
+        "branch is a name for main",
+        ".git",
+        "a link",
+    ] {
+        let (tmp, worktree, dir, start) = repo();
+        let repo = person(&worktree);
+        put(&repo, "person.txt", "person");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "the person's"]);
+        put(&repo, "base.txt", "edited");
+        put(&repo, "mine.txt", "untracked");
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        put(&worktree, "work.txt", "work");
+        let before = persons_state(&repo);
+        match row {
+            "core.worktree" => {
+                git(&worktree, &["config", "extensions.worktreeConfig", "true"]);
+                let to = repo.to_str().expect("utf-8");
+                git(&worktree, &["config", "--worktree", "core.worktree", to]);
+            }
+            "branch is a name for main" => {
+                git(
+                    &worktree,
+                    &["symbolic-ref", &full(BRANCH), "refs/heads/main"],
+                );
+            }
+            ".git" => put(
+                &worktree,
+                ".git",
+                &format!("gitdir: {}\n", repo.join(".git").display()),
+            ),
+            _ => {
+                std::fs::rename(&worktree, tmp.path().join("moved")).expect("move");
+                std::os::unix::fs::symlink(&repo, &worktree).expect("link");
+            }
+        }
+        if row != "core.worktree" {
+            commit_step(&worktree, BRANCH, &start, "x").expect_err(row);
+            assert_eq!(persons_state(&repo), before, "{row}: after the commit");
+        }
+        let restored = restore_step(&worktree, BRANCH, &start, &dir);
+        assert_eq!(persons_state(&repo), before, "{row}: after the restore");
+        if row == "a link" {
+            restored.expect_err("a link is not the worktree");
+            continue;
+        }
+        restored.unwrap_or_else(|e| panic!("{row}: {e}"));
+        assert!(!worktree.join("work.txt").exists(), "{row}");
+        assert_eq!(
+            read(&replay(&worktree, &dir, &start)[0], "work.txt"),
+            "work"
+        );
+        let branch = std::fs::read_to_string(repo.join(".git/refs/heads/factory/m54"));
+        assert_eq!(branch.expect("branch").trim(), start, "{row}");
+    }
+}
+
+#[test]
+fn a_repository_made_over_the_worktree_is_left_alone() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    std::fs::remove_file(worktree.join(".git")).expect("rm");
+    git(&worktree, &["init", "-q"]);
+    put(&worktree, "work.txt", "work");
+    restore_step(&worktree, BRANCH, &start, &dir).expect_err("refused");
+    commit_step(&worktree, BRANCH, &start, "x").expect_err("refused");
+    assert_eq!(read(&worktree, "work.txt"), "work");
+    assert!(worktree.join(".git/HEAD").exists());
+}
+
+#[test]
+fn a_step_commit_is_not_misled_by_a_tag() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    git(&worktree, &["tag", BRANCH, &start]);
+    git(&worktree, &["reset", "-q", "--hard", "HEAD~1"]);
+    let at = rev_parse(&worktree, "HEAD");
+    put(&worktree, "new.txt", "new");
+    let err = commit_step(&worktree, BRANCH, &start, "x").expect_err("not an ancestor");
+    assert!(err.contains("ancestor"), "{err}");
+    assert_eq!(rev_parse(&worktree, "HEAD"), at);
+}
+
+#[test]
+fn a_hidden_untracked_file_stops_a_step() {
+    let (_tmp, worktree, dir, _) = repo();
+    git(&worktree, &["config", "status.showUntrackedFiles", "no"]);
+    put(&worktree, "mine.txt", "mine");
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(err.contains("mine.txt"), "{err}");
+}
+
+#[test]
+fn flagged_files_are_seen() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let hide = |worktree: &std::path::Path| {
+            git(worktree, &["update-index", flag, "base.txt"]);
+            put(worktree, "base.txt", "precious");
+            assert!(porcelain(worktree).is_empty(), "plain git is fooled");
+        };
+        let (_tmp, worktree, dir, _) = repo();
+        hide(&worktree);
+        let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+        assert!(err.contains("base.txt"), "{err}");
+
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        hide(&worktree);
+        assert_eq!(
+            changed_files(&worktree, &start).expect("files"),
+            ["base.txt"]
+        );
+        let commit = commit_step(&worktree, BRANCH, &start, "work").expect("commit");
+        assert_eq!(
+            out(&worktree, &["show", &format!("{commit}:base.txt")]),
+            "precious"
+        );
+        hide(&worktree);
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "base.txt"), "base");
+        assert_eq!(
+            read(&replay(&worktree, &dir, &start)[0], "base.txt"),
+            "precious"
+        );
+    }
+}
+
+#[test]
+fn changed_files_lists_both_names_of_a_rename() {
+    for committed in [true, false] {
+        let (_tmp, worktree, _dir, start) = repo();
+        std::fs::create_dir(worktree.join("docs")).expect("mkdir");
+        git(&worktree, &["mv", "base.txt", "docs/base.md"]);
+        if committed {
+            git(&worktree, &["commit", "-q", "-m", "rename"]);
+        }
+        assert_eq!(
+            changed_files(&worktree, &start).expect("files"),
+            ["base.txt", "docs/base.md"],
+            "committed: {committed}"
+        );
+    }
+}
+
+#[test]
+fn changed_files_gives_usable_paths() {
+    let (_tmp, worktree, _dir, start) = repo();
+    let names = ["a b", "n\nl", "q\"q", "é.txt"];
+    for name in names {
+        put(&worktree, name, "x");
+    }
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "names"]);
+    let files = changed_files(&worktree, &start).expect("files");
+    assert_eq!(files, names);
+    assert!(files.iter().all(|f| worktree.join(f).exists()));
+}
+
+#[test]
+fn changed_files_lists_a_commit_the_tree_undid() {
+    for staged in [false, true] {
+        let (_tmp, worktree, _dir, start) = repo();
+        put(&worktree, "base.txt", "changed");
+        git(&worktree, &["mv", "before.txt", "after.txt"]);
+        git(&worktree, &["commit", "-q", "-am", "changed"]);
+        std::fs::rename(worktree.join("after.txt"), worktree.join("before.txt")).expect("mv");
+        put(&worktree, "base.txt", "base");
+        if staged {
+            git(&worktree, &["add", "-A"]);
+        }
+        assert_eq!(
+            changed_files(&worktree, &start).expect("files"),
+            ["after.txt", "base.txt", "before.txt"],
+            "staged: {staged}"
+        );
+    }
+}
+
+#[test]
+fn a_step_cut_off_inside_git_starts_again() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    // A merge with a conflict, and the locks of a git that was killed.
+    git(&worktree, &["checkout", "-q", "-b", "side"]);
+    put(&worktree, "base.txt", "side");
+    git(&worktree, &["commit", "-q", "-am", "side"]);
+    git(&worktree, &["checkout", "-q", BRANCH]);
+    put(&worktree, "base.txt", "ours");
+    git(&worktree, &["commit", "-q", "-am", "ours"]);
+    let merge = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&worktree)
+        .args(["merge", "side"])
+        .output()
+        .expect("git runs");
+    assert!(!merge.status.success(), "the merge conflicts");
+    let err = commit_step(&worktree, BRANCH, &start, "x").expect_err("unfinished");
+    assert!(err.contains("MERGE_HEAD"), "{err}");
+    let admin = std::path::PathBuf::from(out(&worktree, &["rev-parse", "--absolute-git-dir"]));
+    put(&admin, "index.lock", "");
+    put(&admin, "HEAD.lock", "");
+    put(&person(&worktree), ".git/refs/heads/factory/m54.lock", "");
+
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert!(porcelain(&worktree).is_empty());
+    assert!(!admin.join("MERGE_HEAD").exists());
+    assert_eq!(read(&worktree, "base.txt"), "base");
+}
+
+#[test]
+fn the_steps_git_gets_no_secret_from_the_daemon() {
+    let cmd = base_git(std::path::Path::new("/"));
+    for (name, _) in cmd.get_envs() {
+        let name = name.to_str().expect("utf-8");
+        assert!(
+            name.starts_with("GIT_") || GIT_ENV.contains(&name),
+            "{name}"
+        );
+    }
+    // `env_clear` itself shows only in what a child sees.
+    let mut cmd = base_git(std::path::Path::new("/"));
+    cmd.args(["-c", "alias.show-env=!env", "show-env"]);
+    let seen = String::from_utf8_lossy(&run(&mut cmd, &[]).expect("env")).into_owned();
+    assert!(
+        std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+        "the control"
+    );
+    assert!(!seen.contains("CARGO_MANIFEST_DIR"), "{seen}");
 }

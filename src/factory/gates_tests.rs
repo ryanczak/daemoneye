@@ -585,7 +585,8 @@ fn every_registry_name_gets_no_login() {
     std::fs::create_dir_all(&cargo_dir).expect(".cargo");
     std::fs::write(
         cargo_dir.join("config.toml"),
-        "[registries.Mixed-Case]\ntoken = \"T\"\n[registries.\"r\u{e9}serve\"]\ntoken = \"T\"\n",
+        "[registries.Mixed-Case]\ntoken = \"T\"\n[registries.\"r\u{e9}serve\"]\ntoken = \"T\"\n\
+         [registries.\"re\u{301}el\"]\ntoken = \"T\"\n",
     )
     .expect("config.toml");
     std::fs::write(
@@ -608,6 +609,8 @@ fn every_registry_name_gets_no_login() {
     for name in [
         "CARGO_REGISTRIES_MIXED_CASE_TOKEN",
         "CARGO_REGISTRIES_RÉSERVE_TOKEN",
+        // An accent of its own, after the letter.
+        "CARGO_REGISTRIES_RE\u{301}EL_TOKEN",
         "CARGO_REGISTRIES_OLD_FILE_TOKEN",
     ] {
         assert!(

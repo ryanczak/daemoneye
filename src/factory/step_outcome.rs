@@ -40,32 +40,28 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
     }
 }
 
-/// A park whose detail says what happened: masked, stripped of control
-/// characters except `\n`, and cut to 2,000 bytes on a character boundary.
+/// A park whose detail says what happened: stripped of control characters
+/// except `\n`, masked, and cut to 2,000 bytes on a character boundary. The
+/// strip comes first, so a control character inside a secret cannot hide it
+/// from the mask.
 fn park(gate: ParkGate, detail: impl std::fmt::Display) -> OutcomeResult {
-    let masked = mask_sensitive(&detail.to_string());
-    let stripped: String = masked
+    let stripped: String = detail
+        .to_string()
         .chars()
         .filter(|&c| c == '\n' || !c.is_control())
         .collect();
-    let mut cut = stripped.len().min(DETAIL_CAP);
-    while cut > 0 && !stripped.is_char_boundary(cut) {
+    let mut masked = mask_sensitive(&stripped);
+    if masked.trim().is_empty() {
+        masked = "the step ended without saying why".to_string();
+    }
+    let mut cut = masked.len().min(DETAIL_CAP);
+    while cut > 0 && !masked.is_char_boundary(cut) {
         cut -= 1;
     }
     OutcomeResult::Park {
         gate,
-        detail: stripped[..cut].to_string(),
+        detail: masked[..cut].to_string(),
     }
-}
-
-/// The blocked results, from [`roles.rs`](super::roles): they go through the
-/// same masking as every other park.
-pub fn architect_blocked(blocker: &str) -> OutcomeResult {
-    park(ParkGate::Blocker, blocker)
-}
-
-pub fn reviewer_blocked(blocker: &str) -> OutcomeResult {
-    park(ParkGate::Blocker, blocker)
 }
 
 #[cfg(test)]

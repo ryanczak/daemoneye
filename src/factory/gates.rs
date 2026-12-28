@@ -264,11 +264,9 @@ fn no_registry_login(cwd: &Path) -> Vec<(String, String)> {
                 continue;
             };
             for name in registries.keys() {
-                // Cargo allows any letter in a name, not only ASCII ones.
-                if name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-                {
+                // Whatever cargo allows in a name, as long as a variable can
+                // have it.
+                if !name.contains(['=', '\0']) {
                     let name = name.to_uppercase().replace('-', "_");
                     prefixes.insert(format!("CARGO_REGISTRIES_{name}"));
                 }
