@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** review (the fixes of bug-07e2-10 to bug-07e2-16, taken over by the architect)
+**Status:** in-progress (bounced a third time: bug-07e2-17 to bug-07e2-23)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -159,6 +159,14 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [x] bug-07e2-14: `grep -cE 'fn (a_restore_replaces_a_linked_git_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e2-15: `grep -cE 'fn (a_line_ending_setting_does_not_stop_a_step_unexplained)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git.
 - [x] bug-07e2-16: `grep -c 'restore_step' src/factory/step_dir.rs` prints 0 (1 at the bounce), and `grep -c '^### Update .*(second bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
+- [ ] bug-07e2-17: `grep -cE 'fn (odd_ignore_lines_mean_the_same_at_the_top)\b' src/factory/ignore_rules_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-17: `grep -cE 'fn (a_restore_is_not_misled_by_an_odd_ignore_line)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-18: `grep -cE 'fn (a_restore_stops_when_git_cannot_read_a_commit)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e2-19: `grep -cE 'fn (a_repository_made_in_a_tracked_directory_is_refused)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles in § The step's git whether it is refused or a known limit.
+- [ ] bug-07e2-20: `grep -cE 'fn (a_restore_undoes_a_change_of_attributes_at_once|a_failed_reset_names_the_steps_directory)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [ ] bug-07e2-21: `grep -cE 'fn (a_restore_clears_the_locks_of_the_reftable_format)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the case.
+- [ ] bug-07e2-22: `grep -cE 'fn (an_included_config_names_the_persons_ignore_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the cases.
+- [ ] bug-07e2-23: `grep -c '^### Update .*(third bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the four mutations of the bug doc failing.
 
 ## Out of scope
 
