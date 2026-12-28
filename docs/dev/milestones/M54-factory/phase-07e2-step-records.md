@@ -1,0 +1,136 @@
+# Phase 07e2: step records and the step's git
+
+**Milestone:** M54 — Factory foundations
+**Status:** in-progress
+**Depends on:** 07e1
+**Estimated diff:** ~800 lines, more than half tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+07e3 runs the architect and the reviewer in the daemon. Every step it runs must be safe to run twice, must lose nobody's work, and must end in a ledger outcome. This phase builds those pieces in `src/factory`, with no model call and no daemon code.
+
+## Behaviour
+
+### The step's directory (`src/factory/step_dir.rs`, new)
+
+Each step has `<run dir>/steps/<step id>/`, outside the repository, mode 0700.
+
+- `StepDir::open(run_dir: &Path, step: &str) -> io::Result<StepDir>` creates it, or opens it again. A step id that is empty or holds a character outside `[a-z0-9-]` is an error.
+- It holds `brief.md` (the text the role was given), `start.json` (the commit the step started from), `result.json` (a `StepRecord { outcome: OutcomeResult, cost_usd: f64 }`) and the `dropped-<n>.patch` files below. It has a write and a read for each of the first three.
+- Each write goes to a temporary file in the same directory and is renamed into place. Reading a file that is not there gives `None`. Reading one that does not parse is an error naming the path.
+
+### The step's git (`src/factory/step_git.rs`, new)
+
+All of it works in the run's worktree. Every git call here is given `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false` and `GIT_TERMINAL_PROMPT=0`, and is bounded in time: a role can write hooks and config, and the driver must not run them.
+
+- `begin_step(worktree, branch, dir: &StepDir) -> Result<String, String>` returns the commit the step starts from.
+  - The first time: `HEAD` must be on `branch` and the tree clean (`git status --porcelain` empty, so an untracked file counts and an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
+  - When `start.json` is already there, the step was cut off by a crash: `restore_step` to that commit.
+- `restore_step(worktree, branch, start, dir) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Ignored files stay, since they are build caches.
+  - Nothing is lost: when the worktree differs from `start` (commits, tracked changes or untracked files), the whole difference is first written to the step's directory as `dropped-<n>.patch`, with `<n>` the first free number from 1. `git apply` in a checkout of `start` brings it back. When there is no difference, no patch is written.
+  - If the patch cannot be written, nothing is reset.
+- `commit_step(worktree, branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch` or `start` is not an ancestor of `HEAD`. The author is the person's own git identity; without one, the error is git's.
+- `changed_files(checkout, start) -> Result<Vec<String>, String>` gives the tracked files that differ from `start`, in the commits since or in the tree. Untracked files are left out: a reviewer's build may leave some. A rename counts as both names.
+
+### From a step's end to an outcome (`src/factory/step_outcome.rs`, new)
+
+`step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult`:
+
+| `StepEnd` | Outcome |
+|---|---|
+| `Architect`, `Review` | `architect_outcome`, `review_outcome` |
+| `InvalidResult`, `NoResult`, `Rejected` | park `Blocker`: trying again gives the same |
+| `TurnBudget`, `CostCap` | park `Budget` |
+| `Quota`, `DailyCap` | park `Quota`, which resumes by itself |
+| `Infra` | park `Infra`, which resumes by itself |
+
+Each park's detail is one sentence that says what happened. It is masked with `crate::ai::filter::mask_sensitive` first, then stripped of control characters except `\n`, then cut to 2,000 bytes on a character boundary. This includes the `blocker` of both roles.
+
+### A cap reached inside a step (`src/factory/state.rs`)
+
+A step that ends with `CostCap` parks `Budget`, and its cost puts the run over its cap. `next_action` then parks for the cap with a `resume` that is itself a park, so a person has to approve twice. When the action the cap's park would resume is a park with gate `Budget`, take that park's own `resume` instead. A park with any other gate stays as it is: the person must still see it.
+
+### The registry logins (`src/factory/gates.rs`)
+
+The review of 07e1 found that `no_registry_login` skips a registry whose name has a letter outside ASCII. Take every name whose characters are all alphanumeric, `-` or `_` (`char::is_alphanumeric`), and uppercase it with `to_uppercase`, as cargo does.
+
+## Scope
+
+**Scoping hints.** The closed file list:
+- new: `src/factory/step_dir.rs`, `src/factory/step_git.rs`, `src/factory/step_outcome.rs`, each with its `_tests.rs`;
+- `src/factory/mod.rs`: the three `pub mod` lines;
+- `src/factory/state.rs`, `src/factory/state_tests.rs`;
+- `src/factory/gates.rs`, `src/factory/gates_tests.rs`;
+- `src/factory/role_tools_tests.rs`;
+- this phase doc.
+
+If you need another file, write why in the Update Log before you edit it.
+
+**File caps.** 800 production lines per file and 150 per function. `state.rs` has 532 and `gates.rs` 409. No file here comes near a cap.
+
+Make your first edit by turn 10, then work in this order, with `cargo build` after each step:
+1. the registry names and the cap's resume, each with its tests;
+2. `step_dir.rs` with its test;
+3. `step_git.rs` with its tests;
+4. `step_outcome.rs` with its test.
+
+You have 1200 turns; use them efficiently. When a test fails for a reason you cannot name after three tries, write what you saw in the Update Log and go on to the next item.
+
+**Facts, so you need not look them up.**
+- `crate::process::bounded_output_with(&mut Command, Duration) -> io::Result<Output>` runs a command with a time limit. `workspace.rs` and `diffcheck.rs` show the pattern: `git -C <dir> …`, 120 seconds, stderr cut to 2,048 bytes.
+- `git apply` needs a patch made with `--binary` to bring back a binary file. `git add -A` followed by `git diff --cached --binary <start>` covers commits, tracked changes and untracked files at once.
+- `git diff` runs a person's external diff or textconv when they have set one: give `--no-ext-diff --no-textconv`. A person's `diff.noprefix` would also break the patch: give `-c diff.noprefix=false -c diff.mnemonicPrefix=false`.
+- `git clean -ffd` removes untracked files, nested repositories included, and keeps ignored ones.
+- A role may have moved `HEAD` to another branch or detached it. `git symbolic-ref HEAD refs/heads/<branch>` puts it back without touching the tree, and `git reset --hard <start>` then moves the branch and the tree together.
+- `OutcomeResult` already derives `Serialize` and `Deserialize` (`ledger.rs`). `StepEnd` is in `role_loop.rs`.
+- Step ids look like `p01-draft-1` (`next_step_id` in `state.rs`).
+- `gates_tests.rs` has `repo_with_commits`, `git` and `loopback_registry`; `a_checkout_under_the_persons_home_gets_no_token` shows how to run the real cargo against the loopback registry, with a control that shows the secret going out. The helpers are private to that file; copy what a new test file needs.
+- **Commits in tests:** `commit_step` uses the person's identity, which a test must not depend on. Set `user.name` and `user.email` in the test repository's own config with `git config`. Never change the process environment or a global git config.
+- `src/factory` must not name `crate::daemon`.
+- **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in the test files.
+- Never start, stop or restart the daemon. Nothing here needs it, and no test contacts anything but loopback.
+
+## Spec
+
+1. **Break down** the work: the two small fixes, the step's directory, its git, its outcome.
+2. **Implement** it. The tests have fixed names:
+   - `a_step_directory_keeps_its_records`: each record reads back as written after a second `open`; a missing one is `None`; a damaged `result.json` is an error naming its path; the directory's mode is 0700; `../x`, `` and `P01` are refused as ids.
+   - `a_step_starts_only_on_a_clean_run_branch`: a clean tree gives `HEAD` and writes `start.json`; a changed file, an untracked file, another branch and a detached `HEAD` are each refused, with the file or branch in the error, the tree as it was and no `start.json`; an ignored file is no obstacle.
+   - `a_rerun_step_starts_where_the_first_did`: after `begin_step`, a commit, a tracked change and an untracked file, a second `begin_step` returns the first commit and the tree equals it.
+   - `a_restored_tree_keeps_what_it_dropped`: a commit, a change, a deletion, an untracked text file and an untracked binary file are gone after `restore_step`, an ignored file is still there, and `git apply` of the patch in a fresh checkout of `start` gives all five back byte for byte. A second restore with new changes writes `dropped-2.patch`; one with no change writes nothing. It also works when `HEAD` was detached.
+   - `a_step_commit_runs_no_hook`: with `pre-commit`, `commit-msg` and `post-commit` hooks that each write a file, and `commit.gpgsign = true` in the repository's config, `commit_step` commits a changed and an untracked file, no hook ran, the author is the repository's own identity, and an ignored file is not in the commit. A second call returns the same commit.
+   - `a_step_commit_refuses_a_moved_branch`: with `HEAD` on another branch, and with the branch reset to before `start`, it is an error and no branch moved.
+   - `changed_files_ignores_untracked_ones`: a committed change, an uncommitted one and both names of a rename are listed; an untracked file is not.
+   - `every_step_end_has_an_outcome`: each row of the table, with a secret in `Rejected`, in `Infra` and in both blockers that is masked in the detail, and a detail of 5,000 bytes of `é` cut to at most 2,000 bytes.
+   - `a_cap_reached_inside_a_step_parks_once` in `state_tests.rs`: from a ledger whose last outcome is a `Budget` park that took the run over its cap, the action is a cap park whose `resume` is the step itself, and one approval makes that step the next action. With a `ContractDoc` park in its place, the resume is still that park.
+   - `every_registry_name_gets_no_login` in `gates_tests.rs`: `no_registry_login` covers a name with a letter outside ASCII, a mixed-case one, one only in `.cargo/config`, and one reached through a symlink to the checkout; and through `gate_env` an extra with the same name wins.
+   - `a_role_command_gets_no_registry_login` in `role_tools_tests.rs`: `run_terminal_command` with `env` in a checkout whose parent has a `.cargo/config.toml` naming a registry shows that registry's token variable set and empty. The step's `home` lies outside that parent.
+3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
+4. **Evidence**: write your own `### Update — <date> (end-to-end verification)` entry in the Update Log. The completion entry the server adds does not replace it. Paste the output of four production mutations, pinning only the panic line and the `test result:` line of each:
+   - `restore_step` without the untracked files in the patch, which fails `a_restored_tree_keeps_what_it_dropped`;
+   - the hooks setting left out, which fails `a_step_commit_runs_no_hook`;
+   - `begin_step` taking a dirty tree, which fails `a_step_starts_only_on_a_clean_run_branch`;
+   - `run_command` in `role_tools.rs` passing `&self.home` for `&self.root` to `gate_env`, which fails `a_role_command_gets_no_registry_login`.
+
+   Restore each and paste the test passing. Capture the output with a redirect and paste from the file. Then give the four gate tails.
+
+## Acceptance criteria
+
+- [ ] `grep -rhoE 'fn (a_step_directory_keeps_its_records|a_step_starts_only_on_a_clean_run_branch|a_rerun_step_starts_where_the_first_did|a_restored_tree_keeps_what_it_dropped|a_step_commit_runs_no_hook|a_step_commit_refuses_a_moved_branch|changed_files_ignores_untracked_ones|every_step_end_has_an_outcome|a_cap_reached_inside_a_step_parks_once|every_registry_name_gets_no_login|a_role_command_gets_no_registry_login)\b' src/factory | sort -u | wc -l` prints 11.
+- [ ] `ls src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs | wc -l` prints 3.
+- [ ] `grep -c 'hooksPath=/dev/null' src/factory/step_git.rs` prints at least 1.
+- [ ] `grep -nE '\.(expect|unwrap)\(|panic!\(' src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs` prints nothing.
+- [ ] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
+- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
+- [ ] All four gates pass.
+
+## Out of scope
+
+- Running a role step, the briefs' contents, and anything in `src/daemon` (07e3).
+- What approving a `ContractDoc` or `Dependency` park does to the commit behind it (07e3).
+- The architect's session (07e4).
+
+## Update Log
+
+<!-- entries appended below this line -->
