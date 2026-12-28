@@ -18,6 +18,7 @@ use crate::bus::Notice;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
+use crate::factory::roles::tidy_path;
 use crate::factory::state::{Limits, RunState, auto_resume_delay, fold};
 use crate::factory::workspace::{create_run_worktree, remove_worktree, run_worktree_path};
 use crate::factory::{RunId, factory_root, ledger_path, read_ledger};
@@ -222,7 +223,7 @@ pub fn start(
     create_run_worktree(&canonical, &worktree, &branch, &base)?;
     let facts = RunFacts {
         repo: repo_text,
-        milestone: milestone.to_string(),
+        milestone: tidy_path(milestone),
         branch,
         base_sha: base,
     };

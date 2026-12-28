@@ -684,6 +684,20 @@ fn read_source(path: &Resolved) -> Result<Vec<u8>, String> {
     std::fs::read(&real).map_err(cannot)
 }
 
+/// The text of a file of the checkout that a role could have changed, under
+/// the rules of the role's own `read_file`.
+pub fn read_checkout_file(root: &Path, path: &Path) -> Result<String, String> {
+    let canon = std::fs::canonicalize(root)
+        .map_err(|e| format!("cannot open the checkout {}: {e}", root.display()))?;
+    let bytes = read_source(&Resolved {
+        joined: canon.join(path),
+        canon,
+        display: path.display().to_string(),
+    })
+    .map_err(|e| e.trim_start_matches("Error: ").to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Writes a file that must not exist yet. Nothing at `path`, a symlink
 /// included, is opened.
 fn write_new(path: &Path, content: &[u8]) -> std::io::Result<()> {

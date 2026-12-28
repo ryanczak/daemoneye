@@ -6,6 +6,7 @@
 //! What stops a step before its model is called repeats until a person acts,
 //! so it parks as a blocker and never as an infra park, which retries itself.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use async_trait::async_trait;
 use super::runner::UnavailableRunner;
 use crate::agents::AgentConfig;
 use crate::ai::AiClient;
+use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
 use crate::factory::driver::{StepReport, StepRunner};
@@ -22,11 +24,11 @@ use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{OutcomeResult, StepKind};
 use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
-use crate::factory::role_tools::{DocsScope, HostTools};
-use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief};
+use crate::factory::role_tools::{DocsScope, HostTools, read_checkout_file};
+use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief, tidy_path};
 use crate::factory::run_facts::phase_lines;
 use crate::factory::state::{RunState, StepRef};
-use crate::factory::step_dir::{StepDir, StepRecord};
+use crate::factory::step_dir::{StepDir, StepRecord, read_undone, write_undone};
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
@@ -205,25 +207,19 @@ impl RoleRunner {
 
         let dir = open_dir(&place)?;
         let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
-        // With a start commit the undo was done before the crash, and
-        // `begin` puts the worktree back.
-        let started = dir.read_start().map_err(|e| e.to_string())?.is_some();
-        if let Some(undo_to) = &state.undo_to
-            && !started
-        {
-            tree.restore(&place.branch, undo_to)
-                .map_err(|e| format!("the rejected change could not be undone: {e}"))?;
-        }
+        undo_rejected(&place, state, &tree)?;
         let start = tree.begin(&place.branch)?;
 
-        let readme = place.worktree.join(&place.milestone).join("README.md");
+        let readme = Path::new(&place.milestone).join("README.md");
         let brief = architect_brief(&ArchitectBrief {
             milestone_dir: place.milestone.clone(),
-            readme: std::fs::read_to_string(&readme)
-                .map_err(|e| format!("cannot read the milestone's {}: {e}", readme.display()))?,
+            readme: mask_sensitive(
+                &read_checkout_file(&place.worktree, &readme)
+                    .map_err(|e| format!("the milestone's README: {e}"))?,
+            ),
             phases: phase_lines(state),
             next_phase: step.phase,
-            note,
+            note: note.as_deref().map(mask_sensitive),
         });
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
@@ -255,7 +251,7 @@ impl RoleRunner {
             worktree: run_worktree_path(&workspace_root, &repo, &facts.run),
             repo,
             branch: facts.branch.clone(),
-            milestone: facts.milestone.clone(),
+            milestone: tidy_path(&facts.milestone),
         })
     }
 
@@ -323,6 +319,31 @@ async fn blocking<T: Send + 'static>(
 fn open_dir(place: &Place) -> Result<StepDir, String> {
     StepDir::open(&place.run_dir, &place.step)
         .map_err(|e| format!("cannot open the directory of step {}: {e}", place.step))
+}
+
+/// Undoes the change a person rejected, unless an earlier step did. The undo
+/// is kept only once it is done, so one that a crash cut off runs again.
+fn undo_rejected(place: &Place, state: &RunState, tree: &StepTree<'_>) -> Result<(), String> {
+    let Some(undo_to) = &state.undo_to else {
+        return Ok(());
+    };
+    // Approving a change replaces its `Proposed`, so these are the rejected
+    // ones, of which every one but the last is undone already.
+    let rejected: BTreeSet<String> = state
+        .outcomes
+        .iter()
+        .filter(|(_, outcome)| matches!(outcome, OutcomeResult::Proposed { .. }))
+        .map(|(step, _)| step.clone())
+        .collect();
+    let undone = read_undone(&place.run_dir)
+        .map_err(|e| format!("cannot tell which changes are undone: {e}"))?;
+    if rejected.is_subset(&undone) {
+        return Ok(());
+    }
+    tree.restore(&place.branch, undo_to)
+        .map_err(|e| format!("the rejected change could not be undone: {e}"))?;
+    write_undone(&place.run_dir, &rejected)
+        .map_err(|e| format!("cannot keep that the change is undone: {e}"))
 }
 
 /// A home nothing was in. What a crash left is removed, or passed over when

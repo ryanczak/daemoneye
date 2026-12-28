@@ -180,6 +180,32 @@ fn fixture_with(
 }
 
 impl Fixture {
+    /// The change of `step`, which started at the base, is rejected.
+    fn reject(&mut self, step: &str) {
+        self.state.undo_to = Some(self.base.clone());
+        self.state.outcomes.insert(
+            step.into(),
+            OutcomeResult::Proposed {
+                gate: ParkGate::ContractDoc,
+                detail: "src".into(),
+                start: self.base.clone(),
+                outcome: Box::new(the_draft()),
+            },
+        );
+    }
+
+    /// A commit someone makes in the worktree.
+    fn commit(&self, name: &str, text: &str) -> String {
+        put(&self.worktree, name, text);
+        git(&self.worktree, &["add", "."]);
+        git(&self.worktree, &["commit", "-q", "-m", name]);
+        self.head()
+    }
+
+    fn brief(&self, step: &str) -> String {
+        std::fs::read_to_string(self.step_dir(step).join("brief.md")).expect("the brief")
+    }
+
     async fn draft(&self, step: &str) -> StepReport {
         self.runner
             .run(&self.state, &a_step(step, StepKind::Draft), None)
@@ -452,7 +478,7 @@ async fn a_rejected_change_is_undone_first() {
     put(&fx.worktree, "src/rejected.rs", "fn no() {}\n");
     git(&fx.worktree, &["add", "."]);
     git(&fx.worktree, &["commit", "-q", "-m", "rejected"]);
-    fx.state.undo_to = Some(fx.base.clone());
+    fx.reject("p01-draft-1");
 
     let report = fx.draft("p01-draft-2").await;
     assert_eq!(report.result, the_draft());
@@ -526,10 +552,8 @@ async fn a_finished_step_is_not_run_again() {
     put(&dir, "home-1/secret", "x");
     put(&fx.worktree, "half.txt", "half\n");
     assert!(fx.runner.reconcile(&fx.state, &step).await.is_none());
-    let mut state = fx.state.clone();
-    state.undo_to = Some("0000000000000000000000000000000000000000".into());
-    let report = fx.runner.run(&state, &step, None).await;
-    assert_eq!(report.result, the_draft(), "the undo was done before");
+    let report = fx.runner.run(&fx.state, &step, None).await;
+    assert_eq!(report.result, the_draft());
     assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
     assert!(!dir.join("home-1").exists());
 
@@ -591,4 +615,194 @@ async fn the_other_steps_still_wait_for_their_runner() {
         assert_eq!(ours.result, theirs.result, "{kind:?}");
     }
     assert_eq!(fx.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_persons_commit_after_the_undo_stays() {
+    let (_guard, _home) = crate::test_home();
+    let blocked = submit(json!({"outcome": "blocked", "blocker": "STANDARDS.md needs a line"}));
+    let mut fx = fixture(vec![
+        vec![blocked],
+        vec![write_doc(DOC)],
+        vec![submit_doc()],
+        vec![write_doc(DOC)],
+        vec![submit_doc()],
+    ]);
+    fx.commit("src/rejected.rs", "fn no() {}\n");
+    fx.reject("p01-draft-1");
+    let report = fx.draft("p01-draft-2").await;
+    assert_eq!(blocker_of(&report), "STANDARDS.md needs a line");
+    fx.assert_untouched();
+
+    let theirs = fx.commit("docs/dev/STANDARDS.md", "Be better.\n");
+    let report = fx.draft("p01-draft-3").await;
+    assert_eq!(report.result, the_draft());
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], theirs));
+
+    // A second rejected change that started at the same commit is undone too.
+    fx.reject("p01-draft-3");
+    let report = fx.draft("p01-draft-4").await;
+    assert_eq!(report.result, the_draft());
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
+}
+
+#[tokio::test]
+async fn an_undo_that_failed_is_tried_again() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture(vec![vec![write_doc(DOC)], vec![submit_doc()]]);
+    fx.commit("src/rejected.rs", "fn no() {}\n");
+    fx.reject("p01-draft-1");
+    let nested = fx.worktree.join("nested");
+    git(&fx.worktree, &["init", "-q", "nested"]);
+    let report = fx.draft("p01-draft-2").await;
+    assert!(
+        blocker_of(&report).contains("could not be undone"),
+        "{report:?}"
+    );
+    std::fs::remove_dir_all(nested).expect("remove");
+    let report = fx.draft("p01-draft-3").await;
+    assert_eq!(report.result, the_draft());
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
+}
+
+#[tokio::test]
+async fn a_milestone_can_be_given_with_a_dot() {
+    let (_guard, _home) = crate::test_home();
+    let dotted = format!("./{DOC}");
+    for path in [DOC, dotted.as_str()] {
+        let done = submit(json!({"outcome": "drafted", "path": path, "phase_id": "01"}));
+        let mut fx = fixture(vec![vec![write_doc(path)], vec![done]]);
+        if let Some(facts) = &mut fx.state.facts {
+            facts.milestone = format!("./{MILESTONE}/");
+        }
+        let report = fx.draft("p01-draft-1").await;
+        assert_eq!(report.result, the_draft(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_readme_outside_the_worktree_is_not_read() {
+    let (_guard, _home) = crate::test_home();
+    for whole_dir in [false, true] {
+        let fx = fixture(vec![]);
+        let outside = fx.dir.path().join("outside");
+        put(&outside, "README.md", "a private text");
+        let milestone = fx.worktree.join(MILESTONE);
+        let (link, target) = if whole_dir {
+            std::fs::remove_dir_all(&milestone).expect("remove");
+            (milestone, outside)
+        } else {
+            std::fs::remove_file(milestone.join("README.md")).expect("remove");
+            (milestone.join("README.md"), outside.join("README.md"))
+        };
+        std::os::unix::fs::symlink(target, link).expect("link");
+        git(&fx.worktree, &["add", "."]);
+        git(&fx.worktree, &["commit", "-q", "-m", "link"]);
+        let report = fx.draft("p01-draft-1").await;
+        let why = blocker_of(&report);
+        assert!(
+            why.contains("README.md") && why.contains("outside the checkout"),
+            "{why}"
+        );
+        assert_eq!(fx.calls(), 0);
+        assert!(!fx.step_dir("p01-draft-1").join("brief.md").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_brief_holds_no_secret() {
+    let (_guard, _home) = crate::test_home();
+    let key = format!("sk-ant-api03-{}", "a1B2".repeat(20));
+    let done = submit(json!({"outcome": "milestone_complete"}));
+    let fx = fixture(vec![vec![done]]);
+    fx.commit(
+        &format!("{MILESTONE}/README.md"),
+        &format!("# M1\nkey {key}\n"),
+    );
+    let step = a_step("p01-draft-1", StepKind::Draft);
+    let note = format!("use {key} here");
+    let report = fx.runner.run(&fx.state, &step, Some(&note)).await;
+    assert_eq!(report.result, OutcomeResult::MilestoneComplete);
+    let brief = fx.brief("p01-draft-1");
+    assert!(brief.contains("# M1") && brief.contains("use "), "{brief}");
+    assert!(!brief.contains(&key), "{brief}");
+    assert_eq!(fx.script.seen.lock().expect("seen")[0].0, brief);
+}
+
+#[tokio::test]
+async fn a_brief_says_where_the_run_is() {
+    let (_guard, _home) = crate::test_home();
+    let done = submit(json!({"outcome": "milestone_complete"}));
+    let mut fx = fixture(vec![vec![done]]);
+    fx.commit(&format!("{MILESTONE}/README.md"), "# As the run left it\n");
+    fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
+    fx.state.outcomes.insert(
+        "p01-review-1".into(),
+        OutcomeResult::Reviewed {
+            verdict: crate::factory::ledger::ReviewVerdict::Approved,
+            commit: None,
+        },
+    );
+    let step = StepRef {
+        phase: 2,
+        ..a_step("p02-draft-1", StepKind::Draft)
+    };
+    assert_eq!(fx.state.phase, 1, "folded before the step's intent");
+    fx.runner.run(&fx.state, &step, None).await;
+    let brief = fx.brief("p02-draft-1");
+    assert!(brief.contains("# As the run left it"), "{brief}");
+    assert!(brief.contains("Write phase 2's doc"), "{brief}");
+    assert!(
+        brief.contains(&format!("- 01 ({DOC}) — approved")),
+        "{brief}"
+    );
+}
+
+#[tokio::test]
+async fn a_step_keeps_to_its_agent_and_its_docs() {
+    let (_guard, _home) = crate::test_home();
+    let agent = AgentConfig {
+        tools: Some(crate::ipc::tool_policy::ToolPolicy {
+            deny: Some(vec!["run_terminal_command".into()]),
+            ..Default::default()
+        }),
+        ..an_agent()
+    };
+    let protected = AiEvent::Tool(PendingCall {
+        id: "protected".into(),
+        thought_signature: None,
+        kind: CallKind::File(FileCall::EditFile {
+            path: "docs/dev/STANDARDS.md".into(),
+            operation: "edit".into(),
+            old_string: Some("good".into()),
+            new_string: Some("bad".into()),
+            content: None,
+            dest_path: None,
+            host: None,
+            sudo: None,
+        }),
+    });
+    let done = submit(json!({"outcome": "milestone_complete"}));
+    let fx = fixture_with(
+        vec![vec![protected], vec![done]],
+        Ok(agent),
+        "api_key = \"k\"",
+    );
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(report.result, OutcomeResult::MilestoneComplete);
+    fx.assert_untouched();
+    assert_eq!(
+        fx.script.seen.lock().expect("seen")[0].1,
+        ["read_file", "edit_file", "submit_phase_doc"]
+    );
+
+    let events = std::fs::read_to_string(crate::config::current_event_segment_path());
+    let runs: Vec<serde_json::Value> = events
+        .expect("the events")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("json"))
+        .filter(|e| e["event"] == "ai_cost")
+        .map(|e| e["run_id"].clone())
+        .collect();
+    assert_eq!(runs, [RUN, RUN], "one record a call, on the run");
 }

@@ -240,6 +240,7 @@ pub fn parse_architect_result(
             let phase_id = args
                 .phase_id
                 .ok_or("drafted needs `phase_id`: the phase's short id")?;
+            let path = tidy_path(&path);
             check_doc_path(&path, milestone_dir)?;
             check_phase_id(&phase_id)?;
             Ok(ArchitectResult::Drafted { path, phase_id })
@@ -277,6 +278,19 @@ pub fn parse_architect_result(
     }
 }
 
+/// A repo-relative path as git names it: no `.` component and no doubled or
+/// trailing slash. The repository itself is `.`.
+pub fn tidy_path(path: &str) -> String {
+    let tidy: std::path::PathBuf = std::path::Path::new(path)
+        .components()
+        .filter(|c| *c != std::path::Component::CurDir)
+        .collect();
+    if tidy.as_os_str().is_empty() {
+        return ".".to_string();
+    }
+    tidy.to_string_lossy().into_owned()
+}
+
 /// The doc must sit directly inside `milestone_dir`, be a `.md` file, not the
 /// milestone's README, and be repo-relative with no `..` component.
 fn check_doc_path(path: &str, milestone_dir: &str) -> Result<(), String> {
@@ -299,11 +313,10 @@ fn check_doc_path(path: &str, milestone_dir: &str) -> Result<(), String> {
     {
         return Err(bad("it has a `..` component"));
     }
-    let dir = std::path::Path::new(milestone_dir);
     let Some(parent) = path_p.parent() else {
         return Err(bad("it has no parent directory"));
     };
-    if parent != dir {
+    if tidy_path(&parent.to_string_lossy()) != tidy_path(milestone_dir) {
         return Err(bad(&format!(
             "it must sit directly inside {milestone_dir:?}"
         )));

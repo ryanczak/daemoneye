@@ -375,6 +375,19 @@ async fn an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not() {
 }
 
 #[tokio::test]
+async fn a_milestone_is_kept_as_git_names_it() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let run = run_of(&start(&fx.state, &repo, "./milestones//M1/").expect("start"));
+    let records =
+        crate::factory::read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
+    let state = crate::factory::state::fold(&records).expect("fold");
+    assert_eq!(state.facts.expect("facts").milestone, "milestones/M1");
+}
+
+#[tokio::test]
 async fn a_milestone_name_holds_one_line() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(1, Arc::new(ParkingRunner::default()));

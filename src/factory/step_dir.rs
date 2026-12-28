@@ -3,6 +3,7 @@
 //! the step started from, the step's result record, and the dropped-work
 //! patches [`restore`](super::step_git::StepTree::restore) writes.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -99,6 +100,18 @@ impl StepDir {
     pub fn drop_patch_path(&self, n: usize) -> PathBuf {
         self.path.join(format!("dropped-{n}.patch"))
     }
+}
+
+/// The rejected changes of a run that are undone, by the step that made each.
+/// A change is undone once, so what a person commits afterwards stays.
+pub fn read_undone(run_dir: &Path) -> io::Result<BTreeSet<String>> {
+    Ok(read_json(&run_dir.join("undone.json"))?.unwrap_or_default())
+}
+
+/// Writes `undone.json`, which [`read_undone`] reads.
+pub fn write_undone(run_dir: &Path, steps: &BTreeSet<String>) -> io::Result<()> {
+    let bytes = serde_json::to_vec(steps).map_err(io::Error::other)?;
+    write_atomic(run_dir, "undone.json", &bytes)
 }
 
 fn set_private(path: &Path) -> io::Result<()> {
