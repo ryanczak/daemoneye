@@ -36,6 +36,6 @@ The phase doc asks for `restore(branch, undo_to)` whenever `undo_to` is set and 
 
 ## Definition of done
 
-- [ ] `a_persons_commit_after_the_undo_stays` in `src/daemon/factory/role_runner_tests.rs` passes: after a reject, a draft that undoes the change and parks, and a commit by a person, the next draft starts from the person's commit. It fails on `fa32bc9c`.
-- [ ] `a_rejected_change_is_undone_first` and `a_finished_step_is_not_run_again` still pass.
-- [ ] The phase doc's sentence on the undo says when it is not done again.
+- [x] `a_persons_commit_after_the_undo_stays` in `src/daemon/factory/role_runner_tests.rs` passes: after a reject, a draft that undoes the change and parks, and a commit by a person, the next draft starts from the person's commit. It fails on `fa32bc9c`.
+- [x] `a_rejected_change_is_undone_first` and `a_finished_step_is_not_run_again` still pass.
+- [x] The phase doc's sentence on the undo says when it is not done again.

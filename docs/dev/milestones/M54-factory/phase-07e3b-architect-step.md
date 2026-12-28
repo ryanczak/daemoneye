@@ -1,7 +1,7 @@
 # Phase 07e3b: the architect's step in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07e3a
 **Estimated diff:** ~800 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -259,3 +259,18 @@ done (`an_undo_that_failed_is_tried_again`), the README and the note unmasked
 ```
 test result: ok. 5411 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 341.20s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07e3b-1 to bug-07e3b-5). The executor's run stalled with no edit and the architect took the phase over, the fixes included. This second review filed none.
+- **Executor:** GLM-5.3-Flash; finished by Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5411 passed; 0 failed; 10 ignored`), every criterion above and every bug's definition of done. No test wrote to the real `~/.daemoneye`.
+- **Probes, in a scratch worktree:** each case of the first review again, on the new code. Through `drive`: two rejected changes, each followed by a person's commit, and both commits stay; a reject and an approval with cost-cap parks between them; a reject at the cap's own park. With the run's state extended by hand: a rejected change of a later phase. A crash at each point of the undo, and a torn `undone.json`, which parks and names the file. A README that is a pipe or over 8 MiB parks. Ten odd submitted paths are all refused as they should be.
+- **Scope deviations:** none beyond those the Update Log names.
+- **Notes, none blocking. 07e3c should take the first:**
+  1. **No test holds the filter in `undo_rejected`.** With every outcome counted, not only the `Proposed` ones, all 232 tests of `factory::` stay green, and bug-07e3b-3 is back: the park of the step that did the undo makes the next step undo again, and the person's commit is lost. `a_persons_commit_after_the_undo_stays` misses it because its state never gets that park. The code is right; the test should add the parked outcome, or go through `drive`.
+  2. A torn `undone.json` parks each draft until a person removes the file, and removing it does the undo once more. The write is atomic, so this takes a damaged disk. No test holds the park.
+  3. A README over 8 MiB parks with `read_file`'s advice to use `run_terminal_command`, which says nothing to a person.
+  4. A step that commits a file outside the docs and removes it again is not proposed. 07e3c takes this.
+- **Calibration:** a test that builds a run's state by hand can leave out what the driver would have recorded. A rule over several steps wants one test through `drive`.

@@ -32,4 +32,4 @@ Phase doc, § Ending it: a doc that is among the changed paths is `Drafted`. A m
 
 ## Definition of done
 
-- [ ] `a_milestone_can_be_given_with_a_dot` in `src/daemon/factory/role_runner_tests.rs` passes: with `./docs/dev/milestones/M1` as `start` hands it to a run, a written and submitted doc is `Drafted`. It fails on `fa32bc9c`.
+- [x] `a_milestone_can_be_given_with_a_dot` in `src/daemon/factory/role_runner_tests.rs` passes: with `./docs/dev/milestones/M1` as `start` hands it to a run, a written and submitted doc is `Drafted`. It fails on `fa32bc9c`.

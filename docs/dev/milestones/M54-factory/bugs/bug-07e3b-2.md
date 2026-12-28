@@ -27,5 +27,5 @@ The driver's own read has none of the checks that the role's read has.
 
 ## Definition of done
 
-- [ ] `a_readme_outside_the_worktree_is_not_read` in `src/daemon/factory/role_runner_tests.rs` passes: with the README a link to a file outside, and with the milestone directory a link to one outside, the draft parks on `Blocker` naming the README, the client is never called, and no `brief.md` holds the outside text. It fails on `fa32bc9c`.
-- [ ] The read has a size limit, and what is not a regular file is refused before it is opened.
+- [x] `a_readme_outside_the_worktree_is_not_read` in `src/daemon/factory/role_runner_tests.rs` passes: with the README a link to a file outside, and with the milestone directory a link to one outside, the draft parks on `Blocker` naming the README, the client is never called, and no `brief.md` holds the outside text. It fails on `fa32bc9c`.
+- [x] The read has a size limit, and what is not a regular file is refused before it is opened.

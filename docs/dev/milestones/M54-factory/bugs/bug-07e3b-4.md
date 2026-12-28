@@ -20,4 +20,4 @@ The step's own `read_file` of that README gives the masked text, so the brief sh
 
 ## Definition of done
 
-- [ ] `a_brief_holds_no_secret` in `src/daemon/factory/role_runner_tests.rs` passes: with a key in the README and in the note, neither the text the client got nor `brief.md` holds it. It fails on `fa32bc9c`.
+- [x] `a_brief_holds_no_secret` in `src/daemon/factory/role_runner_tests.rs` passes: with a key in the README and in the note, neither the text the client got nor `brief.md` holds it. It fails on `fa32bc9c`.
