@@ -37,10 +37,10 @@ git history, branches or the index, and do not create tags.
 
 `run_terminal_command` runs one command in the checkout and waits until it
 exits. `shell` and any other `host` are refused. Do not use `sudo`: nobody can
-type a password. The environment is cleared and `HOME` is an empty directory
-made for this step. Toolchain directories such as `CARGO_HOME` may still be the
-person's own: build and test with them, but never publish, log in, or install a
-tool.
+type a password. The environment is cleared and `HOME` is a directory made for
+this step, not the person's. Download caches and toolchains are shared with the
+person, and no registry login is set up: build and test with them, but never
+publish, log in, or install a tool.
 
 That is not a sandbox. A command may be running on a person's machine, as that
 person, with the network open. Fetching what the build needs is fine. Do not

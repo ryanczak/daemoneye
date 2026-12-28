@@ -281,6 +281,14 @@ pub fn parse_architect_result(
 /// milestone's README, and be repo-relative with no `..` component.
 fn check_doc_path(path: &str, milestone_dir: &str) -> Result<(), String> {
     let bad = |why: &str| format!("bad `path` {path:?}: {why}");
+    // The path stands outside every quoted block in the next brief, so it must
+    // not be able to start a line of its own.
+    if path
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(bad("it holds a line break or another control character"));
+    }
     let path_p = std::path::Path::new(path);
     if path_p.is_absolute() {
         return Err(bad("it is absolute; give a repo-relative path"));
@@ -324,45 +332,48 @@ fn check_phase_id(phase_id: &str) -> Result<(), String> {
     }
 }
 
+/// Check a submitted `blocked` review: why it cannot be done, and nothing
+/// that belongs to a review that was.
+fn parse_blocked_review(args: ReviewerArgs) -> Result<ReviewerResult, String> {
+    let blocker = args.blocker.unwrap_or_default();
+    if blocker.trim().is_empty() {
+        return Err("a `blocked` verdict needs a non-empty `blocker`".into());
+    }
+    if args.findings.is_some_and(|f| !f.is_empty()) {
+        return Err(
+            "a `blocked` verdict carries no `findings`: a doubt about the work is a finding, \
+             not a block"
+                .into(),
+        );
+    }
+    if args.checks_run.is_some_and(|c| !c.is_empty()) {
+        return Err("a `blocked` verdict carries no `checks_run`".into());
+    }
+    Ok(ReviewerResult::Blocked { blocker })
+}
+
 /// Check a submitted review result against the schema rules.
 pub fn parse_review_result(args: &serde_json::Value) -> Result<ReviewerResult, String> {
     let args: ReviewerArgs =
         serde_json::from_value(args.clone()).map_err(|e| format!("invalid result: {e}"))?;
     let verdict = match args.verdict.as_str() {
-        "approved" => Some(ReviewVerdict::Approved),
-        "bounced" => Some(ReviewVerdict::Bounced),
-        "blocked" => None,
+        "approved" => ReviewVerdict::Approved,
+        "bounced" => ReviewVerdict::Bounced,
+        "blocked" => return parse_blocked_review(args),
         other => {
             return Err(format!(
                 "unknown `verdict` {other:?}: expected \"approved\", \"bounced\" or \"blocked\""
             ));
         }
     };
-    if verdict.is_none() {
-        let Some(blocker) = args.blocker.as_deref() else {
-            return Err("a `blocked` verdict needs a non-empty `blocker`".into());
-        };
-        if blocker.trim().is_empty() {
-            return Err("`blocker` must not be empty".into());
-        }
-        if args.findings.as_ref().is_some_and(|f| !f.is_empty()) {
-            return Err("a `blocked` verdict carries no `findings`: a doubt about the work is a finding, not a block".into());
-        }
-        if args.checks_run.as_ref().is_some_and(|c| !c.is_empty()) {
-            return Err("a `blocked` verdict carries no `checks_run`".into());
-        }
-        return Ok(ReviewerResult::Blocked {
-            blocker: blocker.to_string(),
-        });
-    }
-    let verdict = verdict.expect("a verdict the match above kept");
     let Some(summary) = args.summary.as_deref() else {
         return Err("`summary` is required".into());
     };
     if summary.trim().is_empty() {
         return Err("`summary` must not be empty".into());
     }
-    if args.blocker.is_some() {
+    // An empty one is a model filling in every field, not a blocker.
+    if args.blocker.is_some_and(|b| !b.trim().is_empty()) {
         return Err("an `approved` or `bounced` verdict carries no `blocker`".into());
     }
     let Some(findings) = args.findings else {

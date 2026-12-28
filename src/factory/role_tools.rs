@@ -521,6 +521,7 @@ impl HostTools {
         command.envs(gate_env(
             &self.base_env,
             &self.home,
+            &self.root,
             &[
                 ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
                 ("GIT_SSH_COMMAND".to_string(), "false".to_string()),

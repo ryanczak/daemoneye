@@ -149,7 +149,7 @@ fn run_all(
     steps.push(("lint".to_string(), config.lint.clone()));
     steps.push(("test".to_string(), config.test.clone()));
 
-    let env = gate_env(&opts.base_env, home, &opts.extra_env);
+    let env = gate_env(&opts.base_env, home, checkout, &opts.extra_env);
     let mut gates = Vec::new();
     let mut passed = true;
     for (index, (name, command)) in steps.iter().enumerate() {
@@ -228,18 +228,64 @@ fn run_one(
 }
 
 /// The real cargo directory a base environment points at: its `CARGO_HOME`,
-/// else `.cargo` under its `HOME`, and only when that directory exists.
+/// else `.cargo` under its `HOME`, and only when that directory exists. A
+/// relative path is not taken: the links to it would resolve elsewhere.
 fn real_cargo_home(base: &[(String, String)]) -> Option<PathBuf> {
     let get = |name: &str| base.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
     if let Some(home) = get("CARGO_HOME") {
         let path = PathBuf::from(&home);
-        if path.is_dir() {
+        if path.is_absolute() && path.is_dir() {
             return Some(path);
         }
     }
-    let home = get("HOME")?;
-    let path = Path::new(&home).join(".cargo");
-    if path.is_dir() { Some(path) } else { None }
+    let path = Path::new(&get("HOME")?).join(".cargo");
+    (path.is_absolute() && path.is_dir()).then_some(path)
+}
+
+/// The settings that keep every registry login out of a command run in
+/// `cwd`. Cargo reads `.cargo/config.toml` from `cwd` and each directory
+/// above it, whatever `CARGO_HOME` says, so a checkout under the person's
+/// home still finds theirs. For crates.io and each registry those files name,
+/// the token is set empty and the provider to the one that only reads the
+/// token. The files' other settings still apply.
+fn no_registry_login(cwd: &Path) -> Vec<(String, String)> {
+    let mut prefixes = std::collections::BTreeSet::from(["CARGO_REGISTRY".to_string()]);
+    // Cargo walks up from the real path, not from a symlink to it.
+    let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    for dir in real.ancestors() {
+        for file in [".cargo/config.toml", ".cargo/config"] {
+            let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
+                continue;
+            };
+            let Ok(config) = text.parse::<toml::Table>() else {
+                continue;
+            };
+            let Some(registries) = config.get("registries").and_then(|r| r.as_table()) else {
+                continue;
+            };
+            for name in registries.keys() {
+                if name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    let name = name.to_ascii_uppercase().replace('-', "_");
+                    prefixes.insert(format!("CARGO_REGISTRIES_{name}"));
+                }
+            }
+        }
+    }
+    prefixes
+        .into_iter()
+        .flat_map(|prefix| {
+            [
+                (format!("{prefix}_TOKEN"), String::new()),
+                (
+                    format!("{prefix}_CREDENTIAL_PROVIDER"),
+                    "cargo:token".to_string(),
+                ),
+            ]
+        })
+        .collect()
 }
 
 /// The names of the real cargo home a step's own shares: the two cache
@@ -287,11 +333,13 @@ fn tail_lines(text: &str, lines: usize) -> String {
 }
 
 /// The command environment: the pass-through names from the base, the
-/// throwaway `HOME`, the toolchain caches, the step's own cargo home, and
-/// the extras. `home` must be a directory `make_step_home` made.
+/// throwaway `HOME`, the toolchain caches, the step's own cargo home, no
+/// registry login, and the extras. `home` must be a directory
+/// `make_step_home` made; `cwd` is where the command runs.
 pub(crate) fn gate_env(
     base: &[(String, String)],
     home: &Path,
+    cwd: &Path,
     extra: &[(String, String)],
 ) -> Vec<(String, String)> {
     let get = |name: &str| base.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
@@ -328,6 +376,7 @@ pub(crate) fn gate_env(
             home.join(".cargo").to_string_lossy().into_owned(),
         ));
     }
+    env.extend(no_registry_login(cwd));
     for (k, v) in extra {
         env.retain(|(name, _)| name != k);
         env.push((k.clone(), v.clone()));

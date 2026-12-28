@@ -253,7 +253,8 @@ fn a_step_home_shares_the_caches_and_no_login() {
         &not_real_home,
         // Record the listing and the marker to a file outside the checkout.
         &format!(
-            "(ls -A \"$CARGO_HOME\"; cat \"$CARGO_HOME/registry/marker\") > {}; \
+            "(echo \"$CARGO_HOME\"; ls -A \"$CARGO_HOME\"; \
+             cat \"$CARGO_HOME/registry/marker\") > {}; \
              touch \"$CARGO_HOME/registry/new\"",
             report_path.display()
         ),
@@ -276,8 +277,13 @@ fn a_step_home_shares_the_caches_and_no_login() {
     // names live on in the real cargo home the links pointed at.
     let step_cargo = fake.home.join(".cargo");
     let text = std::fs::read_to_string(&report_path).expect("the gate's report");
-    let mut listed: Vec<String> = text
-        .lines()
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(&*work.path().join("home/.cargo").to_string_lossy()),
+        "CARGO_HOME is the step's own"
+    );
+    let mut listed: Vec<String> = lines
         .take_while(|line| *line != "the marker")
         .map(|l| l.to_string())
         .collect();
@@ -352,7 +358,7 @@ fn no_cargo_home_without_a_real_one() {
         !home.join(".cargo").exists(),
         "no real cargo home, no .cargo in the step home"
     );
-    let env = super::gate_env(&base, &home, &[]);
+    let env = super::gate_env(&base, &home, work.path(), &[]);
     assert!(
         !env.iter().any(|(k, _)| k == "CARGO_HOME"),
         "no real cargo home, no CARGO_HOME: {env:?}"
@@ -377,7 +383,7 @@ fn no_cargo_home_without_a_real_one() {
         Some(format!("{}/registry", other.path().display())),
         "the base CARGO_HOME is the one linked"
     );
-    let env = super::gate_env(&with_cargo, &home2, &[]);
+    let env = super::gate_env(&with_cargo, &home2, work.path(), &[]);
     let cargo_home = env
         .iter()
         .find(|(k, _)| k == "CARGO_HOME")
@@ -404,7 +410,7 @@ fn no_cargo_home_without_a_real_one() {
     let home3 = work.path().join("home3");
     make_step_home(&home3, &no_git_base).expect("make_step_home without git");
     assert!(
-        !home3.join(".cargo/git").exists(),
+        home3.join(".cargo/git").symlink_metadata().is_err(),
         "no git directory, no git link"
     );
     for name in [".package-cache", ".package-cache-mutate", ".global-cache"] {
@@ -414,12 +420,156 @@ fn no_cargo_home_without_a_real_one() {
         );
     }
 
+    // A relative CARGO_HOME, though it names a directory here, is not taken:
+    // its links would resolve from the step's own `.cargo`.
+    let relative: Vec<(String, String)> = base
+        .iter()
+        .cloned()
+        .chain([("CARGO_HOME".to_string(), "src".to_string())])
+        .collect();
+    assert!(
+        std::path::Path::new("src").is_dir(),
+        "the tests run in the crate"
+    );
+    let home4 = work.path().join("home4");
+    make_step_home(&home4, &relative).expect("make_step_home, relative");
+    assert!(
+        home4.join(".cargo").symlink_metadata().is_err(),
+        "a relative CARGO_HOME is no cargo home"
+    );
+
     // A second make_step_home on the same home succeeds.
     make_step_home(&home3, &no_git_base).expect("a second make_step_home");
     for name in [".package-cache", ".package-cache-mutate", ".global-cache"] {
         assert!(
             home3.join(".cargo").join(name).symlink_metadata().is_ok(),
             "{name} still linked after the second call"
+        );
+    }
+}
+
+/// A loopback sparse registry that records each request's path and its
+/// `Authorization` header.
+fn loopback_registry() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut head = Vec::new();
+            for line in BufReader::new(&stream).lines() {
+                match line {
+                    Ok(l) if !l.is_empty() => head.push(l),
+                    _ => break,
+                }
+            }
+            let path = head.first().cloned().unwrap_or_default();
+            let auth = head
+                .iter()
+                .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                .cloned()
+                .unwrap_or_default();
+            let body = if path.contains("config.json") {
+                format!(r#"{{"dl":"http://127.0.0.1:{port}/dl","api":"http://127.0.0.1:{port}"}}"#)
+            } else {
+                r#"{"users":[]}"#.to_string()
+            };
+            log.lock().expect("log").push(format!("{path} {auth}"));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn a_checkout_under_the_persons_home_gets_no_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let (port, seen) = loopback_registry();
+    let person = tempfile::tempdir().expect("person's home");
+    let checkout = person.path().join("src/factory/run");
+    std::fs::create_dir_all(checkout.join("src")).expect("checkout");
+    std::fs::write(checkout.join("src/main.rs"), "fn main() {}\n").expect("main.rs");
+    std::fs::write(
+        checkout.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .expect("Cargo.toml");
+    let cargo_dir = person.path().join(".cargo");
+    std::fs::create_dir_all(cargo_dir.join("registry")).expect(".cargo");
+    let helper = person.path().join("helper");
+    std::fs::write(&helper, "#!/bin/sh\necho HELPER-SECRET\n").expect("helper");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::write(
+        cargo_dir.join("config.toml"),
+        format!(
+            "[registry]\ntoken = \"CRATES-SECRET\"\n\
+             [registries.with-token]\nindex = \"sparse+http://127.0.0.1:{port}/a/\"\n\
+             token = \"FILE-SECRET\"\n\
+             [registries.with_helper]\nindex = \"sparse+http://127.0.0.1:{port}/b/\"\n\
+             credential-provider = [\"cargo:token-from-stdout\", \"{}\"]\n",
+            helper.display()
+        ),
+    )
+    .expect("config.toml");
+
+    let base = vec![
+        ("PATH".to_string(), std::env::var("PATH").expect("PATH")),
+        (
+            "HOME".to_string(),
+            person.path().to_string_lossy().into_owned(),
+        ),
+    ];
+    let work = tempfile::tempdir().expect("work");
+    let home = work.path().join("home");
+    make_step_home(&home, &base).expect("make_step_home");
+    let env = super::gate_env(&base, &home, &checkout, &[]);
+    // The toolchain's own cargo, so no rustup looks for a home.
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let sent = |env: &[(String, String)], registry: &str| {
+        seen.lock().expect("log").clear();
+        let out = std::process::Command::new(&cargo)
+            .args(["owner", "--list", "p", "--registry", registry])
+            .current_dir(&checkout)
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .output()
+            .expect("cargo runs");
+        let requests = seen.lock().expect("log").join("\n");
+        (requests, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+
+    // The control: without the step's registry settings, both secrets go out.
+    let open: Vec<(String, String)> = env
+        .iter()
+        .filter(|(k, _)| !k.starts_with("CARGO_REGISTR"))
+        .cloned()
+        .collect();
+    for (registry, secret) in [
+        ("with-token", "FILE-SECRET"),
+        ("with_helper", "HELPER-SECRET"),
+    ] {
+        let (requests, err) = sent(&open, registry);
+        assert!(
+            requests.contains(secret),
+            "control: {registry} sends its secret: {requests} / {err}"
+        );
+        let (requests, err) = sent(&env, registry);
+        assert!(
+            !requests.contains("SECRET") && err.contains("non-empty token"),
+            "{registry} sends no secret from a step: {requests} / {err}"
+        );
+    }
+    for name in ["CARGO_REGISTRY_TOKEN", "CARGO_REGISTRIES_WITH_TOKEN_TOKEN"] {
+        assert!(
+            env.contains(&(name.to_string(), String::new())),
+            "{name} is set empty: {env:?}"
         );
     }
 }
