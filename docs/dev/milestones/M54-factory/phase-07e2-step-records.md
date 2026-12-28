@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -225,3 +225,133 @@ src/factory/step_git.rs` prints 2; the panic-grep over the three new modules
 prints nothing; `git diff 7c6b43f8 -- tests Cargo.toml src/daemon
 src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` is
 empty.
+
+### Update — 2026-12-28 08:25 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Built the three new modules of phase 07e2: `src/factory/step_dir.rs` (the step's directory with atomic `brief.md`/`start.json`/`result.json` writes, `None` on a missing file, errors naming the path on a damaged one, mode 0700, `[a-z0-9-]` id validation, and `dropped-<n>.patch` numbering), `src/factory/step_git.rs` (`begin_step` refusing a dirty tree or a moved/detached HEAD, `restore_step` writing the whole difference as a binary patch before resetting, `commit_step` refusing a non-ancestor start and running no hook, `changed_files` ignoring untracked files — every git call bounded at 120 s with the hooks/fsmonitor/gpgsign `-c` settings and `GIT_TERMINAL_PROMPT=0`), and `src/factory/step_outcome.rs` (the full `StepEnd` → `OutcomeResult` table, every park detail masked, control-stripped and cut to 2,000 bytes on a character boundary). The small items the architect had already committed (registry names, cap resume) were left untouched. All four gates pass (`cargo test`: 5,323 lib tests plus all integration suites, zero failures), all acceptance greps verified, the four evidence mutations were run, captured by redirect, and restored, and the end-to-end verification entry is in the phase doc's Update Log. One commit, working tree clean.
+
+**Notes for review:** three adaptations worth knowing. (1) The no-hook test needed `core.hooksPath=.githooks` set in the test repo's own config — the spec's hooks only run if git is pointed at them; with that, the mutation of the hooks setting genuinely fails the test. (2) The spec's "git apply brings it back" for the deleted file reads as the *dropped state* coming back in a checkout of `start` — a deletion is reproduced as a deletion, so the test asserts the deleted file is absent in the checkout; if the intent was that the file itself returns, that's a spec ambiguity to resolve in review. (3) `step_outcome` maps blocked architect/review results through the masking path explicitly (the upstream `architect_outcome`/`review_outcome` do not mask), so `Masked…` detail applies uniformly; `DailyCap` maps to the `Quota` gate as the table's "resumes by itself" row implies — the spec's table omits that row, and I took the self-resuming gate as the intent.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+est http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test route_constraints_judge_the_first_call ... ok
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (1300681): No such process
+kill: (-1301353): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M54-factory/phase-07e2-step-records.md` — +67 -0
+- `src/factory/mod.rs` — +3 -0
+- `src/factory/step_dir.rs` — +143 -0
+- `src/factory/step_dir_tests.rs` — +119 -0
+- `src/factory/step_git.rs` — +237 -0
+- `src/factory/step_git_tests.rs` — +418 -0
+- `src/factory/step_outcome.rs` — +73 -0
+- `src/factory/step_outcome_tests.rs` — +183 -0
+
+**Commit:** 0d40639e43b19790235fd89361ff6a23aae34b17
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
