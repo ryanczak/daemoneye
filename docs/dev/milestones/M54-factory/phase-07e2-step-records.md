@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced again: bug-07e2-10 to bug-07e2-16)
+**Status:** review (the fixes of bug-07e2-10 to bug-07e2-16, taken over by the architect)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -31,20 +31,25 @@ Each step has `<run dir>/steps/<step id>/`, outside the repository, mode 0700.
 The operations:
 
 - `begin(branch) -> Result<String, String>` returns the commit the step starts from.
-  - The first time: `HEAD` must be on `branch` and the files must equal it (an untracked file counts, an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
+  - The first time: `HEAD` must be on `branch`, and the files and the index must equal it (an untracked file counts, an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
   - When `start.json` is already there, the step was cut off by a crash: `restore` to that commit.
-- `restore(branch, start) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Files that `start` ignores stay, since they are build caches.
-  - Nothing is lost. Each state that differs from `start` is first written as a `dropped-<n>.patch`, with `<n>` the first free number from 1: the files, then the branch's commit and `HEAD`'s when they hold something else, then what only the step's own ignore rules hid. Each patch applies on its own with `git apply` in a checkout of `start`, and is checked to give exactly that state before anything is reset. A deleted file is absent again.
-  - If a patch cannot be written, nothing is reset.
-  - It also clears the locks and the half-done merge or rebase of a step that was cut off, and puts a changed `.git` file right.
-- `commit(branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch`, `start` is not an ancestor of it, or a merge or pick is unfinished. The author is the person's own git identity; without one, the error is git's.
+- `restore(branch, start) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Files that `start` ignores stay, since they are build caches, unless one stands where `start` has a file.
+  - **Only the ignore files of `start` count** (with the person's own and `info/exclude` as the step began), not those the step wrote or changed. A cache that ignores itself (`venv/`, `.pytest_cache/`) and that `start` does not ignore goes into the patch and is removed: a source file hidden the same way would otherwise be built by the step that runs again. `src/factory/ignore_rules.rs` reads each `.gitignore` of `start` as if it stood at the top.
+  - Nothing is lost. Each state that differs from `start` is first written as a `dropped-<n>.patch`, with `<n>` the first free number from 1: the files, with all that is in the way of one of `start`'s, then the branch's commit and `HEAD`'s when they hold something else. Each patch applies on its own with `git apply` in a checkout of `start`, and is checked to give exactly that state before anything is reset. A deleted file is absent again.
+  - If a patch cannot be written, nothing is reset, and the error says so. A file that cannot be put back after the patches are written is an error that names it and the step's directory.
+  - It also clears the locks and the half-done merge, rebase or bisect of a step that was cut off, and puts a changed `.git` file right, never through a link. It does not put the repository's config back.
+- `commit(branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch`, `start` is not an ancestor of it, or a merge, pick or rebase is unfinished. The author is the person's own git identity; without one, the error is git's.
 - `changed_files(start) -> Result<Vec<String>, String>` gives the tracked files that differ from `start`: in `HEAD`, in the index or in the tree. Untracked files are left out: a reviewer's build may leave some. A rename counts as both names, and each name is the one on disk.
 
 **A git repository inside the worktree** (a clone, a worktree, a filled submodule): `begin`, `restore` and `commit` refuse, name it, and change nothing. A tree holds only its commit id, so its files cannot be kept with the run's. A submodule nobody filled is no obstacle. One under an ignored directory is left alone.
 
 **Filters**: none runs. A repository that stores files through one (Git LFS) is refused at `begin` with a message that says so.
 
-**Known limits.** Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean.
+**Line endings**: only the `.gitattributes` files of the repository count. A checkout made under `core.autocrlf` or an attributes file outside the repository is refused at `begin`, and the message names the setting.
+
+**Safeguards no test holds**, since nothing was found that gets past the rest without them: `core.fsmonitor=false`, `commit.gpgsign=false`, `GIT_NO_REPLACE_OBJECTS`, and the empty global config and attributes file of the driver's directory.
+
+**Known limits.** Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean. A pipe, or a directory the daemon may not read, is not seen. `commit` goes by the ignore files as they are, so what the step hides is not in the commit.
 
 ### From a step's end to an outcome (`src/factory/step_outcome.rs`, new)
 
@@ -147,13 +152,13 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [x] bug-07e2-7: `grep -cE 'fn (a_restore_never_leaves_the_worktree|a_step_commit_is_not_misled_by_a_tag)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
 - [x] bug-07e2-8: `grep -cE 'fn (a_hidden_untracked_file_stops_a_step|flagged_files_are_seen)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
 - [x] bug-07e2-9: `grep -cE 'fn (architect|reviewer)_blocked' src/factory/step_outcome.rs` prints 0 (2 at the bounce), and `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
-- [ ] bug-07e2-10: `grep -cE 'fn (a_restore_keeps_an_ignored_file_in_the_way)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-11: `grep -cE 'fn (a_restore_sees_past_the_steps_own_ignore_files)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles in § The step's git whether a self-ignored cache may stay.
-- [ ] bug-07e2-12: `grep -cE 'fn (a_restore_cut_off_in_the_patch_check_runs_again)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-13: `grep -cE 'fn (a_step_works_with_the_reftable_format)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or, by a settled rule, `begin` refuses the format.
-- [ ] bug-07e2-14: `grep -cE 'fn (a_restore_replaces_a_linked_git_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-15: `grep -cE 'fn (a_line_ending_setting_does_not_stop_a_step_unexplained)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git.
-- [ ] bug-07e2-16: `grep -c 'restore_step' src/factory/step_dir.rs` prints 0 (1 at the bounce), and `grep -c '^### Update .*(second bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
+- [x] bug-07e2-10: `grep -cE 'fn (a_restore_keeps_an_ignored_file_in_the_way)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-11: `grep -cE 'fn (a_restore_sees_past_the_steps_own_ignore_files)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles in § The step's git whether a self-ignored cache may stay.
+- [x] bug-07e2-12: `grep -cE 'fn (a_restore_cut_off_in_the_patch_check_runs_again)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-13: `grep -cE 'fn (a_step_works_with_the_reftable_format)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or, by a settled rule, `begin` refuses the format.
+- [x] bug-07e2-14: `grep -cE 'fn (a_restore_replaces_a_linked_git_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-15: `grep -cE 'fn (a_line_ending_setting_does_not_stop_a_step_unexplained)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git.
+- [x] bug-07e2-16: `grep -c 'restore_step' src/factory/step_dir.rs` prints 0 (1 at the bounce), and `grep -c '^### Update .*(second bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
 
 ## Out of scope
 
@@ -520,4 +525,113 @@ cargo build                                                 exit 0
 cargo clippy --all-targets --all-features -- -D warnings    exit 0
 cargo test                                                  exit 0
 test result: ok. 5343 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 279.00s
+```
+
+### Update — 2026-12-28 (second bounce verification)
+
+Taken over by the architect and fixed in `09d747b1`. `restore` now takes one picture of everything it would remove or replace, by the ignore rules of `start`, so the repeated rounds are gone.
+
+The new tests against `6bd77c2e`:
+
+```
+test factory::step_git::tests::a_line_ending_setting_does_not_stop_a_step_unexplained ... FAILED
+test factory::step_git::tests::a_restore_cut_off_in_the_patch_check_runs_again ... FAILED
+test factory::step_git::tests::a_restore_ends_a_bisect ... FAILED
+test factory::step_git::tests::a_staged_change_stops_a_step ... FAILED
+test factory::step_git::tests::a_restore_goes_by_the_ignore_rules_of_start ... FAILED
+test factory::step_git::tests::a_restore_keeps_an_ignored_file_in_the_way ... FAILED
+test factory::step_git::tests::a_restore_sees_past_the_steps_own_ignore_files ... FAILED
+test factory::step_git::tests::a_restore_replaces_a_linked_git_file ... FAILED
+test factory::step_git::tests::a_step_works_with_the_reftable_format ... FAILED
+test result: FAILED. 28 passed; 9 failed; 0 ignored; 0 measured; 5328 filtered out; finished in 4.18s
+```
+
+Mutations, each restored afterwards. The last two passed at first; the tests were made stricter and they were run again:
+
+```
+.git file not written again
+thread 'factory::step_git::tests::a_restore_replaces_a_linked_git_file' (1817766) panicked at src/factory/step_git_tests.rs:1229:9:
+thread 'factory::step_git::tests::a_restore_never_leaves_the_worktree' (1816799) panicked at src/factory/step_git_tests.rs:878:13:
+test result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.41s
+
+HEAD's commit not saved
+thread 'factory::step_git::tests::a_restore_keeps_a_commit_only_head_has' (1827298) panicked at src/factory/step_git_tests.rs:1269:5:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.30s
+
+person's ignore file not passed on
+thread 'factory::step_git::tests::the_persons_own_ignore_file_counts' (1844807) panicked at src/factory/step_git_tests.rs:1298:24:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.42s
+
+object format not written
+thread 'factory::step_git::tests::a_step_works_in_a_sha256_repository' (1852021) panicked at src/factory/step_git_tests.rs:1186:53:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.39s
+
+files in the way not looked for
+thread 'factory::step_git::tests::a_restore_keeps_an_ignored_file_in_the_way' (1859115) panicked at src/factory/step_git_tests.rs:1101:9:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.42s
+
+the step's own ignore files used
+thread 'factory::step_git::tests::a_restore_keeps_what_new_ignore_rules_hide' (1880070) panicked at src/factory/step_git_tests.rs:559:55:
+thread 'factory::step_git::tests::a_restore_goes_by_the_ignore_rules_of_start' (1880057) panicked at src/factory/step_git_tests.rs:1163:5:
+thread 'factory::step_git::tests::a_restore_keeps_an_ignored_file_in_the_way' (1880066) panicked at src/factory/step_git_tests.rs:1101:9:
+thread 'factory::step_git::tests::a_restore_sees_past_the_steps_own_ignore_files' (1881072) panicked at src/factory/step_git_tests.rs:1138:55:
+test result: FAILED. 34 passed; 4 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 4.89s
+
+ignore rules of start left out
+thread 'factory::step_git::tests::a_restore_goes_by_the_ignore_rules_of_start' (1888993) panicked at src/factory/step_git_tests.rs:1163:5:
+thread 'factory::step_git::tests::a_restore_keeps_an_ignored_file_in_the_way' (1888996) panicked at src/factory/step_git_tests.rs:1103:9:
+thread 'factory::step_git::tests::a_restored_tree_keeps_what_it_dropped' (1890203) panicked at src/factory/step_git_tests.rs:342:5:
+test result: FAILED. 35 passed; 3 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.19s
+
+index locks left
+thread 'factory::step_git::tests::a_restore_cut_off_in_the_patch_check_runs_again' (1909383) panicked at src/factory/step_git_tests.rs:1175:51:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.47s
+
+a plain file above the path is an error
+thread 'factory::step_git::tests::a_step_works_with_the_reftable_format' (1923907) panicked at src/factory/step_git_tests.rs:1193:51:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.40s
+
+.git written through a link
+thread 'factory::step_git::tests::a_restore_replaces_a_linked_git_file' (1931662) panicked at src/factory/step_git_tests.rs:1227:9:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.42s
+
+line endings not explained
+thread 'factory::step_git::tests::a_line_ending_setting_does_not_stop_a_step_unexplained' (1941292) panicked at src/factory/step_git_tests.rs:1249:5:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.43s
+
+staged change not seen at begin
+thread 'factory::step_git::tests::a_staged_change_stops_a_step' (1953669) panicked at src/factory/step_git_tests.rs:1309:51:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.32s
+
+bisect left
+thread 'factory::step_git::tests::a_restore_ends_a_bisect' (1962574) panicked at src/factory/step_git_tests.rs:1323:9:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.43s
+
+nested repository found and kept quiet
+thread 'factory::step_git::tests::a_restore_keeps_a_nested_repository' (1973327) panicked at src/factory/step_git_tests.rs:591:65:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.41s
+
+a rule without a slash tied to its directory
+thread 'factory::ignore_rules::tests::the_rules_mean_the_same_at_the_top' (1983797) panicked at src/factory/ignore_rules_tests.rs:90:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5366 filtered out; finished in 0.01s
+
+only a directory in the way seen
+thread 'factory::step_git::tests::a_restore_keeps_an_ignored_file_in_the_way' (1995683) panicked at src/factory/step_git_tests.rs:1104:9:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.41s
+
+own exclude file left out
+thread 'factory::step_git::tests::a_restore_goes_by_the_ignore_rules_of_start' (2006610) panicked at src/factory/step_git_tests.rs:1170:5:
+test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 5329 filtered out; finished in 5.39s
+```
+
+A random test that is not in the tree made 480 worktrees out of files, links, directories, ignore files, deletions, commits and detached heads, then restored each. No file was lost, each tree equalled `start`, and nothing was refused. With the search for files in the way taken out, it failed at once.
+
+The four gates, each run on its own:
+
+```
+cargo fmt --all -- --check                                  exit 0
+cargo build                                                 exit 0
+cargo clippy --all-targets --all-features -- -D warnings    exit 0
+cargo test                                                  exit 0
+test result: ok. 5357 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 292.98s
 ```
