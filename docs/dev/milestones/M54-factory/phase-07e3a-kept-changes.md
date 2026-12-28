@@ -1,0 +1,120 @@
+# Phase 07e3a: a parked change is kept or undone
+
+**Milestone:** M54 — Factory foundations
+**Status:** todo
+**Depends on:** 07e2
+**Estimated diff:** ~550 lines, about two thirds tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+When a step changes something a person must approve (a contract doc, a dependency manifest), the run parks. Today approving runs the step again, which throws the approved change away. After this phase approving keeps the change and goes on, and rejecting tells the next step to undo it. The phase also stops the state machine from losing a person's note, and adds the pure functions that turn a run's record into the facts a brief needs. No step runs differently yet: phase 07e3b uses all of this.
+
+## Behaviour
+
+### A proposed change (`src/factory/ledger.rs`, `src/factory/state.rs`)
+
+- `OutcomeResult` gets a variant `Proposed { gate: ParkGate, detail: String, start: String, outcome: Box<OutcomeResult> }`: the step finished and its work is committed, but the change needs a person. `start` is the commit the step started from. `outcome` is what the step's outcome is once a person approves. The other variants do not change, so existing ledgers still read.
+- **The park.** After a `Proposed` outcome the next action is `Action::Park` with its `gate` and `detail`, no `budget`, and as `resume` the action that would follow if the last result were `outcome`. For `Drafted` that is the dispatch, for `Dispatched { Complete }` the gates, for `MilestoneComplete` the boundary park.
+- **Approve.** When the answered park has the gate of the `Proposed` last result and no `budget`, the fold replaces the `Proposed` with its `outcome`, in `last_result` and in `outcomes`, and sets `phase_id` when that is `Drafted`. Until then `phase_id` keeps its old value. Everything after an approval therefore reads as if the step had ended with `outcome`.
+- **Reject.** `RunState` gets `undo_to: Option<String>`. A reject while the last result is still a `Proposed` sets it to that `start`. This holds for any open park, so a reject at a cost-cap park that sits in front of the change's own park counts too. The next action is the redraft with the person's note, as today.
+- **The undo stays until a step finishes.** `undo_to` is cleared by the next step outcome that is neither `Park` nor `Error`. A redraft that parks on a quota still has its undo to do when it runs again.
+- Approving a cost-cap park never approves the change behind it: the change's own park follows.
+
+### A person's note is not lost (`src/factory/state.rs`, `src/factory/driver.rs`)
+
+There are three ways to lose one today.
+
+- **A step that parks or fails.** `RunState` gets `step_note: Option<String>`, the note the newest step was started with. A `StepIntent` sets it: from the `resumed` action when that is a `Step`, else from `pending_note` when a reject is pending, else `None`. It stays until the next intent. The resume of a `Park` or `Error` outcome carries it, so the step that runs again gets the same note.
+- **A crash.** When `drive` runs an open step again because `reconcile` gave nothing, it passes `step_note` instead of `None`.
+- **A reject when the run is over its cost cap.** The cap park's resume is taken from `next_step_action`, which does not know about the reject, so approving the cap repeats the old park. The cap park must wrap the action the run would otherwise take, whichever it is: the resumed one, the redraft after a reject, or the next step.
+
+### Facts for a brief (new `src/factory/run_facts.rs`)
+
+Pure functions over `&RunState`. A step id is `p<phase>-<kind>-<n>`; "latest" means the highest `n` as a number, so `p01-draft-10` is later than `p01-draft-9`.
+
+- `pub fn phase_lines(state: &RunState) -> Vec<PhaseLine>` (`PhaseLine` is in `roles.rs`): one line for each phase that has a `Drafted` outcome, in phase order as numbers. `phase_id` and `doc` come from the latest one. `outcome` is `approved` or `bounced` after the phase's latest review, and `in progress` with no review.
+- `pub fn current_draft(state: &RunState) -> Option<(String, String)>`: the phase id and doc of the latest `Drafted` outcome of `state.phase`.
+- `pub fn last_gates(state: &RunState) -> Option<(bool, String)>`: `passed` and `summary` of the latest gates of `state.phase`.
+- A `Proposed` outcome that no person approved counts as nothing in all three.
+
+### The detail text (`src/factory/step_outcome.rs`)
+
+- `pub fn proposed(outcome: OutcomeResult, gate: ParkGate, detail: &str, start: &str) -> OutcomeResult` builds the variant, with `detail` stripped, masked and cut exactly as a park's is.
+
+## Scope
+
+**Scoping hints.** The closed file list:
+- `src/factory/ledger.rs`;
+- `src/factory/state.rs`, `src/factory/state_tests.rs`;
+- `src/factory/driver.rs`, `src/factory/driver_tests.rs`;
+- `src/factory/step_outcome.rs`, `src/factory/step_outcome_tests.rs`;
+- `src/factory/run_facts.rs`, `src/factory/run_facts_tests.rs` (both new), `src/factory/mod.rs` (the `pub mod` line);
+- this phase doc.
+
+If you need another file, write why in the Update Log before you edit it.
+
+**File caps.** 800 production lines per file and 150 per function. `state.rs` has 544 lines, `state_tests.rs` 1,057 of 2,000. `apply` in `state.rs` is 139 lines long: put new logic in small helper functions, as `apply_answer` is.
+
+Make your first edit by turn 10, in `ledger.rs`. Then work in this order, with `cargo build` after each step:
+1. the variant, its park, approve and reject, with their tests;
+2. the note rules with their tests;
+3. `run_facts.rs` with its tests;
+4. `proposed` in `step_outcome.rs` with its test.
+
+You have 1200 turns; use them efficiently.
+
+**Facts, so you need not look them up.**
+- Only `state.rs` matches `OutcomeResult` without a fallback. Every other use builds or compares a value.
+- `next_action` in `state.rs` takes the cost-cap branch before it looks at `resumed` and `reject_pending`. The `StepIntent` arm of `apply` clears `resumed`, `pending_note` and `reject_pending`: read what `step_note` needs before they are cleared.
+- The cap branch unwraps a `Budget` park with `budget: None`, so that a step which reached the cap itself parks once. Keep that: `a_cap_reached_inside_a_step_parks_once` holds it.
+- `next_step_action` reads only its `state` argument, so calling it on a clone whose `last_result` is replaced gives the action after an approval.
+- `is_assist_trigger` needs no change: at a dispatch's intent an approved change was already replaced by its `outcome`.
+- `state_tests.rs` builds ledgers with `run_started`, `intent`, `drafted`, `gates`, `reviewed` and `cost`, and checks actions with `assert_step`. `driver_tests.rs` has `FakeRunner`; give it a record of the notes it was run with.
+- In `run_facts_tests.rs` build the state by folding a ledger, not by filling `RunState` by hand.
+- `src/factory` must not name `crate::daemon`. Production code has no `unwrap`, `expect` or `panic!`.
+- **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in the test files.
+- Never start, stop or restart the daemon. Nothing here needs it.
+
+When a test fails for a reason you cannot name after three tries, write what you saw in the Update Log and go on to the next item.
+
+## Spec
+
+1. **Break down** the work into the four steps above.
+2. **Implement** it. The tests have fixed names:
+   - `approving_a_proposed_change_keeps_it` in `state_tests.rs`: a draft ends `Proposed` around `Drafted` with gate `ContractDoc`. The next action parks on that gate with the detail; `phase_id` is still unset. After the park and an approve, the next action is `p01-dispatch-1`, `phase_id` is the draft's, and `outcomes` holds the `Drafted`. The same for a dispatch `Proposed` around `Dispatched { Complete }` with gate `Dependency`: the next action is `p01-gates-1`.
+   - `rejecting_a_proposed_change_asks_for_its_undo` in `state_tests.rs`: after a reject with a note the next action is `p01-draft-2` carrying it, and `undo_to` is the `start`. It is still set after the draft's intent and after a `Quota` park outcome, and is `None` after a `Drafted` outcome. A reject of a `Blocker` park sets none.
+   - `a_cap_over_a_proposed_change_decides_nothing` in `state_tests.rs`: a `Proposed` whose cost passes the cap parks on `Budget`. Approved, the next action parks on `ContractDoc`; that approved, it dispatches. In a second ledger the `Budget` park is rejected: `undo_to` is the `start`. In a third, the change is approved first, then a later cost-cap park is rejected: `undo_to` is `None`.
+   - `a_reject_over_the_cost_cap_is_not_lost` in `state_tests.rs`: a `Blocker` park is rejected with a note while the run is over its cap. The next action is the `Budget` park; approved, the next action is the redraft carrying the note.
+   - `a_step_that_parks_keeps_its_note` in `state_tests.rs`: a redraft started with a note parks on `Quota`, and resumed it is a draft with the same note. After it succeeds, the dispatch has none, also when the dispatch parks.
+   - `a_step_run_again_after_a_crash_gets_its_note` in `driver_tests.rs`: a ledger ending in a rejected park and a redraft's intent, with no outcome. `drive` runs the step with the person's note.
+   - `the_phase_lines_follow_the_latest_draft` in `run_facts_tests.rs`: two phases, the first drafted ten times (`p01-draft-1` to `p01-draft-10`) and approved, the second drafted and bounced. The first line has the tenth draft's id and doc. A third phase that only has an intent gives no line.
+   - `an_unapproved_change_is_no_draft` in `run_facts_tests.rs`: a `Proposed` draft gives no line and no current draft; approved, it gives both.
+   - `the_last_gates_are_the_newest` in `run_facts_tests.rs`: of a failed and then a passed gates step the second is returned, and those of an earlier phase are not.
+   - `a_proposed_detail_is_masked_and_cut` in `step_outcome_tests.rs`: a detail with a secret and over 2,000 bytes comes out as a park's would, and the other fields as given.
+3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
+4. **Evidence**: write your own `### Update — <date> (end-to-end verification)` entry in the Update Log. The completion entry the server adds does not replace it. Paste the output of three production mutations, pinning only the panic line and the `test result:` line of each:
+   - approving leaves `last_result` as the `Proposed`, which fails `approving_a_proposed_change_keeps_it`;
+   - `undo_to` cleared by every step outcome, which fails `rejecting_a_proposed_change_asks_for_its_undo`;
+   - step ids compared as text in `run_facts.rs`, which fails `the_phase_lines_follow_the_latest_draft`.
+
+   Restore each and paste the test passing. Capture the output with a redirect and paste from the file. Then give the four gate tails.
+
+## Acceptance criteria
+
+- [ ] `grep -rhoE 'fn (approving_a_proposed_change_keeps_it|rejecting_a_proposed_change_asks_for_its_undo|a_cap_over_a_proposed_change_decides_nothing|a_reject_over_the_cost_cap_is_not_lost|a_step_that_parks_keeps_its_note|a_step_run_again_after_a_crash_gets_its_note|the_phase_lines_follow_the_latest_draft|an_unapproved_change_is_no_draft|the_last_gates_are_the_newest|a_proposed_detail_is_masked_and_cut)\b' src/factory | sort -u | wc -l` prints 10.
+- [ ] `grep -c 'undo_to: Option<String>' src/factory/state.rs` prints 1, and `grep -c 'step_note: Option<String>' src/factory/state.rs` prints 1.
+- [ ] `grep -cE '^pub fn (phase_lines|current_draft|last_gates)\b' src/factory/run_facts.rs` prints 3, and `grep -c '^pub fn proposed' src/factory/step_outcome.rs` prints 1.
+- [ ] `git diff 2a7ad0f1 -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml src/daemon src/factory/step_git.rs` prints nothing.
+- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3a-kept-changes.md` prints 1.
+- [ ] All four gates pass.
+
+## Out of scope
+
+- Running a role step, committing a proposed change and undoing one (07e3b).
+- What a park shows a person about the change (10d).
+- Any change to which steps park on which gate (`diffcheck.rs`).
+
+## Update Log
+
+<!-- entries appended below this line -->

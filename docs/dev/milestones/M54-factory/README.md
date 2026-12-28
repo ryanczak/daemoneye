@@ -130,8 +130,8 @@
     - infra: sbx or the executor endpoint down after retries.
 15. **A park notifies the chat by default** (the chat-notice and history sinks), and appears in `top` NEEDS YOU and the away digest. Other factory notices go to the journal and `top` unless a `[[notifications.route]]` sends them elsewhere.
 16. **Only a person answers,** through `daemoneye factory answer <run> approve|reject|stop [--note …]`, `/factory` in the chat, or `top`. No model tool can answer a park.
-    - Approve resumes the recorded state.
-    - Reject sends the note to the architect as a redirect.
+    - Approve resumes the recorded state. After a contract-doc or dependency park it keeps the change and goes on; the step does not run again.
+    - Reject sends the note to the architect as a redirect. A change the park was about is undone first, and kept as a patch in the run record.
     - Stop ends the run, closing its shells and sandboxes.
 
 ### Configuration
@@ -189,7 +189,9 @@
 | 07d2 | factory agents ([phase-07d2-factory-agents.md](phase-07d2-factory-agents.md)): the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | done |
 | 07e1 | step safety ([phase-07e1-step-safety.md](phase-07e1-step-safety.md)): a step's own cargo home with the shared caches and no login, quoted blocks in the briefs, a `blocked` review, the command runner's two open edges | done |
 | 07e2 | step records ([phase-07e2-step-records.md](phase-07e2-step-records.md)): each step's directory, its git (start, commit, undo without losing work, no hooks), step ends to outcomes and parks, one park for a cap reached inside a step | done |
-| 07e3 | role runner: the architect and reviewer steps in the daemon's runner (the agents and their exact models, briefs from the run with one-line facts, the diff boundary checks, the review entry and the commits, reconciling after a crash), and approving a contract-doc or dependency park keeps the change instead of running the step again | todo |
+| 07e3a | kept changes ([phase-07e3a-kept-changes.md](phase-07e3a-kept-changes.md)): approving a contract-doc or dependency park keeps the change and goes on, rejecting has the next step undo it; a person's note survives a park, a crash and the cost cap; the pure facts a brief takes from the run | todo |
+| 07e3b | architect step: the daemon's role runner for a draft (the agent and its exact model, the brief, the tools, the diff boundary check, the commit, the undo, parks for a person), reconciling after a crash | todo |
+| 07e3c | reviewer step: the fresh checkout, the diff since the phase's first dispatch, the review entry in the phase doc and its commit; the role runner installed in the daemon | todo |
 | 07e4 | architect session: one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | todo |
 | 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
 | 08b | escalation and takeover: the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | todo |
