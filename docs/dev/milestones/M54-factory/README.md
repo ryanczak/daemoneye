@@ -187,7 +187,7 @@
 | 07c | role loop core ([phase-07c-role-loop.md](phase-07c-role-loop.md)): the headless loop for one role step over `AiClient::chat` (turn and cost budgets, compaction, the result tool intercepted with one retry, quota and infra ends), a scripted test client | done        |
 | 07d1 | host role tools ([phase-07d1-host-role-tools.md](phase-07d1-host-role-tools.md)): the host tool runner (confined `read_file`, docs-only `edit_file`, commands in the checkout with a throwaway `HOME`), and the loop passing a command's host and timeout on | done |
 | 07d2 | factory agents ([phase-07d2-factory-agents.md](phase-07d2-factory-agents.md)): the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | in-progress |
-| 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks) | todo |
+| 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks); the architect's session kept across a milestone; no registry login reaching a role step or a gate through `CARGO_HOME` (found in 07d2); a `blocked` outcome for the reviewer; the open minors of 07d1's review. Split at drafting | todo |
 | 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
 | 08b | escalation and takeover: the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
