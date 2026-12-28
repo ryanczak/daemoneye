@@ -33,6 +33,12 @@
     - Each commit under review gets one fresh sandbox, shared by the gates and then the reviewer's commands, and removed after the review.
     - The executor never shares a sandbox with the checks, and no sandbox is shared between runs.
 15. **The project is the unit people work with** (PE, 2026-12-27). A user names a project and never needs a run id or a repo path. The chat is the front door, one overview shows every project, and the work lands in M54 (phases 10a to 10d) so the live close tests it. Behaviour 21 to 24 has the detail.
+16. **A takeover role** (PE, 2026-12-27). When the executor cannot finish a phase, a DaemonEye agent on a stronger model finishes it, before the run parks for a person. Phase 08b builds it. Phases 07c and 07d1 both needed one. Proposed detail, settled when 08b is drafted:
+    - The agent is `factory-takeover`, named by `[factory.roles] takeover`, on `opus` by default. An empty name turns the role off.
+    - It works where the executor works: in the run's executor sandbox, or in the run's worktree with the sandbox off. It may edit code, but not the protected paths or the dependency manifests.
+    - It starts fresh from the phase doc, the current diff, the open findings and the gate results. It never sees the executor's transcript.
+    - Its work gets no shortcut: the driver runs the gates and the diff checks, and a fresh reviewer judges it.
+    - It counts against the phase's assists and the run's cost cap. If its work bounces too and no assist is left, the run parks.
 
 ## Findings at scoping (2026-12-26)
 
@@ -171,7 +177,7 @@
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
 | 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | done |
-| 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08: the sandbox-off path works end to end first | todo |
+| 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08a: the sandbox-off path works end to end first | todo |
 | 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | done |
 | 06b | run-control ([phase-06b-run-control.md](phase-06b-run-control.md)): status, answer and stop in the daemon (a person's stop finishes the run, a shutdown stop does not), the four `Factory*` IPC requests and their handler | done |
 | 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | done |
@@ -182,7 +188,8 @@
 | 07d1 | host role tools ([phase-07d1-host-role-tools.md](phase-07d1-host-role-tools.md)): the host tool runner (confined `read_file`, docs-only `edit_file`, commands in the checkout with a throwaway `HOME`), and the loop passing a command's host and timeout on | done |
 | 07d2 | factory agents ([phase-07d2-factory-agents.md](phase-07d2-factory-agents.md)): the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | review      |
 | 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks) | todo |
-| 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
+| 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
+| 08b | escalation and takeover: the choice after a bounce or a failed run (send it back, take it over, or park), and the `factory-takeover` role with its agent, prompt and code-editing tools | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
 | 10a | projects: the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | todo |
 | 10b | project setup: `factory new` and `factory add`, seeding the missing workflow docs, starting a run from a goal (the architect drafts the milestone README, then the scope park) | todo |
