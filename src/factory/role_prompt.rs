@@ -63,7 +63,7 @@ pub fn role_system_prompt(agent_prompt: &str, place: &RolePlace) -> String {
     if !agent.is_empty() {
         parts.push(agent);
     }
-    parts.push(FACTORY_RULES);
+    parts.push(FACTORY_RULES.trim());
     parts.push(&section);
     parts.join("\n\n")
 }
@@ -82,7 +82,7 @@ fn step_section(place: &RolePlace) -> String {
     };
     let mut section = format!(
         "## This step\n\nYou are the {role_name} of this step. {work}\n\n\
-         - The checkout is at `{}`; every path is relative to it.\n\
+         - The checkout is at `{}`; paths are relative to it, or absolute inside it.\n\
          - The docs root is `{}`.\n\
          - The step has at most {} turns.\n",
         place.root.display(),
@@ -90,6 +90,7 @@ fn step_section(place: &RolePlace) -> String {
         place.max_turns,
     );
     if place.role == Role::Architect {
+        section.push_str("- `edit_file` writes only under the docs root.\n");
         if place.protected.is_empty() {
             section.push_str("- Protected paths: none.\n");
         } else {

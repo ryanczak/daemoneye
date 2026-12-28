@@ -177,3 +177,33 @@ fn the_seeded_factory_agents_match_their_roles() {
         rules.len()
     );
 }
+
+#[test]
+fn one_blank_line_separates_the_parts() {
+    for role in [Role::Architect, Role::Reviewer] {
+        let prompt = role_system_prompt("The agent.\n", &place(role, "/repo", &["a.md"]));
+        assert!(!prompt.contains("\n\n\n"), "{role:?}: two blank lines");
+        assert!(
+            prompt.contains("\n\n## This step"),
+            "{role:?}: no blank line"
+        );
+    }
+}
+
+#[test]
+fn each_seeded_factory_agent_lists_its_tools() {
+    for (role, text) in [
+        (
+            Role::Architect,
+            include_str!("../../assets/agents/factory-architect/config.toml"),
+        ),
+        (
+            Role::Reviewer,
+            include_str!("../../assets/agents/factory-reviewer/config.toml"),
+        ),
+    ] {
+        let agent: AgentConfig = toml::from_str(text).expect("the agent parses");
+        let allow = agent.tools.and_then(|policy| policy.allow);
+        assert_eq!(allow, Some(role_tool_names(role, None)), "{}", agent.name);
+    }
+}
