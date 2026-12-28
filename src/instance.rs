@@ -190,7 +190,10 @@ mod tests {
         let path = dir.path().join("test.pid");
         let first = InstanceLock::acquire(&path).unwrap();
         drop(first);
-        let second = InstanceLock::acquire(&path).unwrap();
+        // A child another test is forking holds a copy of the lock's
+        // descriptor until it execs, so the lock may be free a moment later.
+        let second =
+            InstanceLock::acquire_waiting(&path, std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(read_pid(&path), Some(std::process::id()));
         drop(second);
     }
