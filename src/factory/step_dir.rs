@@ -1,7 +1,7 @@
 //! The step's directory: `<run dir>/steps/<step id>/`, outside the
 //! repository, mode 0700. It holds the brief the role was given, the commit
 //! the step started from, the step's result record, and the dropped-work
-//! patches [`restore_step`](super::step_git::restore_step) writes.
+//! patches [`restore`](super::step_git::StepTree::restore) writes.
 
 use std::io;
 use std::path::{Path, PathBuf};

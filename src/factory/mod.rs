@@ -5,6 +5,7 @@
 pub mod diffcheck;
 pub mod driver;
 pub mod gates;
+pub mod ignore_rules;
 pub mod ledger;
 pub mod placement;
 pub mod role_loop;

@@ -45,11 +45,16 @@ fn porcelain(repo: &std::path::Path) -> String {
 /// A repository with its own identity and a clean run branch, plus the step
 /// directory and the worktree the tests work in.
 fn repo() -> (tempfile::TempDir, std::path::PathBuf, StepDir, String) {
+    repo_made_with(&[])
+}
+
+/// The same, with further arguments for `git init`.
+fn repo_made_with(init: &[&str]) -> (tempfile::TempDir, std::path::PathBuf, StepDir, String) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");
     let worktree = tmp.path().join("run");
     std::fs::create_dir(&repo).expect("mkdir");
-    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &[&["init", "-q", "-b", "main"], init].concat());
     git(&repo, &["config", "user.name", "Test Person"]);
     git(&repo, &["config", "user.email", "person@example.invalid"]);
     std::fs::write(repo.join("base.txt"), "base").expect("write");
@@ -868,6 +873,11 @@ fn a_restore_never_leaves_the_worktree() {
         }
         restored.unwrap_or_else(|e| panic!("{row}: {e}"));
         assert!(!worktree.join("work.txt").exists(), "{row}");
+        if row != "core.worktree" {
+            // That setting still misleads plain git; the config is not put back.
+            assert!(porcelain(&worktree).is_empty(), "{row}: .git leads back");
+            assert_eq!(rev_parse(&worktree, "HEAD"), start, "{row}");
+        }
         assert_eq!(
             read(&replay(&worktree, &dir, &start)[0], "work.txt"),
             "work"
@@ -1048,4 +1058,275 @@ fn the_steps_git_gets_no_secret_from_the_daemon() {
         "the control"
     );
     assert!(!seen.contains("CARGO_MANIFEST_DIR"), "{seen}");
+}
+
+/// The text of `name` in the worktree or in a dropped patch.
+fn kept(worktree: &std::path::Path, dir: &StepDir, start: &str, name: &str, text: &str) -> bool {
+    read(worktree, name) == text
+        || replay(worktree, dir, start)
+            .iter()
+            .any(|c| read(c, name) == text)
+}
+
+#[test]
+fn a_restore_keeps_an_ignored_file_in_the_way() {
+    // What the step adds to the ignore file, and where its file then is.
+    for (rule, name) in [
+        ("", "base.txt/x.log"),
+        ("*.dat\n", "base.txt/x.dat"),
+        ("/dir\n", "dir"),
+        ("/dir\n", "dir/a.txt/deep/y.txt"),
+        // `start` ignores the name, and still has a file below it.
+        ("", "d.log"),
+    ] {
+        let (_tmp, worktree, dir, _) = repo();
+        put(&worktree, "dir/a.txt", "a");
+        put(&worktree, "dir/sub/b.txt", "b");
+        put(&worktree, ".gitignore", "*.log\ncache/\n");
+        put(&worktree, "d.log/a.txt", "a");
+        git(&worktree, &["add", "-f", "."]);
+        git(&worktree, &["commit", "-q", "-m", "dir"]);
+        let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+        put(&worktree, "cache/build.o", "built");
+        put(&worktree, ".gitignore", &format!("*.log\ncache/\n{rule}"));
+        for old in ["base.txt", "dir", "d.log"] {
+            if name.starts_with(old) {
+                remove(&worktree.join(old)).expect("rm");
+            }
+        }
+        put(&worktree, name, "precious");
+
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(&worktree, "base.txt"), "base", "{name}");
+        assert_eq!(read(&worktree, "dir/a.txt"), "a", "{name}");
+        assert_eq!(read(&worktree, "dir/sub/b.txt"), "b", "{name}");
+        assert!(porcelain(&worktree).is_empty(), "{name}");
+        assert!(kept(&worktree, &dir, &start, name, "precious"), "{name}");
+        // A cache in nobody's way stays, and is in no patch.
+        assert_eq!(read(&worktree, "cache/build.o"), "built");
+        for checkout in replay(&worktree, &dir, &start) {
+            assert!(!checkout.join("cache").exists());
+        }
+    }
+}
+
+#[test]
+fn an_empty_directory_in_the_way_is_no_obstacle() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    std::fs::remove_file(worktree.join("base.txt")).expect("rm");
+    std::fs::create_dir(worktree.join("base.txt")).expect("mkdir");
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert_eq!(read(&worktree, "base.txt"), "base");
+}
+
+#[test]
+fn a_restore_sees_past_the_steps_own_ignore_files() {
+    let cases: [&[(&str, &str)]; 3] = [
+        &[(".gitignore", "*\n"), ("src.rs", "precious")],
+        &[("venv/.gitignore", "*\n"), ("venv/x", "precious")],
+        &[
+            ("a/.gitignore", "b.txt\n"),
+            ("a/b.txt", "precious"),
+            (".gitignore", "a/\n"),
+        ],
+    ];
+    for files in cases {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        for (name, text) in files {
+            put(&worktree, name, text);
+        }
+        put(&worktree, "base.txt", "changed");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore, the first time");
+        assert_eq!(dir.next_drop_number(), 2, "one patch holds it all");
+        assert_eq!(
+            out(&worktree, &["status", "--porcelain", "--ignored"]),
+            "",
+            "nothing is left, hidden or not"
+        );
+        for (name, text) in files {
+            assert!(!worktree.join(name).exists(), "{name}");
+            assert!(kept(&worktree, &dir, &start, name, text), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_restore_goes_by_the_ignore_rules_of_start() {
+    let (_tmp, worktree, dir, _) = repo();
+    // The repository's own exclude file counts as it was at the start.
+    put(&person(&worktree), ".git/info/exclude", "local.txt\n");
+    put(&worktree, "local.txt", "local");
+    put(&worktree, "sub/.gitignore", "/cache\n");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "rules"]);
+    let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+    put(&worktree, "sub/cache/x.o", "built");
+    // The step takes the rule away; the cache is still one to `start`.
+    std::fs::remove_file(worktree.join("sub/.gitignore")).expect("rm");
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert_eq!(read(&worktree, "sub/cache/x.o"), "built");
+    assert_eq!(read(&worktree, "local.txt"), "local");
+    assert!(porcelain(&worktree).is_empty());
+}
+
+#[test]
+fn a_restore_cut_off_in_the_patch_check_runs_again() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    for name in ["check-index.lock", "index.lock"] {
+        put(&dir.path().join("git"), name, "");
+    }
+    put(&worktree, "new.txt", "new");
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert_eq!(read(&replay(&worktree, &dir, &start)[0], "new.txt"), "new");
+
+    // A power loss can leave the last file of the directory empty.
+    put(&dir.path().join("git"), "HEAD", "");
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+}
+
+/// Begin, commit, change, list and restore, in a repository of another kind.
+fn whole_step(init: &str) {
+    let (_tmp, worktree, dir, _) = repo_made_with(&[init]);
+    let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+    put(&worktree, "new.txt", "new");
+    let commit = commit_step(&worktree, BRANCH, &start, "work").expect("commit");
+    assert_eq!(rev_parse(&worktree, "HEAD"), commit);
+    put(&worktree, "base.txt", "changed");
+    let files = changed_files(&worktree, &start).expect("files");
+    assert_eq!(files, ["base.txt", "new.txt"]);
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert_eq!(rev_parse(&worktree, "HEAD"), start);
+    assert_eq!(out(&worktree, &["symbolic-ref", "HEAD"]), full(BRANCH));
+    assert!(porcelain(&worktree).is_empty());
+    assert!(kept(&worktree, &dir, &start, "base.txt", "changed"));
+}
+
+#[test]
+fn a_step_works_with_the_reftable_format() {
+    whole_step("--ref-format=reftable");
+}
+
+#[test]
+fn a_step_works_in_a_sha256_repository() {
+    whole_step("--object-format=sha256");
+}
+
+#[test]
+fn a_restore_replaces_a_linked_git_file() {
+    let (tmp, outside) = (tempfile::tempdir().expect("tempdir"), "outside.txt");
+    put(tmp.path(), outside, "not the step's");
+    for to_repo in [false, true] {
+        let (_tmp, worktree, dir, start) = repo();
+        begin_step(&worktree, BRANCH, &dir).expect("begin");
+        let git_file = worktree.join(".git");
+        std::fs::remove_file(&git_file).expect("rm");
+        let target = match to_repo {
+            true => person(&worktree).join(".git"),
+            false => tmp.path().join(outside),
+        };
+        std::os::unix::fs::symlink(target, &git_file).expect("link");
+        put(&worktree, "base.txt", "changed");
+        commit_step(&worktree, BRANCH, &start, "x").expect_err("not the run's .git");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert_eq!(read(tmp.path(), outside), "not the step's");
+        let meta = std::fs::symlink_metadata(&git_file).expect("there");
+        assert!(meta.is_file(), "a plain file again");
+        assert!(porcelain(&worktree).is_empty());
+        assert_eq!(
+            out(&person(&worktree), &["symbolic-ref", "HEAD"]),
+            full("main")
+        );
+    }
+}
+
+#[test]
+fn a_line_ending_setting_does_not_stop_a_step_unexplained() {
+    let (_tmp, worktree, dir, _) = repo();
+    put(&worktree, "text.txt", "one\ntwo\n");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "text"]);
+    git(&worktree, &["config", "core.autocrlf", "true"]);
+    std::fs::remove_file(worktree.join("text.txt")).expect("rm");
+    git(&worktree, &["checkout", "-q", "text.txt"]);
+    assert_eq!(read(&worktree, "text.txt"), "one\r\ntwo\r\n");
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(
+        err.contains("text.txt") && err.contains("core.autocrlf"),
+        "{err}"
+    );
+    // Another change is not explained that way.
+    put(&worktree, "text.txt", "one\r\n2\r\n");
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(!err.contains("core.autocrlf"), "{err}");
+}
+
+#[test]
+fn a_restore_keeps_a_commit_only_head_has() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    git(&worktree, &["checkout", "-q", "--detach"]);
+    put(&worktree, "c.txt", "precious");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "c"]);
+    std::fs::remove_file(worktree.join("c.txt")).expect("rm");
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    assert!(kept(&worktree, &dir, &start, "c.txt", "precious"));
+}
+
+#[test]
+fn the_persons_own_ignore_file_counts() {
+    let (tmp, worktree, dir, start) = repo();
+    put(tmp.path(), "global", "*.swp\n");
+    let config = tmp.path().join("config");
+    let named = format!(
+        "[core]\n\texcludesFile = {}\n",
+        tmp.path().join("global").display()
+    );
+    std::fs::write(&config, named).expect("write");
+    let mut asked = base_git(&worktree);
+    asked.env("GIT_CONFIG_GLOBAL", &config);
+    let excludes = own_excludes(asked).expect("asked");
+    assert_eq!(excludes, Some(tmp.path().join("global")));
+    std::fs::write(&config, "").expect("write");
+    let mut asked = base_git(&worktree);
+    asked.env("GIT_CONFIG_GLOBAL", &config);
+    let default = own_excludes(asked)
+        .expect("asked")
+        .expect("git's own place");
+    assert!(default.ends_with("git/ignore"), "{}", default.display());
+
+    let person = person(&worktree);
+    let mut tree = StepTree::open(&person, &worktree, &dir).expect("open");
+    tree.excludes = excludes;
+    put(&worktree, "a.swp", "editor");
+    tree.begin(BRANCH).expect("an ignored file is no obstacle");
+    tree.restore(BRANCH, &start).expect("restore");
+    assert_eq!(read(&worktree, "a.swp"), "editor", "and stays");
+}
+
+#[test]
+fn a_staged_change_stops_a_step() {
+    let (_tmp, worktree, dir, _) = repo();
+    put(&worktree, "base.txt", "staged");
+    git(&worktree, &["add", "."]);
+    put(&worktree, "base.txt", "base");
+    let err = begin_step(&worktree, BRANCH, &dir).expect_err("refused");
+    assert!(err.contains("base.txt"), "{err}");
+}
+
+#[test]
+fn a_restore_ends_a_bisect() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    git(&worktree, &["bisect", "start"]);
+    git(&worktree, &["bisect", "bad"]);
+    restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+    let admin = std::path::PathBuf::from(out(&worktree, &["rev-parse", "--absolute-git-dir"]));
+    for entry in std::fs::read_dir(admin).expect("read") {
+        let name = entry.expect("entry").file_name();
+        assert!(!name.to_string_lossy().starts_with("BISECT"), "{name:?}");
+    }
 }
