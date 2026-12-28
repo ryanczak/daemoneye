@@ -140,3 +140,15 @@ pre-opened handle); (3) the quoted blocks in the briefs plus the `factory.md`
 note; (4) the `blocked` review verdict through `roles.rs` and `role_loop.rs`
 and the reviewer agent's prompt. The eight fixed test names land with each
 step.
+
+### Update — 2026-12-28 04:30 (progress)
+
+Items 2–4 of the remaining work are in: the two gates tests
+(`a_step_home_shares_the_caches_and_no_login`, `no_cargo_home_without_a_real_one`),
+the quoted blocks in both briefs with their two tests, the `blocked` verdict
+through `roles.rs` (`ReviewerResult`, the `ReviewerArgs` parser, `review_outcome`
+mapping `Blocked` to a `ParkGate::Blocker` park) and `role_loop.rs`
+(`StepEnd::Review` carrying `ReviewerResult`), their two tests, and the
+`factory.md` / reviewer-prompt notes. One adaptation: the tests pin their
+assertions to the brief's real close line, `\nQUOTED <n>>>` (three `>`), not a
+four-`>` literal. All `cargo test` factory suites pass and clippy is clean.

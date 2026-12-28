@@ -14,7 +14,8 @@ use crate::config::{Config, ModelEntry};
 use crate::cost::spend::{SpendLedger, SpendPath};
 use crate::cost::{CostAttribution, CostCall, emit_cost};
 use crate::factory::roles::{
-    ArchitectResult, ReviewResult, Role, parse_architect_result, parse_review_result, result_tools,
+    ArchitectResult, ReviewerResult, Role, parse_architect_result, parse_review_result,
+    result_tools,
 };
 
 #[cfg(test)]
@@ -60,7 +61,7 @@ pub struct RoleCost<'a> {
 #[derive(Debug)]
 pub enum StepEnd {
     Architect(ArchitectResult),
-    Review(ReviewResult),
+    Review(ReviewerResult),
     /// The result tool refused twice.
     InvalidResult(String),
     /// Two call-free replies in a row.

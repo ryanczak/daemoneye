@@ -59,6 +59,15 @@ pub struct ReviewResult {
     pub checks_run: Vec<String>,
 }
 
+/// The result the reviewer submits, ending its step. `Reviewed` is the
+/// normal end; `Blocked` says the review cannot be done at all, with why —
+/// never a doubt about the work, which is a finding.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReviewerResult {
+    Reviewed(ReviewResult),
+    Blocked { blocker: String },
+}
+
 /// The input the architect brief carries: everything the role may see.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchitectBrief {
@@ -141,20 +150,24 @@ pub fn result_tools(role: Role) -> Vec<DynamicTool> {
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["verdict", "summary", "findings", "checks_run"],
+                "required": ["verdict"],
                 "properties": {
                     "verdict": {
                         "type": "string",
-                        "enum": ["approved", "bounced"],
-                        "description": "Whether the commit passes."
+                        "enum": ["approved", "bounced", "blocked"],
+                        "description": "Whether the commit passes, or the review cannot be done at all."
+                    },
+                    "blocker": {
+                        "type": "string",
+                        "description": "Why the review cannot be done. `blocked` only."
                     },
                     "summary": {
                         "type": "string",
-                        "description": "A short paragraph on the review."
+                        "description": "A short paragraph on the review. `approved` and `bounced` only."
                     },
                     "findings": {
                         "type": "array",
-                        "description": "What you found, empty when approved cleanly.",
+                        "description": "What you found, empty when approved cleanly. `approved` and `bounced` only.",
                         "items": {
                             "type": "object",
                             "additionalProperties": false,
@@ -172,7 +185,7 @@ pub fn result_tools(role: Role) -> Vec<DynamicTool> {
                     },
                     "checks_run": {
                         "type": "array",
-                        "description": "What you checked.",
+                        "description": "What you checked. `approved` and `bounced` only.",
                         "items": { "type": "string" }
                     }
                 }
@@ -194,6 +207,18 @@ struct ArchitectArgs {
     outcome: String,
     path: Option<String>,
     phase_id: Option<String>,
+    blocker: Option<String>,
+}
+
+/// The reviewer's submitted arguments, in either shape. The schema requires
+/// only `verdict`; the parser requires the rest as the verdict needs it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewerArgs {
+    verdict: String,
+    summary: Option<String>,
+    findings: Option<Vec<Finding>>,
+    checks_run: Option<Vec<String>>,
     blocker: Option<String>,
 }
 
@@ -300,13 +325,50 @@ fn check_phase_id(phase_id: &str) -> Result<(), String> {
 }
 
 /// Check a submitted review result against the schema rules.
-pub fn parse_review_result(args: &serde_json::Value) -> Result<ReviewResult, String> {
-    let result: ReviewResult =
+pub fn parse_review_result(args: &serde_json::Value) -> Result<ReviewerResult, String> {
+    let args: ReviewerArgs =
         serde_json::from_value(args.clone()).map_err(|e| format!("invalid result: {e}"))?;
-    if result.summary.trim().is_empty() {
+    let verdict = match args.verdict.as_str() {
+        "approved" => Some(ReviewVerdict::Approved),
+        "bounced" => Some(ReviewVerdict::Bounced),
+        "blocked" => None,
+        other => {
+            return Err(format!(
+                "unknown `verdict` {other:?}: expected \"approved\", \"bounced\" or \"blocked\""
+            ));
+        }
+    };
+    if verdict.is_none() {
+        let Some(blocker) = args.blocker.as_deref() else {
+            return Err("a `blocked` verdict needs a non-empty `blocker`".into());
+        };
+        if blocker.trim().is_empty() {
+            return Err("`blocker` must not be empty".into());
+        }
+        if args.findings.as_ref().is_some_and(|f| !f.is_empty()) {
+            return Err("a `blocked` verdict carries no `findings`: a doubt about the work is a finding, not a block".into());
+        }
+        if args.checks_run.as_ref().is_some_and(|c| !c.is_empty()) {
+            return Err("a `blocked` verdict carries no `checks_run`".into());
+        }
+        return Ok(ReviewerResult::Blocked {
+            blocker: blocker.to_string(),
+        });
+    }
+    let verdict = verdict.expect("a verdict the match above kept");
+    let Some(summary) = args.summary.as_deref() else {
+        return Err("`summary` is required".into());
+    };
+    if summary.trim().is_empty() {
         return Err("`summary` must not be empty".into());
     }
-    for f in &result.findings {
+    if args.blocker.is_some() {
+        return Err("an `approved` or `bounced` verdict carries no `blocker`".into());
+    }
+    let Some(findings) = args.findings else {
+        return Err("`findings` is required".into());
+    };
+    for f in &findings {
         if f.file.trim().is_empty() {
             return Err("each finding's `file` must not be empty".into());
         }
@@ -314,24 +376,31 @@ pub fn parse_review_result(args: &serde_json::Value) -> Result<ReviewResult, Str
             return Err("each finding's `summary` must not be empty".into());
         }
     }
-    if result.checks_run.is_empty() {
+    let Some(checks_run) = args.checks_run else {
+        return Err("`checks_run` is required".into());
+    };
+    if checks_run.is_empty() {
         return Err("`checks_run` must not be empty: name what you checked".into());
     }
-    if result.checks_run.iter().any(|c| c.trim().is_empty()) {
+    if checks_run.iter().any(|c| c.trim().is_empty()) {
         return Err("no `checks_run` entry may be empty".into());
     }
-    let serious = result
-        .findings
+    let serious = findings
         .iter()
         .any(|f| matches!(f.severity, Severity::Blocker | Severity::Major));
-    match result.verdict {
+    match verdict {
         ReviewVerdict::Bounced if !serious => {
             Err("a `bounced` verdict needs at least one `blocker` or `major` finding".into())
         }
         ReviewVerdict::Approved if serious => {
             Err("an `approved` verdict may carry only `minor` and `nit` findings".into())
         }
-        _ => Ok(result),
+        _ => Ok(ReviewerResult::Reviewed(ReviewResult {
+            verdict,
+            summary: summary.to_string(),
+            findings,
+            checks_run,
+        })),
     }
 }
 
@@ -350,11 +419,18 @@ pub fn architect_outcome(result: &ArchitectResult) -> OutcomeResult {
     }
 }
 
-/// Map a review result to the ledger.
-pub fn review_outcome(result: &ReviewResult, commit: Option<String>) -> OutcomeResult {
-    OutcomeResult::Reviewed {
-        verdict: result.verdict,
-        commit,
+/// Map a review result to the ledger. A blocked review parks on
+/// `ParkGate::Blocker` with the blocker as its detail.
+pub fn review_outcome(result: &ReviewerResult, commit: Option<String>) -> OutcomeResult {
+    match result {
+        ReviewerResult::Reviewed(review) => OutcomeResult::Reviewed {
+            verdict: review.verdict,
+            commit,
+        },
+        ReviewerResult::Blocked { blocker } => OutcomeResult::Park {
+            gate: ParkGate::Blocker,
+            detail: blocker.clone(),
+        },
     }
 }
 
@@ -412,17 +488,50 @@ pub fn review_log_entry(
     out
 }
 
+/// One quoted block's opening line: `<<<QUOTED <n>`.
+fn quote_open(n: usize) -> String {
+    format!("<<<QUOTED {n}")
+}
+
+/// One quoted block's closing line: `QUOTED <n>>>>`.
+fn quote_close(n: usize) -> String {
+    format!("QUOTED {n}>>>")
+}
+
+/// Quote `text` in a block whose number cannot close itself: the smallest
+/// number from 1 up for which neither the opening nor the closing line
+/// occurs in the text. The same input gives the same block.
+fn quote_block(text: &str) -> String {
+    let mut n = 1usize;
+    loop {
+        let open = quote_open(n);
+        let close = quote_close(n);
+        if !text.contains(&open) && !text.contains(&close) {
+            return format!("{open}\n{text}\n{close}\n");
+        }
+        n += 1;
+    }
+}
+
 /// The brief the reviewer starts each step from.
 pub fn reviewer_brief(brief: &ReviewerBrief) -> String {
-    format!(
-        "## Phase doc\n\n{}\n\n## Commit\n\n{}\n\n## Gate results (run by the driver)\n\n{}\n\n## Diff\n\n{}\n\n## Your task\n\n\
+    let mut out = String::new();
+    out.push_str("## Phase doc\n\n");
+    out.push_str(&quote_block(&brief.phase_doc));
+    out.push('\n');
+    out.push_str(&format!("## Commit\n\n{}\n\n", brief.commit));
+    out.push_str("## Gate results (run by the driver)\n\n");
+    out.push_str(&quote_block(&brief.gates));
+    out.push('\n');
+    out.push_str("## Diff\n\n");
+    out.push_str(&quote_block(&cut_diff(&brief.diff)));
+    out.push('\n');
+    out.push_str(
+        "## Your task\n\n\
          Review the commit against the phase doc and the gate results. Change no file. \
          End the step with `submit_review`.",
-        brief.phase_doc,
-        brief.commit,
-        brief.gates,
-        cut_diff(&brief.diff)
-    )
+    );
+    out
 }
 
 /// Cut the diff at [`REVIEW_DIFF_CAP`], keeping the head. Falls on a char
@@ -446,10 +555,10 @@ fn cut_diff(diff: &str) -> String {
 /// The brief the architect starts each step from.
 pub fn architect_brief(brief: &ArchitectBrief) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "## Milestone\n\n{}\n\n{}\n\n## Phases so far\n\n",
-        brief.milestone_dir, brief.readme
-    ));
+    out.push_str(&format!("## Milestone\n\n{}\n\n", brief.milestone_dir));
+    out.push_str(&quote_block(&brief.readme));
+    out.push('\n');
+    out.push_str("## Phases so far\n\n");
     if brief.phases.is_empty() {
         out.push_str("none yet\n\n");
     } else {

@@ -240,7 +240,8 @@ async fn a_valid_result_ends_the_step() {
     let step = step();
     let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
     assert!(
-        matches!(end_of(&report), StepEnd::Review(r) if r.verdict == ReviewVerdict::Approved),
+        matches!(end_of(&report), StepEnd::Review(r)
+            if matches!(r, crate::factory::roles::ReviewerResult::Reviewed(v) if v.verdict == ReviewVerdict::Approved)),
         "expected Review(approved), got {:?}",
         report.end
     );
@@ -663,4 +664,30 @@ async fn the_loop_keeps_a_commands_arguments() {
         }
         other => panic!("expected a Foreground record, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn the_loop_ends_on_a_blocked_review() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![reply_events(vec![mcp_call(
+        "submit_review",
+        json!({
+            "verdict": "blocked",
+            "blocker": "the phase doc is not in the checkout",
+        }),
+    )])]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(r)
+            if matches!(r, crate::factory::roles::ReviewerResult::Blocked { blocker }
+                if blocker == "the phase doc is not in the checkout")),
+        "expected Review(Blocked) on the first try, got {:?}",
+        report.end
+    );
+    assert_eq!(report.turns, 1, "the first submit ends the step");
 }

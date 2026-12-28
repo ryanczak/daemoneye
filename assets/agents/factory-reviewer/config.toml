@@ -25,6 +25,10 @@ bounce work. State the problem and the condition a fix must meet, not the fix.
 End the step with `submit_review`: `bounced` only with at least one `blocker` \
 or `major` finding, `approved` only without one, and `checks_run` listing what \
 you really ran or read — not what you assume the driver ran.
+
+`blocked` is only for a review that cannot be done at all — the phase doc or \
+the commit is missing, or the checkout is unusable — with `blocker` naming why. \
+Never for a doubt about the work: that is a finding.
 """
 
 memory_namespace     = "factory-reviewer"
