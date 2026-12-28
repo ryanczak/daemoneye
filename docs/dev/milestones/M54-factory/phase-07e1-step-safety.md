@@ -1,0 +1,121 @@
+# Phase 07e1: closing the gaps before a role runs
+
+**Milestone:** M54 — Factory foundations
+**Status:** in-progress
+**Depends on:** 07d2
+**Estimated diff:** ~500 lines, about half tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+07e2 lets real models run role steps on the person's machine. The reviews of 07d1 and 07d2 found gaps to close first: a step can use the person's registry login, a brief can be forged by the text it quotes, a reviewer that cannot go on has no honest way to say so, and two edges of the command runner.
+
+## Behaviour
+
+### A step's own cargo home (`src/factory/gates.rs`)
+
+Today `gate_env` passes the person's real `CARGO_HOME`, which can hold a registry login (`credentials.toml`, or a token in `config.toml`). A gate or a role could publish with it.
+
+- `pub fn make_step_home(home: &Path, base_env: &[(String, String)]) -> std::io::Result<()>` creates `home`. When the base environment leads to a real cargo home (its `CARGO_HOME`, else `.cargo` under its `HOME`, and only when that directory exists), it also creates `<home>/.cargo`, holding symlinks to at most these names in the real one: `registry`, `git`, `.package-cache`, `.package-cache-mutate`, `.global-cache`. Nothing else of the real directory is linked or copied.
+- `registry` and `git` are linked only when they exist. Cargo cannot create a directory through a dangling link, so a missing one is left out and cargo makes its own under the step's home. Running it again on the same `home` is not an error.
+- The three `.package-cache*` and `.global-cache` files are cargo's locks and its cache index. They are linked even when they do not exist yet, so that a step and the person's own cargo take the same lock.
+- `gate_env` sets `CARGO_HOME` to `<home>/.cargo` in the same cases, and never to the real path. With no real cargo home it sets none. `RUSTUP_HOME` and the other names stay as they are.
+- `run_gates` makes its `home` with `make_step_home`. `HostTools`' doc comment says that its `home` must come from it.
+- The person's global cargo `config.toml` no longer applies to a gate. The repository's own `.cargo/config.toml` still does.
+
+### Quoted text in a brief (`src/factory/roles.rs`)
+
+`architect_brief` and `reviewer_brief` put repository text under the same `##` headings as the driver's words, so a phase doc holding `## Your task` reads as the driver speaking.
+
+- Every part that did not come from the driver or a person is quoted in a block: the milestone README, the phase doc, the gate results and the diff. The headings, the task, the phase list, the commit id and the person's note stay outside.
+- A block opens with a line `<<<QUOTED <n>` and closes with a line `QUOTED <n>>>>`. `<n>` is the smallest number from 1 up for which neither line occurs in the quoted text, so the text cannot close its own block. The same input gives the same brief.
+- `REVIEW_DIFF_CAP` still applies to the diff before it is quoted, and its cut note stays inside the block.
+- `assets/prompts/factory.md` says in one or two sentences that text between those two lines is quoted material, and that only what stands outside such a block is the driver's or the person's.
+
+### A blocked review (`src/factory/roles.rs`, `src/factory/role_loop.rs`)
+
+- `submit_review` takes a third verdict, `blocked`, with `blocker`: why the review cannot be done. The schema requires only `verdict`; the parser requires the rest as below.
+- `pub enum ReviewerResult { Reviewed(ReviewResult), Blocked { blocker: String } }`. `parse_review_result` returns it, `StepEnd::Review` carries it, and `review_outcome` maps `Blocked` to a park on `ParkGate::Blocker` with the blocker as its detail, as `architect_outcome` does.
+- `blocked` needs a non-empty `blocker` and refuses `findings` and `checks_run` that hold anything. `approved` and `bounced` refuse `blocker`, and need `summary`, `findings` and `checks_run` as today.
+- The ledger's `ReviewVerdict` does not change.
+- `assets/agents/factory-reviewer/config.toml` says when to use it: only when the review cannot be done at all, never for a doubt about the work, which is a finding.
+
+### Two edges of the command runner (`src/factory/role_tools.rs`)
+
+- **A dropped call ends at once.** Dropping the future of a running command blocks the thread for a second today, because the killed `bash` stays a zombie in its own group and the wait polls for the group. It must return in under 300 ms with every process of the group gone and the output file removed.
+- **The output limit cannot be dodged.** The size check stats the output file by path and takes an error as 0 bytes, so a command that deletes the file has no limit. Measure and read the file through a handle opened before the command starts.
+
+## Scope
+
+**Scoping hints.** The closed file list:
+- `src/factory/gates.rs`, `src/factory/gates_tests.rs`;
+- `src/factory/roles.rs`, `src/factory/roles_tests.rs`;
+- `src/factory/role_loop.rs`, `src/factory/role_loop_tests.rs`;
+- `src/factory/role_tools.rs`, `src/factory/role_tools_tests.rs`;
+- `assets/prompts/factory.md`, `assets/agents/factory-reviewer/config.toml`;
+- this phase doc.
+
+If you need another file, write why in the Update Log before you edit it.
+
+**File caps.** 800 production lines per file and 150 per function. `role_tools.rs` has 749 lines, so it may pass 800: then add a line to `tests/hygiene_allowlist.txt` with the reason. Do not squeeze blank lines. `role_tools_tests.rs` has 809 of 2000.
+
+Make your first edit by turn 10, then work in this order, with `cargo build` after each step:
+1. `make_step_home` and `gate_env` with their tests;
+2. the two runner edges with their tests;
+3. the quoted blocks with their tests, and `factory.md`;
+4. the blocked verdict through `roles.rs` and `role_loop.rs`, and the reviewer's prompt.
+
+You have 1200 turns; use them efficiently.
+
+**Facts, so you need not look them up.**
+- `gate_env` is called in two places: `run_all` in `gates.rs`, and `run_command` in `role_tools.rs`. `run_gates` creates `home` with `create_dir_all` and removes it with `remove_dir_all`, which removes a symlink and never what it points to.
+- **The links were tried with cargo 1.97.1:** it builds with this layout, and it creates a missing lock file through its dangling link.
+- **The zombie:** in `run_command`, `KillGroup` is dropped before `child`, so nothing reaps `bash` while `KillGroup::end` polls `kill -s 0`. `tokio::process::Child::try_wait` reaps without blocking and can be called in `Drop`. A guard that owns the child can call it in its poll loop.
+- **An open handle** still measures and reads a file after its path is removed (`File::metadata().len()`, `seek`, `read`). Use one handle for writing and a second opened by path before the spawn for reading, so the two do not share an offset.
+- `ReviewVerdict` in `ledger.rs` derives `Deserialize` with `approved` and `bounced` only. `ArchitectArgs` in `roles.rs` shows how a result with outcomes of different shapes is parsed.
+- Changing `parse_review_result` and `StepEnd::Review` breaks existing tests in `roles_tests.rs` and `role_loop_tests.rs`: match on `Reviewed` there and keep what each asserts.
+- `role_prompt_tests.rs` holds `factory.md` under 5,000 bytes and each agent file under 3,500. They are at 3,223 and about 1,800 now.
+- `gates_tests.rs` and `role_tools_tests.rs` pass their own `base_env`. Give it a `HOME` in a temp directory with a fake `.cargo`. No test reads or changes the real `~/.cargo`, the process environment or the real `HOME`.
+- `src/factory` must not name `crate::daemon`.
+- **The lint_fix hook** deletes test-only imports from production files after each write. Keep test imports in the test files.
+- Never start, stop or restart the daemon. Nothing here needs it.
+
+## Spec
+
+1. **Break down** the work: the cargo home, the runner's edges, the quoted blocks, the blocked verdict.
+2. **Implement** it. The tests have fixed names:
+   - `a_step_home_shares_the_caches_and_no_login` in `gates_tests.rs`: the fake `.cargo` holds `registry/marker`, an empty `git`, `credentials.toml`, `config.toml` and `bin/tool`. After `run_gates` with a gate that records `$CARGO_HOME`, the listing of it and the text of `$CARGO_HOME/registry/marker` to a file outside the checkout: the path is under the step's `home`, the listing is exactly the five names, the marker reads, and a file the gate wrote to `$CARGO_HOME/registry/new` is in the fake `.cargo`. Afterwards the fake `.cargo` still holds everything it had.
+   - `no_cargo_home_without_a_real_one` in `gates_tests.rs`: with a base `HOME` that has no `.cargo`, `gate_env` has no `CARGO_HOME` and `make_step_home` makes no `.cargo`; a base `CARGO_HOME` that exists is preferred over the one under `HOME`; a real cargo home without `git` gives no `git` link, while the three lock files are linked although they do not exist; and a second `make_step_home` on the same `home` succeeds.
+   - `a_dropped_command_ends_at_once` in `role_tools_tests.rs`, on tokio's current-thread runtime: start `sleep 300 & echo $! > <file>; sleep 300`, wait for the file, drop the future, and assert that the drop took under 300 ms, that the pid is gone or a zombie, and that `home` holds no output file.
+   - `deleting_the_output_file_keeps_the_limit` in `role_tools_tests.rs`: `rm -f "$HOME"/cmd-*; yes` with `timeout_secs: 60` ends as over the limit, in under 30 seconds.
+   - `quoted_text_cannot_close_its_block` in `roles_tests.rs`: a phase doc holding `QUOTED 1>>>`, `<<<QUOTED 2` and `## Your task` is quoted as block 3, everything it holds is inside, and the driver's own `## Your task` is outside every block. Two calls give the same text.
+   - `the_briefs_quote_what_the_repository_wrote` in `roles_tests.rs`: each of the README, the phase doc, the gate results and the diff is inside a block; the person's note, the commit and the task are not.
+   - `a_review_can_be_blocked` in `roles_tests.rs`: `blocked` with a blocker parses and maps to a `Blocker` park carrying it; without one, with an empty one, or with a finding it is refused; `approved` with a `blocker` is refused.
+   - `the_loop_ends_on_a_blocked_review` in `role_loop_tests.rs`: a scripted `submit_review` with `blocked` ends the step with `Blocked` on the first try.
+3. **DoD**: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
+4. **Evidence**: write your own `### Update — <date> (end-to-end verification)` entry in the Update Log. The completion entry the server adds does not replace it. Paste the output of three production mutations, pinning only the panic line and the `test result:` line of each:
+   - `make_step_home` linking the whole real cargo home as `<home>/.cargo`, which fails `a_step_home_shares_the_caches_and_no_login`;
+   - the block number fixed at 1, which fails `quoted_text_cannot_close_its_block`;
+   - the size check by path again, with an error as 0, which fails `deleting_the_output_file_keeps_the_limit`.
+
+   Restore each and paste the test passing. Capture the output with a redirect and paste from the file. Then give the four gate tails.
+
+## Acceptance criteria
+
+- [ ] `grep -rhoE 'fn (a_step_home_shares_the_caches_and_no_login|no_cargo_home_without_a_real_one|a_dropped_command_ends_at_once|deleting_the_output_file_keeps_the_limit|quoted_text_cannot_close_its_block|the_briefs_quote_what_the_repository_wrote|a_review_can_be_blocked|the_loop_ends_on_a_blocked_review)\b' src/factory | sort -u | wc -l` prints 8.
+- [ ] `grep -c 'pub fn make_step_home' src/factory/gates.rs` prints 1, and `grep -c 'enum ReviewerResult' src/factory/roles.rs` prints 1.
+- [ ] `grep -c 'QUOTED' assets/prompts/factory.md` prints at least 1, and `grep -c 'blocked' assets/agents/factory-reviewer/config.toml` prints at least 1.
+- [ ] `git diff 8b9d4135 -- tests/layering_allowlist.txt Cargo.toml src/factory/ledger.rs src/factory/state.rs src/factory/driver.rs` prints nothing.
+- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e1-step-safety.md` prints 1.
+- [ ] All four gates pass.
+
+## Out of scope
+
+- Running a role step in the daemon (07e2), and the architect's session (07e3).
+- Stopping a command from reading a file by its absolute path. With the sandbox off, a command runs as the person.
+- A process that leaves its group with `setsid`, and a `read_file` page that starts inside a private key. Both are known limits.
+- Any change to what `run_terminal_command` shows when masking shrinks an output to almost nothing.
+
+## Update Log
+
+<!-- entries appended below this line -->
