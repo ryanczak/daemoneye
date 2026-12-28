@@ -158,3 +158,70 @@ cap resume not unwrapped
 thread 'factory::state::tests::a_cap_reached_inside_a_step_parks_once' (1184218) panicked at src/factory/state_tests.rs:102:18:
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5319 filtered out; finished in 0.00s
 ```
+
+### Update — 2026-12-28 (end-to-end verification)
+
+The three new modules are in place: `step_dir.rs` (the step's directory with
+`brief.md`, `start.json`, `result.json`, atomic writes, mode 0700),
+`step_git.rs` (`begin_step`, `restore_step`, `commit_step`, `changed_files`,
+every git call carrying `-c core.hooksPath=/dev/null -c core.fsmonitor=false
+-c commit.gpgsign=false` and `GIT_TERMINAL_PROMPT=0`, bounded at 120 s) and
+`step_outcome.rs` (the `StepEnd` → `OutcomeResult` table, details masked,
+control-stripped and cut to 2,000 bytes).
+
+Four production mutations, each pasted from a redirected run, each restored
+afterwards:
+
+```
+mutation 1 — restore_step leaves the untracked files out of the patch
+            (`git add -A` → `git add -u` in drop_patch)
+thread 'factory::step_git::tests::a_restored_tree_keeps_what_it_dropped' (1218281) panicked at src/factory/step_git_tests.rs:302:5:
+dropped-2.patch is there
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.19s
+
+restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.30s
+
+mutation 2 — the hooks setting left out of every git call
+thread 'factory::step_git::tests::a_step_commit_runs_no_hook' (1219046) panicked at src/factory/step_git_tests.rs:332:83:
+commit: "git commit failed: "
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.12s
+
+restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.20s
+
+mutation 3 — begin_step takes a dirty tree (`if false && !dirty.is_empty()`)
+thread 'factory::step_git::tests::a_step_starts_only_on_a_clean_run_branch' (1219793) panicked at src/factory/step_git_tests.rs:117:60:
+changed file refused: "5da43266b9a1e4e01d1dd8f0d55a3a48628b0e0d"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.11s
+
+restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.33s
+
+mutation 4 — run_command passes &self.home for &self.root to gate_env
+thread 'factory::role_tools::tests::a_role_command_gets_no_registry_login' (1220611) panicked at src/factory/role_tools_tests.rs:921:5:
+the command's registry token is set empty: exit 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.06s
+
+restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5332 filtered out; finished in 0.06s
+```
+
+The four gate tails (each run clean, captured by redirect):
+
+```
+cargo fmt --all -- --check   → rc=0 (no output)
+cargo build                  → Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+cargo clippy --all-targets --all-features -- -D warnings
+                             → Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+cargo test                   → rc=0; 17 suites, all
+                               `test result: ok.`, the lib suite
+                               `ok. 5323 passed; 0 failed; 10 ignored`
+```
+
+Acceptance greps: the 11 fixed test names appear once each (`wc -l` = 11); the
+three new module files list 3; `grep -c 'hooksPath=/dev/null'
+src/factory/step_git.rs` prints 2; the panic-grep over the three new modules
+prints nothing; `git diff 7c6b43f8 -- tests Cargo.toml src/daemon
+src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` is
+empty.
