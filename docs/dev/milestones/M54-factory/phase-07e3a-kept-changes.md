@@ -1,7 +1,7 @@
 # Phase 07e3a: a parked change is kept or undone
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07e2
 **Estimated diff:** ~550 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -102,12 +102,12 @@ When a test fails for a reason you cannot name after three tries, write what you
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (approving_a_proposed_change_keeps_it|rejecting_a_proposed_change_asks_for_its_undo|a_cap_over_a_proposed_change_decides_nothing|a_reject_over_the_cost_cap_is_not_lost|a_step_that_parks_keeps_its_note|a_step_run_again_after_a_crash_gets_its_note|the_phase_lines_follow_the_latest_draft|an_unapproved_change_is_no_draft|the_last_gates_are_the_newest|a_proposed_detail_is_masked_and_cut)\b' src/factory | sort -u | wc -l` prints 10.
-- [ ] `grep -c 'undo_to: Option<String>' src/factory/state.rs` prints 1, and `grep -c 'step_note: Option<String>' src/factory/state.rs` prints 1.
-- [ ] `grep -cE '^pub fn (phase_lines|current_draft|last_gates)\b' src/factory/run_facts.rs` prints 3, and `grep -c '^pub fn proposed' src/factory/step_outcome.rs` prints 1.
-- [ ] `git diff 2a7ad0f1 -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml src/daemon src/factory/step_git.rs` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3a-kept-changes.md` prints 1.
-- [ ] All four gates pass.
+- [x] `grep -rhoE 'fn (approving_a_proposed_change_keeps_it|rejecting_a_proposed_change_asks_for_its_undo|a_cap_over_a_proposed_change_decides_nothing|a_reject_over_the_cost_cap_is_not_lost|a_step_that_parks_keeps_its_note|a_step_run_again_after_a_crash_gets_its_note|the_phase_lines_follow_the_latest_draft|an_unapproved_change_is_no_draft|the_last_gates_are_the_newest|a_proposed_detail_is_masked_and_cut)\b' src/factory | sort -u | wc -l` prints 10.
+- [x] `grep -c 'undo_to: Option<String>' src/factory/state.rs` prints 1, and `grep -c 'step_note: Option<String>' src/factory/state.rs` prints 1.
+- [x] `grep -cE '^pub fn (phase_lines|current_draft|last_gates)\b' src/factory/run_facts.rs` prints 3, and `grep -c '^pub fn proposed' src/factory/step_outcome.rs` prints 1.
+- [x] `git diff 2a7ad0f1 -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml src/daemon src/factory/step_git.rs` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3a-kept-changes.md` prints 1.
+- [x] All four gates pass.
 
 ## Out of scope
 
@@ -180,3 +180,19 @@ they differ.
 ```
 test result: ok. 5389 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 305.94s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** escalated
+- **Bounces:** none. The person stopped the executor's run after 553 turns and the architect took the phase over.
+- **Executor:** GLM-5.3-Flash; finished by Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5389 passed; 0 failed; 10 ignored`), and every criterion above. No test wrote to the real `~/.daemoneye`.
+- **Probe, in a scratch worktree:** 4,000 random runs (86,657 steps, 16,098 approved and 10,223 rejected changes, 18,633 approved cost caps), with a new cap at each action, compared with a separate model of the rules. No change, undo or note was lost, no step ran past an unanswered change, no rejected park came back, and each record read back equal from its JSON. With the undo of a reject at the cap's park taken out, the probe and `a_cap_over_a_proposed_change_decides_nothing` both fail.
+- **Scope deviations:** none beyond the two the Update Log names.
+- **Notes, none blocking. 07e3b should take the first three:**
+  1. **`start` after an undo.** When a step undoes a rejected change first, its own `Proposed.start` must be the commit after that undo. With the commit from before it, a second reject would bring the first rejected change back.
+  2. **The state a runner gets** is the fold from before the intent on a normal run, and from after it on a run after a crash. So on a new phase's first draft `state.phase` (and with it `current_draft` and `last_gates`) is still the previous phase's on a normal run. Take the phase from the `StepRef`, and the note from the `note` argument, not from `step_note`.
+  3. `undo_to` stays set over a park, an error and a crash, so a step can meet an undo that is already done. The undo must be safe to repeat.
+  4. A reject without a note at the park of a redraft that already ran drops the first reject's note (the undo stays). The spec does not ask for more.
+  5. A note given with an approval is written to the ledger and never reaches a step. It was so before this phase.
+- **Calibration:** none
