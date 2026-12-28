@@ -1,7 +1,7 @@
 # Phase 07d1: the host role tools
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07d1-1, bug-07d1-2, bug-07d1-3, bug-07d1-4)
 **Depends on:** 07c
 **Estimated diff:** ~600 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -142,6 +142,8 @@ You have 1200 turns; use them efficiently.
 - [ ] `grep -n 'crate::daemon' src/factory/role_tools.rs` prints nothing.
 - [ ] `git diff 99b28ab1 -- tests/layering_allowlist.txt Cargo.toml` prints nothing.
 - [ ] All four gates pass.
+- [ ] bug-07d1-1, -2, -3: `grep -hoE 'fn (a_background_writer_stops_at_the_output_limit|edit_never_damages_a_file|edit_file_takes_a_symlinked_checkout)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and the three tests pass. What each must assert is in its bug doc under `bugs/`.
+- [ ] bug-07d1-4: `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d1-host-role-tools.md` prints 1 (0 at the bounce), and that entry holds the pasted red and restored output of all three mutations in Spec item 4.
 
 ## Out of scope
 
