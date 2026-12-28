@@ -1,7 +1,7 @@
 # Phase 07d1: the host role tools
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07d1-1, bug-07d1-2, bug-07d1-3, bug-07d1-4)
+**Status:** in-progress (bug-07d1-1 to bug-07d1-5 fixed by takeover, awaiting review)
 **Depends on:** 07c
 **Estimated diff:** ~600 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -144,6 +144,7 @@ You have 1200 turns; use them efficiently.
 - [ ] All four gates pass.
 - [ ] bug-07d1-1, -2, -3: `grep -hoE 'fn (a_background_writer_stops_at_the_output_limit|edit_never_damages_a_file|edit_file_takes_a_symlinked_checkout)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and the three tests pass. What each must assert is in its bug doc under `bugs/`.
 - [ ] bug-07d1-4: `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d1-host-role-tools.md` prints 1 (0 at the bounce), and that entry holds the pasted red and restored output of all three mutations in Spec item 4.
+- [ ] bug-07d1-5: `grep -hoE 'fn (a_secret_across_the_cut_is_masked|file_operations_open_only_regular_files)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 2, and both tests pass.
 
 ## Out of scope
 
@@ -311,3 +312,68 @@ kill: (-454396): No such process
 **Commit:** e906077697106757aea0548889596d181f438268
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-27 17:39 (end-to-end verification)
+
+Takeover by the architect (Claude Opus 5.6): bug-07d1-1 to bug-07d1-5 fixed in `7057cdbc`. The five bug tests were run on the bounced tree first, and all five failed:
+
+```
+thread 'factory::role_tools::tests::edit_never_damages_a_file' (733943) panicked at src/factory/role_tools_tests.rs:639:5:
+thread 'factory::role_tools::tests::edit_file_takes_a_symlinked_checkout' (733940) panicked at src/factory/role_tools_tests.rs:693:13:
+thread 'factory::role_tools::tests::a_secret_across_the_cut_is_masked' (733938) panicked at src/factory/role_tools_tests.rs:740:13:
+thread 'factory::role_tools::tests::a_background_writer_stops_at_the_output_limit' (733934) panicked at src/factory/role_tools_tests.rs:616:9:
+thread 'factory::role_tools::tests::file_operations_open_only_regular_files' (733944) panicked at src/factory/role_tools_tests.rs:779:5:
+test result: FAILED. 11 passed; 5 failed; 0 ignored; 0 measured; 5283 filtered out; finished in 66.20s
+```
+
+The three mutations of Spec item 4, run on the fixed code. Each block is the mutated run, then the restored run.
+
+no symlink check on writes (`edit_file_writes_only_the_docs`):
+
+```
+thread 'factory::role_tools::tests::edit_file_writes_only_the_docs' (774797) panicked at src/factory/role_tools_tests.rs:322:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 0.04s
+```
+
+read path checked without canonicalizing (`read_file_stays_in_the_checkout`):
+
+```
+thread 'factory::role_tools::tests::read_file_stays_in_the_checkout' (775399) panicked at src/factory/role_tools_tests.rs:162:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 0.04s
+```
+
+group not killed after a normal exit (`nothing_outlives_a_command`):
+
+```
+thread 'factory::role_tools::tests::nothing_outlives_a_command' (776008) panicked at src/factory/role_tools_tests.rs:508:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 5.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5298 filtered out; finished in 0.06s
+```
+
+The gates: `cargo fmt --all --check` exit 0 with no output, `cargo build` exit 0, `cargo clippy --all-targets --all-features -- -D warnings` exit 0, `cargo test` exit 0:
+
+```
+test result: ok. 5289 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 266.81s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.12s
+test result: ok. 44 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.25s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.70s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Also changed: `long_output_keeps_its_head_and_tail` prints its filler with one `seq`. It started about 40,000 processes before and took over a minute.
+
+Known limits, for 07e and 05b: a process that leaves the group (`setsid`) outlives the call, and a `read_file` page that starts inside a private key shows the key's body, because its `BEGIN` line is not in the page.
