@@ -15,25 +15,14 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
+use crate::factory::git_cmd::{
+    base_git, bounded, clear_shared_lock, failed, lossy, nul_names, own_excludes, read_plain,
+    remove, run, same_path, trimmed,
+};
 use crate::factory::ignore_rules::rules_from_top;
 use crate::factory::step_dir::StepDir;
-
-const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// What the driver's git gets of the daemon's environment: enough to find git
-/// and the person's identity and ignore file, and no secret.
-const GIT_ENV: [&str; 8] = [
-    "PATH",
-    "HOME",
-    "XDG_CONFIG_HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-];
 
 /// The branch of the driver's own git directory, which never has a commit.
 const OWN_HEAD: &str = "ref: refs/heads/none\n";
@@ -98,7 +87,7 @@ impl<'a> StepTree<'a> {
         let admin = find_admin(&common, &worktree)?;
         let own = make_own_git(dir, &common, &format)
             .map_err(|e| format!("cannot make the step's git directory: {e}"))?;
-        let excludes = own_excludes(base_git(repo))?;
+        let excludes = own_excludes(|| base_git(repo))?;
         Ok(StepTree {
             worktree,
             common,
@@ -159,40 +148,15 @@ impl<'a> StepTree<'a> {
                 self.worktree.display()
             ));
         }
-        let start_tree = self.tree_of(start)?;
-        let tree = self.all_files(start)?;
-        // The files first, then each commit whose own state they no longer
-        // have.
-        let mut states = vec![tree.clone()];
-        // A branch that points at another branch holds none of the step's own
-        // commits: those are on the other one, which is left alone.
-        if self.symbolic(&full(branch))?.is_none()
-            && let Some(commit) = self.commit_at(&full(branch))?
-        {
-            states.push(self.tree_of(&commit)?);
-        }
-        if let Some(commit) = self.commit_at("HEAD")? {
-            states.push(self.tree_of(&commit)?);
-        }
-        let mut saved = BTreeSet::from([start_tree.clone()]);
-        for state in states {
-            if saved.insert(state.clone()) {
-                self.save_patch(&start_tree, &state)?;
-            }
-        }
-        if tree != start_tree {
-            // All that is not as `start` has it, and all that stands in the
-            // way of its files, is in `tree` and so in a patch.
-            self.own(&["read-tree", "-m", "-u", &tree, &start_tree])?;
-            let left = self.names(start, &self.all_files(start)?)?;
-            if !left.is_empty() {
-                return Err(format!(
-                    "the step's work is saved in {}, but these files could not be put back: {}",
-                    self.dir.path().display(),
-                    name_up_to_three(&left)
-                ));
-            }
-        }
+        let mut saved = BTreeSet::new();
+        let (start_tree, tree) = self
+            .save_states(branch, start, &mut saved)
+            .map_err(|e| format!("{e}; nothing was reset"))?;
+        self.reset_files(start, &start_tree, tree, &mut saved)
+            .map_err(|e| {
+                let dir = self.dir.path().display();
+                format!("the step's work is saved in {dir}, but {e}")
+            })?;
         self.clear_unfinished(branch)
             .map_err(|e| format!("cannot clear what the step's git left: {e}"))?;
         if !self.linked() {
@@ -203,9 +167,77 @@ impl<'a> StepTree<'a> {
                 .map_err(|e| format!("cannot write {}: {e}", link.display()))?;
         }
         self.shared(&["symbolic-ref", "HEAD", &full(branch)])?;
+        if self.commit_at(&full(branch))?.is_none() {
+            // Git does not write over a broken ref, such as the empty file a
+            // power loss leaves. Never a directory: other branches are in it.
+            let _ = std::fs::remove_file(self.common.join(full(branch)));
+        }
         self.shared(&["update-ref", "--no-deref", &full(branch), start])?;
         self.shared(&["read-tree", start])?;
         Ok(())
+    }
+
+    /// Writes a patch for each state that differs from `start`, and returns the
+    /// trees of `start` and of the files. Resets nothing.
+    fn save_states(
+        &self,
+        branch: &str,
+        start: &str,
+        saved: &mut BTreeSet<String>,
+    ) -> Result<(String, String), String> {
+        let start_tree = self.tree_of(start)?;
+        let tree = self.all_files(start)?;
+        // The files first, then each commit whose own state they no longer
+        // have.
+        let mut states = vec![tree.clone()];
+        // A branch that points at another branch holds none of the step's own
+        // commits: those are on the other one, which is left alone. When git
+        // cannot tell, the commit is saved.
+        if !matches!(self.symbolic(&full(branch)), Ok(Some(_)))
+            && let Some(commit) = self.commit_at(&full(branch))?
+        {
+            states.push(self.tree_of(&commit)?);
+        }
+        if let Some(commit) = self.commit_at("HEAD")? {
+            states.push(self.tree_of(&commit)?);
+        }
+        saved.insert(start_tree.clone());
+        for state in states {
+            if saved.insert(state.clone()) {
+                self.save_patch(&start_tree, &state)?;
+            }
+        }
+        Ok((start_tree, tree))
+    }
+
+    /// Makes the files, now as in `tree`, those of `start`. All that is not as
+    /// `start` has it, and all that stands in the way of its files, is in
+    /// `tree` and so in a patch.
+    fn reset_files(
+        &self,
+        start: &str,
+        start_tree: &str,
+        mut tree: String,
+        saved: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        // Twice: once the attributes of `start` are back, a file that looked
+        // the same through the step's can differ.
+        for _ in 0..2 {
+            if tree == start_tree {
+                return Ok(());
+            }
+            if saved.insert(tree.clone()) {
+                self.save_patch(start_tree, &tree)?;
+            }
+            self.own(&["read-tree", "-m", "-u", &tree, start_tree])?;
+            tree = self.all_files(start)?;
+        }
+        let left = self.names(start, &tree)?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        let left = name_up_to_three(&left);
+        Err(format!("these files could not be put back: {left}"))
     }
 
     /// The commit everything the step left goes into: tracked and untracked,
@@ -293,7 +325,7 @@ impl<'a> StepTree<'a> {
     fn snapshot(&self, base: &str, scope: &str) -> Result<String, String> {
         self.fill_index(base, scope)?;
         if scope == "-A" {
-            self.refuse_nested()?;
+            self.refuse_nested(&["ls-files", "-s", "-z"])?;
         }
         self.own(&["write-tree"])
     }
@@ -310,6 +342,8 @@ impl<'a> StepTree<'a> {
     /// ignore rules do not cover, and each file that stands in the way of one
     /// of its own.
     fn all_files(&self, start: &str) -> Result<String, String> {
+        // The step may have removed what `start` has beside a repository.
+        self.refuse_nested(&["ls-tree", "-r", "-z", start])?;
         self.fill_index(start, "-u")?;
         let rules = self.own.join("start-ignore");
         std::fs::write(&rules, self.ignore_rules(start)?).map_err(|e| e.to_string())?;
@@ -336,7 +370,7 @@ impl<'a> StepTree<'a> {
         let input = std::fs::File::open(&list).map_err(|e| e.to_string())?;
         let args = ["update-index", "-z", "--add", "--replace", "--stdin"];
         run(self.own_git().args(args).stdin(input), &args)?;
-        self.refuse_nested()?;
+        self.refuse_nested(&["ls-files", "-s", "-z"])?;
         self.own(&["write-tree"])
     }
 
@@ -400,20 +434,32 @@ impl<'a> StepTree<'a> {
         Ok(rules)
     }
 
-    /// A git repository inside the worktree is in a tree only as a commit id,
-    /// so its files would be lost. A submodule nobody filled is no obstacle.
-    fn refuse_nested(&self) -> Result<(), String> {
-        let args = ["ls-files", "-s", "-z"];
-        let out = run(self.own_git().args(args), &args)?;
-        for entry in out.split(|b| *b == 0).filter(|e| e.starts_with(b"160000 ")) {
+    /// Refuses a git repository among the files that `list`, a git command,
+    /// prints with their modes. Its files would be lost: a tree has only its
+    /// commit id, or, where it was made in a directory with tracked files, no
+    /// word of it. A submodule nobody filled is no obstacle.
+    fn refuse_nested(&self, list: &[&str]) -> Result<(), String> {
+        let out = run(self.own_git().args(list), list)?;
+        let mut seen = BTreeSet::new();
+        for entry in nul_names(&out) {
             let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
                 continue;
             };
             let name = Path::new(OsStr::from_bytes(&entry[tab + 1..]));
-            let filled = std::fs::read_dir(self.worktree.join(name))
-                .is_ok_and(|mut entries| entries.next().is_some());
+            let filled = entry.starts_with(b"160000 ")
+                && std::fs::read_dir(self.worktree.join(name))
+                    .is_ok_and(|mut entries| entries.next().is_some());
             if filled {
                 return Err(nested_error(&entry[tab + 1..]));
+            }
+            for dir in name.ancestors().skip(1) {
+                // The last is empty: the worktree itself.
+                if dir.as_os_str().is_empty() || !seen.insert(dir.to_path_buf()) {
+                    break;
+                }
+                if std::fs::symlink_metadata(self.worktree.join(dir).join(".git")).is_ok() {
+                    return Err(nested_error(dir.as_os_str().as_bytes()));
+                }
             }
         }
         Ok(())
@@ -432,7 +478,7 @@ impl<'a> StepTree<'a> {
         });
         written.map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("cannot write {}: {e}; nothing was reset", path.display())
+            format!("cannot write {}: {e}", path.display())
         })
     }
 
@@ -475,7 +521,11 @@ impl<'a> StepTree<'a> {
         for name in HALF_DONE.iter().chain(&LEFT_OVER) {
             remove(&self.admin.join(name))?;
         }
-        Ok(())
+        // The same in the reftable format, where the shared one is also taken
+        // for the person's own refs.
+        let lock = Path::new("reftable/tables.list.lock");
+        remove(&self.admin.join(lock))?;
+        clear_shared_lock(&self.common.join(lock))
     }
 
     /// The files that differ between two commits or trees.
@@ -548,19 +598,35 @@ impl<'a> StepTree<'a> {
     }
 
     /// The commit a ref of the repository names, or `None` when it names none.
+    /// One that cannot be read is an error.
     fn commit_at(&self, name: &str) -> Result<Option<String>, String> {
-        let spec = format!("{name}^{{commit}}");
-        let out = bounded(
-            self.shared_git()
-                .args(["rev-parse", "--verify", "--quiet", &spec]),
-        )?;
-        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+        let Some(id) = self.answer(&["rev-parse", "--verify", "--quiet", name])? else {
+            return Ok(None);
+        };
+        let kind = self
+            .shared(&["cat-file", "-t", &id])
+            .map_err(|e| format!("cannot read what {name} names: {e}"))?;
+        if kind == "tree" || kind == "blob" {
+            return Ok(None);
+        }
+        self.shared(&["rev-parse", "--verify", &format!("{id}^{{commit}}")])
+            .map(Some)
     }
 
     /// The ref that `name` points at, or `None` when it holds a commit itself.
     fn symbolic(&self, name: &str) -> Result<Option<String>, String> {
-        let out = bounded(self.shared_git().args(["symbolic-ref", "--quiet", name]))?;
-        Ok(out.status.success().then(|| trimmed(&out.stdout)))
+        self.answer(&["symbolic-ref", "--quiet", name])
+    }
+
+    /// What a quiet git command on the repository prints, or `None` when it
+    /// says no, which is exit code 1. Any other end is a failure.
+    fn answer(&self, args: &[&str]) -> Result<Option<String>, String> {
+        let out = bounded(self.shared_git().args(args))?;
+        match out.status.code() {
+            Some(0) => Ok(Some(trimmed(&out.stdout))),
+            Some(1) => Ok(None),
+            _ => Err(failed(args, &out)),
+        }
     }
 
     fn own(&self, args: &[&str]) -> Result<String, String> {
@@ -659,63 +725,8 @@ fn make_own_git(dir: &StepDir, common: &Path, format: &str) -> std::io::Result<P
     Ok(own)
 }
 
-fn base_git(cwd: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(cwd)
-        .env_clear()
-        .envs(
-            GIT_ENV
-                .iter()
-                .filter_map(|k| Some((k, std::env::var_os(k)?))),
-        )
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .args(["-c", "core.hooksPath=/dev/null"])
-        .args(["-c", "core.fsmonitor=false"])
-        .args(["-c", "commit.gpgsign=false"]);
-    cmd
-}
-
-fn bounded(cmd: &mut Command) -> Result<Output, String> {
-    crate::process::bounded_output_with(cmd, GIT_TIMEOUT).map_err(|e| format!("git failed: {e}"))
-}
-
-fn run(cmd: &mut Command, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = bounded(cmd)?;
-    if !out.status.success() {
-        return Err(failed(args, &out));
-    }
-    Ok(out.stdout)
-}
-
-fn failed(args: &[&str], out: &Output) -> String {
-    let text = String::from_utf8_lossy(&out.stderr);
-    let mut cut = text.len().min(2048);
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let name = args.first().copied().unwrap_or_default();
-    format!("git {name} failed: {}", text[..cut].trim_end())
-}
-
 fn full(branch: &str) -> String {
     format!("refs/heads/{branch}")
-}
-
-fn trimmed(out: &[u8]) -> String {
-    String::from_utf8_lossy(out).trim_end().to_string()
-}
-
-fn nul_names(out: &[u8]) -> Vec<Vec<u8>> {
-    out.split(|b| *b == 0)
-        .filter(|name| !name.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect()
-}
-
-fn lossy(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).into_owned()
 }
 
 fn without_cr(text: &[u8]) -> Vec<u8> {
@@ -730,60 +741,11 @@ fn nested_error(name: &[u8]) -> String {
     )
 }
 
-/// The text of a plain file; a link, a pipe or anything else is an error.
-fn read_plain(path: &Path) -> std::io::Result<String> {
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Err(std::io::Error::other("not a plain file"));
-    }
-    std::fs::read_to_string(path)
-}
-
 /// An index of the driver's own and the lock of a git that was killed.
 fn remove_index(index: &Path) -> Result<(), String> {
     remove(index)
         .and_then(|()| remove(&index.with_extension("lock")))
         .map_err(|e| format!("cannot remove {}: {e}", index.display()))
-}
-
-/// The ignore file that is the person's own: the one their config names, else
-/// the one git reads by default.
-fn own_excludes(mut git: Command) -> Result<Option<PathBuf>, String> {
-    let out = bounded(git.args([
-        "config",
-        "--global",
-        "--type=path",
-        "--get",
-        "core.excludesFile",
-    ]))?;
-    if out.status.success() {
-        return Ok(Some(PathBuf::from(OsStr::from_bytes(
-            out.stdout.trim_ascii_end(),
-        ))));
-    }
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")));
-    Ok(config.map(|dir| dir.join("git/ignore")))
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
-}
-
-/// Removes a file or a directory; one that is not there is no error, nor is a
-/// path below a plain file.
-fn remove(path: &Path) -> std::io::Result<()> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let removed = match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
-        Err(e) => Err(e),
-    };
-    match removed {
-        Err(e) if !matches!(e.kind(), NotFound | NotADirectory) => Err(e),
-        _ => Ok(()),
-    }
 }
 
 fn name_up_to_three(items: &[String]) -> String {
