@@ -573,3 +573,71 @@ fn a_checkout_under_the_persons_home_gets_no_token() {
         );
     }
 }
+
+#[test]
+fn every_registry_name_gets_no_login() {
+    // Only the names matter here; `a_checkout_under_the_persons_home_gets_no_token`
+    // shows what the settings do to cargo.
+    let person = tempfile::tempdir().expect("person's home");
+    let checkout = person.path().join("src/factory/run");
+    std::fs::create_dir_all(&checkout).expect("checkout");
+    let cargo_dir = person.path().join(".cargo");
+    std::fs::create_dir_all(&cargo_dir).expect(".cargo");
+    std::fs::write(
+        cargo_dir.join("config.toml"),
+        "[registries.Mixed-Case]\ntoken = \"T\"\n[registries.\"r\u{e9}serve\"]\ntoken = \"T\"\n",
+    )
+    .expect("config.toml");
+    std::fs::write(
+        cargo_dir.join("config"),
+        "[registries.old_file]\ntoken = \"T\"\n",
+    )
+    .expect("config");
+
+    let base = vec![
+        ("PATH".to_string(), std::env::var("PATH").expect("PATH")),
+        (
+            "HOME".to_string(),
+            person.path().to_string_lossy().into_owned(),
+        ),
+    ];
+    let work = tempfile::tempdir().expect("work");
+    let home = work.path().join("home");
+    make_step_home(&home, &base).expect("make_step_home");
+    let env = super::gate_env(&base, &home, &checkout, &[]);
+    for name in [
+        "CARGO_REGISTRIES_MIXED_CASE_TOKEN",
+        "CARGO_REGISTRIES_RÉSERVE_TOKEN",
+        "CARGO_REGISTRIES_OLD_FILE_TOKEN",
+    ] {
+        assert!(
+            env.contains(&(name.to_string(), String::new())),
+            "{name} is set empty: {env:?}"
+        );
+    }
+
+    // The same name reached through a symlink to the checkout still gets
+    // the settings: cargo walks up from the real path.
+    let link = work.path().join("link");
+    std::os::unix::fs::symlink(&checkout, &link).expect("symlink");
+    let env_link = super::gate_env(&base, &home, &link, &[]);
+    assert_eq!(env, env_link, "the symlink sees the same settings");
+
+    // Through `gate_env` an extra with the same name wins.
+    let extra = super::gate_env(
+        &base,
+        &home,
+        &checkout,
+        &[(
+            "CARGO_REGISTRIES_MIXED_CASE_TOKEN".to_string(),
+            "given".to_string(),
+        )],
+    );
+    assert!(
+        extra.contains(&(
+            "CARGO_REGISTRIES_MIXED_CASE_TOKEN".to_string(),
+            "given".to_string()
+        )),
+        "the extra wins: {extra:?}"
+    );
+}

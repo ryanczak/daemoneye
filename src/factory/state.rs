@@ -378,10 +378,22 @@ pub fn next_action(state: &RunState, limits: &Limits) -> Action {
     if let Some(cap) = limits.cost_cap_usd
         && state.total_cost >= cap * (1.0 + state.cap_approvals as f64)
     {
-        let resume = Box::new(match &state.resumed {
+        let next = match &state.resumed {
             Some(action) => action.clone(),
             None => next_step_action(state, limits),
-        });
+        };
+        // A step that reached the cap itself parked `Budget` already. This park
+        // stands for that one, so one approval resumes the step. A park with
+        // any other gate stays: a person must still see it.
+        let resume = match next {
+            Action::Park {
+                gate: ParkGate::Budget,
+                resume,
+                budget: None,
+                ..
+            } => resume,
+            other => Box::new(other),
+        };
         return Action::Park {
             gate: ParkGate::Budget,
             detail: format!(

@@ -69,13 +69,14 @@ If you need another file, write why in the Update Log before you edit it.
 
 **File caps.** 800 production lines per file and 150 per function. `state.rs` has 532 and `gates.rs` 409. No file here comes near a cap.
 
-Make your first edit by turn 10, then work in this order, with `cargo build` after each step:
-1. the registry names and the cap's resume, each with its tests;
-2. `step_dir.rs` with its test;
-3. `step_git.rs` with its tests;
-4. `step_outcome.rs` with its test.
-
 You have 1200 turns; use them efficiently. When a test fails for a reason you cannot name after three tries, write what you saw in the Update Log and go on to the next item.
+
+**State at the second dispatch.** The first run stalled while it studied how cargo reads its config. The architect finished the small items; they are in the tree, committed and passing. Do not touch or probe them again, and do not run `cargo owner`:
+- the registry names in `gates.rs`, with `every_registry_name_gets_no_login` and `a_role_command_gets_no_registry_login`;
+- the cap's resume in `state.rs`, with `a_cap_reached_inside_a_step_parks_once`;
+- the fourth mutation of the evidence (`&self.home` for `&self.root`), pasted below by the architect.
+
+What is left is the three new files with their eight tests. **Create `src/factory/step_dir.rs` by turn 10**: the facts below are enough to write it. Then work in this order: `step_dir.rs`, `step_git.rs`, `step_outcome.rs`, the gates, the evidence with its first three mutations. Put probe files under `/tmp`, never in the repository.
 
 **Facts, so you need not look them up.**
 - `crate::process::bounded_output_with(&mut Command, Duration) -> io::Result<Output>` runs a command with a time limit. `workspace.rs` and `diffcheck.rs` show the pattern: `git -C <dir> …`, 120 seconds, stderr cut to 2,048 bytes.
@@ -93,7 +94,7 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 
 ## Spec
 
-1. **Break down** the work: the two small fixes, the step's directory, its git, its outcome.
+1. **Break down** the work that is left: the step's directory, its git, its outcome.
 2. **Implement** it. The tests have fixed names:
    - `a_step_directory_keeps_its_records`: each record reads back as written after a second `open`; a missing one is `None`; a damaged `result.json` is an error naming its path; the directory's mode is 0700; `../x`, `` and `P01` are refused as ids.
    - `a_step_starts_only_on_a_clean_run_branch`: a clean tree gives `HEAD` and writes `start.json`; a changed file, an untracked file, another branch and a detached `HEAD` are each refused, with the file or branch in the error, the tree as it was and no `start.json`; an ignored file is no obstacle.
@@ -134,3 +135,26 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-27 22:40 (started)
+
+Work begun on phase 07e2: the registry-name fix in `gates.rs`, the cap-park
+resume fix in `state.rs`, then the three new modules `step_dir.rs`,
+`step_git.rs` and `step_outcome.rs`, each with its tests.
+
+### Update — 2026-12-27 (architect, before the second dispatch)
+
+The small items are finished and committed. Their mutations, each restored afterwards:
+
+```
+home for root
+thread 'factory::role_tools::tests::a_role_command_gets_no_registry_login' (1183589) panicked at src/factory/role_tools_tests.rs:921:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5319 filtered out; finished in 0.06s
+
+ascii names only
+thread 'factory::gates::tests::every_registry_name_gets_no_login' (1183900) panicked at src/factory/gates_tests.rs:613:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5319 filtered out; finished in 0.00s
+
+cap resume not unwrapped
+thread 'factory::state::tests::a_cap_reached_inside_a_step_parks_once' (1184218) panicked at src/factory/state_tests.rs:102:18:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5319 filtered out; finished in 0.00s
+```

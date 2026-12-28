@@ -978,3 +978,80 @@ fn the_backoff_never_wraps_to_zero() {
         );
     }
 }
+
+/// A ledger whose draft step parked on `gate` and took the run to its cap.
+fn capped_inside_a_step(gate: ParkGate) -> Vec<LedgerRecord> {
+    vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: "p01-draft-1".into(),
+            cost_usd: 5.0,
+            result: OutcomeResult::Park {
+                gate,
+                detail: "why".into(),
+            },
+        },
+    ]
+}
+
+#[test]
+fn a_cap_reached_inside_a_step_parks_once() {
+    let capped = Limits {
+        max_assists: 3,
+        cost_cap_usd: Some(5.0),
+    };
+    let mut records = capped_inside_a_step(ParkGate::Budget);
+    let action = next_action(&fold(&records).expect("fold"), &capped);
+    let Action::Park {
+        gate,
+        detail,
+        resume,
+        budget,
+    } = action
+    else {
+        panic!("expected a park, got {action:?}");
+    };
+    assert_eq!(
+        (gate, budget),
+        (ParkGate::Budget, Some(BudgetKind::CostCap))
+    );
+    assert_step(&resume, "p01-draft-2", StepKind::Draft);
+
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "park-1".into(),
+        gate,
+        detail,
+        resume: *resume,
+        budget,
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park: "park-1".into(),
+        answer: AnswerKind::Approve,
+        note: None,
+    });
+    assert_step(
+        &next_action(&fold(&records).expect("fold"), &capped),
+        "p01-draft-2",
+        StepKind::Draft,
+    );
+
+    // A park a person must still see is not swallowed by the cap's.
+    let records = capped_inside_a_step(ParkGate::ContractDoc);
+    match next_action(&fold(&records).expect("fold"), &capped) {
+        Action::Park { resume, .. } => assert!(
+            matches!(
+                *resume,
+                Action::Park {
+                    gate: ParkGate::ContractDoc,
+                    ..
+                }
+            ),
+            "the contract-doc park is next: {resume:?}"
+        ),
+        other => panic!("expected a park, got {other:?}"),
+    }
+}

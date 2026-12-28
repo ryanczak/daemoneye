@@ -894,3 +894,32 @@ async fn deleting_the_output_file_keeps_the_limit() {
         "the limit ends the command: {result}"
     );
 }
+
+#[tokio::test]
+async fn a_role_command_gets_no_registry_login() {
+    let person = tempfile::tempdir().expect("person's home");
+    let root = person.path().join("src/run");
+    std::fs::create_dir_all(&root).expect("checkout");
+    std::fs::create_dir(person.path().join(".cargo")).expect(".cargo");
+    std::fs::write(
+        person.path().join(".cargo/config.toml"),
+        "[registries.mine]\ntoken = \"T\"\n",
+    )
+    .expect("config.toml");
+    // Outside the person's home, so only the checkout leads to the config.
+    let home = tempfile::tempdir().expect("step home");
+    let tools = HostTools::new(root, home.path().to_path_buf(), None, path_env());
+    // The command judges the variable: a printed token line would be masked.
+    let result = tools
+        .run(&cmd_call(
+            "test -z \"${CARGO_REGISTRIES_MINE_TOKEN-unset}\" && echo it-is-empty",
+            None,
+            None,
+            None,
+        ))
+        .await;
+    assert!(
+        result.contains("it-is-empty"),
+        "the command's registry token is set empty: {result}"
+    );
+}
