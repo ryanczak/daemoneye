@@ -1,7 +1,7 @@
 # Phase 07d2: the factory agents and their prompt
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 07d1
 **Estimated diff:** ~450 lines, about half prompt text and tests
 **Tags:** language=rust, kind=feature, size=s
