@@ -265,8 +265,19 @@ fn finish_turn(
                 cmd,
                 interactive,
                 thought_signature,
+                shell,
+                host,
+                timeout_secs,
                 ..
-            } => calls.push(foreground_call(id, cmd, interactive, thought_signature)),
+            } => calls.push(foreground_call(
+                id,
+                cmd,
+                interactive,
+                thought_signature,
+                shell,
+                host,
+                timeout_secs,
+            )),
             AiEvent::Tool(call) => calls.push(call),
             AiEvent::Notice(m) => log::info!("factory role step notice: {m}"),
         }
@@ -287,13 +298,18 @@ fn agent_name(role: Role) -> String {
 }
 
 /// `run_terminal_command` collected from an `AiEvent::ToolCall`: a foreground
-/// call with no shell and no host; the interactive launch path is refused —
-/// a factory step cannot launch a program that does not exit.
+/// call carrying the command's `shell`, `host` and `timeout_secs` as given
+/// (`wait: false` still runs as a waited command here); the interactive
+/// launch path is refused — a factory step cannot launch a program that does
+/// not exit.
 fn foreground_call(
     id: String,
     cmd: String,
     interactive: bool,
     thought_signature: Option<String>,
+    shell: Option<String>,
+    host: Option<String>,
+    timeout_secs: Option<u64>,
 ) -> PendingCall {
     if interactive {
         PendingCall {
@@ -318,9 +334,9 @@ fn foreground_call(
             thought_signature,
             kind: CallKind::Foreground {
                 cmd,
-                shell: None,
-                host: None,
-                timeout_secs: None,
+                shell,
+                host,
+                timeout_secs,
                 interactive: false,
             },
         }

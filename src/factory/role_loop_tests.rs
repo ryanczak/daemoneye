@@ -66,12 +66,32 @@ impl AiClient for ScriptedClient {
 /// fixed text.
 struct FakeTools {
     pub run_names: std::sync::Mutex<Vec<String>>,
+    pub run_calls: std::sync::Mutex<Vec<RecordedCall>>,
+}
+
+/// What a recorded call carried, for the fields the loop must pass through.
+#[derive(Debug)]
+enum RecordedKind {
+    Foreground {
+        cmd: String,
+        shell: Option<String>,
+        host: Option<String>,
+        timeout_secs: Option<u64>,
+        interactive: bool,
+    },
+    Other,
+}
+
+#[derive(Debug)]
+struct RecordedCall {
+    kind: RecordedKind,
 }
 
 impl FakeTools {
     fn new() -> Self {
         FakeTools {
             run_names: std::sync::Mutex::new(Vec::new()),
+            run_calls: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
@@ -83,6 +103,24 @@ impl RoleTools for FakeTools {
             .lock()
             .unwrap()
             .push(call.wire_name().to_string());
+        self.run_calls.lock().unwrap().push(RecordedCall {
+            kind: match &call.kind {
+                CallKind::Foreground {
+                    cmd,
+                    shell,
+                    host,
+                    timeout_secs,
+                    interactive,
+                } => RecordedKind::Foreground {
+                    cmd: cmd.clone(),
+                    shell: shell.clone(),
+                    host: host.clone(),
+                    timeout_secs: *timeout_secs,
+                    interactive: *interactive,
+                },
+                _ => RecordedKind::Other,
+            },
+        });
         format!("ran {}", call.wire_name())
     }
 }
@@ -128,7 +166,7 @@ fn step() -> RoleStep {
         role: Role::Reviewer,
         system_prompt: "review".to_string(),
         brief: "the brief".to_string(),
-        tools: vec!["read_file".to_string()],
+        tools: vec!["read_file".to_string(), "run_terminal_command".to_string()],
         max_turns: 6,
         cost_left_usd: None,
         milestone_dir: "docs/dev/milestones/M54-factory".to_string(),
@@ -574,4 +612,55 @@ fn an_oversized_brief_alone_is_left_as_it_is() {
         two[1].content, remind.content,
         "the reminder is left as it is"
     );
+}
+
+#[tokio::test]
+async fn the_loop_keeps_a_commands_arguments() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![AiEvent::ToolCall {
+            id: "call-cmd".to_string(),
+            cmd: "cargo test".to_string(),
+            wait: None,
+            interactive: false,
+            thought_signature: None,
+            shell: Some("bash".to_string()),
+            host: Some("web01".to_string()),
+            timeout_secs: Some(900),
+        }]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "got {:?}",
+        report.end
+    );
+    let calls = tools.run_calls.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        1,
+        "the command ran (the review ended the step, unrun): {calls:?}"
+    );
+    match &calls[0].kind {
+        RecordedKind::Foreground {
+            cmd,
+            shell,
+            host,
+            timeout_secs,
+            interactive,
+        } => {
+            assert_eq!(cmd, "cargo test");
+            assert_eq!(shell.as_deref(), Some("bash"));
+            assert_eq!(host.as_deref(), Some("web01"));
+            assert_eq!(*timeout_secs, Some(900));
+            assert!(!*interactive);
+        }
+        other => panic!("expected a Foreground record, got {other:?}"),
+    }
 }

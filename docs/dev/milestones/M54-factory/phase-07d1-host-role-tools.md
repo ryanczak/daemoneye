@@ -153,3 +153,23 @@ You have 1200 turns; use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-27 23:45
+
+Work begun. Plan, per the spec's order:
+
+1. `gate_env` → `pub(crate)`; `foreground_call` in `role_loop.rs` carries
+   `shell`, `host` and `timeout_secs` from `AiEvent::ToolCall` into
+   `CallKind::Foreground`, with `the_loop_keeps_a_commands_arguments` in
+   `role_loop_tests.rs`.
+2. `src/factory/role_tools.rs`: `HostTools` + `DocsScope`, dispatch, the path
+   rules, `read_file` (header shape copied from the daemon's
+   `run_local_read_file`, not calling it — layering).
+3. `edit_file` with the docs scope and symlink checks.
+4. `run_terminal_command` with `tokio::process`, a process group, a kill
+   guard on drop, a throwaway `HOME` through `gate_env`, and head/tail
+   output keeping.
+
+Tests in `src/factory/role_tools_tests.rs` under a `#[path]` test module, as
+`gates.rs` does. No new dependencies; `tempfile` stays test-only.
+

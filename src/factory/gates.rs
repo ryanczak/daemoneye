@@ -235,7 +235,7 @@ fn tail_lines(text: &str, lines: usize) -> String {
 
 /// The command environment: the pass-through names from the base, the
 /// throwaway `HOME`, the toolchain caches and the extras.
-fn gate_env(
+pub(crate) fn gate_env(
     base: &[(String, String)],
     home: &Path,
     extra: &[(String, String)],
