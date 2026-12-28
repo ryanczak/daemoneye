@@ -1,7 +1,7 @@
 # Phase 07d1: the host role tools
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bug-07d1-1 to bug-07d1-5 fixed by takeover, awaiting review)
+**Status:** done
 **Depends on:** 07c
 **Estimated diff:** ~600 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -137,14 +137,14 @@ You have 1200 turns; use them efficiently.
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (read_file_stays_in_the_checkout|read_file_pages_and_filters|edit_file_writes_only_the_docs|edit_needs_exactly_one_match|a_command_runs_in_the_checkout_with_a_throwaway_home|a_command_reports_its_exit_and_both_streams|a_timed_out_command_keeps_its_output|nothing_outlives_a_command|long_output_keeps_its_head_and_tail|results_are_masked|a_call_aimed_elsewhere_is_refused|the_loop_keeps_a_commands_arguments)\b' src/factory | sort -u | wc -l` prints 12.
-- [ ] `grep -c 'impl RoleTools for HostTools' src/factory/role_tools.rs` prints 1.
-- [ ] `grep -n 'crate::daemon' src/factory/role_tools.rs` prints nothing.
-- [ ] `git diff 99b28ab1 -- tests/layering_allowlist.txt Cargo.toml` prints nothing.
-- [ ] All four gates pass.
-- [ ] bug-07d1-1, -2, -3: `grep -hoE 'fn (a_background_writer_stops_at_the_output_limit|edit_never_damages_a_file|edit_file_takes_a_symlinked_checkout)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and the three tests pass. What each must assert is in its bug doc under `bugs/`.
-- [ ] bug-07d1-4: `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d1-host-role-tools.md` prints 1 (0 at the bounce), and that entry holds the pasted red and restored output of all three mutations in Spec item 4.
-- [ ] bug-07d1-5: `grep -hoE 'fn (a_secret_across_the_cut_is_masked|file_operations_open_only_regular_files)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 2, and both tests pass.
+- [x] `grep -rhoE 'fn (read_file_stays_in_the_checkout|read_file_pages_and_filters|edit_file_writes_only_the_docs|edit_needs_exactly_one_match|a_command_runs_in_the_checkout_with_a_throwaway_home|a_command_reports_its_exit_and_both_streams|a_timed_out_command_keeps_its_output|nothing_outlives_a_command|long_output_keeps_its_head_and_tail|results_are_masked|a_call_aimed_elsewhere_is_refused|the_loop_keeps_a_commands_arguments)\b' src/factory | sort -u | wc -l` prints 12.
+- [x] `grep -c 'impl RoleTools for HostTools' src/factory/role_tools.rs` prints 1.
+- [x] `grep -n 'crate::daemon' src/factory/role_tools.rs` prints nothing.
+- [x] `git diff 99b28ab1 -- tests/layering_allowlist.txt Cargo.toml` prints nothing.
+- [x] All four gates pass.
+- [x] bug-07d1-1, -2, -3: `grep -hoE 'fn (a_background_writer_stops_at_the_output_limit|edit_never_damages_a_file|edit_file_takes_a_symlinked_checkout)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and the three tests pass. What each must assert is in its bug doc under `bugs/`.
+- [x] bug-07d1-4: `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d1-host-role-tools.md` prints 1 (0 at the bounce), and that entry holds the pasted red and restored output of all three mutations in Spec item 4.
+- [x] bug-07d1-5: `grep -hoE 'fn (a_secret_across_the_cut_is_masked|file_operations_open_only_regular_files)\b' src/factory/role_tools_tests.rs | sort -u | wc -l` prints 2, and both tests pass.
 
 ## Out of scope
 
@@ -377,3 +377,17 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Also changed: `long_output_keeps_its_head_and_tail` prints its filler with one `seq`. It started about 40,000 processes before and took over a minute.
 
 Known limits, for 07e and 05b: a process that leaves the group (`setsid`) outlives the call, and a `read_file` page that starts inside a private key shows the key's body, because its `BEGIN` line is not in the page.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07d1-1 to bug-07d1-5, max severity major). Taken over by the architect; the fixes in `7057cdbc` were reviewed separately.
+- **Executor:** GLM-5.3-Flash (192 turns); fixes by Claude Code (direct)
+- **Verified at review:** the four gates (lib `5289 passed; 0 failed; 10 ignored`), every criterion above, the three mutations of Spec item 4 (red at `role_tools_tests.rs:322`, `:162` and `:508`, green when restored), and the five bug tests, which all fail on the bounced `role_tools.rs`. 552 outputs, with a secret at a cut or a read edge or packed with secrets throughout, showed no part of one.
+- **Scope deviations:** none
+- **Open minors, none blocking. 07e takes them:**
+  1. Dropping a running call blocks its thread for the full `KILL_WAIT` (measured 1.00 s). `KillGroup` drops before `child`, so `bash` stays an unreaped zombie in the group and `kill -s 0` keeps succeeding. The daemon's runtime has other workers, so it stalls one of them; a current-thread runtime stalls whole. The normal exit path took under 5 ms.
+  2. `read_output` hides everything when masking shrinks the text it read to under 16 KiB: 114 private keys (192 KB) give only the "bytes not shown" note, where 113 (191 KB) give the whole masked output. Nothing leaks, but the head and tail the spec promises are lost.
+  3. By reading, not run: the size check reads the output file by path and takes an error as 0 bytes, so a command that deletes that file from its `HOME` has no output limit until its timeout. Measuring the open file would close it.
+  4. The `read_file` limit in the evidence entry is wider than it says: a page that ends inside a private key, or a `pattern` that skips its `BEGIN` or `END` line, shows the body too. The daemon's own `read_file` also masks only the window.
+- **Calibration:** (1) A spec for a tool that cuts and masks says "mask first, then cut", and names a test with a secret on the cut. (2) A spec with several path forms names one test per form, checks and messages included. (3) A guard that waits in `Drop` names what reaps the child.
