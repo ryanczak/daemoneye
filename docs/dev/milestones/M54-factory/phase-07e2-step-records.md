@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced a third time: bug-07e2-17 to bug-07e2-23)
+**Status:** review (the fixes of bug-07e2-17 to bug-07e2-23, taken over by the architect; the PE allowed a fourth assist)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -25,8 +25,8 @@ Each step has `<run dir>/steps/<step id>/`, outside the repository, mode 0700.
 *Rewritten at the takeover, after bug-07e2-1 to bug-07e2-8.* A role can write the worktree, the repository's config, hooks, index, refs and the worktree's `.git` file. The driver therefore asks none of them what changed.
 
 - `StepTree::open(repo, worktree, dir: &StepDir)` finds the worktree from the repository's side (`<common>/worktrees/*/gitdir`). A path that does not lead to a worktree of `repo` is an error.
-- **The driver's own git directory** is `<step dir>/git`: its own index, config and copy of `info/exclude` (taken when the step begins), and the repository's object store. Files are compared only through it. No filter, hook, diff program or fetch runs, and no index flag or setting hides a file. The person's own ignore file (`core.excludesFile` in their global config) still counts.
-- The repository's git is used only to read and move the run branch, to refresh the worktree's index and to make the commit with the person's identity. It gets explicit directories and full ref names, and no part of the daemon's environment but `PATH`, `HOME` and a few names like them.
+- **The driver's own git directory** is `<step dir>/git`: its own index, config and copy of `info/exclude` (taken when the step begins), and the repository's object store. Files are compared only through it. No filter, hook, diff program or fetch runs, and no index flag or setting hides a file. The person's own ignore file still counts: `core.excludesFile` in their global or the system config, includes followed. The same key in the repository's config does not count, since a role can write it, nor does a relative path.
+- The repository's git is used only to read and move the run branch, to refresh the worktree's index and to make the commit with the person's identity. It gets explicit directories and full ref names, and no part of the daemon's environment but `PATH`, `HOME` and a few names like them. `src/factory/git_cmd.rs` holds what runs git and reads its answers.
 
 The operations:
 
@@ -34,14 +34,15 @@ The operations:
   - The first time: `HEAD` must be on `branch`, and the files and the index must equal it (an untracked file counts, an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
   - When `start.json` is already there, the step was cut off by a crash: `restore` to that commit.
 - `restore(branch, start) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Files that `start` ignores stay, since they are build caches, unless one stands where `start` has a file.
-  - **Only the ignore files of `start` count** (with the person's own and `info/exclude` as the step began), not those the step wrote or changed. A cache that ignores itself (`venv/`, `.pytest_cache/`) and that `start` does not ignore goes into the patch and is removed: a source file hidden the same way would otherwise be built by the step that runs again. `src/factory/ignore_rules.rs` reads each `.gitignore` of `start` as if it stood at the top.
+  - **Only the ignore files of `start` count** (with the person's own and `info/exclude` as the step began), not those the step wrote or changed. A cache that ignores itself (`venv/`, `.pytest_cache/`) and that `start` does not ignore goes into the patch and is removed: a source file hidden the same way would otherwise be built by the step that runs again. `src/factory/ignore_rules.rs` reads each `.gitignore` of `start` as if it stood at the top, with each line cut as git cuts it.
   - Nothing is lost. Each state that differs from `start` is first written as a `dropped-<n>.patch`, with `<n>` the first free number from 1: the files, with all that is in the way of one of `start`'s, then the branch's commit and `HEAD`'s when they hold something else. Each patch applies on its own with `git apply` in a checkout of `start`, and is checked to give exactly that state before anything is reset. A deleted file is absent again.
-  - If a patch cannot be written, nothing is reset, and the error says so. A file that cannot be put back after the patches are written is an error that names it and the step's directory.
-  - It also clears the locks and the half-done merge, rebase or bisect of a step that was cut off, and puts a changed `.git` file right, never through a link. It does not put the repository's config back.
+  - If a patch cannot be written, or a commit that `HEAD` or the branch names cannot be read, nothing is reset, and the error ends with "nothing was reset". A `HEAD` or branch that names no commit is no obstacle. A failure after the patches are written is an error that names the step's directory and the file.
+  - The files are put back in up to two passes. A change of attributes can hide a difference until the `.gitattributes` of `start` is back, so the second pass writes a patch of what is then on disk before it changes it.
+  - It also clears the locks and the half-done merge, rebase or bisect of a step that was cut off, and puts a changed `.git` file right, never through a link. The reftable format has one lock for all refs in the repository, the person's too: it is removed once it is 10 seconds old, and waited for until then. It does not put the repository's config back.
 - `commit(branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch`, `start` is not an ancestor of it, or a merge, pick or rebase is unfinished. The author is the person's own git identity; without one, the error is git's.
 - `changed_files(start) -> Result<Vec<String>, String>` gives the tracked files that differ from `start`: in `HEAD`, in the index or in the tree. Untracked files are left out: a reviewer's build may leave some. A rename counts as both names, and each name is the one on disk.
 
-**A git repository inside the worktree** (a clone, a worktree, a filled submodule): `begin`, `restore` and `commit` refuse, name it, and change nothing. A tree holds only its commit id, so its files cannot be kept with the run's. A submodule nobody filled is no obstacle. One under an ignored directory is left alone.
+**A git repository inside the worktree** (a clone, a worktree, a filled submodule, or anything named `.git` in a directory with tracked files): `begin`, `restore` and `commit` refuse, name it, and change nothing. A tree holds only its commit id, so its files cannot be kept with the run's. A submodule nobody filled is no obstacle. One under an ignored directory is left alone.
 
 **Filters**: none runs. A repository that stores files through one (Git LFS) is refused at `begin` with a message that says so.
 
@@ -49,7 +50,7 @@ The operations:
 
 **Safeguards no test holds**, since nothing was found that gets past the rest without them: `core.fsmonitor=false`, `commit.gpgsign=false`, `GIT_NO_REPLACE_OBJECTS`, and the empty global config and attributes file of the driver's directory.
 
-**Known limits.** Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean. A pipe, or a directory the daemon may not read, is not seen. `commit` goes by the ignore files as they are, so what the step hides is not in the commit.
+**Known limits.** Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean. A pipe, or a directory the daemon may not read, is not seen. Where a directory's name holds a line break, the rules of its ignore file also count in a directory whose name differs only in having a tab or a vertical tab there. `commit` goes by the ignore files as they are, so what the step hides is not in the commit.
 
 ### From a step's end to an outcome (`src/factory/step_outcome.rs`, new)
 
@@ -138,7 +139,7 @@ What is left is the three new files with their eight tests. **Create `src/factor
 
 - [ ] `grep -rhoE 'fn (a_step_directory_keeps_its_records|a_step_starts_only_on_a_clean_run_branch|a_rerun_step_starts_where_the_first_did|a_restored_tree_keeps_what_it_dropped|a_step_commit_runs_no_hook|a_step_commit_refuses_a_moved_branch|changed_files_ignores_untracked_ones|every_step_end_has_an_outcome|a_cap_reached_inside_a_step_parks_once|every_registry_name_gets_no_login|a_role_command_gets_no_registry_login)\b' src/factory | sort -u | wc -l` prints 11.
 - [ ] `ls src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs | wc -l` prints 3.
-- [ ] `grep -c 'hooksPath=/dev/null' src/factory/step_git.rs` prints at least 1.
+- [ ] `grep -c 'hooksPath=/dev/null' src/factory/git_cmd.rs` prints at least 1 (the line moved there from `step_git.rs` in the fourth round).
 - [ ] `grep -nE '\.(expect|unwrap)\(|panic!\(' src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs` prints nothing.
 - [ ] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
 - [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
@@ -159,14 +160,14 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [x] bug-07e2-14: `grep -cE 'fn (a_restore_replaces_a_linked_git_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e2-15: `grep -cE 'fn (a_line_ending_setting_does_not_stop_a_step_unexplained)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git.
 - [x] bug-07e2-16: `grep -c 'restore_step' src/factory/step_dir.rs` prints 0 (1 at the bounce), and `grep -c '^### Update .*(second bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
-- [ ] bug-07e2-17: `grep -cE 'fn (odd_ignore_lines_mean_the_same_at_the_top)\b' src/factory/ignore_rules_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-17: `grep -cE 'fn (a_restore_is_not_misled_by_an_odd_ignore_line)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-18: `grep -cE 'fn (a_restore_stops_when_git_cannot_read_a_commit)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-19: `grep -cE 'fn (a_repository_made_in_a_tracked_directory_is_refused)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles in § The step's git whether it is refused or a known limit.
-- [ ] bug-07e2-20: `grep -cE 'fn (a_restore_undoes_a_change_of_attributes_at_once|a_failed_reset_names_the_steps_directory)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
-- [ ] bug-07e2-21: `grep -cE 'fn (a_restore_clears_the_locks_of_the_reftable_format)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the case.
-- [ ] bug-07e2-22: `grep -cE 'fn (an_included_config_names_the_persons_ignore_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the cases.
-- [ ] bug-07e2-23: `grep -c '^### Update .*(third bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the four mutations of the bug doc failing.
+- [x] bug-07e2-17: `grep -cE 'fn (odd_ignore_lines_mean_the_same_at_the_top)\b' src/factory/ignore_rules_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-17: `grep -cE 'fn (a_restore_is_not_misled_by_an_odd_ignore_line)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-18: `grep -cE 'fn (a_restore_stops_when_git_cannot_read_a_commit)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-19: `grep -cE 'fn (a_repository_made_in_a_tracked_directory_is_refused)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles in § The step's git whether it is refused or a known limit.
+- [x] bug-07e2-20: `grep -cE 'fn (a_restore_undoes_a_change_of_attributes_at_once|a_failed_reset_names_the_steps_directory)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [x] bug-07e2-21: `grep -cE 'fn (a_restore_clears_the_locks_of_the_reftable_format)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the case.
+- [x] bug-07e2-22: `grep -cE 'fn (an_included_config_names_the_persons_ignore_file)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. Or the known limits name the cases.
+- [x] bug-07e2-23: `grep -c '^### Update .*(third bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the four mutations of the bug doc failing.
 
 ## Out of scope
 
@@ -642,4 +643,63 @@ cargo build                                                 exit 0
 cargo clippy --all-targets --all-features -- -D warnings    exit 0
 cargo test                                                  exit 0
 test result: ok. 5357 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 292.98s
+```
+
+### Update — 2026-12-28 (third bounce verification)
+
+The architect fixed bug-07e2-17 to bug-07e2-23 in `d6be6962`. The PE allowed one assist more than the budget of three. `step_git.rs` was at its cap, so the git command helpers moved to `src/factory/git_cmd.rs` (165 lines); `step_git.rs` has 762.
+
+What the fixes settle, beyond the bug docs:
+- **Bug 17.** Each line loses one `\r`, all from a NUL byte on, and the spaces at its end that no backslash keeps, as in git's own reader. What is then empty, or only `!` or a slash, gives no rule. A line break in a directory's name is written as a class of three control characters.
+- **Bug 19.** Anything named `.git` beside tracked files is refused, a repository or not: git skips it in silence either way.
+- **Bug 21.** The shared lock of the reftable format can be the person's own git at work. It is removed only when it is 10 seconds old.
+- **Found by a new test:** a branch file left empty by a power loss made each `restore` fail. It is removed now, and the branch written again.
+
+**Mutations**, each run alone against the tests of its file. The four of bug-07e2-23:
+
+```
+in_the_way stops at the first directory above the file
+a_restore_keeps_an_ignored_file_in_the_way
+test result: FAILED. 49 passed; 1 failed; 0 ignored; 0 measured; 5331 filtered out; finished in 6.49s
+
+the order by depth in ignore_rules turned round
+a_deeper_ignore_file_wins_in_a_restore
+test result: FAILED. 49 passed; 1 failed; 0 ignored; 0 measured; 5331 filtered out; finished in 6.47s
+
+refuse_nested left out of all_files (both calls)
+a_repository_made_in_a_tracked_directory_is_refused
+a_submodule_the_step_filled_stops_a_restore
+test result: FAILED. 48 passed; 2 failed; 0 ignored; 0 measured; 5331 filtered out; finished in 6.08s
+
+the check for files that could not be put back left out
+a_file_that_cannot_be_put_back_is_an_error
+test result: FAILED. 49 passed; 1 failed; 0 ignored; 0 measured; 5331 filtered out; finished in 6.49s
+```
+
+The others, each caught by the test named:
+
+| Mutation | Fails |
+|---|---|
+| spaces at the end kept; one `\r` lost; an empty rule kept; the text after a NUL kept | `odd_ignore_lines_mean_the_same_at_the_top` |
+| `ignore_rules.rs` of `09d747b1` | that test, `a_line_break_in_a_directory_name_is_no_new_rule`, `a_restore_is_not_misled_by_an_odd_ignore_line` |
+| a commit that cannot be read counts as none | `a_restore_stops_when_git_cannot_read_a_commit` |
+| no look for a `.git` above a file; no look beside `start`'s files | `a_repository_made_in_a_tracked_directory_is_refused` |
+| one pass; the second pass writes no patch | `a_restore_undoes_a_change_of_attributes_at_once` |
+| the step's directory not named | `a_failed_reset_names_the_steps_directory`, `a_file_that_cannot_be_put_back_is_an_error` |
+| the shared lock kept; the worktree's lock kept; a fresh shared lock removed | `a_restore_clears_the_locks_of_the_reftable_format` |
+| the repository's own `core.excludesFile` counts; a relative path counts | `an_included_config_names_the_persons_ignore_file` |
+| a broken branch file kept | `a_head_with_no_commit_is_no_obstacle` |
+| `fileMode = false` | `a_changed_mode_is_a_change` |
+| a link counts as an ignore file | `a_deeper_ignore_file_wins_in_a_restore` |
+
+**Random tests**, not in the tree. 28,000 sets of ignore files made of blanks, slashes, `\r`, NUL, backslashes, wildcards and `!`, at five places, hid the same files as git does. 360 random restores with such rules lost no file, and kept each file that `start` ignores and that is in nobody's way.
+
+The four gates, each run on its own:
+
+```
+cargo fmt --all --check                                     exit 0
+cargo build                                                 exit 0
+cargo clippy --all-targets --all-features -- -D warnings    exit 0
+cargo test                                                  exit 0
+test result: ok. 5371 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 301.45s
 ```
