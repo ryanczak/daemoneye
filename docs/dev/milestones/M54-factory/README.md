@@ -28,6 +28,11 @@
 11. **Worktrees** live under `~/src/daemoneye-factory/<repo>/<run>` by default.
 12. **Measure first.** The milestone opens with a spike, which also proves the API keys work.
 13. **Two backend fixes join M54** (PE, 2026-12-27, after the spike): Anthropic prompt caching (02a) and the OpenAI Responses API (02b). The reviewer's entry is `[models.openai]` (`gpt-6.3-astra`; $8 input, $0.40 cached read, $10 cache write, $40 output per million tokens, from OpenAI's pricing page; requests over 272K input tokens bill higher). **PE, 2026-12-27, later:** the reviewer is `gpt-6.2-sol` instead, on the same `[models.openai]` entry ($2 input, $0.10 cached read, $2.50 cache write, $10 output per million tokens). It goes through the Responses API too, which the backend picks by host (`api.openai.com`), not by model.
+14. **Sandbox sharing** (PE, 2026-12-27). Phases 05b and 08 follow these rules:
+    - One executor sandbox serves the whole run, across its phases and bounces, and is removed when the run ends or parks (behaviour 13).
+    - Each commit under review gets one fresh sandbox, shared by the gates and then the reviewer's commands, and removed after the review.
+    - The executor never shares a sandbox with the checks, and no sandbox is shared between runs.
+15. **The project is the unit people work with** (PE, 2026-12-27). A user names a project and never needs a run id or a repo path. The chat is the front door, one overview shows every project, and the work lands in M54 (phases 10a to 10d) so the live close tests it. Behaviour 21 to 24 has the detail.
 
 ## Findings at scoping (2026-12-26)
 
@@ -138,6 +143,20 @@
 19. **Limits.** A run is the shell owner `factory:<run>` under the existing `[shells] max_per_owner`, and takes no ghost slots. Budgets per run are turns and cost per step, assists per phase, and the cost cap. Reaching any of them parks the run.
 20. **Visible.** `top` gets a factory section: run, phase, step, elapsed time, cost, what it waits on. A run's detail shows its steps. `daemoneye factory status` shows the same in plain text, and `daemoneye status` lists the runs.
 
+### Projects and the user's view
+
+21. **A project is a registered repo with a short name.** Setup registers it; the name defaults to the directory's and is unique. A project has at most one active run, so every command takes the project's name, and a run id still works. A registered project with no run is still listed.
+22. **Setup covers new and existing projects,** from the chat or the command line.
+    - New (`daemoneye factory new`): one approval shows the location, toolchain, gates and docs. Approving it creates the git repo, `.daemoneye/factory.toml` and the workflow docs, and registers the project.
+    - Existing (`daemoneye factory add`): the same, without creating the repo. It adds only the workflow docs that are missing and never overwrites one.
+    - Either can go straight on to a run from a goal (behaviour 2), which parks for the person to approve the scope.
+23. **The chat agent can set up, start and explain; it cannot answer.** Reading projects, runs and parks needs no approval. Creating or adding a project and starting a run are always asked. There is no tool that answers a park (behaviour 16), and ghosts are refused the tools that change anything.
+24. **One overview, the same in `/factory`, `daemoneye factory status` and `top`.** Projects are grouped by what they need: NEEDS YOU, WORKING, WAITING (with what each waits on), IDLE.
+    - A working project shows its milestone, phase, step, elapsed time and cost.
+    - Opening a project shows its phases, history and cost.
+    - A park shows what happened, the evidence (diff, review or gate log), and what approve and reject will do.
+    - The chat status bar counts the active factories and those that need the person.
+
 ## Phases
 
 | Phase | Scope | Status |
@@ -165,7 +184,10 @@
 | 07e | role runner: the architect and reviewer steps in the daemon's runner (briefs from the run, the diff boundary checks, the Update Log write, step ends to outcomes and parks) | todo |
 | 08 | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping, the escalation step | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
-| 10 | visibility: `top`'s factory section and run detail, `factory status`, `status` | todo |
+| 10a | projects: the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | todo |
+| 10b | project setup: `factory new` and `factory add`, seeding the missing workflow docs, starting a run from a goal (the architect drafts the milestone README, then the scope park) | todo |
+| 10c | factory tools: the chat agent's tools to read projects, runs and parks (no approval) and to create, add and start (always asked); no tool answers a park | todo |
+| 10d | visibility: `top`'s factory section, the project and park detail views, the status bar count, the `daemoneye status` line | todo |
 | 11 | docs: README, CLAUDE.md, `docs/architecture.md`, the base prompt | todo |
 | 12 | live close: a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | todo |
 
@@ -181,6 +203,8 @@ Phases will be split further at drafting where a phase is too large for one disp
 - A daemon restart in the middle of a step resumes the run without repeating a finished step.
 - A run with a bad key is refused before it starts, naming the role.
 - `top` shows each run's phase, step and what it waits on.
+- A new project goes from a chat request to a running milestone without the user typing a path or a run id.
+- The overview lists every registered project, those that need the person first.
 - All four gates are green.
 
 ## Notes
