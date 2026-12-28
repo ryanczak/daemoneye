@@ -113,6 +113,16 @@ fn report_seeded_memories_and_agents(dir: &Path, overwrite_memory: bool) {
             "opus",
             "Anthropic Opus — independent review against the spec and the gates",
         ),
+        (
+            "factory-architect",
+            "opus",
+            "Anthropic Opus — factory role: drafts the next phase doc of a milestone",
+        ),
+        (
+            "factory-reviewer",
+            "openai",
+            "OpenAI — factory role: reviews a factory commit against its phase doc",
+        ),
     ];
     println!("Seeded agents (written once, preserved on upgrade):");
     for (name, model_key, description) in &seeded_agents {

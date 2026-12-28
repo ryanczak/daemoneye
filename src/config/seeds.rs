@@ -112,6 +112,8 @@ impl Config {
         // Seed example named agents if they don't already exist.
         seed_agent("architect", AGENT_ARCHITECT)?;
         seed_agent("reviewer", AGENT_REVIEWER)?;
+        seed_agent("factory-architect", AGENT_FACTORY_ARCHITECT)?;
+        seed_agent("factory-reviewer", AGENT_FACTORY_REVIEWER)?;
 
         Ok(())
     }
@@ -374,6 +376,10 @@ const UNICODE_DECORATION_PREF_MEMORY: &str =
 
 const AGENT_ARCHITECT: &str = include_str!("../../assets/agents/architect/config.toml");
 const AGENT_REVIEWER: &str = include_str!("../../assets/agents/reviewer/config.toml");
+const AGENT_FACTORY_ARCHITECT: &str =
+    include_str!("../../assets/agents/factory-architect/config.toml");
+const AGENT_FACTORY_REVIEWER: &str =
+    include_str!("../../assets/agents/factory-reviewer/config.toml");
 
 #[cfg(test)]
 mod tests {
@@ -422,10 +428,11 @@ mod tests {
         );
     }
 
-    /// `ensure_dirs` seeds exactly the two example agents, `architect` and
-    /// `reviewer`, each of which parses as an agent config.
+    /// `ensure_dirs` seeds exactly the four example agents, `architect`,
+    /// `reviewer`, `factory-architect` and `factory-reviewer`, each of which
+    /// parses as an agent config.
     #[test]
-    fn ensure_dirs_seeds_the_architect_and_reviewer_agents() {
+    fn ensure_dirs_seeds_the_agents() {
         let (guard, dir) = crate::test_home();
         let _keep = (guard, dir);
         let agents = crate::config::config_dir().join("agents");
@@ -435,7 +442,16 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["architect", "reviewer"], "the seeded agents");
+        assert_eq!(
+            names,
+            [
+                "architect",
+                "factory-architect",
+                "factory-reviewer",
+                "reviewer"
+            ],
+            "the seeded agents"
+        );
         for name in &names {
             let text = std::fs::read_to_string(agents.join(name).join("config.toml"))
                 .expect("read a seeded agent");

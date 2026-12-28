@@ -8,6 +8,7 @@ pub mod gates;
 pub mod ledger;
 pub mod placement;
 pub mod role_loop;
+pub mod role_prompt;
 pub mod role_tools;
 pub mod roles;
 pub mod state;
