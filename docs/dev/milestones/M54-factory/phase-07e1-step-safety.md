@@ -152,3 +152,55 @@ mapping `Blocked` to a `ParkGate::Blocker` park) and `role_loop.rs`
 `factory.md` / reviewer-prompt notes. One adaptation: the tests pin their
 assertions to the brief's real close line, `\nQUOTED <n>>>` (three `>`), not a
 four-`>` literal. All `cargo test` factory suites pass and clippy is clean.
+
+### Update — 2026-12-28 05:05 (end-to-end verification)
+
+Three production mutations, each run once with the output redirected to a file
+and pasted from that file, each restored, then the pinned test re-run passing.
+
+**Mutation 1 — `make_step_home` links the whole real cargo home as
+`<home>/.cargo`** (every name linked unconditionally, `bin` added):
+
+```
+thread 'factory::gates::tests::a_step_home_shares_the_caches_and_no_login' panicked at src/factory/gates_tests.rs:285:5:
+assertion `left == right` failed: the step's CARGO_HOME holds exactly the shared names: [".global-cache", ".package-cache", ".package-cache-mutate", "bin", "git", "registry"]
+  left: [".global-cache", ".package-cache", ".package-cache-mutate", "bin", "git", "registry"]
+ right: [".global-cache", ".package-cache", ".package-cache-mutate", "git", "registry"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5313 filtered out; finished in 0.14s
+```
+
+**Mutation 2 — the block number fixed at 1** (`quote_block` never increments):
+
+```
+thread 'factory::roles::tests::quoted_text_cannot_close_its_block' panicked at src/factory/roles_tests.rs:393:5:
+the doc is block 3: ## Phase doc
+
+<<<QUOTED 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5313 filtered out; finished in 0.00s
+```
+
+**Mutation 3 — the size check by path again, an error taken as 0 bytes** (both
+`reader.metadata()` sites in `run_command` changed to
+`std::fs::metadata(&out_path)...unwrap_or(0)`):
+
+```
+thread 'factory::role_tools::tests::deleting_the_output_file_keeps_the_limit' panicked at src/factory/role_tools_tests.rs:892:5:
+the limit ends the command: exit 1
+y (x2)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5313 filtered out; finished in 5.81s
+```
+
+**Restored, each pinned test passing:**
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5313 filtered out  (a_step_home_shares_the_caches_and_no_login)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5313 filtered out  (quoted_text_cannot_close_its_block)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5313 filtered out  (deleting_the_output_file_keeps_the_limit)
+```
+
+**Gate tails** (each from a full run of the command, pasted from its output):
+
+- `cargo fmt --all`: no output (clean).
+- `cargo build`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 7.75s` — zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 24.85s` — clean.
+- `cargo test`: `test result: ok. 5304 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 266.86s`, plus every integration suite `ok` (4, 6, 16, 14, 16, 44, 20, 13, 8, 29, 5, 8 passed, 0 failed in each).
