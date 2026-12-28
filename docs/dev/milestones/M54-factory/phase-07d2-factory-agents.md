@@ -1,7 +1,7 @@
 # Phase 07d2: the factory agents and their prompt
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bug-07d2-1 to bug-07d2-3 fixed by takeover, awaiting review)
+**Status:** done
 **Depends on:** 07d1
 **Estimated diff:** ~450 lines, about half prompt text and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -123,17 +123,17 @@ You have 1200 turns; use them efficiently.
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (each_role_gets_its_tools|a_policy_only_narrows_the_tools|the_system_prompt_has_its_three_parts_in_order|the_step_section_names_the_place|the_seeded_factory_agents_match_their_roles|ensure_dirs_seeds_the_agents)\b' src/factory src/config/seeds.rs | sort -u | wc -l` prints 6.
-- [ ] `ls assets/agents | wc -l` prints 4, and `wc -c < assets/prompts/factory.md` prints a number from 1500 to 4999.
-- [ ] `grep -nE 'crate::(daemon|agents|config)' src/factory/role_prompt.rs` prints nothing.
-- [ ] `grep -c 'factory-reviewer' src/cli/commands/setup.rs README.md` prints a count of at least 1 for each file.
-- [ ] `git diff 824685f5 -- tests/layering_allowlist.txt Cargo.toml src/factory/roles.rs src/factory/role_loop.rs src/factory/role_tools.rs` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d2-factory-agents.md` prints 1.
-- [ ] All four gates pass.
-- [ ] bug-07d2-1: `tr '\n' ' ' < assets/prompts/factory.md | grep -oiE 'over 3600 is refused|cannot reach another machine|cannot read your files|call home|`sudo` are refused' | wc -l` prints 0 (5 at the bounce), and every statement about commands is true of `src/factory/role_tools.rs`.
-- [ ] bug-07d2-2: `tr '\n' ' ' < assets/prompts/factory.md | grep -oE 'the phase doc and your own prompt do' | wc -l` prints 0 (1 at the bounce), and `grep -ciE "person's note" assets/prompts/factory.md` prints at least 1 (0 at the bounce).
-- [ ] bug-07d2-3: `grep -hoE 'fn (one_blank_line_separates_the_parts|each_seeded_factory_agent_lists_its_tools)\b' src/factory/role_prompt_tests.rs | sort -u | wc -l` prints 2 (0 at the bounce) and both pass, and `grep -c 'every path is relative to it' src/factory/role_prompt.rs` prints 0 (1 at the bounce).
-- [ ] bug-07d2-3: `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07d2-factory-agents.md` prints 1 (0 at the bounce). What the entry holds is in the bug doc.
+- [x] `grep -rhoE 'fn (each_role_gets_its_tools|a_policy_only_narrows_the_tools|the_system_prompt_has_its_three_parts_in_order|the_step_section_names_the_place|the_seeded_factory_agents_match_their_roles|ensure_dirs_seeds_the_agents)\b' src/factory src/config/seeds.rs | sort -u | wc -l` prints 6.
+- [x] `ls assets/agents | wc -l` prints 4, and `wc -c < assets/prompts/factory.md` prints a number from 1500 to 4999.
+- [x] `grep -nE 'crate::(daemon|agents|config)' src/factory/role_prompt.rs` prints nothing.
+- [x] `grep -c 'factory-reviewer' src/cli/commands/setup.rs README.md` prints a count of at least 1 for each file.
+- [x] `git diff 824685f5 -- tests/layering_allowlist.txt Cargo.toml src/factory/roles.rs src/factory/role_loop.rs src/factory/role_tools.rs` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07d2-factory-agents.md` prints 1.
+- [x] All four gates pass.
+- [x] bug-07d2-1: `tr '\n' ' ' < assets/prompts/factory.md | grep -oiE 'over 3600 is refused|cannot reach another machine|cannot read your files|call home|`sudo` are refused' | wc -l` prints 0 (5 at the bounce), and every statement about commands is true of `src/factory/role_tools.rs`.
+- [x] bug-07d2-2: `tr '\n' ' ' < assets/prompts/factory.md | grep -oE 'the phase doc and your own prompt do' | wc -l` prints 0 (1 at the bounce), and `grep -ciE "person's note" assets/prompts/factory.md` prints at least 1 (0 at the bounce).
+- [x] bug-07d2-3: `grep -hoE 'fn (one_blank_line_separates_the_parts|each_seeded_factory_agent_lists_its_tools)\b' src/factory/role_prompt_tests.rs | sort -u | wc -l` prints 2 (0 at the bounce) and both pass, and `grep -c 'every path is relative to it' src/factory/role_prompt.rs` prints 0 (1 at the bounce).
+- [x] bug-07d2-3: `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07d2-factory-agents.md` prints 1 (0 at the bounce). What the entry holds is in the bug doc.
 
 ## Out of scope
 
@@ -596,3 +596,17 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Beyond the bugs:
 - The architect's step section says that `edit_file` writes only under the docs root.
 - `gate_env` passes the person's own `CARGO_HOME`, which can hold a registry login. The prompt now forbids publishing, but nothing stops it. 07e closes this.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07d2-1 to bug-07d2-3, max severity major). Taken over by the architect; the fixes in `351dbd80` were reviewed separately.
+- **Executor:** GLM-5.3-Flash (136 turns); fixes by Claude Code (direct)
+- **Verified at review:** the four gates (lib `5296 passed; 0 failed; 10 ignored`), and every criterion above. Both mutations of Spec item 4 fail their tests (`role_prompt_tests.rs:49` and `:114`), the join without the trim fails `:185`, and either agent file without `[tools]` fails `:207`; all pass when restored. The architect prompt pasted in the bounce entry equals the function's output byte for byte. Each statement in `factory.md` and the step section was read against `role_tools.rs`, `role_loop.rs`, `roles.rs` and `gate_env`, and none is false in a way that matters. The paragraph on what to follow meets the three constraints of bug-07d2-2.
+- **Scope deviations:** `tests/doc_truth.rs` (the asset count, 17 to 20), logged before the edit and needed for the test gate.
+- **Open minors, none blocking. 07e takes them:**
+  1. Both briefs in `roles.rs` put repository text under the same `##` headings as the driver's own words. A phase doc or milestone README that holds a `## Your task` or `## A person's note` heading reads like the driver, and the prompt says to follow those two. The brief needs a boundary that quoted text cannot forge.
+  2. No test covers the `Protected paths: none.` line or the `edit_file` line of the architect's section.
+  3. `factory.md` says every path must be inside the checkout, then sends long output to a file under `$HOME`, which is outside it. § Commands makes the exception clear. `submit_phase_doc` takes only a repo-relative path, as its schema says, while the step section also allows an absolute one for the file tools.
+  4. The bounce entry's `:204` panic line is from the test file before the commit; the committed line is `:207`. The failure is the same.
+- **Calibration:** (1) A prompt that says what is an instruction and what is material needs a brief whose structure shows the difference. (2) A spec for a prompt names the code that each of its facts comes from, and a reviewer checks them one by one. (3) 07e makes `HOME` new for each step: the prompt promises it, and `HostTools` only takes the path it is given.
