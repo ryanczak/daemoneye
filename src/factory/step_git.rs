@@ -501,6 +501,8 @@ impl<'a> StepTree<'a> {
             "--binary",
             "--full-index",
             "--no-renames",
+            // Else a `.gitmodules` in the worktree can hide one.
+            "--ignore-submodules=none",
             "--no-ext-diff",
             "--no-textconv",
         ];
@@ -508,6 +510,11 @@ impl<'a> StepTree<'a> {
             self.own_git().args(args).arg(output).args([start, tree]),
             &args,
         )?;
+        self.check_patch(tmp, start, tree)
+    }
+
+    /// Whether `patch` turns `start` into exactly `tree`.
+    fn check_patch(&self, patch: &Path, start: &str, tree: &str) -> Result<(), String> {
         let index = self.own.join("check-index");
         let check = |args: &[&str], file: Option<&Path>| {
             let mut cmd = self.own_git();
@@ -516,7 +523,7 @@ impl<'a> StepTree<'a> {
         };
         remove_index(&index)?;
         check(&["read-tree", start], None)?;
-        check(&["apply", "--cached", "--whitespace=nowarn"], Some(tmp))?;
+        check(&["apply", "--cached", "--whitespace=nowarn"], Some(patch))?;
         if check(&["write-tree"], None)? != tree {
             return Err("the patch does not give the step's files back".to_string());
         }
@@ -553,6 +560,7 @@ impl<'a> StepTree<'a> {
             "-z",
             "--name-only",
             "--no-renames",
+            "--ignore-submodules=none",
             &filter,
             from,
             to,

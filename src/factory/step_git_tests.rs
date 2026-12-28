@@ -1766,3 +1766,66 @@ fn the_repositorys_ignore_files_win_over_the_persons() {
     tree.restore(BRANCH, &start).expect("restore");
     assert_eq!(read(&worktree, "keep.log"), "built");
 }
+
+#[test]
+fn a_submodule_setting_hides_no_change() {
+    for in_start in [true, false] {
+        let modules = "[submodule \"sm\"]\n\tpath = sm\n\turl = ./sm\n\tignore = all\n";
+        let (_tmp, worktree, dir, first) = repo();
+        let entry = format!("160000,{first},sm");
+        if in_start {
+            put(&worktree, ".gitmodules", modules);
+            git(&worktree, &["add", ".gitmodules"]);
+        }
+        git(&worktree, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&worktree, &["commit", "-q", "-m", "submodule"]);
+        let sm = worktree.join("sm");
+        if in_start {
+            let err = begin_step(&worktree, BRANCH, &dir).expect_err("sm is missing");
+            assert!(err.contains("not clean: sm"), "{err}");
+        }
+        std::fs::create_dir(&sm).expect("mkdir");
+        let start = begin_step(&worktree, BRANCH, &dir).expect("begin");
+        std::fs::remove_dir(&sm).expect("rmdir");
+        put(&worktree, ".gitmodules", modules);
+        let files = changed_files(&worktree, &start).expect("files");
+        assert_eq!(files, ["sm"], "in start: {in_start}");
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert!(sm.is_dir(), "in start: {in_start}");
+        assert!(porcelain(&worktree).is_empty());
+        let patch = std::fs::read_to_string(dir.drop_patch_path(1)).expect("patch");
+        assert!(patch.contains(&format!("-Subproject commit {first}")));
+
+        // A commit of another id for it is undone and kept as well.
+        put(&worktree, ".gitmodules", modules);
+        let entry = format!("160000,{start},sm");
+        git(&worktree, &["update-index", "--cacheinfo", &entry]);
+        put(&worktree, "base.txt", "changed");
+        git(&worktree, &["add", ".gitmodules", "base.txt"]);
+        git(&worktree, &["commit", "-q", "-m", "other"]);
+        restore_step(&worktree, BRANCH, &start, &dir).expect("restore");
+        assert!(porcelain(&worktree).is_empty());
+        assert!((2..dir.next_drop_number()).any(|n| {
+            let patch = std::fs::read_to_string(dir.drop_patch_path(n)).expect("patch");
+            patch.contains(&format!("+Subproject commit {start}"))
+        }));
+    }
+}
+
+#[test]
+fn a_patch_that_does_not_give_the_files_back_is_refused() {
+    let (tmp, worktree, dir, start) = repo();
+    let tree = StepTree::open(&person(&worktree), &worktree, &dir).expect("open");
+    let from = tree.tree_of(&start).expect("tree");
+    put(&worktree, "one.txt", "one");
+    let one = tree.all_files(&start).expect("files");
+    put(&worktree, "two.txt", "two");
+    let both = tree.all_files(&start).expect("files");
+    let patch = tmp.path().join("one.patch");
+    tree.write_checked(&patch, &from, &one).expect("whole");
+    let err = tree.check_patch(&patch, &from, &both).expect_err("half");
+    assert!(err.contains("does not give"), "{err}");
+    // What was written is what is checked, and here nothing is kept.
+    let none = std::path::Path::new("/dev/null");
+    tree.write_checked(none, &from, &both).expect_err("empty");
+}
