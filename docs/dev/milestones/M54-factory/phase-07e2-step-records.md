@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07e2-1 to bug-07e2-9)
+**Status:** review (the fixes of bug-07e2-1 to bug-07e2-9, taken over by the architect)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -22,16 +22,29 @@ Each step has `<run dir>/steps/<step id>/`, outside the repository, mode 0700.
 
 ### The step's git (`src/factory/step_git.rs`, new)
 
-All of it works in the run's worktree. Every git call here is given `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false` and `GIT_TERMINAL_PROMPT=0`, and is bounded in time: a role can write hooks and config, and the driver must not run them.
+*Rewritten at the takeover, after bug-07e2-1 to bug-07e2-8.* A role can write the worktree, the repository's config, hooks, index, refs and the worktree's `.git` file. The driver therefore asks none of them what changed.
 
-- `begin_step(worktree, branch, dir: &StepDir) -> Result<String, String>` returns the commit the step starts from.
-  - The first time: `HEAD` must be on `branch` and the tree clean (`git status --porcelain` empty, so an untracked file counts and an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
-  - When `start.json` is already there, the step was cut off by a crash: `restore_step` to that commit.
-- `restore_step(worktree, branch, start, dir) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Ignored files stay, since they are build caches.
-  - Nothing is lost: when the worktree differs from `start` (commits, tracked changes or untracked files), the whole difference is first written to the step's directory as `dropped-<n>.patch`, with `<n>` the first free number from 1. `git apply` in a checkout of `start` brings it back. When there is no difference, no patch is written.
-  - If the patch cannot be written, nothing is reset.
-- `commit_step(worktree, branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch` or `start` is not an ancestor of `HEAD`. The author is the person's own git identity; without one, the error is git's.
-- `changed_files(checkout, start) -> Result<Vec<String>, String>` gives the tracked files that differ from `start`, in the commits since or in the tree. Untracked files are left out: a reviewer's build may leave some. A rename counts as both names.
+- `StepTree::open(repo, worktree, dir: &StepDir)` finds the worktree from the repository's side (`<common>/worktrees/*/gitdir`). A path that does not lead to a worktree of `repo` is an error.
+- **The driver's own git directory** is `<step dir>/git`: its own index, config and copy of `info/exclude` (taken when the step begins), and the repository's object store. Files are compared only through it. No filter, hook, diff program or fetch runs, and no index flag or setting hides a file. The person's own ignore file (`core.excludesFile` in their global config) still counts.
+- The repository's git is used only to read and move the run branch, to refresh the worktree's index and to make the commit with the person's identity. It gets explicit directories and full ref names, and no part of the daemon's environment but `PATH`, `HOME` and a few names like them.
+
+The operations:
+
+- `begin(branch) -> Result<String, String>` returns the commit the step starts from.
+  - The first time: `HEAD` must be on `branch` and the files must equal it (an untracked file counts, an ignored one does not). Otherwise it is an error that names the branch or up to three of the files, and nothing is changed: a person may have edited the worktree while the run was parked. When it is clean, the commit goes into `start.json`.
+  - When `start.json` is already there, the step was cut off by a crash: `restore` to that commit.
+- `restore(branch, start) -> Result<(), String>` puts the worktree back on `branch` at `start`, with no tracked change and no untracked file. Files that `start` ignores stay, since they are build caches.
+  - Nothing is lost. Each state that differs from `start` is first written as a `dropped-<n>.patch`, with `<n>` the first free number from 1: the files, then the branch's commit and `HEAD`'s when they hold something else, then what only the step's own ignore rules hid. Each patch applies on its own with `git apply` in a checkout of `start`, and is checked to give exactly that state before anything is reset. A deleted file is absent again.
+  - If a patch cannot be written, nothing is reset.
+  - It also clears the locks and the half-done merge or rebase of a step that was cut off, and puts a changed `.git` file right.
+- `commit(branch, start, message) -> Result<String, String>` commits everything the step left (tracked and untracked, not ignored) and returns the branch's new `HEAD`. With nothing to commit it returns the current `HEAD`. It is an error, and nothing is committed, when `HEAD` is not on `branch`, `start` is not an ancestor of it, or a merge or pick is unfinished. The author is the person's own git identity; without one, the error is git's.
+- `changed_files(start) -> Result<Vec<String>, String>` gives the tracked files that differ from `start`: in `HEAD`, in the index or in the tree. Untracked files are left out: a reviewer's build may leave some. A rename counts as both names, and each name is the one on disk.
+
+**A git repository inside the worktree** (a clone, a worktree, a filled submodule): `begin`, `restore` and `commit` refuse, name it, and change nothing. A tree holds only its commit id, so its files cannot be kept with the run's. A submodule nobody filled is no obstacle. One under an ignored directory is left alone.
+
+**Filters**: none runs. A repository that stores files through one (Git LFS) is refused at `begin` with a message that says so.
+
+**Known limits.** Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean.
 
 ### From a step's end to an outcome (`src/factory/step_outcome.rs`, new)
 
@@ -45,7 +58,7 @@ All of it works in the run's worktree. Every git call here is given `-c core.hoo
 | `Quota`, `DailyCap` | park `Quota`, which resumes by itself |
 | `Infra` | park `Infra`, which resumes by itself |
 
-Each park's detail is one sentence that says what happened. It is masked with `crate::ai::filter::mask_sensitive` first, then stripped of control characters except `\n`, then cut to 2,000 bytes on a character boundary. This includes the `blocker` of both roles.
+Each park's detail is one sentence that says what happened. It is stripped of control characters except `\n` first, then masked with `crate::ai::filter::mask_sensitive`, then cut to 2,000 bytes on a character boundary. This includes the `blocker` of both roles.
 
 ### A cap reached inside a step (`src/factory/state.rs`)
 
@@ -53,7 +66,7 @@ A step that ends with `CostCap` parks `Budget`, and its cost puts the run over i
 
 ### The registry logins (`src/factory/gates.rs`)
 
-The review of 07e1 found that `no_registry_login` skips a registry whose name has a letter outside ASCII. Take every name whose characters are all alphanumeric, `-` or `_` (`char::is_alphanumeric`), and uppercase it with `to_uppercase`, as cargo does.
+The review of 07e1 found that `no_registry_login` skips a registry whose name has a letter outside ASCII. Take every name an environment variable can hold (no `=` or NUL), and uppercase it with `to_uppercase`, as cargo does.
 
 ## Scope
 
@@ -125,15 +138,15 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [ ] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
 - [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
 - [ ] All four gates pass.
-- [ ] bug-07e2-1: `grep -cE 'fn (a_restore_keeps_what_new_ignore_rules_hide)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-2: `grep -cE 'fn (a_restore_keeps_a_nested_repository)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git before the dispatch.
-- [ ] bug-07e2-3: `grep -cE 'fn (a_restore_keeps_commits_head_is_not_on)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-4: `grep -cE 'fn (a_dropped_patch_applies_under_any_git_config)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e2-5: `grep -cE 'fn (changed_files_lists_both_names_of_a_rename|changed_files_gives_usable_paths|changed_files_lists_a_commit_the_tree_undid)\b' src/factory/step_git_tests.rs` prints 3 (0 at the bounce), and they pass.
-- [ ] bug-07e2-6: `grep -cE 'fn (a_step_runs_no_filter|a_step_never_fetches)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass. The architect settles the rule for filters in § The step's git before the dispatch.
-- [ ] bug-07e2-7: `grep -cE 'fn (a_restore_never_leaves_the_worktree|a_step_commit_is_not_misled_by_a_tag)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
-- [ ] bug-07e2-8: `grep -cE 'fn (a_hidden_untracked_file_stops_a_step|flagged_files_are_seen)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
-- [ ] bug-07e2-9: `grep -cE 'fn (architect|reviewer)_blocked' src/factory/step_outcome.rs` prints 0 (2 at the bounce), and `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
+- [x] bug-07e2-1: `grep -cE 'fn (a_restore_keeps_what_new_ignore_rules_hide)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-2: `grep -cE 'fn (a_restore_keeps_a_nested_repository)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git before the dispatch.
+- [x] bug-07e2-3: `grep -cE 'fn (a_restore_keeps_commits_head_is_not_on)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-4: `grep -cE 'fn (a_dropped_patch_applies_under_any_git_config)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e2-5: `grep -cE 'fn (changed_files_lists_both_names_of_a_rename|changed_files_gives_usable_paths|changed_files_lists_a_commit_the_tree_undid)\b' src/factory/step_git_tests.rs` prints 3 (0 at the bounce), and they pass.
+- [x] bug-07e2-6: `grep -cE 'fn (a_step_runs_no_filter|a_step_never_fetches)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass. The architect settles the rule for filters in § The step's git before the dispatch.
+- [x] bug-07e2-7: `grep -cE 'fn (a_restore_never_leaves_the_worktree|a_step_commit_is_not_misled_by_a_tag)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [x] bug-07e2-8: `grep -cE 'fn (a_hidden_untracked_file_stops_a_step|flagged_files_are_seen)\b' src/factory/step_git_tests.rs` prints 2 (0 at the bounce), and they pass.
+- [x] bug-07e2-9: `grep -cE 'fn (architect|reviewer)_blocked' src/factory/step_outcome.rs` prints 0 (2 at the bounce), and `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1 (0 at the bounce). That entry pastes the mutations of the bug doc failing. The rest is in the bug doc.
 
 ## Out of scope
 
@@ -364,3 +377,140 @@ kill: (-1301353): No such process
 **Commit:** 0d40639e43b19790235fd89361ff6a23aae34b17
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-28 (bounce verification)
+
+Taken over by the architect and fixed in `6bd77c2e`. The step's git was written again around a git directory of the driver's own (§ The step's git). The lock test of `src/instance.rs` failed once in the full suite: a child that another test forks holds the lock's descriptor until it execs. The test now waits for it (separate commit).
+
+The new test file against the bounced `step_git.rs` (`2972af1e`), without the three checks that name new internals:
+
+```
+test factory::step_git::tests::a_hidden_untracked_file_stops_a_step ... FAILED
+test factory::step_git::tests::a_file_stored_through_a_filter_is_named_as_one ... FAILED
+test factory::step_git::tests::a_step_never_fetches ... FAILED
+test factory::step_git::tests::a_restore_keeps_a_nested_repository ... FAILED
+test factory::step_git::tests::a_restore_keeps_commits_head_is_not_on ... FAILED
+test factory::step_git::tests::a_restore_keeps_what_new_ignore_rules_hide ... FAILED
+test factory::step_git::tests::a_restore_never_leaves_the_worktree ... FAILED
+test factory::step_git::tests::a_step_commit_is_not_misled_by_a_tag ... FAILED
+test factory::step_git::tests::changed_files_gives_usable_paths ... FAILED
+test factory::step_git::tests::a_dropped_patch_applies_under_any_git_config ... FAILED
+test factory::step_git::tests::a_restored_tree_keeps_what_it_dropped ... FAILED
+test factory::step_git::tests::a_step_cut_off_inside_git_starts_again ... FAILED
+test factory::step_git::tests::changed_files_lists_a_commit_the_tree_undid ... FAILED
+test factory::step_git::tests::changed_files_lists_both_names_of_a_rename ... FAILED
+test factory::step_git::tests::flagged_files_are_seen ... FAILED
+test factory::step_git::tests::a_step_runs_no_filter ... FAILED
+test result: FAILED. 7 passed; 16 failed; 0 ignored; 0 measured; 5327 filtered out; finished in 0.39s
+```
+
+Mutations of the new code, each restored afterwards. Line numbers are those of the file when it ran:
+
+```
+hooks setting left out
+thread 'factory::step_git::tests::a_step_commit_runs_no_hook' (1381386) panicked at src/factory/step_git_tests.rs:450:5:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.26s
+
+begin takes a dirty tree
+thread 'factory::step_git::tests::a_file_stored_through_a_filter_is_named_as_one' (1387691) panicked at src/factory/step_git_tests.rs:765:51:
+thread 'factory::step_git::tests::a_hidden_untracked_file_stops_a_step' (1387692) panicked at src/factory/step_git_tests.rs:907:51:
+thread 'factory::step_git::tests::a_step_runs_no_filter' (1388522) panicked at src/factory/step_git_tests.rs:711:45:
+thread 'factory::step_git::tests::a_step_starts_only_on_a_clean_run_branch' (1388526) panicked at src/factory/step_git_tests.rs:218:60:
+thread 'factory::step_git::tests::flagged_files_are_seen' (1389428) panicked at src/factory/step_git_tests.rs:921:55:
+test result: FAILED. 28 passed; 5 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.34s
+
+untracked files out of the restore
+thread 'factory::step_git::tests::a_restore_keeps_what_new_ignore_rules_hide' (1392704) panicked at src/factory/step_git_tests.rs:561:13:
+thread 'factory::step_git::tests::a_restore_never_leaves_the_worktree' (1392706) panicked at src/factory/step_git_tests.rs:866:9:
+thread 'factory::step_git::tests::a_restore_keeps_a_nested_repository' (1392697) panicked at src/factory/step_git_tests.rs:593:9:
+thread 'factory::step_git::tests::a_dropped_patch_applies_under_any_git_config' (1392691) panicked at src/factory/step_git_tests.rs:670:9:
+thread 'factory::step_git::tests::a_restored_tree_keeps_what_it_dropped' (1392709) panicked at src/factory/step_git_tests.rs:382:51:
+thread 'factory::step_git::tests::a_restore_keeps_commits_head_is_not_on' (1392699) panicked at src/factory/step_git_tests.rs:637:9:
+thread 'factory::step_git::tests::a_submodule_nobody_filled_is_no_obstacle' (1393847) panicked at src/factory/step_git_tests.rs:618:5:
+test result: FAILED. 26 passed; 7 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 3.30s
+
+branch state not saved
+thread 'factory::step_git::tests::a_restore_keeps_commits_head_is_not_on' (1396998) panicked at src/factory/step_git_tests.rs:637:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.18s
+
+no second round
+thread 'factory::step_git::tests::a_restore_keeps_what_new_ignore_rules_hide' (1403096) panicked at src/factory/step_git_tests.rs:554:55:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.25s
+
+nested repositories accepted
+thread 'factory::step_git::tests::a_restore_keeps_a_nested_repository' (1409214) panicked at src/factory/step_git_tests.rs:587:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.27s
+
+patch not checked, and written with no context
+thread 'factory::step_git::tests::a_dropped_patch_applies_under_any_git_config' (1415354) panicked at src/factory/step_git_tests.rs:666:55:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 3.02s
+
+failed patch write ignored
+thread 'factory::step_git::tests::a_step_never_fetches' (1420635) panicked at src/factory/step_git_tests.rs:789:5:
+thread 'factory::step_git::tests::a_patch_that_cannot_be_written_resets_nothing' (1420608) panicked at src/factory/step_git_tests.rs:690:19:
+test result: FAILED. 31 passed; 2 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.29s
+
+HEAD not repaired
+thread 'factory::step_git::tests::a_restore_keeps_commits_head_is_not_on' (1426999) panicked at src/factory/step_git_tests.rs:121:5:
+thread 'factory::step_git::tests::a_restored_tree_keeps_what_it_dropped' (1427004) panicked at src/factory/step_git_tests.rs:121:5:
+test result: FAILED. 31 passed; 2 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.14s
+
+ref written through a symbolic branch
+thread 'factory::step_git::tests::a_restore_never_leaves_the_worktree' (1433101) panicked at src/factory/step_git_tests.rs:860:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.26s
+
+person's config read by the driver's directory
+thread 'factory::step_git::tests::a_step_cut_off_inside_git_starts_again' (1445594) panicked at src/factory/step_git_tests.rs:1014:51:
+thread 'factory::step_git::tests::a_restore_keeps_what_new_ignore_rules_hide' (1445582) panicked at src/factory/step_git_tests.rs:561:13:
+thread 'factory::step_git::tests::changed_files_lists_both_names_of_a_rename' (1447087) panicked at src/factory/step_git_tests.rs:955:9:
+thread 'factory::step_git::tests::a_step_runs_no_filter' (1446481) panicked at src/factory/step_git_tests.rs:722:9:
+thread 'factory::step_git::tests::a_dropped_patch_applies_under_any_git_config' (1445573) panicked at src/factory/step_git_tests.rs:672:9:
+test result: FAILED. 28 passed; 5 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 3.82s
+
+index left out of changed_files
+thread 'factory::step_git::tests::changed_files_lists_both_names_of_a_rename' (1465426) panicked at src/factory/step_git_tests.rs:955:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.23s
+
+ancestor check gone
+thread 'factory::step_git::tests::a_step_commit_is_not_misled_by_a_tag' (1470063) panicked at src/factory/step_git_tests.rs:898:5:
+thread 'factory::step_git::tests::a_step_commit_refuses_a_moved_branch' (1470064) panicked at src/factory/step_git_tests.rs:492:5:
+test result: FAILED. 31 passed; 2 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.26s
+
+locks left
+thread 'factory::step_git::tests::a_step_cut_off_inside_git_starts_again' (1476422) panicked at src/factory/step_git_tests.rs:1014:51:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.29s
+
+environment passed on
+thread 'factory::step_git::tests::the_steps_git_gets_no_secret_from_the_daemon' (1491327) panicked at src/factory/step_git_tests.rs:1038:5:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.27s
+
+unfinished merge accepted
+thread 'factory::step_git::tests::a_step_cut_off_inside_git_starts_again' (1495504) panicked at src/factory/step_git_tests.rs:1007:59:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.28s
+
+lazy fetch allowed (own and shared)
+thread 'factory::step_git::tests::a_step_never_fetches' (1508904) panicked at src/factory/step_git_tests.rs:795:5:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.24s
+
+renames detected
+thread 'factory::step_git::tests::changed_files_lists_a_commit_the_tree_undid' (1516801) panicked at src/factory/step_git_tests.rs:993:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.28s
+
+commit state left out of changed_files
+thread 'factory::step_git::tests::changed_files_lists_a_commit_the_tree_undid' (1523244) panicked at src/factory/step_git_tests.rs:993:9:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.28s
+
+control characters left in
+thread 'factory::step_outcome::tests::a_control_character_does_not_hide_a_secret' (1530454) panicked at src/factory/step_outcome_tests.rs:178:5:
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 5320 filtered out; finished in 4.27s
+```
+
+The four gates, each run on its own:
+
+```
+cargo fmt --all -- --check                                  exit 0
+cargo build                                                 exit 0
+cargo clippy --all-targets --all-features -- -D warnings    exit 0
+cargo test                                                  exit 0
+test result: ok. 5343 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 279.00s
+```
