@@ -1,7 +1,7 @@
 # Phase 07d2: the factory agents and their prompt
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 07d1
 **Estimated diff:** ~450 lines, about half prompt text and tests
 **Tags:** language=rust, kind=feature, size=s
@@ -316,3 +316,139 @@ test result: ok. 5294 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
 passed, hygiene 16 passed, integration 29 passed, and the rest as printed.)
 
 `cargo fmt --all`: no output (clean).
+
+### Update — 2026-12-28 02:41 (complete, server-authored)
+
+**Summary:** Phase 07d2 is implemented and committed (`d5096732`, working tree clean). `src/factory/role_prompt.rs` (new, 106 production lines) provides `role_tool_names` — each role's fixed host-tool list narrowed by the agent's `ToolPolicy` via `permits`, never widened by an `allow` — and `role_system_prompt`, which joins the trimmed agent prompt, the compiled-in `assets/prompts/factory.md` (2,728 bytes), and a `## This step` section built from `RolePlace` (checkout path, docs root, turn budget; protected paths and the `none` case for the architect only, a "changes no file" line for the reviewer). Two seeded agents ship as assets (`factory-architect` on `opus`, `factory-reviewer` on `openai`, each under 2 KB with its own result tool named and the other's absent), seeded by two new `seed_agent` calls; `setup.rs` lists all four, the README line names all four, and the `seeds.rs` test is renamed to `ensure_dirs_seeds_the_agents` pinning four names.
+
+**Notes for review**
+
+- One file outside the closed list was edited: `tests/doc_truth.rs`, whose `e2e_seeded_asset_tool_hygiene` pins the asset-walk count and failed at 17 vs 20 after the three new assets. I raised the pin to 20 per the test's own "update the assertion deliberately" instruction and logged the reason in the phase's Update Log before editing. If that test is 08's or someone else's to move, the change is one line and trivially revertible.
+- The six pinned test names all exist (acceptance grep prints 6); both required production mutations were run, quoted (panic line + `test result:`), restored, and re-run green in a dedicated end-to-end verification Update Log entry, along with the full `role_system_prompt` output for the architect from a throwaway test since deleted, and all four gate tails. `cargo fmt --all`, `cargo build`, clippy `-D warnings`, and `cargo test` (5,294 lib tests plus all suites, 0 failures) all pass. Status remains `in-progress` per the contract; the server owns the completion flip.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Checking daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.56s
+
+
+TEST
+ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test route_constraints_judge_the_first_call ... ok
+test the_first_call_decides ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.25.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.65s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-3c7b1007bc0c11ba)
+kill: (879593): No such process
+kill: (-880276): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96637e594ee9d315)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-3f33b4506b7845b3)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ea372f20b9643f55)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-301651d38a447d98)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-ad3ee0504063145c)
+     Running tests/integration.rs (target/debug/deps/integration-99b3ee85a71f1520)
+     Running tests/isolation.rs (target/debug/deps/isolation-e93bb47c15da6cfb)
+     Running tests/layering.rs (target/debug/deps/layering-fb7d8700321308b0)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-5642605bfd90a871)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-669249bc0b95c15e)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-2c37c0e540853b66)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b748ce201a49960b)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-922b5ab611791dd9)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1b5c93861339116c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-018cf2534ef21825)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -1
+- `assets/agents/factory-architect/config.toml` — +39 -0
+- `assets/agents/factory-reviewer/config.toml` — +36 -0
+- `assets/prompts/factory.md` — +59 -0
+- `docs/dev/milestones/M54-factory/phase-07d2-factory-agents.md` — +175 -0
+- `src/cli/commands/setup.rs` — +10 -0
+- `src/config/seeds.rs` — +20 -4
+- `src/factory/mod.rs` — +1 -0
+- `src/factory/role_prompt.rs` — +106 -0
+- `src/factory/role_prompt_tests.rs` — +179 -0
+- `tests/doc_truth.rs` — +2 -2
+
+**Commit:** d509673295a4c639729986cb9f0559dff56a001a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
