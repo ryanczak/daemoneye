@@ -256,6 +256,10 @@ impl PtyShell {
         let mut cmd = CommandBuilder::new(shell);
         cmd.args(args);
         cmd.env("TERM", "xterm-256color");
+        // A test's shell runs with the real HOME: an empty HISTFILE keeps its
+        // commands out of the person's own history file.
+        #[cfg(test)]
+        cmd.env("HISTFILE", "");
         for name in crate::config::PROVIDER_KEY_VARS {
             cmd.env_remove(name);
         }
