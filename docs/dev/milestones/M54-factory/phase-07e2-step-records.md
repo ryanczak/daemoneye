@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** review (the fix of bug-07e2-27, taken over by the architect; the PE allowed more assists)
+**Status:** done
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -137,13 +137,13 @@ What is left is the three new files with their eight tests. **Create `src/factor
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (a_step_directory_keeps_its_records|a_step_starts_only_on_a_clean_run_branch|a_rerun_step_starts_where_the_first_did|a_restored_tree_keeps_what_it_dropped|a_step_commit_runs_no_hook|a_step_commit_refuses_a_moved_branch|changed_files_ignores_untracked_ones|every_step_end_has_an_outcome|a_cap_reached_inside_a_step_parks_once|every_registry_name_gets_no_login|a_role_command_gets_no_registry_login)\b' src/factory | sort -u | wc -l` prints 11.
-- [ ] `ls src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs | wc -l` prints 3.
-- [ ] `grep -c 'hooksPath=/dev/null' src/factory/git_cmd.rs` prints at least 1 (the line moved there from `step_git.rs` in the fourth round).
-- [ ] `grep -nE '\.(expect|unwrap)\(|panic!\(' src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs` prints nothing.
-- [ ] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
-- [ ] All four gates pass.
+- [x] `grep -rhoE 'fn (a_step_directory_keeps_its_records|a_step_starts_only_on_a_clean_run_branch|a_rerun_step_starts_where_the_first_did|a_restored_tree_keeps_what_it_dropped|a_step_commit_runs_no_hook|a_step_commit_refuses_a_moved_branch|changed_files_ignores_untracked_ones|every_step_end_has_an_outcome|a_cap_reached_inside_a_step_parks_once|every_registry_name_gets_no_login|a_role_command_gets_no_registry_login)\b' src/factory | sort -u | wc -l` prints 11.
+- [x] `ls src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs | wc -l` prints 3.
+- [x] `grep -c 'hooksPath=/dev/null' src/factory/git_cmd.rs` prints at least 1 (the line moved there from `step_git.rs` in the fourth round).
+- [x] `grep -nE '\.(expect|unwrap)\(|panic!\(' src/factory/step_dir.rs src/factory/step_git.rs src/factory/step_outcome.rs` prints nothing.
+- [x] `git diff 7c6b43f8 -- tests Cargo.toml src/daemon src/factory/driver.rs src/factory/ledger.rs src/factory/role_tools.rs` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e2-step-records.md` prints 1.
+- [x] All four gates pass.
 - [x] bug-07e2-1: `grep -cE 'fn (a_restore_keeps_what_new_ignore_rules_hide)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e2-2: `grep -cE 'fn (a_restore_keeps_a_nested_repository)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The architect settles the rule in § The step's git before the dispatch.
 - [x] bug-07e2-3: `grep -cE 'fn (a_restore_keeps_commits_head_is_not_on)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
@@ -764,3 +764,18 @@ cargo clippy --all-targets --all-features -- -D warnings    exit 0
 cargo test                                                  exit 0
 test result: ok. 5378 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 304.59s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** escalated
+- **Bounces:** 5 (bug-07e2-1 to bug-07e2-27). Taken over by the architect. This sixth review filed none.
+- **Executor:** GLM-5.3-Flash; fixes by Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5378 passed; 0 failed; 10 ignored`), and every criterion above. No test wrote to the real `~/.daemoneye`, `~/.cargo` or `~/.config`.
+- **Bug 27, measured** with git 2.53.0 through the real `StepTree`: 10 changes around an unfilled submodule (removed, replaced by a file or a link, moved, its id staged, its removal committed, and more), each with 7 states of `.gitmodules` (none, plain, `ignore = all` in `start` or from the step, and one git cannot parse). The answers with `ignore = all` in `start` equal those without it. 60 random restores lost no file and none was refused.
+- **Mutations:** 15 of the reviewer's own, 14 caught. Both overrides and both halves of the patch check of `ac6d8229` are among the caught ones.
+- **Scope deviations:** none beyond those the Update Log names (`git_cmd.rs`, `ignore_rules.rs`).
+- **Notes, none blocking. 07e3 can take the first:**
+  1. **One line has no test.** `--ignore-submodules=none` in `index_names` can be left out with all 65 tests of the step files green. The code is right. Without the line, and with `ignore = all` in `.gitmodules`, a staged change of a submodule's id is missing from `changed_files` and `begin` takes it for clean. The test is `a_submodule_setting_hides_no_change` with `git update-index --cacheinfo` and no commit.
+  2. A plain file that a step puts into an unfilled submodule's directory makes `restore` refuse. That is the settled rule for a filled submodule, but the message calls it a git repository.
+  3. A change that is only staged, and not in the files, is undone by `restore` without a patch. The states it keeps are the files, the branch's commit and `HEAD`'s.
+- **Calibration:** when a setting is overridden at several call sites, the test covers each site: files, index and commits.
