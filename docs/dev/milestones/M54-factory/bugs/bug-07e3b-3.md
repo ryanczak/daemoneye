@@ -1,7 +1,7 @@
 # Bug 3 on phase-07e3b: after a reject, a person's own commit is undone by the next draft
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (e3b14ba4, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong

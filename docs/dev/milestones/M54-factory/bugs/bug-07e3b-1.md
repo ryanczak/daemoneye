@@ -1,7 +1,7 @@
 # Bug 1 on phase-07e3b: a milestone given as `./…` can never be drafted
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (e3b14ba4, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong

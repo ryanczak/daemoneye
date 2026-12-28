@@ -1,7 +1,7 @@
 # Bug 5 on phase-07e3b: six parts of the setup have no test
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (e3b14ba4, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong

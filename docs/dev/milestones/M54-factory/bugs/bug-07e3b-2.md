@@ -1,7 +1,7 @@
 # Bug 2 on phase-07e3b: the brief follows a milestone README that links out of the worktree
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (e3b14ba4, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong

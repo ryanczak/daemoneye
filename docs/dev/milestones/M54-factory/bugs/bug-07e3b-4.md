@@ -1,7 +1,7 @@
 # Bug 4 on phase-07e3b: the brief sends the README and a person's note without masking
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (e3b14ba4, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong

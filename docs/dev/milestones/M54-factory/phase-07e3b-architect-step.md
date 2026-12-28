@@ -1,7 +1,7 @@
 # Phase 07e3b: the architect's step in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07e3b-1 to bug-07e3b-5)
+**Status:** review
 **Depends on:** 07e3a
 **Estimated diff:** ~800 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -27,9 +27,9 @@ In this order. Any failure parks on `Blocker` with a detail that names what is w
 1. The repo config: `load_factory_repo` on the run's repo, not on the worktree, which a role can write.
 2. The agent named by `config.factory.roles.architect`. It must name a `model`, and that exact name must be in `config.models`. `resolve_model` is not used for this: it falls back to another model. An API key that resolves to nothing is refused too.
 3. The step's directory (`StepDir::open` on the run's directory) and the worktree (`StepTree::open` on `run_worktree_path`).
-4. **The undo.** When `state.undo_to` is set and the step has no `start.json` yet, `restore(branch, undo_to)`. Then `begin(branch)` gives the start commit. A step that runs again after a crash has its `start.json`, and `begin` puts the worktree back.
-5. The brief: `architect_brief` with the milestone directory, its `README.md` read from the worktree, `phase_lines(state)`, the step's phase number and the note. It is written with `write_brief`.
-6. The step's own home, `<step dir>/home`, made new with `make_step_home`. One that a crash left is removed first. It is removed again when the step ends.
+4. **The undo.** When `state.undo_to` is set, `restore(branch, undo_to)`, **once for each rejected change**: `undo_to` outlives a park, and a commit a person makes after the undo must stay. The rejected changes are the `Proposed` outcomes of the state, since approving one replaces it. The run's directory keeps the steps whose changes are undone in `undone.json`, written after the restore, so an undo that failed or was cut off runs again. Then `begin(branch)` gives the start commit. A step that runs again after a crash has its `start.json`, and `begin` puts the worktree back.
+5. The brief: `architect_brief` with the milestone directory, its `README.md` read from the worktree under the rules of the role's own `read_file` (inside the checkout, a regular file, at most 8 MiB), `phase_lines(state)`, the step's phase number and the note. The README and the note are masked. It is written with `write_brief`.
+6. The step's own home, `<step dir>/home-<n>`, made new with `make_step_home`. One that a crash left is removed first, or passed over when it cannot be. It is removed again when the step ends.
 
 ### Running it
 
@@ -55,7 +55,7 @@ In this order. Any failure parks on `Blocker` with a detail that names what is w
 
 ### A milestone's name (`src/daemon/factory/mod.rs`)
 
-`start` also refuses a milestone path that holds a control character or U+2028 or U+2029: it stands in the brief outside every quoted block.
+`start` also refuses a milestone path that holds a control character or U+2028 or U+2029: it stands in the brief outside every quoted block. It keeps the path as git names it, without `./`, a doubled slash or one at the end. A submitted doc is kept the same way.
 
 **Known limit.** A crash after the commit and before `result.json` runs the step again. The commit is then kept as a patch, and the first try's cost is not counted.
 
@@ -64,6 +64,7 @@ In this order. Any failure parks on `Blocker` with a detail that names what is w
 **Scoping hints.** The closed file list:
 - `src/daemon/factory/role_runner.rs`, `src/daemon/factory/role_runner_tests.rs` (both new);
 - `src/daemon/factory/mod.rs` (the `pub mod` line and the check in `start`), `src/daemon/factory/mod_tests.rs`;
+- after the bounce: `src/factory/roles.rs` (`tidy_path`), `src/factory/role_tools.rs` (`read_checkout_file`) and `src/factory/step_dir.rs` (`undone.json`);
 - `src/factory/step_outcome.rs` (a `pub fn` that builds a `Blocker` park with a safe detail, if you need one);
 - this phase doc.
 
@@ -127,11 +128,11 @@ You have 1200 turns; use them efficiently. When a test fails for a reason you ca
 - [x] `git diff 06123ab0 -- tests/layering_allowlist.txt Cargo.toml src/factory/state.rs src/factory/driver.rs src/factory/step_git.rs src/factory/role_loop.rs src/daemon/state.rs` prints nothing.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3b-architect-step.md` prints 1.
 - [x] All four gates pass.
-- [ ] bug-07e3b-1: `grep -cE 'fn a_milestone_can_be_given_with_a_dot\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3b-2: `grep -cE 'fn a_readme_outside_the_worktree_is_not_read\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3b-3: `grep -cE 'fn a_persons_commit_after_the_undo_stays\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3b-4: `grep -cE 'fn a_brief_holds_no_secret\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3b-5: `grep -cE 'fn a_brief_says_where_the_run_is\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. The Update Log pastes the six mutations of the bug doc, each failing a test.
+- [x] bug-07e3b-1: `grep -cE 'fn a_milestone_can_be_given_with_a_dot\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3b-2: `grep -cE 'fn a_readme_outside_the_worktree_is_not_read\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3b-3: `grep -cE 'fn a_persons_commit_after_the_undo_stays\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3b-4: `grep -cE 'fn a_brief_holds_no_secret\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3b-5: `grep -cE 'fn a_brief_says_where_the_run_is\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. The Update Log pastes the six mutations of the bug doc, each failing a test.
 
 ## Out of scope
 
@@ -206,4 +207,55 @@ written, the step's home left behind.
 
 ```
 test result: ok. 5403 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 322.62s
+```
+
+### Update — 2026-12-28 (bounce verification)
+
+The five bugs are fixed by the architect. The undo sentence of the spec was
+wrong and is changed above, with three files added to the scope; the
+`git diff` criterion still holds. Two tests go beyond the bug docs:
+`an_undo_that_failed_is_tried_again` and, in `mod_tests.rs`,
+`a_milestone_is_kept_as_git_names_it`.
+
+**Mutations**, each run with `cargo test --lib daemon::factory::role_runner`
+(20 tests). The six of bug-07e3b-5:
+
+```
+the README read from the person's checkout
+thread 'daemon::factory::role_runner::tests::a_brief_says_where_the_run_is' (2401820) panicked at src/daemon/factory/role_runner_tests.rs:756:5:
+test result: FAILED. 17 passed; 3 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.01s
+
+the phase number taken from the state
+thread 'daemon::factory::role_runner::tests::a_brief_says_where_the_run_is' (2406644) panicked at src/daemon/factory/role_runner_tests.rs:757:5:
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.25s
+
+no phase lines
+thread 'daemon::factory::role_runner::tests::a_brief_says_where_the_run_is' (2411546) panicked at src/daemon/factory/role_runner_tests.rs:758:5:
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.40s
+
+the agent's tool policy ignored
+thread 'daemon::factory::role_runner::tests::a_step_keeps_to_its_agent_and_its_docs' (2416460) panicked at src/daemon/factory/role_runner_tests.rs:797:5:
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.41s
+
+the protected paths not in the docs scope
+thread 'daemon::factory::role_runner::tests::a_step_keeps_to_its_agent_and_its_docs' (2421358) panicked at src/daemon/factory/role_runner_tests.rs:795:5:
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.55s
+
+another run id on the cost records
+thread 'daemon::factory::role_runner::tests::a_step_keeps_to_its_agent_and_its_docs' (2426261) panicked at src/daemon/factory/role_runner_tests.rs:810:5:
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 5401 filtered out; finished in 17.46s
+```
+
+Six more, all caught: the undo done again by each step and one undo counting
+for all (`a_persons_commit_after_the_undo_stays`), the undo kept before it is
+done (`an_undo_that_failed_is_tried_again`), the README and the note unmasked
+(`a_brief_holds_no_secret`), the README read through a link
+(`a_readme_outside_the_worktree_is_not_read`).
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0.
+`cargo test` exits 0:
+
+```
+test result: ok. 5411 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 341.20s
 ```
