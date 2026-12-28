@@ -1,0 +1,433 @@
+//! The runner of the role steps: the architect agent drafts in the run's
+//! worktree, and what it leaves is committed, proposed to a person, or
+//! undone. A step's outcome is kept in its directory, so a step that ended
+//! before a crash is not run again.
+//!
+//! What stops a step before its model is called repeats until a person acts,
+//! so it parks as a blocker and never as an infra park, which retries itself.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use super::runner::UnavailableRunner;
+use crate::agents::AgentConfig;
+use crate::ai::AiClient;
+use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
+use crate::cost::spend::SpendLedger;
+use crate::factory::driver::{StepReport, StepRunner};
+use crate::factory::gates::make_step_home;
+use crate::factory::ledger::{OutcomeResult, StepKind};
+use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
+use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
+use crate::factory::role_tools::{DocsScope, HostTools};
+use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief};
+use crate::factory::run_facts::phase_lines;
+use crate::factory::state::{RunState, StepRef};
+use crate::factory::step_dir::{StepDir, StepRecord};
+use crate::factory::step_git::StepTree;
+use crate::factory::step_outcome::{blocked, proposed, step_outcome};
+use crate::factory::workspace::run_worktree_path;
+use crate::factory::{RunId, diffcheck, run_dir};
+
+#[cfg(test)]
+#[path = "role_runner_tests.rs"]
+mod tests;
+
+/// Loads an agent by its name.
+pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
+/// Makes the client that talks to a model.
+pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
+
+/// Runs the steps that a DaemonEye agent does. Every other step still waits
+/// for its runner.
+#[derive(Clone)]
+pub struct RoleRunner {
+    /// Where the runs' directories are.
+    root: PathBuf,
+    config: Arc<ConfigHandle>,
+    spend: Arc<SpendLedger>,
+    /// The person's home, which `workspace_root` can start at.
+    home: PathBuf,
+    /// What a step's commands take their environment from.
+    base_env: Vec<(String, String)>,
+    load_agent: Arc<LoadAgent>,
+    make_client: Arc<MakeClient>,
+}
+
+/// The places and names of one step.
+#[derive(Clone)]
+struct Place {
+    run: String,
+    step: String,
+    run_dir: PathBuf,
+    repo: PathBuf,
+    worktree: PathBuf,
+    branch: String,
+    milestone: String,
+}
+
+/// A step that can start: the worktree is at `start` and the brief is kept.
+struct Ready {
+    place: Place,
+    repo_config: RepoConfig,
+    agent: AgentConfig,
+    model: ModelEntry,
+    start: String,
+    brief: String,
+    /// The step's own throwaway home.
+    home: PathBuf,
+}
+
+impl RoleRunner {
+    /// The daemon's runner, over the real agents and providers.
+    pub fn new(
+        root: PathBuf,
+        config: Arc<ConfigHandle>,
+        spend: Arc<SpendLedger>,
+        home: PathBuf,
+    ) -> RoleRunner {
+        RoleRunner {
+            root,
+            config,
+            spend,
+            home,
+            base_env: std::env::vars().collect(),
+            load_agent: Arc::new(|name| {
+                crate::agents::load_agent(name).map_err(|e| format!("{e:#}"))
+            }),
+            make_client: Arc::new(|entry| {
+                crate::ai::make_client(
+                    entry.provider.name(),
+                    entry.resolve_api_key(),
+                    entry.model.clone(),
+                    entry.effective_base_url(),
+                    entry.effective_max_tokens(),
+                )
+            }),
+        }
+    }
+
+    async fn draft(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+        let config = self.config.current();
+        let setup = {
+            let (runner, config) = (self.clone(), Arc::clone(&config));
+            let (state, step) = (state.clone(), step.clone());
+            let note = note.map(str::to_string);
+            blocking(move || runner.set_up_draft(&config, &state, &step, note)).await
+        };
+        let ready = match setup.and_then(|ready| ready) {
+            Ok(ready) => ready,
+            Err(e) => {
+                return StepReport {
+                    cost_usd: 0.0,
+                    result: blocked(&e),
+                };
+            }
+        };
+
+        let role = Role::Architect;
+        let max_turns = max_turns(&config, &ready.agent);
+        let role_step = RoleStep {
+            role,
+            system_prompt: role_system_prompt(
+                &ready.agent.prompt,
+                &RolePlace {
+                    role,
+                    root: ready.place.worktree.clone(),
+                    docs_root: ready.repo_config.docs_root.clone(),
+                    protected: ready.repo_config.protected.clone(),
+                    max_turns,
+                },
+            ),
+            brief: ready.brief,
+            tools: role_tool_names(role, ready.agent.tools.as_ref()),
+            max_turns,
+            cost_left_usd: cost_left(
+                config.factory.cost_cap_usd,
+                state.cap_approvals,
+                state.total_cost,
+            ),
+            milestone_dir: ready.place.milestone.clone(),
+        };
+        let tools = HostTools::new(
+            ready.place.worktree.clone(),
+            ready.home.clone(),
+            Some(DocsScope {
+                root: ready.repo_config.docs_root.clone(),
+                protected: ready.repo_config.protected.clone(),
+            }),
+            self.base_env.clone(),
+        );
+        let cost = RoleCost {
+            model_entry: &ready.model,
+            spend: &self.spend,
+            config: &config,
+            run_id: &ready.place.run,
+        };
+        let client = (self.make_client)(&ready.model);
+        let ended = run_role_step(client.as_ref(), &tools, &role_step, &cost).await;
+
+        let cost_usd = ended.cost_usd;
+        let (place, repo_config) = (ready.place, ready.repo_config);
+        let (start, home) = (ready.start, ready.home);
+        let finished = blocking(move || {
+            let outcome = end_draft(&place, &start, &ended.end, &repo_config);
+            keep_result(&place, &outcome, cost_usd);
+            if let Err(e) = std::fs::remove_dir_all(&home) {
+                log::warn!("cannot remove the step's home {}: {e}", home.display());
+            }
+            outcome
+        })
+        .await;
+        StepReport {
+            cost_usd,
+            result: finished.unwrap_or_else(|e| blocked(&e)),
+        }
+    }
+
+    /// All a draft needs before its model is called. An error says what a
+    /// person has to put right.
+    fn set_up_draft(
+        &self,
+        config: &Config,
+        state: &RunState,
+        step: &StepRef,
+        note: Option<String>,
+    ) -> Result<Ready, String> {
+        let place = self.place(config, state, step)?;
+        // From the person's repository: a role can write the worktree's.
+        let repo_config =
+            crate::config::load_factory_repo(&place.repo).map_err(|e| e.join("; "))?;
+        let (agent, model) = self.agent(config, &config.factory.roles.architect)?;
+
+        let dir = open_dir(&place)?;
+        let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
+        // With a start commit the undo was done before the crash, and
+        // `begin` puts the worktree back.
+        let started = dir.read_start().map_err(|e| e.to_string())?.is_some();
+        if let Some(undo_to) = &state.undo_to
+            && !started
+        {
+            tree.restore(&place.branch, undo_to)
+                .map_err(|e| format!("the rejected change could not be undone: {e}"))?;
+        }
+        let start = tree.begin(&place.branch)?;
+
+        let readme = place.worktree.join(&place.milestone).join("README.md");
+        let brief = architect_brief(&ArchitectBrief {
+            milestone_dir: place.milestone.clone(),
+            readme: std::fs::read_to_string(&readme)
+                .map_err(|e| format!("cannot read the milestone's {}: {e}", readme.display()))?,
+            phases: phase_lines(state),
+            next_phase: step.phase,
+            note,
+        });
+        dir.write_brief(&brief)
+            .map_err(|e| format!("cannot keep the brief: {e}"))?;
+        let home = fresh_home(dir.path());
+        make_step_home(&home, &self.base_env)
+            .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
+        Ok(Ready {
+            place,
+            repo_config,
+            agent,
+            model,
+            start,
+            brief,
+            home,
+        })
+    }
+
+    fn place(&self, config: &Config, state: &RunState, step: &StepRef) -> Result<Place, String> {
+        let facts = state
+            .facts
+            .as_ref()
+            .ok_or("the run's record does not say which repository it works in")?;
+        let repo = PathBuf::from(&facts.repo);
+        let workspace_root = config.factory.workspace_root_against(&self.home);
+        Ok(Place {
+            run: facts.run.clone(),
+            step: step.step.clone(),
+            run_dir: run_dir(&self.root, &RunId::parse(&facts.run)?),
+            worktree: run_worktree_path(&workspace_root, &repo, &facts.run),
+            repo,
+            branch: facts.branch.clone(),
+            milestone: facts.milestone.clone(),
+        })
+    }
+
+    /// The agent `name` and its own model. Nothing stands in for a model that
+    /// is not there: a run must not go on with another one.
+    fn agent(&self, config: &Config, name: &str) -> Result<(AgentConfig, ModelEntry), String> {
+        let agent =
+            (self.load_agent)(name).map_err(|e| format!("cannot load the agent {name}: {e}"))?;
+        let model = agent
+            .model
+            .as_deref()
+            .ok_or_else(|| format!("the agent {name} names no model"))?;
+        let entry = config.models.get(model).ok_or_else(|| {
+            format!("the agent {name} uses the model {model}, but there is no [models.{model}]")
+        })?;
+        if entry.resolve_api_key().trim().is_empty() {
+            return Err(format!(
+                "[models.{model}], which the agent {name} uses, has no API key"
+            ));
+        }
+        Ok((agent, entry.clone()))
+    }
+}
+
+#[async_trait]
+impl StepRunner for RoleRunner {
+    async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+        match step.kind {
+            StepKind::Draft => self.draft(state, step, note).await,
+            StepKind::Dispatch | StepKind::Gates | StepKind::Review | StepKind::Escalate => {
+                UnavailableRunner.run(state, step, note).await
+            }
+        }
+    }
+
+    async fn reconcile(&self, state: &RunState, step: &StepRef) -> Option<StepReport> {
+        let place = self.place(&self.config.current(), state, step).ok()?;
+        let read = blocking(move || {
+            let dir = open_dir(&place)?;
+            dir.read_result().map_err(|e| e.to_string())
+        })
+        .await;
+        match read.and_then(|read| read) {
+            Ok(record) => record.map(|record| StepReport {
+                cost_usd: record.cost_usd,
+                result: record.outcome,
+            }),
+            Err(e) => {
+                log::warn!("step {} runs again: {e}", step.step);
+                None
+            }
+        }
+    }
+}
+
+/// Runs `work` where it can block: git can take minutes.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("the step's file work did not finish: {e}"))
+}
+
+fn open_dir(place: &Place) -> Result<StepDir, String> {
+    StepDir::open(&place.run_dir, &place.step)
+        .map_err(|e| format!("cannot open the directory of step {}: {e}", place.step))
+}
+
+/// A home nothing was in. What a crash left is removed, or passed over when
+/// it cannot be: a tool can leave directories it made read-only.
+fn fresh_home(dir: &Path) -> PathBuf {
+    (1..100)
+        .map(|n| dir.join(format!("home-{n}")))
+        .find(|home| match std::fs::remove_dir_all(home) {
+            Ok(()) => true,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        })
+        .unwrap_or_else(|| dir.join("home"))
+}
+
+fn max_turns(config: &Config, agent: &AgentConfig) -> usize {
+    let most = config.factory.max_step_turns;
+    match agent.max_turns {
+        Some(own) if own > 0 => most.min(own as usize),
+        _ => most,
+    }
+}
+
+/// What the run's cap leaves for the next step. Each approval of the cap
+/// allows its amount once more.
+pub(crate) fn cost_left(cap: Option<f64>, approvals: u32, spent: f64) -> Option<f64> {
+    cap.map(|cap| (cap * (1.0 + f64::from(approvals)) - spent).max(0.0))
+}
+
+/// The outcome of a draft that ended as `end`. Its work is on the branch
+/// afterwards, or the worktree is back at `start` with the work in a patch.
+fn end_draft(place: &Place, start: &str, end: &StepEnd, repo_config: &RepoConfig) -> OutcomeResult {
+    let dir = match open_dir(place) {
+        Ok(dir) => dir,
+        Err(e) => return blocked(&e),
+    };
+    let dropped = match commit_draft(place, &dir, start, end, repo_config) {
+        Ok(outcome) => return outcome,
+        Err(outcome) => outcome,
+    };
+    let restored = StepTree::open(&place.repo, &place.worktree, &dir)
+        .and_then(|tree| tree.restore(&place.branch, start));
+    match restored {
+        Ok(()) => dropped,
+        Err(e) => {
+            let why = match &dropped {
+                OutcomeResult::Park { detail, .. } => detail.as_str(),
+                _ => "the step was not kept",
+            };
+            blocked(&format!(
+                "the worktree could not be put back: {e}\nThe step had ended: {why}"
+            ))
+        }
+    }
+}
+
+/// Commits what a finished draft left. The error is the outcome of a step
+/// whose work must not stay.
+fn commit_draft(
+    place: &Place,
+    dir: &StepDir,
+    start: &str,
+    end: &StepEnd,
+    repo_config: &RepoConfig,
+) -> Result<OutcomeResult, OutcomeResult> {
+    let (doc, message) = match end {
+        StepEnd::Architect(ArchitectResult::Drafted { path, phase_id }) => {
+            (Some(path), format!("docs: draft phase {phase_id}"))
+        }
+        StepEnd::Architect(ArchitectResult::MilestoneComplete) => {
+            (None, "docs: close the milestone".to_string())
+        }
+        _ => return Err(step_outcome(end, None)),
+    };
+    let or_blocked = |e: String| blocked(&format!("the step's work cannot be kept: {e}"));
+    let tree = StepTree::open(&place.repo, &place.worktree, dir).map_err(or_blocked)?;
+    tree.commit(&place.branch, start, &message)
+        .map_err(or_blocked)?;
+    let changed = tree.changed_files(start).map_err(or_blocked)?;
+    if let Some(doc) = doc {
+        let written = changed.iter().any(|c| Path::new(c) == Path::new(doc))
+            && std::fs::symlink_metadata(place.worktree.join(doc)).is_ok_and(|m| m.is_file());
+        if !written {
+            return Err(blocked(&format!(
+                "the step submitted {doc}, but its commit has no such change: \
+                 the file was not written, is as before, or is ignored by git"
+            )));
+        }
+    }
+    let outcome = step_outcome(end, None);
+    Ok(
+        match diffcheck::check(StepKind::Draft, &changed, repo_config) {
+            None => outcome,
+            Some((gate, detail)) => proposed(outcome, gate, &detail, start),
+        },
+    )
+}
+
+/// Keeps the outcome for `reconcile`. Without it a crash runs the step again.
+fn keep_result(place: &Place, outcome: &OutcomeResult, cost_usd: f64) {
+    let record = StepRecord {
+        outcome: outcome.clone(),
+        cost_usd,
+    };
+    let kept = open_dir(place).and_then(|dir| dir.write_result(&record).map_err(|e| e.to_string()));
+    if let Err(e) = kept {
+        log::warn!("the result of step {} is not kept: {e}", place.step);
+    }
+}

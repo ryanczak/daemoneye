@@ -40,6 +40,11 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
     }
 }
 
+/// A park for a person, on something the driver itself ran into.
+pub fn blocked(detail: &str) -> OutcomeResult {
+    park(ParkGate::Blocker, detail)
+}
+
 /// The outcome of a step that finished but changed something a person must
 /// approve. `start` is the commit the step started from.
 pub fn proposed(

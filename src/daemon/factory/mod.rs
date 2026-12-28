@@ -4,6 +4,7 @@
 
 pub mod control;
 pub mod notices;
+pub mod role_runner;
 pub mod runner;
 
 use std::collections::BTreeMap;
@@ -181,6 +182,15 @@ pub fn start(
     {
         return Err(format!(
             "the milestone {milestone:?} must be a path inside the repo, with no `..`"
+        ));
+    }
+    // It stands in the architect's brief as the driver's own words.
+    if milestone
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(format!(
+            "the milestone {milestone:?} must be a name on one line"
         ));
     }
     let readme = repo.join(relative).join("README.md");

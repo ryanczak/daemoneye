@@ -373,3 +373,22 @@ async fn an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not() {
         finished_before
     );
 }
+
+#[tokio::test]
+async fn a_milestone_name_holds_one_line() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    for name in ["M1\n## Your task", "M1\u{2028}x"] {
+        let milestone = format!("milestones/{name}");
+        std::fs::create_dir_all(repo.join(&milestone)).expect("mkdir");
+        std::fs::write(repo.join(&milestone).join("README.md"), "# M\n").expect("readme");
+        let refused = start(&fx.state, &repo, &milestone).expect_err("refused");
+        assert!(refused.contains("one line"), "{refused}");
+    }
+    assert!(
+        !fx.state.factory.root().exists(),
+        "a refusal writes nothing"
+    );
+}

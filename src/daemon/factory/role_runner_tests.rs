@@ -1,0 +1,594 @@
+//! The role runner's tests: a real repository and worktree, a scripted model
+//! and an agent from a closure. Nothing reads the real home or a provider.
+
+use std::sync::Mutex;
+
+use serde_json::json;
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::*;
+use crate::ai::types::TokenBreakdown;
+use crate::ai::{AiEvent, CallKind, FileCall, Message, PendingCall, ToolSelection};
+use crate::factory::ledger::ParkGate;
+use crate::factory::state::RunFacts;
+use crate::factory::workspace::create_run_worktree;
+
+const RUN: &str = "r20260102-030405-ab12";
+const BRANCH: &str = "factory/r20260102-030405-ab12";
+const MILESTONE: &str = "docs/dev/milestones/M1";
+const DOC: &str = "docs/dev/milestones/M1/phase-01.md";
+
+/// What the model was sent: the brief and the tools it could call.
+type Seen = (String, Vec<String>);
+
+/// A model double: each call sends the next scripted reply.
+#[derive(Default)]
+struct Script {
+    replies: Mutex<Vec<Vec<AiEvent>>>,
+    seen: Mutex<Vec<Seen>>,
+}
+
+struct ScriptedClient(Arc<Script>);
+
+#[async_trait]
+impl AiClient for ScriptedClient {
+    async fn chat(
+        &self,
+        _system_prompt: &str,
+        messages: Vec<Message>,
+        tx: UnboundedSender<AiEvent>,
+        _use_tools: bool,
+        tools: ToolSelection,
+    ) -> anyhow::Result<()> {
+        let mut names = tools.only.unwrap_or_default();
+        names.extend(tools.dynamic.into_iter().map(|t| t.name));
+        let brief = messages[0].content.clone();
+        self.0.seen.lock().expect("seen").push((brief, names));
+        for event in self.0.replies.lock().expect("replies").remove(0) {
+            tx.send(event).expect("the loop listens");
+        }
+        // One dollar a call, at the price of `fixture`'s model.
+        let usage = TokenBreakdown {
+            input_tokens: 1_000_000,
+            ..TokenBreakdown::default()
+        };
+        tx.send(AiEvent::Done(usage)).expect("the loop listens");
+        Ok(())
+    }
+}
+
+struct Fixture {
+    runner: RoleRunner,
+    script: Arc<Script>,
+    repo: PathBuf,
+    worktree: PathBuf,
+    /// The commit the run branch starts at.
+    base: String,
+    state: RunState,
+    dir: tempfile::TempDir,
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn put(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write");
+}
+
+fn an_agent() -> AgentConfig {
+    toml::from_str("name = \"factory-architect\"\nprompt = \"You draft.\"\nmodel = \"opus\"\n")
+        .expect("the agent")
+}
+
+fn fixture(replies: Vec<Vec<AiEvent>>) -> Fixture {
+    fixture_with(replies, Ok(an_agent()), "api_key = \"k\"")
+}
+
+fn fixture_with(
+    replies: Vec<Vec<AiEvent>>,
+    agent: Result<AgentConfig, String>,
+    key: &str,
+) -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("person");
+    let repo = home.join("app");
+    put(
+        &repo,
+        &format!("{MILESTONE}/README.md"),
+        "# The first one\n",
+    );
+    put(&repo, "docs/dev/STANDARDS.md", "Be good.\n");
+    put(
+        &repo,
+        ".daemoneye/factory.toml",
+        "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+         lint = \"true\"\ntest = \"true\"\n",
+    );
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["config", "user.email", "t@example.invalid"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mut config: Config = toml::from_str(&format!(
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"other\"\napi_key = \"k\"\n\
+         [models.opus]\nprovider = \"anthropic\"\nmodel = \"m\"\n{key}\n\
+         input_cost_per_mtok = 1.0\noutput_cost_per_mtok = 1.0\n"
+    ))
+    .expect("the config");
+    config.factory.workspace_root = "~/runs".into();
+    let worktree = run_worktree_path(&home.join("runs"), &repo, RUN);
+    create_run_worktree(&repo, &worktree, BRANCH, &base).expect("the worktree");
+
+    let script = Arc::new(Script {
+        replies: Mutex::new(replies),
+        ..Script::default()
+    });
+    let client = Arc::clone(&script);
+    let runner = RoleRunner {
+        root: dir.path().join("factory"),
+        config: Arc::new(ConfigHandle::new(config)),
+        spend: Arc::new(SpendLedger::new()),
+        home: home.clone(),
+        base_env: vec![
+            ("PATH".into(), std::env::var("PATH").expect("PATH")),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ],
+        load_agent: Arc::new(move |name| {
+            assert_eq!(name, "factory-architect");
+            agent.clone()
+        }),
+        make_client: Arc::new(move |entry| {
+            assert_eq!(entry.model, "m", "the agent's own model");
+            Box::new(ScriptedClient(Arc::clone(&client)))
+        }),
+    };
+    let state = RunState {
+        facts: Some(RunFacts {
+            run: RUN.into(),
+            repo: repo.to_string_lossy().into_owned(),
+            milestone: MILESTONE.into(),
+            branch: BRANCH.into(),
+            base_sha: base.clone(),
+        }),
+        ..RunState::default()
+    };
+    Fixture {
+        runner,
+        script,
+        repo,
+        worktree,
+        base,
+        state,
+        dir,
+    }
+}
+
+impl Fixture {
+    async fn draft(&self, step: &str) -> StepReport {
+        self.runner
+            .run(&self.state, &a_step(step, StepKind::Draft), None)
+            .await
+    }
+
+    fn step_dir(&self, step: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join("factory")
+            .join(RUN)
+            .join("steps")
+            .join(step)
+    }
+
+    fn head(&self) -> String {
+        git(&self.repo, &["rev-parse", BRANCH])
+    }
+
+    /// The files the branch's newest commit changed, and its parent.
+    fn last_commit(&self) -> (Vec<String>, String) {
+        let names = git(
+            &self.repo,
+            &["show", "--name-only", "--no-renames", "--format=", BRANCH],
+        );
+        (
+            names.lines().map(str::to_string).collect(),
+            git(&self.repo, &["rev-parse", &format!("{BRANCH}^")]),
+        )
+    }
+
+    fn assert_untouched(&self) {
+        assert_eq!(self.head(), self.base, "the branch is where it was");
+        assert_eq!(git(&self.worktree, &["status", "--porcelain"]), "");
+        assert_eq!(git(&self.worktree, &["rev-parse", "HEAD"]), self.base);
+    }
+
+    fn calls(&self) -> usize {
+        self.script.seen.lock().expect("seen").len()
+    }
+}
+
+fn a_step(step: &str, kind: StepKind) -> StepRef {
+    StepRef {
+        step: step.into(),
+        phase: 1,
+        kind,
+    }
+}
+
+fn write_doc(path: &str) -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: format!("write-{path}"),
+        thought_signature: None,
+        kind: CallKind::File(FileCall::EditFile {
+            path: path.into(),
+            operation: "create".into(),
+            old_string: None,
+            new_string: None,
+            content: Some("# Phase 1\n".into()),
+            dest_path: None,
+            host: None,
+            sudo: None,
+        }),
+    })
+}
+
+fn command(cmd: &str) -> AiEvent {
+    AiEvent::ToolCall {
+        id: "command".into(),
+        cmd: cmd.into(),
+        wait: None,
+        interactive: false,
+        thought_signature: None,
+        shell: None,
+        host: None,
+        timeout_secs: None,
+    }
+}
+
+fn submit(arguments: serde_json::Value) -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: "submit".into(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "submit_phase_doc".into(),
+            arguments,
+        },
+    })
+}
+
+fn submit_doc() -> AiEvent {
+    submit(json!({"outcome": "drafted", "path": DOC, "phase_id": "01"}))
+}
+
+fn the_draft() -> OutcomeResult {
+    OutcomeResult::Drafted {
+        phase_id: "01".into(),
+        doc: DOC.into(),
+    }
+}
+
+fn blocker_of(report: &StepReport) -> &str {
+    match &report.result {
+        OutcomeResult::Park {
+            gate: ParkGate::Blocker,
+            detail,
+        } => detail,
+        other => panic!("expected a blocker, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_draft_is_committed_and_reported() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![vec![write_doc(DOC)], vec![submit_doc()]]);
+    let step = a_step("p01-draft-1", StepKind::Draft);
+    let report = fx.runner.run(&fx.state, &step, Some("split it")).await;
+    assert_eq!(report.result, the_draft());
+    assert!((report.cost_usd - 2.0).abs() < 1e-9, "{}", report.cost_usd);
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
+    assert_eq!(git(&fx.worktree, &["rev-parse", "HEAD"]), fx.head());
+    assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
+    let subject = git(&fx.repo, &["log", "-1", "--format=%s", BRANCH]);
+    assert_eq!(subject, "docs: draft phase 01");
+
+    let dir = fx.step_dir("p01-draft-1");
+    let brief = std::fs::read_to_string(dir.join("brief.md")).expect("the brief");
+    assert!(brief.contains("# The first one") && brief.contains("split it"));
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the step's directory")
+        .map(|e| e.expect("entry").file_name().into_string().expect("utf-8"))
+        .filter(|name| name.starts_with("home"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new(), "the home is gone");
+
+    let kept = fx.runner.reconcile(&fx.state, &step).await.expect("kept");
+    assert_eq!(kept.result, report.result);
+    assert_eq!(kept.cost_usd, report.cost_usd);
+
+    let seen = fx.script.seen.lock().expect("seen");
+    assert_eq!(seen[0].0, brief);
+    assert_eq!(
+        seen[0].1,
+        [
+            "read_file",
+            "edit_file",
+            "run_terminal_command",
+            "submit_phase_doc"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_draft_that_leaves_the_docs_is_proposed() {
+    let (_guard, _home) = crate::test_home();
+    for (cmd, file) in [
+        ("mkdir src && echo x > src/x.rs", "src/x.rs"),
+        (
+            "echo more >> docs/dev/STANDARDS.md",
+            "docs/dev/STANDARDS.md",
+        ),
+    ] {
+        let fx = fixture(vec![vec![write_doc(DOC), command(cmd)], vec![submit_doc()]]);
+        let report = fx.draft("p01-draft-1").await;
+        let OutcomeResult::Proposed {
+            gate,
+            detail,
+            start,
+            outcome,
+        } = report.result
+        else {
+            panic!("expected a proposed change, got {:?}", report.result);
+        };
+        assert_eq!(gate, ParkGate::ContractDoc);
+        assert!(detail.contains(file), "{detail}");
+        assert_eq!(start, fx.base);
+        assert_eq!(*outcome, the_draft());
+        let (files, parent) = fx.last_commit();
+        assert!(files.contains(&file.to_string()), "{files:?}");
+        assert_eq!(parent, fx.base);
+    }
+}
+
+#[tokio::test]
+async fn a_finished_milestone_can_change_its_docs() {
+    let (_guard, _home) = crate::test_home();
+    let done = || submit(json!({"outcome": "milestone_complete"}));
+    let fx = fixture(vec![vec![done()]]);
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(report.result, OutcomeResult::MilestoneComplete);
+    fx.assert_untouched();
+
+    let readme = format!("{MILESTONE}/README.md");
+    let close = command(&format!("echo done >> {readme}"));
+    let fx = fixture(vec![vec![close], vec![done()]]);
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(report.result, OutcomeResult::MilestoneComplete);
+    assert_eq!(fx.last_commit(), (vec![readme], fx.base.clone()));
+}
+
+#[tokio::test]
+async fn a_step_with_no_result_leaves_no_change() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![
+        vec![command(
+            "echo x > new.txt && git add new.txt && git commit -q -m mine && echo y > left.txt",
+        )],
+        vec![submit(
+            json!({"outcome": "blocked", "blocker": "the plan is wrong"}),
+        )],
+    ]);
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(blocker_of(&report), "the plan is wrong");
+    assert!(report.cost_usd > 1.9, "a park costs what it cost");
+    fx.assert_untouched();
+    let patch = fx.step_dir("p01-draft-1").join("dropped-1.patch");
+    let patch = std::fs::read_to_string(patch).expect("the patch");
+    assert!(patch.contains("new.txt") && patch.contains("left.txt"));
+}
+
+#[tokio::test]
+async fn a_submitted_doc_must_be_in_the_commit() {
+    let (_guard, _home) = crate::test_home();
+    let ignored = "echo '*.md' > docs/.gitignore";
+    let a_link = format!("ln -s README.md {DOC}");
+    for first in [
+        vec![command("true")],
+        vec![command(ignored), write_doc(DOC)],
+        vec![command(&a_link)],
+    ] {
+        let fx = fixture(vec![first, vec![submit_doc()]]);
+        let report = fx.draft("p01-draft-1").await;
+        assert!(blocker_of(&report).contains(DOC), "{report:?}");
+        fx.assert_untouched();
+    }
+}
+
+#[tokio::test]
+async fn work_that_cannot_be_committed_is_undone() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![
+        vec![write_doc(DOC), command("git checkout -q -b mine")],
+        vec![submit_doc()],
+    ]);
+    let report = fx.draft("p01-draft-1").await;
+    let why = blocker_of(&report);
+    assert!(why.contains("cannot be kept"), "{why}");
+    fx.assert_untouched();
+    assert!(fx.step_dir("p01-draft-1").join("dropped-1.patch").is_file());
+
+    // A repository in the worktree can be neither committed nor put away.
+    let fx = fixture(vec![
+        vec![write_doc(DOC), command("git init -q docs/inner")],
+        vec![submit_doc()],
+    ]);
+    let report = fx.draft("p01-draft-1").await;
+    let why = blocker_of(&report);
+    assert!(
+        why.contains("could not be put back") && why.contains("cannot be kept"),
+        "{why}"
+    );
+    assert_eq!(fx.head(), fx.base);
+}
+
+#[tokio::test]
+async fn a_rejected_change_is_undone_first() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture(vec![vec![write_doc(DOC)], vec![submit_doc()]]);
+    put(&fx.worktree, "src/rejected.rs", "fn no() {}\n");
+    git(&fx.worktree, &["add", "."]);
+    git(&fx.worktree, &["commit", "-q", "-m", "rejected"]);
+    fx.state.undo_to = Some(fx.base.clone());
+
+    let report = fx.draft("p01-draft-2").await;
+    assert_eq!(report.result, the_draft());
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
+    assert!(!fx.worktree.join("src/rejected.rs").exists());
+    let patch = fx.step_dir("p01-draft-2").join("dropped-1.patch");
+    let patch = std::fs::read_to_string(patch).expect("the patch");
+    assert!(patch.contains("fn no() {}"));
+}
+
+#[tokio::test]
+async fn a_step_that_cannot_start_parks_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let without_model = AgentConfig {
+        model: None,
+        ..an_agent()
+    };
+    let unknown_model = AgentConfig {
+        model: Some("sonnet".into()),
+        ..an_agent()
+    };
+    let key = "api_key = \"k\"";
+    let no_key = "api_key = { env = \"DAEMONEYE_TEST_NO_SUCH_KEY\" }";
+    for (agent, key, says) in [
+        (Err("no such agent".to_string()), key, "no such agent"),
+        (Ok(without_model), key, "names no model"),
+        (Ok(unknown_model), key, "[models.sonnet]"),
+        (Ok(an_agent()), no_key, "no API key"),
+    ] {
+        let fx = fixture_with(vec![], agent, key);
+        let report = fx.draft("p01-draft-1").await;
+        assert!(blocker_of(&report).contains(says), "{report:?}");
+        assert_eq!(fx.calls(), 0);
+        fx.assert_untouched();
+    }
+
+    let mut fx = fixture(vec![]);
+    if let Some(facts) = &mut fx.state.facts {
+        facts.milestone = "docs/dev/milestones/M2".into();
+    }
+    let report = fx.draft("p01-draft-1").await;
+    assert!(blocker_of(&report).contains("M2/README.md"), "{report:?}");
+
+    let fx = fixture(vec![]);
+    put(&fx.worktree, "notes.txt", "a person's\n");
+    let report = fx.draft("p01-draft-1").await;
+    assert!(blocker_of(&report).contains("notes.txt"), "{report:?}");
+    assert!(fx.worktree.join("notes.txt").is_file(), "it is left alone");
+
+    let fx = fixture(vec![]);
+    std::fs::remove_file(fx.repo.join(".daemoneye/factory.toml")).expect("remove");
+    let report = fx.draft("p01-draft-1").await;
+    assert!(blocker_of(&report).contains("factory.toml"), "{report:?}");
+
+    let mut fx = fixture(vec![]);
+    fx.state.facts = None;
+    assert!(blocker_of(&fx.draft("p01-draft-1").await).contains("which repository"));
+    assert_eq!(fx.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_finished_step_is_not_run_again() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![vec![write_doc(DOC)], vec![submit_doc()]]);
+    let step = a_step("p01-draft-1", StepKind::Draft);
+    assert!(fx.runner.reconcile(&fx.state, &step).await.is_none());
+
+    // A crash in the middle: the start is kept, files and a home are left.
+    let dir = fx.step_dir("p01-draft-1");
+    put(&dir, "start.json", &format!("\"{}\"", fx.base));
+    put(&dir, "home-1/secret", "x");
+    put(&fx.worktree, "half.txt", "half\n");
+    assert!(fx.runner.reconcile(&fx.state, &step).await.is_none());
+    let mut state = fx.state.clone();
+    state.undo_to = Some("0000000000000000000000000000000000000000".into());
+    let report = fx.runner.run(&state, &step, None).await;
+    assert_eq!(report.result, the_draft(), "the undo was done before");
+    assert_eq!(fx.last_commit(), (vec![DOC.to_string()], fx.base.clone()));
+    assert!(!dir.join("home-1").exists());
+
+    let kept = fx.runner.reconcile(&fx.state, &step).await.expect("kept");
+    assert_eq!(kept.result, the_draft());
+    put(&dir, "result.json", "{");
+    assert!(fx.runner.reconcile(&fx.state, &step).await.is_none());
+}
+
+#[tokio::test]
+async fn a_step_stops_at_what_the_cap_leaves() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture(vec![vec![command("true")], vec![command("true")]]);
+    let mut config = (*fx.runner.config.current()).clone();
+    config.factory.cost_cap_usd = Some(5.0);
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    fx.state.total_cost = 4.5;
+    let report = fx.draft("p01-draft-1").await;
+    let OutcomeResult::Park { gate, .. } = &report.result else {
+        panic!("expected a park, got {report:?}");
+    };
+    assert_eq!(*gate, ParkGate::Budget);
+    assert_eq!(fx.calls(), 1, "half a dollar is left and a call costs one");
+}
+
+#[test]
+fn the_cost_left_is_what_the_cap_allows() {
+    assert_eq!(cost_left(None, 0, 4.0), None);
+    assert_eq!(cost_left(Some(10.0), 0, 4.0), Some(6.0));
+    assert_eq!(cost_left(Some(10.0), 1, 4.0), Some(16.0));
+    assert_eq!(cost_left(Some(10.0), 0, 12.0), Some(0.0));
+}
+
+#[test]
+fn an_agent_can_only_lower_the_turns() {
+    let mut config = Config::default();
+    config.factory.max_step_turns = 50;
+    for (own, turns) in [(None, 50), (Some(0), 50), (Some(9), 9), (Some(90), 50)] {
+        let agent = AgentConfig {
+            max_turns: own,
+            ..an_agent()
+        };
+        assert_eq!(max_turns(&config, &agent), turns, "{own:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_other_steps_still_wait_for_their_runner() {
+    let fx = fixture(vec![]);
+    for kind in [
+        StepKind::Dispatch,
+        StepKind::Gates,
+        StepKind::Review,
+        StepKind::Escalate,
+    ] {
+        let step = a_step("p01-other-1", kind);
+        let ours = fx.runner.run(&fx.state, &step, None).await;
+        let theirs = UnavailableRunner.run(&fx.state, &step, None).await;
+        assert_eq!(ours.result, theirs.result, "{kind:?}");
+    }
+    assert_eq!(fx.calls(), 0);
+}
