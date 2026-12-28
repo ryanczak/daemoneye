@@ -1,7 +1,7 @@
 # Phase 07e1: closing the gaps before a role runs
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07d2
 **Estimated diff:** ~500 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -117,12 +117,12 @@ When a test fails for a reason you cannot name after three tries, write what you
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (a_step_home_shares_the_caches_and_no_login|no_cargo_home_without_a_real_one|a_dropped_command_ends_at_once|deleting_the_output_file_keeps_the_limit|quoted_text_cannot_close_its_block|the_briefs_quote_what_the_repository_wrote|a_review_can_be_blocked|the_loop_ends_on_a_blocked_review)\b' src/factory | sort -u | wc -l` prints 8.
-- [ ] `grep -c 'pub fn make_step_home' src/factory/gates.rs` prints 1, and `grep -c 'enum ReviewerResult' src/factory/roles.rs` prints 1.
-- [ ] `grep -c 'QUOTED' assets/prompts/factory.md` prints at least 1, and `grep -c 'blocked' assets/agents/factory-reviewer/config.toml` prints at least 1.
-- [ ] `git diff 8b9d4135 -- tests/layering_allowlist.txt Cargo.toml src/factory/ledger.rs src/factory/state.rs src/factory/driver.rs` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e1-step-safety.md` prints 1.
-- [ ] All four gates pass.
+- [x] `grep -rhoE 'fn (a_step_home_shares_the_caches_and_no_login|no_cargo_home_without_a_real_one|a_dropped_command_ends_at_once|deleting_the_output_file_keeps_the_limit|quoted_text_cannot_close_its_block|the_briefs_quote_what_the_repository_wrote|a_review_can_be_blocked|the_loop_ends_on_a_blocked_review)\b' src/factory | sort -u | wc -l` prints 8.
+- [x] `grep -c 'pub fn make_step_home' src/factory/gates.rs` prints 1, and `grep -c 'enum ReviewerResult' src/factory/roles.rs` prints 1.
+- [x] `grep -c 'QUOTED' assets/prompts/factory.md` prints at least 1, and `grep -c 'blocked' assets/agents/factory-reviewer/config.toml` prints at least 1.
+- [x] `git diff 8b9d4135 -- tests/layering_allowlist.txt Cargo.toml src/factory/ledger.rs src/factory/state.rs src/factory/driver.rs` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e1-step-safety.md` prints 1.
+- [x] All four gates pass.
 - [x] bug-07e1-1: `grep -c 'fn a_checkout_under_the_persons_home_gets_no_token' src/factory/gates_tests.rs` prints 1 (0 at the bounce) and it passes. The architect settles the rule in § A step's own cargo home before the dispatch: a checkout under the person's home still reads their `~/.cargo/config.toml`.
 - [x] bug-07e1-2: `grep -cE '\.(expect|unwrap)\(|panic!\(' src/factory/roles.rs` prints 0 (1 at the bounce).
 - [x] bug-07e1-3: `tr '\n' ' ' < assets/prompts/factory.md | grep -oE 'such as .CARGO_HOME. may still be the person|is an empty directory made' | wc -l` prints 0 (2 at the bounce).
@@ -387,3 +387,17 @@ test result: ok. 5307 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
 ```
 
 Measured by hand with cargo 1.97.1 against a loopback registry: a stored token and a `cargo:token-from-stdout` helper's token are both sent without these settings and both refused with them. For crates.io only the variable's presence is tested; no request was made to it.
+
+### Review verdict — 2026-12-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07e1-1 to bug-07e1-5, max severity major). Taken over by the architect; the fixes in `299e009f` were reviewed separately.
+- **Executor:** GLM-5.3-Flash; fixes by Claude Code (direct)
+- **Verified at review:** the four gates (lib `5307 passed; 0 failed; 10 ignored`), every criterion above and each bug's definition of done. The four mutations of the bounce entry fail their tests again (`gates_tests.rs:412`, `:291`, `:564`, `:564`). Four more fail as they should: the hyphen kept in the variable name, a relative `CARGO_HOME` taken, only `is_control` in `check_doc_path`, an empty `blocker` refused.
+- **The login rule, measured** with cargo 1.97.1, a fake home and a loopback registry, each with a control that sent the secret. Refused in a step: names with mixed case, hyphens, underscores and quotes; `.cargo/config`; a symlinked checkout; dotted keys; a TOML 1.1 inline table; a token in the parent for a registry the repository names; a `credential-alias`; `global-credential-providers` for a named registry; and crates.io, by its token, its helper and a global helper (its index pointed at the loopback server, so this is now tested by more than the variable's presence). `cargo publish` to a named registry is refused too. `fetch`, `build` and `test` against a registry that needs no login work from an empty cache. `extra_env` wins. Setup commands, gates and role commands all go through `gate_env` with the checkout. The function has no path that can panic.
+- **Scope deviations:** none
+- **Open minors, none blocking. 07e2 takes them:**
+  1. **A registry name with a non-ASCII letter keeps its login.** Cargo accepts `[registries."réserve"]`, `no_registry_login` (`gates.rs`) skips the name, and the token in the file is sent. This contradicts "each registry those files name" above. Cargo reads `CARGO_REGISTRIES_RÉSERVE_TOKEN`, and setting it with the provider was measured to refuse the login.
+  2. **Two known limits are missing from the list above.** A registry that no `[registries]` table at or above the checkout names is not covered: one named only in a subdirectory's own `.cargo/config.toml` that a command changes into, a dependency's `registry-index`, or a `[source]` with a `registry` address. A token in that subdirectory's file is sent, and so is one from a helper in the person's `global-credential-providers` in all three cases. The environment cannot switch that list off: neither an empty value nor `cargo:token` stops it. 07e2 states these limits.
+  3. **Four mutations pass all 128 factory tests:** `&self.home` in place of `&self.root` as the directory `run_command` gives `gate_env` (`role_tools.rs:524`), the login settings added after the extras, no `canonicalize`, and no `.cargo/config`. The code is right in each. The first is the path 07e2 runs models through, so it needs a test that goes through `run_terminal_command`.
+- **Calibration:** (1) A rule about another program's configuration is tested against that program, with a control that shows the secret going out: the first run of this review's harness gave crates.io and the test registry one address, and only the controls showed that it tested nothing. (2) A test of a helper does not cover its callers. A spec for a safety setting names one test per call site. (3) A filter in a safety function that skips an input needs its skipped case named in the known limits.

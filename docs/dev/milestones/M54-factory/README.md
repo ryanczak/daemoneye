@@ -187,7 +187,7 @@
 | 07c | role loop core ([phase-07c-role-loop.md](phase-07c-role-loop.md)): the headless loop for one role step over `AiClient::chat` (turn and cost budgets, compaction, the result tool intercepted with one retry, quota and infra ends), a scripted test client | done        |
 | 07d1 | host role tools ([phase-07d1-host-role-tools.md](phase-07d1-host-role-tools.md)): the host tool runner (confined `read_file`, docs-only `edit_file`, commands in the checkout with a throwaway `HOME`), and the loop passing a command's host and timeout on | done |
 | 07d2 | factory agents ([phase-07d2-factory-agents.md](phase-07d2-factory-agents.md)): the factory prompt, each role's tool list, the factory-architect and factory-reviewer agents seeded | done |
-| 07e1 | step safety ([phase-07e1-step-safety.md](phase-07e1-step-safety.md)): a step's own cargo home with the shared caches and no login, quoted blocks in the briefs, a `blocked` review, the command runner's two open edges | in-progress |
+| 07e1 | step safety ([phase-07e1-step-safety.md](phase-07e1-step-safety.md)): a step's own cargo home with the shared caches and no login, quoted blocks in the briefs, a `blocked` review, the command runner's two open edges | done |
 | 07e2 | role runner: the architect and reviewer steps in the daemon's runner (the agents and their models, briefs from the run, the diff boundary checks, the Update Log write and the commit, step ends to outcomes and parks) | todo |
 | 07e3 | architect session: one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | todo |
 | 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
