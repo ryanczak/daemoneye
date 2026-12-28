@@ -1,7 +1,7 @@
 # Phase 07e2: step records and the step's git
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced a fifth time: bug-07e2-27)
+**Status:** review (the fix of bug-07e2-27, taken over by the architect; the PE allowed more assists)
 **Depends on:** 07e1
 **Estimated diff:** ~800 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -25,7 +25,7 @@ Each step has `<run dir>/steps/<step id>/`, outside the repository, mode 0700.
 *Rewritten at the takeover, after bug-07e2-1 to bug-07e2-8.* A role can write the worktree, the repository's config, hooks, index, refs and the worktree's `.git` file. The driver therefore asks none of them what changed.
 
 - `StepTree::open(repo, worktree, dir: &StepDir)` finds the worktree from the repository's side (`<common>/worktrees/*/gitdir`). A path that does not lead to a worktree of `repo` is an error.
-- **The driver's own git directory** is `<step dir>/git`: its own index, config and copy of `info/exclude` (taken when the step begins), and the repository's object store. Files are compared only through it. No filter, hook, diff program or fetch runs, and no index flag or setting hides a file. The person's own ignore file still counts: `core.excludesFile` in their global or the system config, includes followed. The same key in the repository's config does not count, since a role can write it, nor does a relative path. An empty setting means no file, not git's default one.
+- **The driver's own git directory** is `<step dir>/git`: its own index, config and copy of `info/exclude` (taken when the step begins), and the repository's object store. Files are compared only through it. No filter, hook, diff program or fetch runs, and no index flag or setting hides a file, nor does a submodule's `ignore` in `.gitmodules`. The person's own ignore file still counts: `core.excludesFile` in their global or the system config, includes followed. The same key in the repository's config does not count, since a role can write it, nor does a relative path. An empty setting means no file, not git's default one.
 - The repository's git is used only to read and move the run branch, to refresh the worktree's index and to make the commit with the person's identity. It gets explicit directories and full ref names, and no part of the daemon's environment but `PATH`, `HOME` and a few names like them. `src/factory/git_cmd.rs` holds what runs git and reads its answers.
 
 The operations:
@@ -50,7 +50,7 @@ The operations:
 
 **Safeguards no test holds**, since nothing was found that gets past the rest without them: `core.fsmonitor=false`, `commit.gpgsign=false`, `GIT_NO_REPLACE_OBJECTS`, and the empty global config and attributes file of the driver's directory.
 
-**Known limits.** A patch that crosses a link that leads to itself applies only with `git apply --cached`. Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending rule in `.gitattributes` applies to a patch as it does to a commit. A worktree with a sparse checkout is refused as not clean. A pipe, or a directory the daemon may not read, is not seen. Where a directory's name holds a line break, the rules of its ignore file also count in a directory whose name differs only in having a tab or a vertical tab there. `commit` goes by the ignore files as they are, so what the step hides is not in the commit.
+**Known limits.** A patch that crosses a link that leads to itself applies only with `git apply --cached`. Only each state is kept, not every commit in between; those stay in git's reflog. A line-ending or encoding rule in `.gitattributes` applies to a patch as it does to a commit. A file that does not fit its `working-tree-encoding` stops a `restore` before anything is reset, and the error names it. A worktree with a sparse checkout is refused as not clean. A pipe, or a directory the daemon may not read, is not seen. Where a directory's name holds a line break, the rules of its ignore file also count in a directory whose name differs only in having a tab or a vertical tab there. `commit` goes by the ignore files as they are, so what the step hides is not in the commit.
 
 ### From a step's end to an outcome (`src/factory/step_outcome.rs`, new)
 
@@ -171,7 +171,7 @@ What is left is the three new files with their eight tests. **Create `src/factor
 - [x] bug-07e2-24: `grep -cE 'fn (a_link_to_a_repository_is_no_repository)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e2-25: `grep -cE 'fn (no_ignore_file_of_the_person_means_none)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e2-26: `grep -cE 'fn (a_restore_stops_when_git_cannot_read_head)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The Update Log pastes the mutation of the bug doc failing it.
-- [ ] bug-07e2-27: `grep -cE 'fn (a_submodule_setting_hides_no_change)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The check of a patch has a test, or stands under "Safeguards no test holds".
+- [x] bug-07e2-27: `grep -cE 'fn (a_submodule_setting_hides_no_change)\b' src/factory/step_git_tests.rs` prints 1 (0 at the bounce), and it passes. The check of a patch has a test, or stands under "Safeguards no test holds".
 
 ## Out of scope
 
@@ -740,4 +740,27 @@ cargo build                                                 exit 0
 cargo clippy --all-targets --all-features -- -D warnings    exit 0
 cargo test                                                  exit 0
 test result: ok. 5376 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 301.97s
+```
+
+### Update — 2026-12-28 (fifth bounce verification)
+
+The architect fixed bug-07e2-27 in `ac6d8229`. Both `diff-tree` calls override the `ignore` of a submodule, as `diff-index` did. The check of a patch is a function of its own, `check_patch`, and has a test.
+
+The other file of the worktree whose rules git applies is `.gitattributes`. Its `working-tree-encoding` was tried with four rules: a file that does not fit stops `restore` with nothing reset and the file named. That is a known limit now.
+
+**Mutations**, each run alone against the tests of `step_git.rs`:
+
+| Mutation | Fails |
+|---|---|
+| the override left out of `names_of`; left out of `write_checked` | `a_submodule_setting_hides_no_change` |
+| the comparison left out of `check_patch`; `check_patch` not called | `a_patch_that_does_not_give_the_files_back_is_refused` |
+
+The four gates, each run on its own:
+
+```
+cargo fmt --all --check                                     exit 0
+cargo build                                                 exit 0
+cargo clippy --all-targets --all-features -- -D warnings    exit 0
+cargo test                                                  exit 0
+test result: ok. 5378 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 304.59s
 ```
