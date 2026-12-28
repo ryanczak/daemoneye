@@ -1,7 +1,7 @@
 # Phase 07e1: closing the gaps before a role runs
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07e1-1 to bug-07e1-5)
 **Depends on:** 07d2
 **Estimated diff:** ~500 lines, about half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -120,6 +120,11 @@ When a test fails for a reason you cannot name after three tries, write what you
 - [ ] `git diff 8b9d4135 -- tests/layering_allowlist.txt Cargo.toml src/factory/ledger.rs src/factory/state.rs src/factory/driver.rs` prints nothing.
 - [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e1-step-safety.md` prints 1.
 - [ ] All four gates pass.
+- [ ] bug-07e1-1: `grep -c 'fn a_checkout_under_the_persons_home_gets_no_token' src/factory/gates_tests.rs` prints 1 (0 at the bounce) and it passes. The architect settles the rule in § A step's own cargo home before the dispatch: a checkout under the person's home still reads their `~/.cargo/config.toml`.
+- [ ] bug-07e1-2: `grep -cE '\.(expect|unwrap)\(|panic!\(' src/factory/roles.rs` prints 0 (1 at the bounce).
+- [ ] bug-07e1-3: `tr '\n' ' ' < assets/prompts/factory.md | grep -oE 'such as .CARGO_HOME. may still be the person|is an empty directory made' | wc -l` prints 0 (2 at the bounce).
+- [ ] bug-07e1-4: `grep -c '.cargo/git").exists()' src/factory/gates_tests.rs` prints 0 (1 at the bounce), and `grep -c '^### Update .*(bounce verification)' docs/dev/milestones/M54-factory/phase-07e1-step-safety.md` prints 1 (0 at the bounce). The rest is in the bug doc.
+- [ ] bug-07e1-5: `grep -c 'fn a_doc_path_holds_one_line' src/factory/roles_tests.rs` prints 1 (0 at the bounce) and it passes.
 
 ## Out of scope
 
