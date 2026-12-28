@@ -33,7 +33,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: draft M54 phase 07e3c reviewer step.
+**Active phase:** M54 phase 07e3c reviewer step
+([`phase-07e3c-reviewer-step.md`](milestones/M54-factory/phase-07e3c-reviewer-step.md)), in progress, written by the architect.
 M54 phase 07e3b architect step
 ([`phase-07e3b-architect-step.md`](milestones/M54-factory/phase-07e3b-architect-step.md))
 done 2026-12-28, escalated (a stalled run, then a takeover; one bounce, fixed by takeover).

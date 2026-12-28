@@ -1,0 +1,100 @@
+# Phase 07e3c: the reviewer's step, and the runner in the daemon
+
+**Milestone:** M54 — Factory foundations
+**Status:** in-progress
+**Depends on:** 07e3b
+**Estimated diff:** ~900 lines, about two thirds tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+The `RoleRunner` does a review step for real: the reviewer agent works in a fresh checkout of the run branch's commit, and its review goes into the phase doc as a commit of the driver's. The daemon then uses the `RoleRunner`, so a run drafts for real and parks at the dispatch until 08a.
+
+This phase joins about ten modules, so the architect writes it directly, without a dispatch (PE, 2026-12-28). It gets the same gates and an independent review.
+
+## Behaviour
+
+### Setting up a review
+
+As for a draft, any failure parks on `Blocker` before the model is called.
+
+1. The repo config from the person's repository, and the agent of `config.factory.roles.reviewer` with its exact model, as in 07e3b.
+2. From the record: `current_draft` (the phase doc) and `last_gates`. Without either there is nothing to review.
+3. The diff's base: the commit in `start.json` of the phase's first dispatch step, `p<NN>-dispatch-1`. 08a must write it. So a second round shows the whole phase, not only the last fix.
+4. `begin` on the run worktree gives the commit under review.
+5. The brief: the phase doc, the commit, the diff and the gate results. The doc and the diff are masked, and the gates' summary already is. No transcript.
+   - The diff comes from the driver's own git directory. No attribute, diff program or setting that a role wrote can hide a change in it.
+   - The phase doc must be a plain file, with no link on the way to it.
+6. The step's home, and `<step dir>/checkout`: a detached worktree at the commit. One that a crash left is removed first.
+
+### Running it
+
+As for a draft, with the reviewer's tools, the checkout as the root and no docs scope. The reviewer can build and test there. What it leaves untracked does not count.
+
+### Ending it
+
+- The run worktree is put back at the commit, whatever the end was. The reviewer has no business there.
+- **`Reviewed`, and the reviewer changed something** (a tracked file or a commit in its checkout, or anything in the run worktree): a `Blocker` park naming it. The review is not kept.
+- **`Reviewed`:** the driver appends `review_log_entry`, masked, to the phase doc in the run worktree and commits it as `docs: review phase <id>: approved` or `bounced`. The outcome carries that commit. When it cannot be written, the step parks on `Blocker` with the verdict and the reason, and the worktree is restored.
+- **Any other end** is `step_outcome`'s, with nothing committed.
+- The checkout and the home are removed, then `result.json` and the cost are as in 07e3b.
+
+### One commit for a step (`src/factory/step_git.rs`)
+
+`commit` makes one commit on `start`, whatever the step committed by itself. A file a step committed and then removed would otherwise stay in the branch's history, where the boundary check does not see it. When the files end as they were at `start`, the branch goes back to `start`.
+
+### The driver's other git calls
+
+`src/factory/workspace.rs` and `src/factory/gates.rs` run git with the daemon's whole environment and with the repository's hooks, which a role can write. Both go through `git_cmd` from now on: no hook runs, and no secret of the daemon's is in the environment. The gates and the review make their checkout with one function. `diffcheck::changed_paths`, which nothing uses, is removed.
+
+### The daemon
+
+`DaemonState::new` builds its `FactoryRuns` with the `RoleRunner`. The test constructors keep `UnavailableRunner`.
+
+**Known limits.**
+- A filter that the repository's config names (Git LFS) still runs when a checkout is made, with the cleared environment.
+- A crash after the review's commit and before `result.json` runs the review again. The first entry is then dropped and kept as a patch.
+
+## Scope
+
+- `src/daemon/factory/role_runner.rs`, `role_runner/review.rs` (new), `role_runner_tests.rs`, `mod.rs`, `mod_tests.rs`; `src/daemon/state.rs` (the one line).
+- `src/factory/`: `step_git.rs`, `step_dir.rs`, `role_tools.rs`, `state.rs` (a public step id only), `workspace.rs`, `gates.rs`, `diffcheck.rs`, and their tests.
+- From 07e3b's review: a test that holds the filter in `undo_rejected`, and one that a torn `undone.json` parks.
+
+## Spec
+
+1. **One commit for a step**, and the driver's other git calls, with their tests.
+2. **The review step**: the setup, the run shared with the draft, the ending.
+3. **The runner in the daemon.**
+4. **Tests**, in `role_runner_tests.rs` unless said otherwise:
+   - `a_review_is_written_into_the_phase_doc`
+   - `a_reviewer_that_changes_a_file_is_parked`
+   - `a_review_without_a_verdict_leaves_nothing`
+   - `a_review_that_cannot_start_parks_for_a_person`
+   - `a_review_that_was_cut_off_runs_again`
+   - `a_review_sees_the_whole_diff_and_no_secret`
+   - `a_torn_undo_record_parks_for_a_person`
+   - `the_daemon_runs_the_role_steps` in `mod_tests.rs`
+   - `a_step_leaves_one_commit` in `step_git_tests.rs`
+   - `a_checkout_runs_no_hook` in `workspace_tests.rs`
+5. **Evidence:** mutations of each rule under § Ending it, of the diff's base and of the one commit, then the four gates.
+
+## Acceptance criteria
+
+- [ ] `grep -rhoE 'fn (a_review_is_written_into_the_phase_doc|a_reviewer_that_changes_a_file_is_parked|a_review_without_a_verdict_leaves_nothing|a_review_that_cannot_start_parks_for_a_person|a_review_that_was_cut_off_runs_again|a_review_sees_the_whole_diff_and_no_secret|a_torn_undo_record_parks_for_a_person|the_daemon_runs_the_role_steps|a_step_leaves_one_commit|a_checkout_runs_no_hook)\b' src | sort -u | wc -l` prints 10.
+- [ ] `grep -c 'FactoryRuns::default()' src/daemon/state.rs` prints 1 (2 before): only the tests' constructor has the unavailable runner.
+- [ ] `grep -rn 'Command::new("git")' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1: the one in `git_cmd.rs`.
+- [ ] `grep -rc 'changed_paths' src/factory/diffcheck.rs` prints 0.
+- [ ] `git diff a85e18ae -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml` prints nothing.
+- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3c-reviewer-step.md` prints 1.
+- [ ] All four gates pass.
+
+## Out of scope
+
+- The dispatch, the gates in the runner, escalation and takeover (08a, 08b).
+- The architect's session across steps (07e4).
+- The small calls that prove a key works (09).
+
+## Update Log
+
+<!-- entries appended below this line -->
