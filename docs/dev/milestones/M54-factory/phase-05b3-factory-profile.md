@@ -1,7 +1,7 @@
 # Phase 05b3: The factory's profile
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-05b3-1 to 4)
 **Depends on:** phase-05b2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -57,6 +57,9 @@ With `[sandbox] enabled` and nothing else configured, a run's checks build a Rus
 - [x] The live check passes on the installed `sbx`: the Rust preset's gates pass on a crate with a dependency, and a second sandbox does not build the dependency again.
 - [x] Mutations, each red: the size check; following a link while emptying; the cloud profile's exception; the built-in fallback of `factory_profile`; the refusal to write the kit.
 - [x] No test calls the real `sbx`.
+- [ ] bug-05b3-1 to 4: `grep -rhoE 'fn (the_cache_waits_for_the_startup_sweep|emptying_follows_no_link_that_appears_meanwhile|a_directory_that_cannot_be_read_does_not_hide_its_size|a_script_with_an_undefined_factory_profile_has_no_network|the_gates_bring_the_repositorys_cache|the_built_in_factory_profile_gives_no_warning)\b' src | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
+- [ ] The Update Log pastes the red run that each bug file asks for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -105,3 +108,23 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ```
 
 The Rust preset's gates passed in both sandboxes, and the second did not check the dependency again. The sandboxes were removed, and the sbx daemon was started for the check and stopped after it.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-05b3-1, -2, -3 (major), bug-05b3-4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once (lib `5556 passed; 0 failed; 11 ignored`, every other binary ok, `doc_truth` with 14, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree:** 15. Thirteen made a named test fail: the five of the table above, and the built-in fallback of `profile_or_default`, a `:` kept in the cache's name, a profile with its own mount at `/cache`, the refusal of a place in `~/.daemoneye`, a file with two names counted twice, the profile's own `env`, the seeding of the kit, and opening a read-only directory. Two did not: bug-05b3-4.
+- **No real `sbx`:** 1,476 tests (`factory kit seed sandbox config:: sbx`) ran with a stand-in for `sbx` first on the `PATH` that logs each call. It was never called.
+- **Read and found right:** the memory check and the create see the same profile, since the cache adds only a mount and environment to it, and both use the configuration that `wait_for_place` gave; a host with too little memory gets a park that says so, not a wait for ever; the repository's part of the path cannot leave `.cache` nor bring a `:`; a root inside `~/.daemoneye`, with `..` or not absolute is refused and logged; one repository has one unfinished run, by its canonical path; the sandbox can write in `checks` only, so it cannot replace that directory itself.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The agent's texts name only `daemoneye` as the kit that cannot be written: `assets/prompts/base.md`, `write_kit` / `delete_kit` / `list_kits` / `read_kit` in `src/ai/tools/defs.rs`, `assets/memory/knowledge/agent-runtime-layout.md`, and the tool table of `CLAUDE.md`. A `write_kit` for `daemoneye-factory` is refused with a clear reason.
+  2. The configuration reference says the cache is `.cache/<repository>`; it is `.cache/<repository>-<hash>/checks`. A person who deletes one by hand looks for the name.
+  3. A profile's `env_file` is not looked at: a `CARGO_HOME` in it stands beside the cache's own `-e CARGO_HOME`. Which of them `sbx` takes was not measured. Behaviour 3 names `env` only.
+  4. Doctor's kits row does not validate `daemoneye-factory` for the built-in profile, since it goes through the defined profiles.
+  5. A Go, Python or TypeScript repository with nothing configured used to park and ask for a profile. Now it gets a sandbox that has the hosts but no Go or Node, and its gates fail as if the code were wrong.
+  6. A path longer than the system allows makes `empty` fail each time: from then on the repository has no cache, its files stay, and only the log says so.
+  7. `shell_for_owner_in_sandbox_creates_then_reuses` (`src/shell/session_tests.rs:1170`) failed in the scratch worktree in a run of the 1,476 tests above; an identical run before it failed as well, but its output was lost. It passed in the full run. The phase does not touch it, and the cause was not looked for.
+- **Calibration:** none
