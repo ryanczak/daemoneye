@@ -775,7 +775,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          toolkit_memory_gone={toolkit_memory_gone}"
     );
     assert_eq!(
-        printed, "retired_in_assets=0 asset_files_scanned=20 toolkit_memory_gone=true",
+        printed, "retired_in_assets=0 asset_files_scanned=21 toolkit_memory_gone=true",
         "capture drifted from the pinned line"
     );
 }
