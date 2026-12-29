@@ -104,8 +104,11 @@ impl FactorySandbox {
                 "sandbox unavailable: there is no [sandbox.profile.{profile}]"
             ));
         };
+        // The create looks the name up, and knows no built-in one.
+        let mut config = config.clone();
+        config.profile.insert(profile.to_string(), entry.clone());
         let kind = SandboxKind::Factory;
-        let name = ensure_sandbox(state, run, config, kind, id, Some(profile), None).await?;
+        let name = ensure_sandbox(state, run, &config, kind, id, Some(profile), None).await?;
         Ok(FactorySandbox {
             name,
             state: Arc::clone(state),

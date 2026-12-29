@@ -56,16 +56,12 @@ impl Default for SandboxConfig {
 }
 
 impl SandboxConfig {
-    /// The profile `name` names: the defined one, else the built-in
-    /// one for [`BUILTIN_CHAT_PROFILE`] and
-    /// [`BUILTIN_FACTORY_PROFILE`](super::BUILTIN_FACTORY_PROFILE), else the default profile.
+    /// The profile `name` names: the defined one, else the built-in chat
+    /// profile for [`BUILTIN_CHAT_PROFILE`], else the default profile.
     pub fn profile_or_default(&self, name: Option<&str>) -> SandboxProfile {
         match name.and_then(|n| self.profile.get(n)) {
             Some(profile) => profile.clone(),
             None if name == Some(BUILTIN_CHAT_PROFILE) => builtin_chat_profile(),
-            None if name == Some(super::BUILTIN_FACTORY_PROFILE) => {
-                super::builtin_factory_profile()
-            }
             None => SandboxProfile::default(),
         }
     }

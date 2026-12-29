@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::config::{Config, ConfigHandle, SandboxConfig};
-use crate::daemon::executor::ghost_sandbox::SandboxState;
+use crate::daemon::executor::ghost_sandbox::{STARTUP_SWEEP_WAIT, SandboxState};
 use crate::daemon::executor::sbx_budget::{create_refusal, meminfo, running_memory};
 use crate::daemon::factory::cache::BuildCache;
 use crate::daemon::factory::sandbox::FactorySandbox;
@@ -102,6 +102,13 @@ impl CheckSandboxes {
             // sbx's logs.
             let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
             let id = format!("{}-{suffix}", wanted.run);
+            // Until then a sandbox of the daemon before this one may still use
+            // the cache.
+            let swept = self.state.wait_for_startup_sweep(STARTUP_SWEEP_WAIT);
+            if let Err(e) = swept.await {
+                self.release(wanted.run).await;
+                return Err(NoSandbox::Failed(e));
+            }
             let sandbox = with_cache(&config, wanted.cache.clone(), &profile).await;
             match FactorySandbox::open(&self.state, &run, &sandbox, &id, &profile).await {
                 Ok(sandbox) => return self.fill(sandbox, wanted).await,
@@ -318,7 +325,7 @@ fn fits(state: &SandboxState, config: &Config, profile: &str) -> bool {
 }
 
 fn refusal(config: &Config, profile: &str, running: &[(String, u64)]) -> Option<String> {
-    let entry = config.sandbox.profile_or_default(Some(profile));
+    let entry = config.sandbox.factory_profile(profile).unwrap_or_default();
     let name = sandbox_name(SandboxKind::Factory, "next");
     create_refusal(
         &config.sandbox,

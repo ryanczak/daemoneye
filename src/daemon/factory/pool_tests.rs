@@ -427,3 +427,45 @@ async fn the_built_in_profile_needs_no_configuration() {
         assert!(create.contains(part), "{part}: {create}");
     }
 }
+
+#[tokio::test]
+async fn the_cache_waits_for_the_startup_sweep() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = config(1, 0);
+    config.factory.workspace_root = "~/runs".into();
+    config.factory.sandboxes.cache_max = crate::config::ByteSize::from_bytes(1000);
+    let fx = fixture(config);
+    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo);
+    // Makes the directory.
+    let shown = with_cache(&fx.config.current(), cache.clone(), "factory").await;
+    let old = Path::new(&shown.profile["factory"].mounts[0].host).join("old");
+    std::fs::write(&old, vec![1; 100_000]).expect("write");
+
+    fx.checks.state.close_startup_gate();
+    let mut wanted = fx.wanted("r1", 0);
+    wanted.cache = cache;
+    let taking = fx.checks.checkout(&fx.config, &wanted);
+    tokio::pin!(taking);
+    let early = tokio::time::timeout(Duration::from_millis(700), &mut taking).await;
+    assert!(early.is_err());
+    assert!(old.exists(), "an old sandbox may still work in it");
+    fx.checks.state.open_startup_gate();
+    taking.await.expect("a sandbox");
+    assert!(!old.exists());
+}
+
+#[tokio::test]
+async fn the_built_in_profile_is_whole_without_a_cache() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = config(1, 0);
+    config.sandbox.profile.clear();
+    let fx = fixture(config);
+    fx.take("r1", 0).await.expect("a sandbox");
+    let calls = fx.fake.calls.lock().expect("calls").clone();
+    let create = calls.iter().find(|argv| argv[0] == "create");
+    let create = create.expect("a create").join(" ");
+    for part in ["--memory 8g", "/.daemoneye/kits/daemoneye-factory "] {
+        assert!(create.contains(part), "{part}: {create}");
+    }
+    assert!(!create.contains(":/cache"), "{create}");
+}

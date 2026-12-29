@@ -2,11 +2,15 @@
 //! each of their local sandboxes has at `/cache`. A repository has one run at a
 //! time and a run one sandbox, so nothing shares it at the same time.
 //!
-//! The code under review writes here, so nothing on this host follows a link in
-//! it or runs anything from it, and the executor does not get it.
+//! The code under review writes here, and a sandbox that could not be removed
+//! may still do so. So nothing on this host follows a link in it or runs
+//! anything from it, and the executor does not get it.
 
 use std::collections::HashSet;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::fs::{OpenOptions, Permissions};
+use std::io::ErrorKind;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -93,48 +97,64 @@ impl BuildCache {
         config
     }
 
-    /// The directory is there and holds no more than it may.
+    /// The directory is there and holds no more than it may. When its size
+    /// cannot be told, it is an error.
     fn make_ready(&self) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{}: {e}", self.dir.display());
-        let size = size_of(&self.dir);
+        let size = match size_of(&self.dir, 0, &mut HashSet::new()) {
+            Err(e) if e.kind() == ErrorKind::NotFound => 0,
+            size => size.map_err(failed)?,
+        };
         if size > self.max {
             log::info!("emptying {}: it holds {size} bytes", self.dir.display());
-            empty(&self.dir).map_err(failed)?;
+            // It follows no link either, and the look has opened each
+            // directory.
+            std::fs::remove_dir_all(&self.dir).map_err(failed)?;
         }
         std::fs::create_dir_all(&self.dir).map_err(failed)
     }
 }
 
-/// The disk space of what is under `dir`. A file with several names counts
-/// once, a link is not followed, and what cannot be read counts as nothing.
-fn size_of(dir: &Path) -> u64 {
-    let (mut size, mut seen, mut left) = (0, HashSet::new(), vec![dir.to_path_buf()]);
-    while let Some(dir) = left.pop() {
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_dir() {
-                left.push(entry.path());
-            } else if meta.nlink() == 1 || seen.insert((meta.dev(), meta.ino())) {
-                size += meta.blocks() * 512;
-            }
-        }
-    }
-    size
-}
+/// How deep the cache's directories go. What removes them needs stack and a
+/// descriptor for each.
+const DEEPEST: usize = 200;
 
-/// Removes `dir` with all that is in it, also from directories that are
-/// read-only.
-fn empty(dir: &Path) -> std::io::Result<()> {
-    let mut left = vec![dir.to_path_buf()];
-    while let Some(dir) = left.pop() {
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        for entry in std::fs::read_dir(&dir)? {
-            let entry = entry?;
-            // Not that of a link's target.
-            if entry.file_type()?.is_dir() {
-                left.push(entry.path());
-            }
-        }
+/// The disk space of what is under `dir`; a file with several names counts
+/// once. A directory that the daemon could not read or change is opened to it.
+///
+/// Each step goes through a descriptor of the directory it is in, so a link
+/// is not followed, also one that takes a directory's place meanwhile.
+fn size_of(dir: &Path, depth: usize, seen: &mut HashSet<(u64, u64)>) -> std::io::Result<u64> {
+    if depth > DEEPEST {
+        return Err(std::io::Error::other("its directories go too deep"));
     }
-    std::fs::remove_dir_all(dir)
+    let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY;
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(dir)?;
+    let inside = PathBuf::from(format!("/proc/self/fd/{}", opened.as_raw_fd()));
+    let mode = opened.metadata()?.mode();
+    if mode & 0o700 != 0o700 {
+        std::fs::set_permissions(&inside, Permissions::from_mode(mode & 0o777 | 0o700))?;
+    }
+    let mut size = 0;
+    for entry in std::fs::read_dir(&inside)? {
+        let entry = entry?;
+        let found = entry.metadata().and_then(|meta| {
+            if meta.is_dir() {
+                size_of(&entry.path(), depth + 1, seen)
+            } else if meta.nlink() == 1 || seen.insert((meta.dev(), meta.ino())) {
+                Ok(meta.blocks() * 512)
+            } else {
+                Ok(0)
+            }
+        });
+        size += match found {
+            // Gone since, or something else took its place.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => 0,
+            found => found?,
+        };
+    }
+    Ok(size)
 }

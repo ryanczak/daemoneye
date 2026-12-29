@@ -265,3 +265,15 @@ async fn the_gates_use_the_repositorys_profile() {
     assert_eq!(gate, ParkGate::Blocker);
     assert!(detail.contains("[sandbox.profile.mine]"), "{detail}");
 }
+
+#[tokio::test]
+async fn the_gates_bring_the_repositorys_cache() {
+    let (_guard, _home) = crate::test_home();
+    let (fx, fake) = sandboxed(gated_fixture("true"));
+    let (passed, summary) = fx.gates().await;
+    assert!(passed, "{summary}");
+    let calls = fake.calls.lock().expect("calls").clone();
+    let create = calls.iter().find(|argv| argv[0] == "create");
+    let create = create.expect("a create").join(" ");
+    assert!(create.contains("/checks:/cache"), "{create}");
+}

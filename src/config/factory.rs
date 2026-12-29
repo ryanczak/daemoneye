@@ -148,7 +148,8 @@ pub struct FactorySandboxes {
     /// The most disk space of one repository's build cache, such as
     /// `"40GiB"`. A local sandbox for a factory run's checks has the cache
     /// at `/cache`, so that a build is not from the beginning each time. It
-    /// is `.cache/<repository>` under `workspace_root`, and is emptied
+    /// is `.cache/<repository>-<hash>/checks` under
+    /// `workspace_root`, and is emptied
     /// before a sandbox opens when it holds more. `"0B"` means no cache.
     /// Default: `"40GiB"`.
     #[serde(default = "default_cache_max")]
@@ -585,6 +586,15 @@ mod tests {
             found.is_empty(),
             "zero local with a valid cloud profile is valid: {found:?}"
         );
+    }
+
+    #[test]
+    fn the_built_in_factory_profile_gives_no_warning() {
+        let on = format!("{BASE}[sandbox]\nenabled = true\n\n[factory.sandboxes]\n");
+        for (name, expected) in [("factory", 0), ("other", 1)] {
+            let found = warnings(&format!("{on}local_profile = \"{name}\"\n"));
+            assert_eq!(found.len(), expected, "{name}: {found:?}");
+        }
     }
 
     #[test]

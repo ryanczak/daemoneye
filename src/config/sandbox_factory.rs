@@ -26,7 +26,8 @@ pub fn builtin_factory_profile() -> SandboxProfile {
 
 impl SandboxConfig {
     /// The profile `name` for a factory's sandbox: the defined one, or the
-    /// built-in one. `None` when there is neither.
+    /// built-in one. `None` when there is neither. Only a factory's: a script
+    /// or a ghost that names an undefined profile gets no network.
     pub fn factory_profile(&self, name: &str) -> Option<SandboxProfile> {
         let defined = self.profile.get(name).cloned();
         defined.or_else(|| (name == BUILTIN_FACTORY_PROFILE).then(builtin_factory_profile))
@@ -44,9 +45,6 @@ mod tests {
         assert_eq!(built_in.mixins, [FACTORY_KIT]);
         assert_eq!(built_in.memory, Some(ByteSize::from_bytes(MEMORY)));
         assert!(config.factory_profile("other").is_none());
-        // What a create resolves the name to.
-        let resolved = config.profile_or_default(Some("factory"));
-        assert_eq!(resolved.mixins, [FACTORY_KIT]);
 
         let own = SandboxProfile::default();
         config.profile.insert("factory".into(), own);

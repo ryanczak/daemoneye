@@ -114,3 +114,61 @@ fn a_cache_over_its_limit_is_emptied_and_nothing_else() {
     let after = other.metadata().expect("other").mode() & 0o777;
     assert_eq!(after, 0o750, "nor are its target's permissions changed");
 }
+
+#[test]
+fn a_directory_that_cannot_be_read_does_not_hide_its_size() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache = cache(tmp.path(), 200_000);
+    let shut = cache.dir.join("shut");
+    std::fs::create_dir_all(&shut).expect("mkdir");
+    std::fs::write(shut.join("big"), vec![1; 900_000]).expect("write");
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    cache.make_ready().expect("ready");
+    assert!(!shut.exists(), "900 kB passed a limit of 200 kB");
+}
+
+#[test]
+fn a_cache_that_goes_too_deep_is_not_used() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache = cache(tmp.path(), 200_000);
+    let deep = cache.dir.join("d/".repeat(DEEPEST + 1));
+    std::fs::create_dir_all(&deep).expect("mkdir");
+    let said = cache.make_ready().expect_err("too deep");
+    assert!(said.contains("too deep"), "{said}");
+}
+
+#[test]
+fn emptying_follows_no_link_that_appears_meanwhile() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).expect("mkdir");
+    std::fs::write(other.join("kept"), "x").expect("write");
+    let shut = std::fs::Permissions::from_mode(0o500);
+    std::fs::set_permissions(&other, shut).expect("chmod");
+    // Any file is more than it may hold.
+    let cache = cache(tmp.path(), 0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let mode = || other.metadata().expect("other").mode() & 0o777;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Both words of a swap can fail while the other side empties.
+            let place = cache.dir.join("a");
+            while !stop.load(relaxed) {
+                let _ = std::fs::create_dir_all(&place);
+                let _ = std::fs::write(place.join("file"), "x");
+                let _ = std::fs::remove_file(place.join("file"));
+                let _ = std::fs::remove_dir(&place);
+                let _ = std::os::unix::fs::symlink(&other, &place);
+                let _ = std::fs::remove_file(&place);
+            }
+        });
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < end && mode() == 0o500 {
+            let _ = cache.make_ready();
+        }
+        stop.store(true, relaxed);
+    });
+    assert_eq!(mode(), 0o500, "a directory outside the cache was changed");
+    assert!(other.join("kept").exists());
+}

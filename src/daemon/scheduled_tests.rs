@@ -1621,3 +1621,20 @@ async fn a_scheduled_script_sandbox_logs_its_egress_before_teardown() {
         egress[0]
     );
 }
+
+/// The built-in `factory` profile, which has the network, is a factory's only.
+#[test]
+fn a_script_with_an_undefined_factory_profile_has_no_network() {
+    let mut config = Config::default();
+    config.sandbox.enabled = true;
+    config.sandbox.script_profile = Some("factory".into());
+    for job in [JobSandbox::Inherit, JobSandbox::Profile("factory".into())] {
+        let ScriptPlacement::Sandbox(name) = script_job_placement(&job, &config) else {
+            panic!("a sandbox");
+        };
+        let found =
+            crate::daemon::executor::sbx_lifecycle::profile_for(&config.sandbox, name.as_deref());
+        assert_eq!(found.network, crate::config::SandboxNetwork::None);
+        assert!(found.mixins.is_empty(), "{:?}", found.mixins);
+    }
+}
