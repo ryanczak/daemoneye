@@ -1,7 +1,7 @@
 # Phase 07e3c: the reviewer's step, and the runner in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 07e3b
 **Estimated diff:** ~900 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -59,6 +59,7 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 
 - `src/daemon/factory/role_runner.rs`, `role_runner/review.rs` (new), `role_runner_tests.rs`, `mod.rs`, `mod_tests.rs`; `src/daemon/state.rs` (the one line).
 - `src/factory/`: `step_git.rs`, `step_dir.rs`, `role_tools.rs`, `state.rs` (a public step id only), `workspace.rs`, `gates.rs`, `diffcheck.rs`, and their tests.
+- `src/factory/checkout_file.rs` (new): the functions that read and write a checkout's files, moved out of `role_tools.rs`, which was over the 800-line cap.
 - From 07e3b's review: a test that holds the filter in `undo_rejected`, and one that a torn `undone.json` parks.
 
 ## Spec
@@ -81,13 +82,13 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 
 ## Acceptance criteria
 
-- [ ] `grep -rhoE 'fn (a_review_is_written_into_the_phase_doc|a_reviewer_that_changes_a_file_is_parked|a_review_without_a_verdict_leaves_nothing|a_review_that_cannot_start_parks_for_a_person|a_review_that_was_cut_off_runs_again|a_review_sees_the_whole_diff_and_no_secret|a_torn_undo_record_parks_for_a_person|the_daemon_runs_the_role_steps|a_step_leaves_one_commit|a_checkout_runs_no_hook)\b' src | sort -u | wc -l` prints 10.
-- [ ] `grep -c 'FactoryRuns::default()' src/daemon/state.rs` prints 1 (2 before): only the tests' constructor has the unavailable runner.
-- [ ] `grep -rn 'Command::new("git")' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1: the one in `git_cmd.rs`.
-- [ ] `grep -rc 'changed_paths' src/factory/diffcheck.rs` prints 0.
-- [ ] `git diff a85e18ae -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml` prints nothing.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3c-reviewer-step.md` prints 1.
-- [ ] All four gates pass.
+- [x] `grep -rhoE 'fn (a_review_is_written_into_the_phase_doc|a_reviewer_that_changes_a_file_is_parked|a_review_without_a_verdict_leaves_nothing|a_review_that_cannot_start_parks_for_a_person|a_review_that_was_cut_off_runs_again|a_review_sees_the_whole_diff_and_no_secret|a_torn_undo_record_parks_for_a_person|the_daemon_runs_the_role_steps|a_step_leaves_one_commit|a_checkout_runs_no_hook)\b' src | sort -u | wc -l` prints 10.
+- [x] `grep -c 'FactoryRuns::default()' src/daemon/state.rs` prints 1 (2 before): only the tests' constructor has the unavailable runner.
+- [x] `grep -rn 'Command::new("git")' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1: the one in `git_cmd.rs`.
+- [x] `grep -rc 'changed_paths' src/factory/diffcheck.rs` prints 0.
+- [x] `git diff a85e18ae -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml` prints nothing.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3c-reviewer-step.md` prints 1.
+- [x] All four gates pass.
 
 ## Out of scope
 
@@ -98,3 +99,51 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-28 (end-to-end verification)
+
+Written by the architect, without a dispatch.
+
+- `commit` no longer gives the same commit when it is called twice for a step; it makes the same files into one commit after `start` again. Nothing calls it twice. `a_step_commit_runs_no_hook` is changed to say so.
+- Not covered by a test: the park for a review that cannot be written into the phase doc. The setup checks the doc and the worktree is restored first, so only a failing disk or git leads there.
+
+**Mutations**, each run with `cargo test --lib factory::` (241 tests). All 14 are caught.
+
+```
+the reviewer's changes in its checkout not looked at
+thread 'daemon::factory::role_runner::tests::a_reviewer_that_changes_a_file_is_parked' (2899625) panicked at src/daemon/factory/role_runner_tests.rs:317:18:
+test result: FAILED. 240 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 32.24s
+
+its changes in the run's worktree not looked at
+thread 'daemon::factory::role_runner::tests::a_reviewer_that_changes_a_file_is_parked' (2925934) panicked at src/daemon/factory/role_runner_tests.rs:317:18:
+test result: FAILED. 240 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 34.15s
+
+the review not written and committed
+thread 'daemon::factory::role_runner::tests::a_review_is_written_into_the_phase_doc' (2952737) panicked at src/daemon/factory/role_runner_tests.rs:911:9:
+test result: FAILED. 239 passed; 2 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 32.14s
+
+the diff taken from the second dispatch
+thread 'daemon::factory::role_runner::tests::a_review_sees_the_whole_diff_and_no_secret' (2872909) panicked at src/daemon/factory/role_runner_tests.rs:961:9:
+test result: FAILED. 239 passed; 2 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 33.75s
+
+the step's own commits kept
+thread 'factory::step_git::tests::a_step_leaves_one_commit' (3101706) panicked at src/factory/step_git_tests.rs:1861:5:
+test result: FAILED. 239 passed; 2 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 33.85s
+
+git with the repository's hooks for a checkout
+thread 'factory::workspace::tests::a_checkout_runs_no_hook' (3135016) panicked at src/factory/workspace_tests.rs:142:5:
+test result: FAILED. 240 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 33.65s
+```
+
+The other eight: the filter in `undo_rejected` (07e3b's note), attributes
+obeyed in the diff, the diff, the phase doc and the written review unmasked,
+the checkout left behind, a link taken for the phase doc, a broken checkout not
+removed.
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0.
+`cargo test` exits 0:
+
+```
+test result: ok. 5420 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 354.66s
+```
