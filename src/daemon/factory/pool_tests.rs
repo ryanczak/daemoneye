@@ -477,6 +477,6 @@ fn the_built_in_profiles_memory_is_what_a_place_needs() {
     config.sandbox.max_memory = crate::config::MaxMemory::Sized(8 * GIB);
     assert!(Profiles::of(&config, None).is_ok());
     config.sandbox.max_memory = crate::config::MaxMemory::Sized(6 * GIB);
-    let said = Profiles::of(&config, None).err().expect("too small");
+    let said = Profiles::of(&config, None).err().unwrap_or_default();
     assert!(said.contains("can never start"), "{said}");
 }
