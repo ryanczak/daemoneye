@@ -1,7 +1,7 @@
 # Phase 07e4: the architect's session
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07e3c
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -215,3 +215,17 @@ The four gates pass again. `cargo test` exits 0; the library's line:
 ```text
 test result: ok. 5442 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 379.42s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07e4-1 to bug-07e4-3, two of them major). The architect took the phase over from a stopped run and fixed the bugs in `de0aef35`. This second review filed none.
+- **Executor:** GLM-5.3-Flash (stopped by the PE after 211 turns), then Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5442 passed; 0 failed; 10 ignored`), every criterion above and every bug's definition of done. Each bug's test fails on a mutation that brings the bug back. Nine more mutations were caught over the two reviews. No test wrote to the real `~/.daemoneye`.
+- **Scope deviations:** none
+- **Notes, none blocking, from reading the code:**
+  1. A crash between `transcript.json` and `result.json`, then a rerun that parks before `begin` (an API key that is gone, for instance): the first try's commit stays on the branch, but the settled text says that its changes are undone. It needs both failures in a row.
+  2. Steps are matched by the model's id alone. Two `[models]` entries with one id at different providers share a session.
+  3. Masking covers the string values of a call's arguments, as § 2 says. A secret used as an object key would be written.
+  4. `transcript.json` on disk keeps the text of the step's end. A person who reads it after an answer still sees "A person is asked to approve it"; 10d should show the run's record beside it.
+- **Calibration:** a text that says what became of a step has to be read against the record when it is used, not only when it is written. A spec that cuts "tool results" has to say which ones carry meaning of their own.
