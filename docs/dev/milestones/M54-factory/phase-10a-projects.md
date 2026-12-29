@@ -1,7 +1,7 @@
 # Phase 10a: Projects
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10a-1 to 3)
 **Depends on:** phase-09
 **Estimated diff:** ~1000 lines, half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -47,9 +47,12 @@ A person works with a project by its name, and one view shows every project by w
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] Each behaviour above has a test that fails without it.
-- [ ] End to end with the built binary, a temporary home and a provider double: init, start by name, overview, answer by name.
+- [x] The four gates pass.
+- [ ] Each behaviour above has a test that fails without it (not yet: bug-10a-3).
+- [x] End to end with the built binary, a temporary home and a provider double: init, start by name, overview, answer by name.
+- [ ] bug-10a-1 to 3: `grep -rhoE 'fn (a_milestones_number_ends_at_the_first_dash|a_refusal_shows_no_control_characters|factory_init_registers_the_project|a_name_reaches_only_its_own_projects_run|the_time_shown_is_the_newest_steps|a_projects_name_wins_over_a_directory)\b' src tests | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
+- [ ] The Update Log pastes the red runs that the bug files ask for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -169,3 +172,23 @@ IDLE
 ```
 
 **Known limits:** a project cannot be renamed or removed; a repository that was moved gets a new name; a run ended by a person reads `finished` too; the chat takes no input while a start's models are tried.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-10a-1 (major), bug-10a-2 and -3 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `5588ff96`, each run once (lib `5621 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree, each alone:** 10 that the log does not list. Four made a named test fail: a park's time taken from the step, a repository that is gone shown as there, a relative path taken by the daemon, a queued run shown as idle. Six did not: four are bug-10a-3, two are note 1.
+- **End to end, the built binary with a temporary home and a provider double on loopback:** `factory init --name status` is refused and writes nothing; two projects registered, one under a chosen name; a start whose client was killed after 0.7 s left no run; a second start for one repository was refused; the overview had one project under NEEDS YOU and one under WORKING; an answer and a stop by name each ended the right run; a torn `projects.json` was named in the refusal and not written over. No `sbx` call was made.
+- **Read and found right:** the registry's read, change and replace are under one `flock`, and a symlinked repository is found by its real path; an answer, a stop and a status have no wait in them, so a client that goes away cannot leave one half done; the `starting` lock is taken by nothing that its holder waits for; a run's id finds its run without the registry; the new fields of `FactoryRunSummary` have defaults, and the new request and response are additions; the fold's step arm and the moved IPC types are the same as before.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that bytes from a client which stays are not taken for its going, or that a milestone directory without a README does not count as a match.
+  2. `start` says that each refusal writes nothing, but a start that fails after the registration (the worktree or the ledger cannot be made) leaves the project registered.
+  3. `factory init` writes `factory.toml` before it registers. If the name is taken while the question is open, the command fails, and a second `init` is refused because the file is there. The first run then registers the project under its directory's name.
+  4. A start holds the `starting` lock through `git worktree add`, on a thread of the async runtime, so a start in another repository waits for a slow one on such a thread too.
+  5. Each notice reads the run's whole ledger to find the project. The first record would do.
+  6. With a registry that cannot be read, `factory status <run id>` is refused too, and so are `start` and `check` with a plain path. `answer` and `stop` by a run's id still work.
+  7. A milestone directory that is a link out of the repository is found by its number, as its path was taken before this phase.
+- **Calibration:** none
