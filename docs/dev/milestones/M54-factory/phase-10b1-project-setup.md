@@ -1,7 +1,7 @@
 # Phase 10b1: Project setup
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-10a
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -37,9 +37,9 @@ Phase 10b was split: 10b2 starts a run from a goal.
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] Each behaviour above has a test that fails without it.
-- [ ] End to end with the built binary and a temporary home: `new`, `add`, and a start in the new project that gets as far as the architect's step.
+- [x] The four gates pass.
+- [x] Each behaviour above has a test that fails without it.
+- [x] End to end with the built binary and a temporary home: `new`, `add`, and a start in the new project that gets as far as the architect's step.
 
 ## Out of scope
 
@@ -49,3 +49,113 @@ Phase 10b was split: 10b2 starts a run from a goal.
 - An architecture doc: the architect and the person write it when there is a design.
 
 ## Update Log
+
+### Update — 2026-12-29 (implemented by the architect; ready for review)
+
+Commits: `a5249c4f`, `a019a471`.
+
+- **`src/factory/setup.rs`** makes the plan (`plan_new`, `plan_add`) and carries it out (`carry_out`). It replaces `plan_init` and `commit_init` of the command line, so 10c's tools can use the same code.
+- **The project is registered before the files are written.** A name that was taken while the person was asked so stops the setup before it writes one (note 3 of 10a's first review).
+- **`factory add` finishes a broken-off `factory new`.** In a repository with no commit yet, a `.gitignore` that is there goes into the first one too.
+
+**Gates:** format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5629 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 570.04s`.
+
+**Mutations** (each alone, then undone; the first was green until `a_file_that_came_after_the_plan_is_kept` was added):
+
+```
+a kept file is written over:
+thread 'factory::setup::tests::a_file_that_came_after_the_plan_is_kept' (4033396) panicked at src/factory/setup_tests.rs:284:50:
+it is there: Project { name: "app", repo: "/tmp/.tmpditGZl/app", added: 2026-12-29T22:23:14.470370774Z }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.33s
+error: test failed, to rerun pass `--lib`
+
+what is there counts as missing:
+thread 'factory::setup::tests::a_setup_that_broke_off_is_finished_by_add' (4027880) panicked at src/factory/setup_tests.rs:244:36:
+the rest: "cannot write /tmp/.tmpD3gLtI/shop/docs/dev/STANDARDS.md: File exists (os error 17)\nThe setup is not complete: `daemoneye factory add /tmp/.tmpD3gLtI/shop` does the rest"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.01s
+error: test failed, to rerun pass `--lib`
+
+everything staged goes in:
+thread 'factory::setup::tests::an_existing_repository_gets_only_what_it_lacks' (4028499) panicked at src/factory/setup_tests.rs:145:5:
+assertion `left == right` failed
+  left: [".daemoneye/factory.toml", "docs/dev/NEXT.md", "docs/dev/WORKFLOW.md", "staged"]
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.08s
+error: test failed, to rerun pass `--lib`
+
+only written files are committed:
+thread 'factory::setup::tests::an_existing_repository_gets_only_what_it_lacks' (4029129) panicked at src/factory/setup_tests.rs:145:5:
+assertion `left == right` failed
+  left: [".daemoneye/factory.toml", "docs/dev/WORKFLOW.md"]
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 0.96s
+error: test failed, to rerun pass `--lib`
+
+an ignored file is no refusal:
+thread 'factory::setup::tests::a_repository_that_cannot_be_set_up_is_left_alone' (4029720) panicked at src/factory/setup_tests.rs:213:5:
+git add failed: The following paths are ignored by one of your .gitignore files:
+docs
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.15s
+error: test failed, to rerun pass `--lib`
+
+a link on the way is followed:
+thread 'factory::setup::tests::a_repository_that_cannot_be_set_up_is_left_alone' (4030358) panicked at src/factory/setup_tests.rs:220:5:
+git add failed: fatal: pathspec 'docs/dev/STANDARDS.md' is beyond a symbolic link
+The setup is not complete: `daemoneye factory add /tmp/.tmpGVeB7p/linked` does the rest
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.28s
+error: test failed, to rerun pass `--lib`
+
+a full directory is taken:
+thread 'factory::setup::tests::a_new_project_needs_an_empty_place_and_a_toolchain' (4031035) panicked at src/factory/setup_tests.rs:105:56:
+empty: SetupPlan { repo: "/tmp/.tmpPmtbR1/empty", name: "tool", new: true, files: [(".daemoneye/factory.toml", "# .daemoneye/factory.toml — written by `daemoneye factory`.\n# What is left out has the 
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.18s
+error: test failed, to rerun pass `--lib`
+
+the directory is not looked at again:
+thread 'factory::setup::tests::a_new_project_needs_an_empty_place_and_a_toolchain' (4031706) panicked at src/factory/setup_tests.rs:109:40:
+filled since the plan: Project { name: "tool", repo: "/tmp/.tmpX28KuU/empty", added: 2026-12-29T22:21:07.022140349Z }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.22s
+error: test failed, to rerun pass `--lib`
+
+a preset beside a kept file:
+thread 'factory::setup::tests::a_configuration_that_is_there_is_kept_and_must_load' (4032378) panicked at src/factory/setup_tests.rs:172:58:
+a preset: SetupPlan { repo: "/tmp/.tmp8dBfBW/app", name: "app", new: false, files: [("plans/STANDARDS.md", "# Engineering standards\n\nWhat every phase is held to, whoever writes it. The reviewer chec
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 1.17s
+error: test failed, to rerun pass `--lib`
+
+a start takes a milestone in no commit:
+thread 'daemon::factory::tests::a_milestone_in_no_commit_is_refused' (4033019) panicked at src/daemon/factory/mod_tests.rs:643:60:
+no commit has it: Running(RunId("r20261229-222219-f615"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5639 filtered out; finished in 0.10s
+error: test failed, to rerun pass `--lib`
+```
+
+**(end-to-end verification)** The built binary, a daemon in a temporary home and a provider double on loopback that answers without calling a tool; cut to the lines that matter:
+
+```
+$ daemoneye factory new shop
+Error: nothing written: off a terminal, --yes is needed
+$ daemoneye factory new shop --yes
+writes: .daemoneye/factory.toml, .gitignore, docs/dev/STANDARDS.md, docs/dev/WORKFLOW.md, docs/dev/NEXT.md, docs/dev/milestones/.gitkeep
+commits: .daemoneye/factory.toml, .gitignore, docs/dev/STANDARDS.md, docs/dev/WORKFLOW.md, docs/dev/NEXT.md, docs/dev/milestones/.gitkeep
+The project shop is ready: `daemoneye factory start shop <milestone>` starts a run
+$ daemoneye factory add api --yes
+writes: .daemoneye/factory.toml, docs/dev/WORKFLOW.md, docs/dev/NEXT.md, docs/dev/milestones/.gitkeep
+commits: .daemoneye/factory.toml, docs/dev/STANDARDS.md, docs/dev/WORKFLOW.md, docs/dev/NEXT.md, docs/dev/milestones/.gitkeep
+$ daemoneye factory add api --yes
+writes: nothing
+commits: nothing
+$ daemoneye factory start shop M1
+factory start refused: docs/dev/milestones/M1-first/README.md is not in the newest commit, which is what a run works from: commit it first
+$ daemoneye factory start shop M1
+started r20261229-222332-b3e1
+$ daemoneye factory status
+NEEDS YOU
+  shop  M1-first  phase 1  blocker 1s  $0.00
+```
+
+**Known limits:** a new Rust project has no `Cargo.toml`, so its first phase makes one, and that parks as a dependency change; a tracked file with changes is not committed, and the run sees its committed text; the commit goes on whatever branch is checked out; the gates are not tried at setup.
