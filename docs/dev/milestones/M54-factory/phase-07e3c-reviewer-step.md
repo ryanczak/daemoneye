@@ -1,7 +1,7 @@
 # Phase 07e3c: the reviewer's step, and the runner in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** 07e3b
 **Estimated diff:** ~900 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -96,7 +96,7 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 - [x] bug-07e3c-4: `grep -cE 'fn removing_a_checkout_leaves_other_worktrees\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
 - [x] bug-07e3c-5: `grep -cE 'fn a_reviewer_that_moves_a_commit_is_parked\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. Or § Ending it names files only, with the reason.
 - [x] bug-07e3c-6: `a_review_without_a_verdict_leaves_nothing` fails with the mutation of the bug doc, and the Update Log pastes that run.
-- [ ] All four gates pass again after the fixes.
+- [x] All four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -213,3 +213,21 @@ test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered 
 ```
 test result: ok. 5425 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 360.64s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07e3c-1 to bug-07e3c-6, three of them major). The architect wrote the phase directly and fixed the bugs in `58551abe`. This second review filed none.
+- **Executor:** Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5425 passed; 0 failed; 10 ignored`), every criterion above and every bug's definition of done. Each bug's test fails on the old code or on a mutation that brings it back. No test wrote to the real `~/.daemoneye`.
+- **Probes, in a scratch worktree:** 30 things a reviewer can do to its checkout, the run's worktree, the branch and a person's own worktree; the person's unsaved file stayed each time. A `git worktree add` killed halfway, then a rerun. A crash after the review's commit, and one with the entry half written and the checkout dirty; both end with one entry. A runs' root behind a link with a locked checkout that is gone, a path with a line break, a parent directory that is gone. A submodule the reviewer filled in, a sparse checkout. The runner is built with a variable that is not UTF-8.
+- **Scope deviations:** `src/factory/step_git/look.rs` is new and not in § Scope; the Update Log names it.
+- **Notes, none blocking. 07e4 should take the first:**
+  1. **No test holds the branch in `stands_at`.** Without that comparison all 246 tests of `factory::` pass. The code is right: a run worktree put on another branch at the same commit, or detached, parks.
+  2. A reviewer that deletes the run worktree's `.git` file, or leaves a `MERGE_HEAD` there, is not parked. Both are put right before the review is committed.
+  3. When the run's worktree cannot be looked at, the park says that the reviewer moved it, and git's error is lost.
+  4. `git worktree list -z` needs git 2.36, from memory and not tried. On an older git every review would park. Nothing states the oldest git the factory supports.
+  5. A checkout the reviewer moved with `git worktree move` parks, and stays at its new place with its entry. One with a read-only directory in it stays too, with a warning in the log.
+  6. A person's commit between the gates and the review is reviewed beside gate results of the commit before it. 08a could keep the commit in the gates' outcome.
+  7. A person's sparse run worktree is refused as not clean. That is older than this phase.
+- **Calibration:** a step's number counts its tries, not its successes. A spec that names "the first" step of a kind has to say what a try that parked counts for.
