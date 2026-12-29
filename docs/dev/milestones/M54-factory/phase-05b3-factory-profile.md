@@ -1,7 +1,7 @@
 # Phase 05b3: The factory's profile
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-05b3-1 to 4)
+**Status:** review (bounced: bug-05b3-1 to 4)
 **Depends on:** phase-05b2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -57,9 +57,9 @@ With `[sandbox] enabled` and nothing else configured, a run's checks build a Rus
 - [x] The live check passes on the installed `sbx`: the Rust preset's gates pass on a crate with a dependency, and a second sandbox does not build the dependency again.
 - [x] Mutations, each red: the size check; following a link while emptying; the cloud profile's exception; the built-in fallback of `factory_profile`; the refusal to write the kit.
 - [x] No test calls the real `sbx`.
-- [ ] bug-05b3-1 to 4: `grep -rhoE 'fn (the_cache_waits_for_the_startup_sweep|emptying_follows_no_link_that_appears_meanwhile|a_directory_that_cannot_be_read_does_not_hide_its_size|a_script_with_an_undefined_factory_profile_has_no_network|the_gates_bring_the_repositorys_cache|the_built_in_factory_profile_gives_no_warning)\b' src | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
-- [ ] The Update Log pastes the red run that each bug file asks for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-05b3-1 to 4: `grep -rhoE 'fn (the_cache_waits_for_the_startup_sweep|emptying_follows_no_link_that_appears_meanwhile|a_directory_that_cannot_be_read_does_not_hide_its_size|a_script_with_an_undefined_factory_profile_has_no_network|the_gates_bring_the_repositorys_cache|the_built_in_factory_profile_gives_no_warning)\b' src | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
+- [x] The Update Log pastes the red run that each bug file asks for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -128,3 +128,64 @@ The Rust preset's gates passed in both sandboxes, and the second did not check t
   6. A path longer than the system allows makes `empty` fail each time: from then on the repository has no cache, its files stay, and only the log says so.
   7. `shell_for_owner_in_sandbox_creates_then_reuses` (`src/shell/session_tests.rs:1170`) failed in the scratch worktree in a run of the 1,476 tests above; an identical run before it failed as well, but its output was lost. It passed in the full run. The phase does not touch it, and the cause was not looked for.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bug-05b3-1 to 4 fixed, architect)
+
+**Summary:**
+- **Bug 1:** the host now goes through the cache by descriptors (`O_NOFOLLOW`, each step from the directory it is in), and `remove_dir_all` follows no link either. `checkout` waits for the startup sweep before it looks at the cache.
+- **Bug 2:** a directory that is shut is opened while it is measured, and a size that cannot be told is an error, so the sandbox opens without the cache.
+- **Bug 3:** `profile_or_default` knows no built-in factory profile. `FactorySandbox::open` puts it in the configuration it creates from, and the memory check uses `factory_profile`.
+- **Bug 4:** both rules have a test.
+- New rule: a cache deeper than 200 directories is not used, since removing it needs stack and a descriptor for each.
+
+**Red on the code of `7e2203a0`** (its `cache.rs`, `pool.rs` and `sandbox_chat.rs` with the new tests):
+
+```
+thread '…scheduled::tests::a_script_with_an_undefined_factory_profile_has_no_network' panicked at src/daemon/scheduled_tests.rs:1637:9:
+  left: Proxy(ProxyRules { allow: [], deny: [] })
+ right: None
+thread '…cache::tests::a_directory_that_cannot_be_read_does_not_hide_its_size' panicked at src/daemon/factory/cache_tests.rs:127:5:
+900 kB passed a limit of 200 kB
+thread '…cache::tests::emptying_follows_no_link_that_appears_meanwhile' panicked at src/daemon/factory/cache_tests.rs:172:5:
+assertion `left == right` failed: a directory outside the cache was changed
+  left: 448
+ right: 320
+thread '…pool::tests::the_cache_waits_for_the_startup_sweep' panicked at src/daemon/factory/pool_tests.rs:451:5:
+an old sandbox may still work in it
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 5571 filtered out; finished in 0.73s
+```
+
+**Mutations**, each red, then taken back:
+
+| Mutation | Red test |
+|---|---|
+| the gates pass no cache on (bug 4) | `the_gates_bring_the_repositorys_cache`: 75 passed, 1 failed |
+| the warning looks at the defined profiles only (bug 4) | `the_built_in_factory_profile_gives_no_warning`: 26 passed, 1 failed |
+| no `O_NOFOLLOW` | `emptying_follows_no_link_that_appears_meanwhile` |
+| no limit on the depth | `a_cache_that_goes_too_deep_is_not_used` |
+| `open` leaves the profile out | `the_built_in_profile_is_whole_without_a_cache` |
+| the memory check does not know the built-in profile | `the_built_in_profiles_memory_is_what_a_place_needs` (written after this one stayed green) |
+
+**Gates:** fmt, build and clippy clean at `1265863c`. `cargo test --no-fail-fast` exited 0, library:
+
+```
+test result: ok. 5565 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 547.68s
+```
+
+That run was at `8f2367b0`. After it, one line of a test changed for clippy, and only the pool's tests ran again (16 passed).
+
+**Known limits, added**
+- A sandbox that neither `rm` nor `stop` could end can still write in the cache while the next one uses it. The host is safe from it; the builds may not be.
+- A cache whose size cannot be told, or that cannot be removed, is not used and stays on the disk. The log says so.
+- A Go, Python or TypeScript repository gets the built-in profile too, which has no toolchain for it. Its gates should fail, and its person has to name a profile of their own.
+- A `CARGO_HOME` in a profile's `env_file` is not looked at when the cache adds its own.
+
+### Update — 2026-12-29 (end-to-end verification, again)
+
+The live check on sbx v0.57.0 at `8f2367b0`:
+
+```
+cold: open in 40.828340717s
+warm: open in 34.878812555s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 98.57s
+```
