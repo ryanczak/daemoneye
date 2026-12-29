@@ -469,3 +469,14 @@ async fn the_built_in_profile_is_whole_without_a_cache() {
     }
     assert!(!create.contains(":/cache"), "{create}");
 }
+
+#[test]
+fn the_built_in_profiles_memory_is_what_a_place_needs() {
+    let mut config = config(1, 0);
+    config.sandbox.profile.remove("factory");
+    config.sandbox.max_memory = crate::config::MaxMemory::Sized(8 * GIB);
+    assert!(Profiles::of(&config, None).is_ok());
+    config.sandbox.max_memory = crate::config::MaxMemory::Sized(6 * GIB);
+    let said = Profiles::of(&config, None).err().expect("too small");
+    assert!(said.contains("can never start"), "{said}");
+}
