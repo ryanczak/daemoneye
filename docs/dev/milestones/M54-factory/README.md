@@ -43,6 +43,7 @@
 ## Findings at scoping (2026-12-26)
 
 - **`--clone` already exists.** `src/shell/sbx_clone.rs` builds `sbx create --clone`, and a profile's `clone` key needs `keep`. A factory run needs a fresh clone sandbox per run, without `keep`.
+- **`--clone` shows the sandbox too much** (measured 2026-12-29, sbx v0.57.0; replaces the plan above). It mounts the whole checkout read-only at `/run/sandbox/source`: a command in the sandbox read an ignored `.env`, an untracked file and a login in `.git/config`. It also writes a remote into the person's `.git/config` until the sandbox is removed, and leaves refs behind. So a commit goes into every factory sandbox, local or cloud, as a git bundle, and commits come out the same way.
 - **Cloud sandboxes have no host workspace.** Code goes in and commits come out through `sbx cp` (a git bundle each way). `--clone` is local only.
 - **The executor's GLM endpoint is on the local network**, so a cloud sandbox cannot reach it. rexyMCP edits files and runs commands in its own process, so it cannot run on the host while its commands run in a cloud sandbox.
 - **The OpenAI backend speaks only `/chat/completions`** (`ai/backends/openai.rs`). Phase 01 measured that `gpt-6.3-astra` cannot use tools there, only on `/v1/responses`: phase 02b. The Anthropic backend sets no `cache_control`, so Opus never caches: phase 02a. See [spike-findings.md](spike-findings.md).
@@ -91,8 +92,8 @@
    |---|---|---|
    | Architect, reviewer (model calls) | Host | Host. These are DaemonEye agents; only their commands enter a sandbox. |
    | Architect edits | The run's host worktree, docs only | The same |
-   | Executor | Host worktree, throwaway `HOME` | rexyMCP in a local clone sandbox (phase 01: it works there) |
-   | Gates, reviewer commands | Fresh host checkout of the commit, throwaway `HOME` | Local clone sandbox, else a cloud sandbox (git bundle), else wait |
+   | Executor | Host worktree, throwaway `HOME` | rexyMCP in a local sandbox, on a clone made from a git bundle |
+   | Gates, reviewer commands | Fresh host checkout of the commit, throwaway `HOME` | Local sandbox, else a cloud sandbox, else wait (the commit goes in as a git bundle) |
 
 10. **Sandbox placement follows the factory's limits:**
     ```toml
@@ -177,7 +178,10 @@
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
 | 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | done |
-| 05b | sandbox mode: the gates and the executor in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08b: the sandbox-off path works end to end first | todo |
+| 05b1 | the factory's sandbox ([phase-05b1-sandbox-core.md](phase-05b1-sandbox-core.md)): a commit into a sandbox as a git bundle, commands with a time limit and a sure exit code, the gates there with the host's report, its removal; local and cloud | todo |
+| 05b2 | sandboxed checks: the placement rule at run time (`[factory.sandboxes]`, the memory budget, waiting), one sandbox for the gates and the reviewer's commands of a commit, what a park and a restart leave | todo |
+| 05b3 | the factory's profile: a default `factory` profile, a Rust kit and its hosts, the build cache on a writable mount with a size limit | todo |
+| 05b4 | the executor in a sandbox: rexyMCP over `sbx exec -i` in one local sandbox per run, its work brought back as a bundle before the sandbox goes | todo |
 | 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | done |
 | 06b | run-control ([phase-06b-run-control.md](phase-06b-run-control.md)): status, answer and stop in the daemon (a person's stop finishes the run, a shutdown stop does not), the four `Factory*` IPC requests and their handler | done |
 | 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | done |

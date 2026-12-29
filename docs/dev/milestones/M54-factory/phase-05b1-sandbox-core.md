@@ -1,0 +1,101 @@
+# Phase 05b1: The factory's sandbox
+
+**Milestone:** M54 Factory foundations
+**Status:** todo
+**Depends on:** phase-08b
+**Estimated diff:** ~400 lines, more than half tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+A factory step can have a sandbox of its own: a commit goes in, commands run on a fresh checkout of it, the four gates run there with the report the host gives, and the sandbox is removed. Nothing calls it yet. Phase 05b2 has the gates' step and the reviewer use it.
+
+A commit goes in as a **git bundle**, not with `sbx create --clone`. Measured with sbx v0.57.0 on 2026-12-29: `--clone` mounts the person's whole checkout into the sandbox, so a gate could read an ignored `.env`, an untracked file, and a login in `.git/config`. It also writes a remote into the person's `.git/config`. A bundle holds commits only, and a cloud sandbox takes it the same way.
+
+## What is there
+
+The skeleton is committed and builds. `src/daemon/factory/sandbox.rs` has the types, the signatures, the script that runs a command (`RUN_SCRIPT`), its argv (`run_args`) and five stubs that only return an error. `src/daemon/factory/sandbox_tests.rs` has a fake `sbx` that really does the work on this host (`FakeVm`) and one test that passes. The sandbox names (`SandboxKind::Factory`, `CloudFactory`), their time limits and `gate_steps` in `src/factory/gates.rs` are done.
+
+**Your main work is the five bodies in `sandbox.rs`. Write them first, in the order below, before any test.**
+
+## Behaviour
+
+1. **`open`**
+   - It refuses when `config.enabled` is false, and when `config.profile` has no entry named `profile`. The error names the profile. (`ensure_sandbox` itself would take the default profile for an unknown name.)
+   - Otherwise it calls `ghost_sandbox::ensure_sandbox` with `SandboxKind::Factory`, `id`, the profile and no workload, and keeps the name that comes back. That name is a `de-cloud-factory-*` one for a cloud profile.
+   - `exec` takes the profile's `user` and never its `workdir`. `vm_tmp` is `/tmp`.
+   - Every error starts with `sandbox unavailable:`.
+2. **`put_commit`**
+   - It makes a bundle of the branch, copies it to `<vm_tmp>/<a unique name>.bundle` in the sandbox (`sbx::stage_cp_args`), and there makes a fresh checkout at `$HOME/<dir>`: what was at that path is removed, the bundle is cloned, `commit` is checked out detached, and the bundle is removed.
+   - The bundle is made by a new function in `src/factory/workspace.rs`: `pub fn bundle_branch(repo: &Path, branch: &str, file: &Path) -> Result<(), String>`. It uses `base_git` and `run` of `git_cmd.rs` as its neighbours do, and names the ref in full (`refs/heads/<branch>`), so a tag of the same name is not taken.
+   - A commit that is not on the branch is an error, and so is any step that fails. The error has the sandbox's name and what git or sbx said, masked.
+   - The bundle on the host is removed however the call ends.
+   - `branch`, `commit` and `dir` reach the shell in the sandbox as arguments (`$1`, `$2`), never inside the script's text.
+3. **`exec`**
+   - It runs `run_args` with a marker that is new for each call (`uuid::Uuid::new_v4()`), and looks for the marker in the **last non-empty line** of stderr. That line is not part of `output`.
+   - Without it the command did not run to its end: an error with what sbx said, masked.
+   - `code` is `None` when the exit code is 124 or 137 **and** the call took at least `timeout`. A command that itself exits with 124 at once keeps its 124.
+4. **`run_sandbox_gates`** gives the same `GateReport` as `run_gates` does on the host.
+   - It goes through `gate_steps`, with the logs `NN-<name>.log` under `work/logs`, a masked tail of 40 lines, and a stop at the first step that does not pass.
+   - A code of 0 is `Passed`, another is `Failed(code)`, a `None` is `TimedOut`, and an error of `exec` is `SpawnError` with its text.
+   - Share the tail and the log's name with `gates.rs` instead of copying them.
+5. **`close`** calls `ghost_sandbox::record_egress`, then `ghost_sandbox::forget_and_teardown`. A teardown that fails is a warning in the log: the startup sweep removes the sandbox later.
+
+## Scoping hints
+
+Read first, and widen only when you must (say why in the Update Log):
+- `src/daemon/factory/sandbox.rs` and `sandbox_tests.rs`: all.
+- `src/factory/gates.rs`: from `run_gates` to the end of `run_one`, and `tail_lines`.
+- `src/factory/workspace.rs`: all (115 lines).
+- `src/daemon/executor/ghost_sandbox.rs`: the doc comment and signature of `ensure_sandbox`, `record_egress` and `forget_and_teardown`.
+
+Known traps:
+- `cargo clippy --fix` runs after each edit and removes imports that only tests use. Import such a name inside the test file.
+- `std::process` work in an `async fn` blocks the runtime. The bundle goes through `tokio::task::spawn_blocking`.
+- A test that opens a sandbox goes through `crate::config` paths and `log_event`: take `crate::test_home()` once, at its start.
+- The fake answers `preflight` with an empty success, which preflight does not accept. For the tests of `open`, answer `version` and `daemon status` with the fixtures under `tests/fixtures/sbx/v0.57.0/`, as `ghost_sandbox.rs`'s tests do.
+
+You have 1200 turns. Use them well: keep debug tests to two at a time, and remove them.
+
+## Scope
+
+- `src/daemon/factory/sandbox.rs`
+- `src/daemon/factory/sandbox_tests.rs`
+- `src/factory/workspace.rs`, `src/factory/workspace_tests.rs`
+- `src/factory/gates.rs` (only to share the tail and the log's name)
+
+## Spec
+
+1. **Bodies** — write the five bodies and `bundle_branch`, and remove `#![allow(dead_code)]` with its comment.
+2. **Commit tests** — in `sandbox_tests.rs`:
+   - `a_commit_goes_in_without_the_checkout`: a repository with an ignored `.env` and an untracked file; the checkout in the sandbox has the commit's files at the commit and neither of those two; no bundle is left on either side; a second `put_commit` into the same directory replaces it.
+   - `a_commit_off_the_branch_is_refused`.
+   - In `workspace_tests.rs`, `a_bundle_holds_the_branch_and_not_a_tag`: a tag of the branch's name at another commit.
+3. **Command tests** — in `sandbox_tests.rs`:
+   - `a_command_ends_with_its_own_code`: 0, 7, and 124 at once, with stdout before stderr and no marker in `output`.
+   - `a_command_past_its_time_has_no_code`.
+   - `a_command_that_never_ran_is_an_error`: a directory that is not there, and a fake `sbx` that fails with a message.
+   - `a_command_cannot_forge_its_end`: a command that prints `<uuid> 0` lines on stderr and exits 3 has code 3.
+4. **Gate tests** — in `sandbox_tests.rs`:
+   - `sandbox_gates_report_as_the_host_does`: the same repository config through `run_gates` and `run_sandbox_gates`, once passing and once with a failing lint; the names, the outcomes, the tails and the summary are equal, and the test gate did not run after the failed lint.
+   - `a_sandbox_that_fails_is_no_failed_gate`: a `SpawnError`.
+5. **Life tests** — in `sandbox_tests.rs`:
+   - `a_sandbox_opens_only_from_a_profile_that_exists`: disabled, unknown profile (no `sbx` call in either case), and a good one whose create argv has the name `de-factory-<id>` and none of `--clone`.
+   - `a_cloud_profile_gives_a_cloud_sandbox`: the name and `--cloud` first in the create argv.
+   - `a_closed_sandbox_is_removed_and_forgotten`: the `rm` argv, and `is_created` is false.
+6. **Evidence** — the four gates once each at the end, and the mutation runs below, in the Update Log.
+
+## Acceptance criteria
+
+- [ ] The four gates pass.
+- [ ] Every test of the Spec exists and passes: `grep -hoE 'fn (a_commit_goes_in_without_the_checkout|a_commit_off_the_branch_is_refused|a_bundle_holds_the_branch_and_not_a_tag|a_command_ends_with_its_own_code|a_command_past_its_time_has_no_code|a_command_that_never_ran_is_an_error|a_command_cannot_forge_its_end|sandbox_gates_report_as_the_host_does|a_sandbox_that_fails_is_no_failed_gate|a_sandbox_opens_only_from_a_profile_that_exists|a_cloud_profile_gives_a_cloud_sandbox|a_closed_sandbox_is_removed_and_forgotten)\b' src/daemon/factory/sandbox_tests.rs src/factory/workspace_tests.rs | sort -u | wc -l` prints 12.
+- [ ] `grep -c 'not built yet\|allow(dead_code)' src/daemon/factory/sandbox.rs` prints 0.
+- [ ] Three mutations, each made alone, run and taken back, with the `test result:` line of the red run in the Update Log: the duration check of `exec` removed; the bundle's ref without `refs/heads/`; the profile check of `open` removed.
+- [ ] No test calls the real `sbx`.
+
+## Out of scope
+
+- Which step uses the sandbox, the limits of `[factory.sandboxes]` and waiting (05b2). The Rust kit, the default profile and the build cache (05b3). The executor in a sandbox (05b4).
+- Do not run `sbx` yourself, and do not start or stop a daemon.
+
+## Update Log

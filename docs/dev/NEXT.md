@@ -33,7 +33,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: draft M54 phase 05b sandbox mode.
+**Active phase:** M54 phase 05b1 the factory's sandbox
+([`phase-05b1-sandbox-core.md`](milestones/M54-factory/phase-05b1-sandbox-core.md))
+todo. Its code skeleton is committed.
 M54 phase 08b escalation and takeover
 ([`phase-08b-escalation-takeover.md`](milestones/M54-factory/phase-08b-escalation-takeover.md))
 done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
