@@ -304,3 +304,91 @@ fn a_configuration_that_can_give_no_sandbox_is_an_error() {
     // The cloud takes what this machine has no room for.
     of(1, 1, &small, None).expect("profiles");
 }
+
+#[tokio::test]
+async fn a_create_that_fails_late_leaves_no_sandbox() {
+    let (_guard, _home) = crate::test_home();
+    for (local, cloud) in [(1, 0), (0, 1)] {
+        let fx = fixture(config(local, cloud));
+        let sbx = fx.fake.runner();
+        fx.checks.state.set_sbx_runner(Arc::new(move |argv| {
+            let (create, ran) = (argv.iter().any(|a| a == "create"), sbx(argv));
+            Box::pin(async move {
+                let mut ran = ran.await;
+                if create {
+                    // The client was killed; the sandbox is there.
+                    ran.code = None;
+                }
+                ran
+            })
+        }));
+        let end = fx.take("r1", 0).await;
+        assert!(matches!(end, Err(NoSandbox::Failed(_))));
+        let calls = fx.fake.calls.lock().expect("calls").clone();
+        let created = calls.iter().any(|argv| argv.iter().any(|a| a == "create"));
+        assert!(created, "{calls:?}");
+        assert!(fx.fake.sandboxes().is_empty(), "local {local}");
+        assert!(fx.checks.slots.lock().expect("slots").is_empty());
+        assert!(crate::daemon::executor::sbx_cloud_ledger::names().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_create_that_was_not_tried_removes_nothing() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = config(1, 0);
+    config.sandbox.max_memory = crate::config::MaxMemory::Sized(GIB);
+    config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(2 * GIB);
+    let fx = fixture(config);
+    let (current, sbx) = (fx.config.current(), fx.fake.runner());
+    for profile in ["factory", "nope"] {
+        let state = &fx.checks.state;
+        let opened = FactorySandbox::open(state, &sbx, &current.sandbox, "r1", profile).await;
+        assert!(opened.is_err(), "{profile}");
+    }
+    let calls = fx.fake.calls.lock().expect("calls");
+    assert!(calls.is_empty(), "{calls:?}");
+}
+
+#[tokio::test]
+async fn a_place_given_back_wakes_a_waiting_step() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 0));
+    fx.take("r1", 0).await.expect("the only place");
+    let ((taken, waited), ()) = tokio::join!(
+        async {
+            let start = std::time::Instant::now();
+            (fx.take("r2", 0).await, start.elapsed())
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            fx.checks.release("r1").await;
+        }
+    );
+    taken.expect("a place");
+    assert!(waited < LOOK_AGAIN - Duration::from_secs(1), "{waited:?}");
+}
+
+#[tokio::test]
+async fn a_place_is_free_only_when_its_sandbox_is_gone() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 0));
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let (sbx, checks, seen) = (
+        fx.fake.runner(),
+        Arc::downgrade(&fx.checks),
+        Arc::clone(&held),
+    );
+    fx.checks.state.set_sbx_runner(Arc::new(move |argv| {
+        if argv.iter().any(|a| a == "rm") {
+            let checks = checks.upgrade().expect("the places");
+            let places = checks.slots.lock().expect("slots").len();
+            seen.lock().expect("seen").push(places);
+        }
+        sbx(argv)
+    }));
+    fx.take("r1", 0).await.expect("a sandbox");
+    fx.checks.release("r1").await;
+    assert_eq!(*held.lock().expect("held"), [1], "held during the removal");
+    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+}

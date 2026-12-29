@@ -178,9 +178,10 @@ impl FactorySandbox {
     /// whole seconds. An error means the command did not run to its end.
     ///
     /// The marker of the end is in the argv of the command's parent, so a
-    /// command can find it, and write it to that parent's stderr. A second one
-    /// is an error. A command that writes it and then kills its parent is not
-    /// found out; one that wants that can as well change the tests it runs.
+    /// command can find it, and write it to that parent's stderr. It can write
+    /// a code of its own to that parent's pipe as well. A second marker or a
+    /// second code is an error. A command that writes one and then kills its
+    /// parent before the true one is written is not found out; one that wants that can as well change the tests it runs.
     pub async fn exec(
         &self,
         dir: &str,
@@ -200,7 +201,7 @@ impl FactorySandbox {
             _ => None,
         };
         let Some((stderr, code)) = ended.and_then(|(said, rest)| {
-            let code = rest.lines().next()?.parse::<i32>().ok()?;
+            let code = rest.trim().parse::<i32>().ok()?;
             Some((said, code))
         }) else {
             let said = succeeded(&ran).err();
@@ -220,9 +221,10 @@ impl FactorySandbox {
     }
 
     /// Puts the checkout at `$HOME/<dir>` back to `commit`. Files that git
-    /// ignores stay: they are the build's.
+    /// ignores stay: they are the build's. The second `-f` is for a git
+    /// repository that a test left there.
     pub async fn put_back(&self, dir: &str, commit: &str) -> Result<(), String> {
-        let command = format!("git checkout -q -f --detach {commit} && git clean -q -f -d");
+        let command = format!("git checkout -q -f --detach {commit} && git clean -q -f -f -d");
         let ran = self.exec(dir, &command, Duration::from_secs(120)).await?;
         match ran.code {
             Some(0) => Ok(()),

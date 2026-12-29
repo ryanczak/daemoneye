@@ -447,6 +447,15 @@ async fn finish_create(
             {
                 log::warn!("cleaning up secrets scoped to {name} after a failed create: {cleanup}");
             }
+            // The client of a create that ran out of time is killed, and sbx may
+            // have made the sandbox all the same. A factory's next try has a
+            // new name, so nothing else would remove this one.
+            if crate::daemon::executor::sbx::is_factory_sandbox(name) {
+                let got = forget_and_teardown(sandboxes, run, name).await;
+                if got != crate::daemon::executor::sbx_lifecycle::Teardown::Removed {
+                    log::warn!("after a failed create of {name}: {got:?}");
+                }
+            }
             Err(format!("sandbox unavailable: {detail}"))
         }
     }

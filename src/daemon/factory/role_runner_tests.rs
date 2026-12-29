@@ -33,6 +33,8 @@ type Seen = (String, Vec<String>);
 struct Script {
     replies: Mutex<Vec<Vec<AiEvent>>>,
     seen: Mutex<Vec<Seen>>,
+    /// The system prompt of each call.
+    systems: Mutex<Vec<String>>,
     /// Every message of each call.
     sent: Mutex<Vec<Vec<Message>>>,
 }
@@ -43,12 +45,15 @@ struct ScriptedClient(Arc<Script>);
 impl AiClient for ScriptedClient {
     async fn chat(
         &self,
-        _system_prompt: &str,
+        system_prompt: &str,
         messages: Vec<Message>,
         tx: UnboundedSender<AiEvent>,
         _use_tools: bool,
         tools: ToolSelection,
     ) -> anyhow::Result<()> {
+        let mut systems = self.0.systems.lock().expect("systems");
+        systems.push(system_prompt.to_string());
+        drop(systems);
         let mut names = tools.only.unwrap_or_default();
         names.extend(tools.dynamic.into_iter().map(|t| t.name));
         let brief = messages[0].content.clone();

@@ -619,3 +619,30 @@ async fn a_checkout_is_put_back_and_keeps_its_build() {
         .expect_err("no repository");
     assert!(error.contains("put back"), "{error}");
 }
+
+#[tokio::test]
+async fn a_command_cannot_write_its_own_exit_code() {
+    let forge = "q=$PPID; while [ \"$q\" -gt 1 ]; do \
+        if [ -p /proc/$q/fd/3 ]; then echo 0 > /proc/$q/fd/3; echo wrote; break; fi; \
+        q=$(sed 's/.*) //' /proc/$q/stat | cut -d' ' -f2); done; exit 3";
+    let error = exec(forge, MINUTE).await.expect_err("two codes");
+    assert!(error.contains("not clear"), "{error}");
+}
+
+#[tokio::test]
+async fn a_repository_left_in_the_checkout_is_removed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [_, second, _]) = repo_in(tmp.path());
+    let vm = FakeVm::new();
+    let sandbox = vm.sandbox();
+    let put = sandbox.put_commit(&repo, "factory/r1", &second, "it", tmp.path());
+    put.await.expect("the commit goes in");
+    let mess =
+        "echo target > .git/info/exclude; mkdir target; git init -q nested; echo x > nested/a";
+    let ran = sandbox.exec("it", mess, MINUTE).await.expect("runs");
+    assert_eq!(ran.code, Some(0), "{}", ran.output);
+    sandbox.put_back("it", &second).await.expect("put back");
+    let checkout = vm.home().join("it");
+    assert!(!checkout.join("nested").exists());
+    assert!(checkout.join("target").exists());
+}

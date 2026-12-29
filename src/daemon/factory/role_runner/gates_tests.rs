@@ -229,3 +229,39 @@ async fn a_review_with_no_sandbox_calls_no_model() {
     assert_eq!(fx.calls(), 0);
     fx.assert_no_review(&commit);
 }
+
+#[tokio::test]
+async fn a_sandboxed_review_is_told_where_its_commands_run() {
+    let (_guard, _home) = crate::test_home();
+    for sandbox in [true, false] {
+        let (mut fx, _) = reviewed_fixture(vec![vec![verdict("approved")]]);
+        let _fake;
+        if sandbox {
+            (fx, _fake) = sandboxed(fx);
+        }
+        let report = fx.review().await;
+        let reviewed = matches!(report.result, OutcomeResult::Reviewed { .. });
+        assert!(reviewed, "{report:?}");
+        let systems = fx.script.systems.lock().expect("systems");
+        assert_eq!(
+            systems[0].contains("Your commands run in a sandbox"),
+            sandbox
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_gates_use_the_repositorys_profile() {
+    let (_guard, _home) = crate::test_home();
+    let (fx, _fake) = sandboxed(gated_fixture("true"));
+    let file = fx.repo.join(".daemoneye/factory.toml");
+    let text = std::fs::read_to_string(&file).expect("the file");
+    std::fs::write(&file, format!("{text}\n[sandbox]\nprofile = \"mine\"\n")).expect("write");
+    let report = fx
+        .runner
+        .run(&fx.state, &a_step(STEP, StepKind::Gates), None)
+        .await;
+    let (gate, detail) = gate_of(&report);
+    assert_eq!(gate, ParkGate::Blocker);
+    assert!(detail.contains("[sandbox.profile.mine]"), "{detail}");
+}
