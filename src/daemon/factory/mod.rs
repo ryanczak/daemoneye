@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod control;
+pub mod executor_box;
 pub mod notices;
 pub mod pool;
 pub mod role_runner;
@@ -73,7 +74,7 @@ impl FactoryRuns {
         sandboxes: Arc<SandboxState>,
     ) -> Self {
         let root = factory_root();
-        let checks = Arc::new(pool::CheckSandboxes::new(sandboxes));
+        let checks = Arc::new(pool::RunSandboxes::new(sandboxes));
         let runner = role_runner::RoleRunner::new(root.clone(), config, spend, home_dir(), checks);
         Self::new(root, Arc::new(runner))
     }

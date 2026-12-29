@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use daemoneye::config::{Config, SandboxConfig, SandboxProfile, resolve_factory_repo};
 use daemoneye::daemon::executor::ghost_sandbox::SandboxState;
-use daemoneye::daemon::factory::cache::BuildCache;
+use daemoneye::daemon::factory::cache::{BuildCache, Part};
 use daemoneye::daemon::factory::sandbox::{FactorySandbox, run_sandbox_gates};
 use daemoneye::factory::gates::GateOutcome;
 use daemoneye::shell::{real_runner, which_sbx};
@@ -156,7 +156,7 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
     config.factory.workspace_root = "~/runs".into();
     let repo = tmp.path().join("crate");
     let commit = crate_in(&repo);
-    let cache = BuildCache::of(&config, tmp.path(), &repo).expect("a cache");
+    let cache = BuildCache::of(&config, tmp.path(), &repo, Part::Checks).expect("a cache");
     let gates = resolve_factory_repo("preset = \"rust\"\n").expect("resolves");
     let long = Duration::from_secs(600);
     for round in ["cold", "warm"] {

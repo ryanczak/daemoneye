@@ -4,6 +4,7 @@ use super::*;
 use crate::config::{SandboxProfile, SandboxSecret};
 use crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx;
 use crate::daemon::executor::sbx_budget::{forget_record, record_created};
+use crate::daemon::factory::cache::Part;
 use crate::daemon::factory::sandbox_fake::FakeSbx;
 
 const GIB: u64 = 1 << 30;
@@ -30,9 +31,17 @@ fn config(local: usize, cloud: usize) -> Config {
     config
 }
 
+impl RunSandboxes {
+    /// How many places are taken.
+    fn taken(&self) -> usize {
+        let slots = self.slots();
+        slots.checks.len() + slots.executors.len()
+    }
+}
+
 struct Fixture {
     fake: FakeSbx,
-    checks: Arc<CheckSandboxes>,
+    checks: Arc<RunSandboxes>,
     config: Arc<ConfigHandle>,
     repo: std::path::PathBuf,
     commits: [String; 2],
@@ -63,7 +72,7 @@ fn fixture(config: Config) -> Fixture {
         git(&repo, &["rev-parse", "HEAD"])
     });
     let fake = FakeSbx::new();
-    let checks = CheckSandboxes::default();
+    let checks = RunSandboxes::default();
     checks.state.set_sbx_runner(fake.runner());
     Fixture {
         fake,
@@ -185,7 +194,7 @@ async fn a_step_waits_for_memory() {
         fx.checks
             .take_place(&current, &profiles, &fx.wanted("r1", 0))
     };
-    assert_eq!(place(), None);
+    assert_eq!(place(), Ok(None));
     // Freed without a word to the factory.
     forget_record(&fx.checks.state, "de-chat-a");
     fx.take("r1", 0).await.expect("there is room");
@@ -230,7 +239,7 @@ async fn a_sandbox_that_cannot_start_leaves_no_place_taken() {
         panic!("it got a sandbox");
     };
     assert!(why.contains("M54_NO_SUCH_VARIABLE"), "{why}");
-    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+    assert_eq!(fx.checks.taken(), 0);
 
     // A commit that does not get in.
     let fx = fixture(config(1, 0));
@@ -238,7 +247,7 @@ async fn a_sandbox_that_cannot_start_leaves_no_place_taken() {
     let end = fx.take("r1", 0).await;
     assert!(matches!(end, Err(NoSandbox::Failed(_))));
     assert!(fx.fake.sandboxes().is_empty());
-    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+    assert_eq!(fx.checks.taken(), 0);
 }
 
 #[test]
@@ -336,7 +345,7 @@ async fn a_create_that_fails_late_leaves_no_sandbox() {
         let created = calls.iter().any(|argv| argv.iter().any(|a| a == "create"));
         assert!(created, "{calls:?}");
         assert!(fx.fake.sandboxes().is_empty(), "local {local}");
-        assert!(fx.checks.slots.lock().expect("slots").is_empty());
+        assert_eq!(fx.checks.taken(), 0);
         assert!(crate::daemon::executor::sbx_cloud_ledger::names().is_empty());
     }
 }
@@ -390,15 +399,14 @@ async fn a_place_is_free_only_when_its_sandbox_is_gone() {
     fx.checks.state.set_sbx_runner(Arc::new(move |argv| {
         if argv.iter().any(|a| a == "rm") {
             let checks = checks.upgrade().expect("the places");
-            let places = checks.slots.lock().expect("slots").len();
-            seen.lock().expect("seen").push(places);
+            seen.lock().expect("seen").push(checks.taken());
         }
         sbx(argv)
     }));
     fx.take("r1", 0).await.expect("a sandbox");
     fx.checks.release("r1").await;
     assert_eq!(*held.lock().expect("held"), [1], "held during the removal");
-    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+    assert_eq!(fx.checks.taken(), 0);
 }
 
 #[tokio::test]
@@ -408,7 +416,7 @@ async fn the_built_in_profile_needs_no_configuration() {
     config.sandbox.profile.clear();
     config.factory.workspace_root = "~/runs".into();
     let fx = fixture(config);
-    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo);
+    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo, Part::Checks);
     let mut wanted = fx.wanted("r1", 0);
     wanted.cache = cache;
     let taken = fx.checks.checkout(&fx.config, &wanted).await;
@@ -435,7 +443,7 @@ async fn the_cache_waits_for_the_startup_sweep() {
     config.factory.workspace_root = "~/runs".into();
     config.factory.sandboxes.cache_max = crate::config::ByteSize::from_bytes(1000);
     let fx = fixture(config);
-    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo);
+    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo, Part::Checks);
     // Makes the directory.
     let shown = with_cache(&fx.config.current(), cache.clone(), "factory").await;
     let old = Path::new(&shown.profile["factory"].mounts[0].host).join("old");
@@ -479,4 +487,119 @@ fn the_built_in_profiles_memory_is_what_a_place_needs() {
     config.sandbox.max_memory = crate::config::MaxMemory::Sized(6 * GIB);
     let said = Profiles::of(&config, None).err().unwrap_or_default();
     assert!(said.contains("can never start"), "{said}");
+}
+
+impl Fixture {
+    async fn executor(&self, run: &str, model: &str) -> Result<Arc<FactorySandbox>, NoSandbox> {
+        let wanted = ForExecutor {
+            run,
+            profile: None,
+            cache: None,
+            model,
+        };
+        self.checks.executor(&self.config, &wanted).await
+    }
+}
+
+/// A configuration whose own profile has the network.
+fn executor_config(local: usize) -> Config {
+    let mut config = config(local, 0);
+    let profile = config
+        .sandbox
+        .profile
+        .get_mut("factory")
+        .expect("the profile");
+    profile.network = SandboxNetwork::Proxy(Default::default());
+    config
+}
+
+#[tokio::test]
+async fn an_executor_keeps_its_sandbox_from_phase_to_phase() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(executor_config(2));
+    let first = fx.executor("r1", "brain:8000").await.expect("a sandbox");
+    fx.checks.executor_rests("r1");
+    let checks = fx.take("r1", 0).await.expect("the checks have their own");
+    assert_ne!(checks.name(), first.name());
+    fx.checks.release_checks("r1").await;
+    let again = fx.executor("r1", "brain:8000").await.expect("the same");
+    assert_eq!(again.name(), first.name());
+    let calls = fx.fake.calls.lock().expect("calls").clone();
+    let allowed = calls.iter().any(|argv| {
+        argv.first().is_some_and(|word| word == "policy")
+            && argv.ends_with(&[first.name().to_string(), "brain:8000".to_string()])
+    });
+    assert!(allowed, "{calls:?}");
+    fx.checks.executor_rests("r1");
+
+    // Another model is another network rule.
+    let other = fx.executor("r1", "x.example:443").await.expect("a new one");
+    assert_eq!(fx.fake.sandboxes(), [other.name()]);
+    fx.checks.release("r1").await;
+    assert!(fx.fake.sandboxes().is_empty());
+    assert_eq!(fx.checks.taken(), 0);
+}
+
+#[tokio::test]
+async fn an_executor_that_rests_gives_way() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(executor_config(1));
+    fx.executor("r1", "m:1").await.expect("the only place");
+    assert!(fx.waits("r1").await, "a step works in it");
+    fx.checks.executor_rests("r1");
+    // Its own run's checks, which would wait for ever.
+    let checks = fx.take("r1", 0).await.expect("its place");
+    assert_eq!(fx.fake.sandboxes(), [checks.name()]);
+    fx.checks.release_checks("r1").await;
+
+    // Another run's executor.
+    fx.executor("r1", "m:1").await.expect("a new one");
+    fx.checks.executor_rests("r1");
+    let other = fx.executor("r2", "m:1").await.expect("its place");
+    assert_eq!(fx.fake.sandboxes(), [other.name()]);
+    assert_eq!(fx.checks.taken(), 1);
+}
+
+#[tokio::test]
+async fn memory_makes_an_executor_that_rests_give_way() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = executor_config(2);
+    config.sandbox.max_memory = crate::config::MaxMemory::Sized(13 * GIB);
+    config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(8 * GIB);
+    let fx = fixture(config);
+    fx.executor("r1", "m:1").await.expect("a sandbox");
+    fx.checks.executor_rests("r1");
+    let checks = fx.take("r1", 0).await.expect("its memory");
+    assert_eq!(fx.fake.sandboxes(), [checks.name()]);
+}
+
+#[tokio::test]
+async fn an_executor_that_can_have_no_sandbox_is_a_persons() {
+    let (_guard, _home) = crate::test_home();
+    let mut shut = executor_config(1);
+    let profile = shut
+        .sandbox
+        .profile
+        .get_mut("factory")
+        .expect("the profile");
+    profile.network = SandboxNetwork::None;
+    let mut only_cloud = config(0, 1);
+    only_cloud.sandbox.max_memory = crate::config::MaxMemory::Sized(64 * GIB);
+    let mut small = executor_config(1);
+    small.factory.sandboxes.cloud = 1;
+    small.sandbox.max_memory = crate::config::MaxMemory::Sized(GIB);
+    small.sandbox.limits.memory = crate::config::ByteSize::from_bytes(2 * GIB);
+    for (config, why) in [
+        (shut, "cannot reach its model"),
+        (only_cloud, "needs a local sandbox"),
+        (small, "can never start"),
+    ] {
+        let fx = fixture(config);
+        match fx.executor("r1", "m:1").await {
+            Err(NoSandbox::Blocked(said)) => assert!(said.contains(why), "{said}"),
+            Err(other) => panic!("{why}: {other:?}"),
+            Ok(_) => panic!("{why}: it got a sandbox"),
+        }
+        assert_eq!(fx.checks.taken(), 0, "{why}");
+    }
 }

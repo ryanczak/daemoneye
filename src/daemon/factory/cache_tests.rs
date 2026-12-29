@@ -19,7 +19,7 @@ fn each_repository_has_its_own_cache() {
     let mut config = Config::default();
     config.factory.workspace_root = "~/runs".into();
     let of = |config: &Config, repo: &str| {
-        let cache = BuildCache::of(config, Path::new("/home/x"), Path::new(repo));
+        let cache = BuildCache::of(config, Path::new("/home/x"), Path::new(repo), Part::Checks);
         cache.map(|cache| cache.dir.to_string_lossy().into_owned())
     };
     let one = of(&config, "/a/a:b c").expect("a cache");

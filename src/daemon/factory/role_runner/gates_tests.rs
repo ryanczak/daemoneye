@@ -102,7 +102,7 @@ async fn a_gate_that_cannot_be_started_is_an_infra_park() {
 }
 
 /// `fx` with the sandbox on, over a fake `sbx`.
-fn sandboxed(mut fx: Fixture) -> (Fixture, FakeSbx) {
+pub(super) fn sandboxed(mut fx: Fixture) -> (Fixture, FakeSbx) {
     let mut config = (*fx.runner.config.current()).clone();
     config.sandbox = enabled_sbx();
     let profiles = &mut config.sandbox.profile;
@@ -110,7 +110,7 @@ fn sandboxed(mut fx: Fixture) -> (Fixture, FakeSbx) {
     fx.runner.config = Arc::new(ConfigHandle::new(config));
     let (fake, state) = (FakeSbx::new(), Arc::new(SandboxState::default()));
     state.set_sbx_runner(fake.runner());
-    fx.runner.checks = Arc::new(CheckSandboxes::new(state));
+    fx.runner.checks = Arc::new(RunSandboxes::new(state));
     (fx, fake)
 }
 
@@ -166,7 +166,7 @@ async fn gates_with_no_sandbox_to_have_park() {
         Box::pin(async { vm_run(Some(1), "", "sbx is broken") })
     }));
     let mut fx = fx;
-    fx.runner.checks = Arc::new(CheckSandboxes::new(state));
+    fx.runner.checks = Arc::new(RunSandboxes::new(state));
     let report = fx.runner.run(&fx.state, &step, None).await;
     let (gate, detail) = gate_of(&report);
     assert_eq!(gate, ParkGate::Infra);

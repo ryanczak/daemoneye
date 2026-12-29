@@ -133,3 +133,35 @@ pub fn executor_config(repo: &RepoConfig, run: &str, entry: &ModelEntry) -> Resu
         .insert("api_key".into(), key.into());
     toml::to_string(&table).map_err(|_| cannot("no text for it".into()))
 }
+
+/// What a sandbox calls the host it is on.
+const HOST_FROM_INSIDE: &str = "host.docker.internal";
+
+/// A `rexymcp.toml` as rexyMCP needs it in a sandbox, and the network rule
+/// that lets it reach its model. This host has another name in there.
+pub fn config_for_sandbox(text: &str) -> Result<(String, String), String> {
+    let mut table: toml::Table = text
+        .parse()
+        .map_err(|_| "the executor's rexymcp.toml is not TOML".to_string())?;
+    let entry = table
+        .get_mut("executor")
+        .and_then(|executor| executor.get_mut("base_url"))
+        .ok_or("the executor's rexymcp.toml has no [executor] base_url")?;
+    let named = entry.as_str().unwrap_or_default().to_string();
+    let no_host = || format!("the executor's base_url {named} names no host");
+    let mut url = reqwest::Url::parse(&named).map_err(|_| no_host())?;
+    let host = url.host_str().ok_or_else(no_host)?.to_string();
+    let port = url.port_or_known_default().ok_or_else(no_host)?;
+    let address = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
+    let here = address.map_or(host == "localhost", |ip| {
+        ip.is_loopback() || ip.is_unspecified()
+    });
+    if !here {
+        return Ok((text.to_string(), format!("{host}:{port}")));
+    }
+    url.set_host(Some(HOST_FROM_INSIDE))
+        .map_err(|_| no_host())?;
+    *entry = url.as_str().trim_end_matches('/').into();
+    let text = toml::to_string(&table).map_err(|_| "no text for the executor's rexymcp.toml")?;
+    Ok((text, format!("localhost:{port}")))
+}

@@ -1,7 +1,12 @@
-//! The sandboxes that the runs' checks work in. A commit under review has one:
-//! its gates make it, and the reviewer's commands take it over. A run holds at
-//! most one, no two runs share one, and `[factory.sandboxes]` says how many
-//! there are; past that a step waits for its place.
+//! The sandboxes that the runs work in. A commit under review has one: its
+//! gates make it, and the reviewer's commands take it over. The executor has
+//! another, which it keeps from one phase to the next. No two runs share one,
+//! and `[factory.sandboxes]` says how many there are; past that a step waits
+//! for its place.
+//!
+//! An executor's sandbox holds nothing between two of its steps that is not on
+//! the run's branch or in its cache. So one that is not in use gives way to
+//! whoever waits, or a run could wait for a place that it holds itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -10,12 +15,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::config::{Config, ConfigHandle, SandboxConfig};
+use crate::config::{Config, ConfigHandle, SandboxConfig, SandboxNetwork, SandboxProfile};
 use crate::daemon::executor::ghost_sandbox::{STARTUP_SWEEP_WAIT, SandboxState};
 use crate::daemon::executor::sbx_budget::{create_refusal, meminfo, running_memory};
 use crate::daemon::factory::cache::BuildCache;
 use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::utils::sh_single_quote;
+use crate::factory::placement::place_executor;
 use crate::factory::role_tools::CommandPlace;
 use crate::factory::{Held, Placement, SandboxLimits, place};
 use crate::shell::sbx::{SandboxKind, sandbox_name};
@@ -55,26 +61,56 @@ pub struct Wanted<'a> {
     pub cache: Option<BuildCache>,
 }
 
-/// A run's place, taken before its sandbox is there.
+/// What the executor's step needs a sandbox for.
+pub struct ForExecutor<'a> {
+    pub run: &'a str,
+    /// The profile that the repository's own configuration names.
+    pub profile: Option<&'a str>,
+    pub cache: Option<BuildCache>,
+    /// The network rule that lets it reach its model.
+    pub model: &'a str,
+}
+
+/// A run's place for its checks, taken before its sandbox is there.
 struct Slot {
     cloud: bool,
     commit: String,
     sandbox: Option<Arc<FactorySandbox>>,
 }
 
-/// The sandboxes of every run's checks.
+/// A run's place for its executor.
+struct ExecutorSlot {
+    /// The profile and the network rule it was made with.
+    made_with: (String, String),
+    /// Whether a step works in it, or it is being made or removed.
+    busy: bool,
+    sandbox: Option<Arc<FactorySandbox>>,
+}
+
+/// The places that are taken, each by its run.
 #[derive(Default)]
-pub struct CheckSandboxes {
+struct Slots {
+    checks: BTreeMap<String, Slot>,
+    executors: BTreeMap<String, ExecutorSlot>,
+}
+
+/// Takes a place, and gives the profile for it, when there is one. An error is
+/// for a person.
+type Take<'a> = dyn Fn(&Config, &Profiles) -> Result<Option<String>, String> + Sync + 'a;
+
+/// The sandboxes of every run.
+#[derive(Default)]
+pub struct RunSandboxes {
     state: Arc<SandboxState>,
-    slots: Mutex<BTreeMap<String, Slot>>,
+    slots: Mutex<Slots>,
     /// The runs a person stopped, until they are driven again.
     stopping: Mutex<BTreeSet<String>>,
     changed: tokio::sync::Notify,
 }
 
-impl CheckSandboxes {
+impl RunSandboxes {
     pub fn new(state: Arc<SandboxState>) -> Self {
-        CheckSandboxes {
+        RunSandboxes {
             state,
             ..Default::default()
         }
@@ -94,26 +130,25 @@ impl CheckSandboxes {
                 Err(e) => log::warn!("run {} gets a new sandbox: {e}", wanted.run),
             }
         }
-        self.release(wanted.run).await;
-        let run = self.state.sbx_runner();
+        self.release_checks(wanted.run).await;
+        let take = |config: &Config, profiles: &Profiles| self.take_place(config, profiles, wanted);
+        let as_it_is = |_: &mut SandboxProfile| Ok(());
         loop {
-            let (config, profile) = self.wait_for_place(config, wanted).await?;
-            // New for each sandbox: the name of a removed one can live on in
-            // sbx's logs.
-            let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
-            let id = format!("{}-{suffix}", wanted.run);
-            // Until then a sandbox of the daemon before this one may still use
-            // the cache.
-            let swept = self.state.wait_for_startup_sweep(STARTUP_SWEEP_WAIT);
-            if let Err(e) = swept.await {
-                self.release(wanted.run).await;
-                return Err(NoSandbox::Failed(e));
-            }
-            let sandbox = with_cache(&config, wanted.cache.clone(), &profile).await;
-            match FactorySandbox::open(&self.state, &run, &sandbox, &id, &profile).await {
+            let place = self.wait_for_place(config, wanted.run, wanted.profile, &take);
+            let (config, profile) = place.await?;
+            let opened = self
+                .open(
+                    &config,
+                    wanted.run,
+                    &profile,
+                    wanted.cache.clone(),
+                    &as_it_is,
+                )
+                .await;
+            match opened {
                 Ok(sandbox) => return self.fill(sandbox, wanted).await,
                 Err(e) => {
-                    self.release(wanted.run).await;
+                    self.release_checks(wanted.run).await;
                     // Something else took the memory since the look.
                     if fits(&self.state, &config, &profile) {
                         return Err(NoSandbox::Failed(e));
@@ -123,13 +158,109 @@ impl CheckSandboxes {
         }
     }
 
+    /// The executor's sandbox: the one the run has, or else a new one, once
+    /// there is a place for it. It is the caller's until
+    /// [`executor_rests`](Self::executor_rests).
+    pub async fn executor(
+        &self,
+        config: &ConfigHandle,
+        wanted: &ForExecutor<'_>,
+    ) -> Result<Arc<FactorySandbox>, NoSandbox> {
+        if let Some(sandbox) = self.kept_executor(&config.current(), wanted) {
+            return Ok(sandbox);
+        }
+        self.release_executor(wanted.run).await;
+        let take =
+            |config: &Config, profiles: &Profiles| self.take_executor(config, profiles, wanted);
+        let with_model = |profile: &mut SandboxProfile| match &mut profile.network {
+            SandboxNetwork::None => {
+                Err("sandbox unavailable: its profile has network = \"none\", \
+                 so the executor cannot reach its model"
+                    .to_string())
+            }
+            SandboxNetwork::Proxy(rules) => {
+                rules.allow.push(wanted.model.to_string());
+                Ok(())
+            }
+        };
+        loop {
+            let place = self.wait_for_place(config, wanted.run, wanted.profile, &take);
+            let (config, profile) = place.await?;
+            let mut entry = config.sandbox.factory_profile(&profile).unwrap_or_default();
+            if let Err(e) = with_model(&mut entry) {
+                self.release_executor(wanted.run).await;
+                return Err(NoSandbox::Blocked(e));
+            }
+            let opened = self
+                .open(
+                    &config,
+                    wanted.run,
+                    &profile,
+                    wanted.cache.clone(),
+                    &with_model,
+                )
+                .await;
+            match opened {
+                Ok(sandbox) => {
+                    let sandbox = Arc::new(sandbox);
+                    if let Some(slot) = self.slots().executors.get_mut(wanted.run) {
+                        slot.sandbox = Some(Arc::clone(&sandbox));
+                    }
+                    return Ok(sandbox);
+                }
+                Err(e) => {
+                    self.release_executor(wanted.run).await;
+                    if fits(&self.state, &config, &profile) {
+                        return Err(NoSandbox::Failed(e));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The executor's step is over: its sandbox stays, but it may give way.
+    pub fn executor_rests(&self, run: &str) {
+        if let Some(slot) = self.slots().executors.get_mut(run) {
+            slot.busy = false;
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// Opens a sandbox for the run in the place it has. `change` has the last
+    /// word on its profile.
+    async fn open(
+        &self,
+        config: &Arc<Config>,
+        run: &str,
+        profile: &str,
+        cache: Option<BuildCache>,
+        change: &(dyn Fn(&mut SandboxProfile) -> Result<(), String> + Sync),
+    ) -> Result<FactorySandbox, String> {
+        // Until then a sandbox of the daemon before this one may still use
+        // the cache.
+        self.state
+            .wait_for_startup_sweep(STARTUP_SWEEP_WAIT)
+            .await?;
+        let mut sandbox = with_cache(config, cache, profile).await;
+        if let Some(mut entry) = sandbox.factory_profile(profile) {
+            change(&mut entry)?;
+            sandbox.profile.insert(profile.to_string(), entry);
+        }
+        // New for each sandbox: the name of a removed one can live on in sbx's
+        // logs.
+        let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
+        let id = format!("{run}-{suffix}");
+        let sbx = self.state.sbx_runner();
+        FactorySandbox::open(&self.state, &sbx, &sandbox, &id, profile).await
+    }
+
     async fn fill(
         &self,
         sandbox: FactorySandbox,
         wanted: &Wanted<'_>,
     ) -> Result<Arc<FactorySandbox>, NoSandbox> {
         let sandbox = Arc::new(sandbox);
-        if let Some(slot) = self.slots.lock().unwrap_or_log().get_mut(wanted.run) {
+        if let Some(slot) = self.slots().checks.get_mut(wanted.run) {
             slot.sandbox = Some(Arc::clone(&sandbox));
         }
         let put = sandbox
@@ -142,7 +273,7 @@ impl CheckSandboxes {
             )
             .await;
         if let Err(e) = put {
-            self.release(wanted.run).await;
+            self.release_checks(wanted.run).await;
             return Err(NoSandbox::Failed(e));
         }
         Ok(sandbox)
@@ -150,19 +281,43 @@ impl CheckSandboxes {
 
     /// The run's sandbox when it is for this commit.
     fn held(&self, wanted: &Wanted<'_>) -> Option<Arc<FactorySandbox>> {
-        let slots = self.slots.lock().unwrap_or_log();
-        let slot = slots.get(wanted.run)?;
+        let slots = self.slots();
+        let slot = slots.checks.get(wanted.run)?;
         (slot.commit == wanted.commit)
             .then(|| slot.sandbox.clone())
             .flatten()
     }
 
-    /// Takes a place for the run, as soon as there is one. Gives the profile
-    /// for it, and the configuration as it is then.
+    fn slots(&self) -> std::sync::MutexGuard<'_, Slots> {
+        self.slots.lock().unwrap_or_log()
+    }
+
+    /// The run's executor sandbox, when it is as a new one would be. It is
+    /// in use from here on.
+    fn kept_executor(
+        &self,
+        config: &Config,
+        wanted: &ForExecutor<'_>,
+    ) -> Option<Arc<FactorySandbox>> {
+        let profile = Profiles::of(config, wanted.profile).ok()?.local?;
+        let mut slots = self.slots();
+        let slot = slots.executors.get_mut(wanted.run)?;
+        if slot.busy || slot.made_with != (profile, wanted.model.to_string()) {
+            return None;
+        }
+        let sandbox = slot.sandbox.clone()?;
+        slot.busy = true;
+        Some(sandbox)
+    }
+
+    /// Takes a place for the run with `take`, as soon as there is one. Gives
+    /// the profile for it, and the configuration as it is then.
     async fn wait_for_place(
         &self,
         config: &ConfigHandle,
-        wanted: &Wanted<'_>,
+        run: &str,
+        own_profile: Option<&str>,
+        take: &Take<'_>,
     ) -> Result<(Arc<Config>, String), NoSandbox> {
         let mut told = false;
         loop {
@@ -170,17 +325,20 @@ impl CheckSandboxes {
             tokio::pin!(changed);
             // A change from here on ends the wait below.
             changed.as_mut().enable();
-            if self.stopping.lock().unwrap_or_log().contains(wanted.run) {
+            if self.stopping.lock().unwrap_or_log().contains(run) {
                 let why = "the run was stopped while it waited for a sandbox";
                 return Err(NoSandbox::Failed(why.to_string()));
             }
             let current = config.current();
-            let profiles = Profiles::of(&current, wanted.profile).map_err(NoSandbox::Blocked)?;
-            if let Some(profile) = self.take_place(&current, &profiles, wanted) {
+            let profiles = Profiles::of(&current, own_profile).map_err(NoSandbox::Blocked)?;
+            if let Some(profile) = take(&current, &profiles).map_err(NoSandbox::Blocked)? {
                 return Ok((current, profile));
             }
+            if self.one_gives_way(run).await {
+                continue;
+            }
             if !told {
-                log::info!("run {} waits for a sandbox", wanted.run);
+                log::info!("run {run} waits for a sandbox");
                 told = true;
             }
             let _ = tokio::time::timeout(LOOK_AGAIN, changed).await;
@@ -192,45 +350,144 @@ impl CheckSandboxes {
         config: &Config,
         profiles: &Profiles,
         wanted: &Wanted<'_>,
-    ) -> Option<String> {
-        let mut slots = self.slots.lock().unwrap_or_log();
-        let cloud = slots.values().filter(|slot| slot.cloud).count();
-        let held = Held {
-            local: slots.len() - cloud,
-            cloud,
-        };
-        let local_fits = profiles
-            .local
-            .as_ref()
-            .is_some_and(|name| fits(&self.state, config, name));
-        let limits = SandboxLimits {
-            local: config.factory.sandboxes.local,
-            cloud: config.factory.sandboxes.cloud,
-        };
+    ) -> Result<Option<String>, String> {
+        let mut slots = self.slots();
+        let (limits, held, local_fits) = self.room(config, profiles, &slots);
         let (cloud, profile) = match place(&limits, &held, local_fits) {
-            Placement::Local => (false, profiles.local.clone()?),
-            Placement::Cloud => (true, profiles.cloud.clone()?),
-            Placement::Wait => return None,
+            Placement::Local => (false, profiles.local.clone()),
+            Placement::Cloud => (true, profiles.cloud.clone()),
+            Placement::Wait => return Ok(None),
+        };
+        let Some(profile) = profile else {
+            return Ok(None);
         };
         let slot = Slot {
             cloud,
             commit: wanted.commit.to_string(),
             sandbox: None,
         };
-        slots.insert(wanted.run.to_string(), slot);
-        Some(profile)
+        slots.checks.insert(wanted.run.to_string(), slot);
+        Ok(Some(profile))
     }
 
-    /// Removes the run's sandbox, and gives its place free once it is gone.
+    /// The executor never goes to the cloud: its model may be on a network
+    /// that only this host reaches.
+    fn take_executor(
+        &self,
+        config: &Config,
+        profiles: &Profiles,
+        wanted: &ForExecutor<'_>,
+    ) -> Result<Option<String>, String> {
+        let profile = profiles.local.clone().ok_or(
+            "the executor needs a local sandbox, and [factory.sandboxes] or the repository's \
+             own profile gives it none",
+        )?;
+        if let Some(why) = refusal(config, &profile, &[]) {
+            return Err(format!(
+                "a sandbox of the profile {profile} can never start: {why}"
+            ));
+        }
+        let mut slots = self.slots();
+        let (limits, held, local_fits) = self.room(config, profiles, &slots);
+        if place_executor(&limits, &held, local_fits) != Placement::Local {
+            return Ok(None);
+        }
+        let slot = ExecutorSlot {
+            made_with: (profile.clone(), wanted.model.to_string()),
+            busy: true,
+            sandbox: None,
+        };
+        slots.executors.insert(wanted.run.to_string(), slot);
+        Ok(Some(profile))
+    }
+
+    /// The limits, what is taken of them, and whether the memory budget has
+    /// room for one more local sandbox.
+    fn room(
+        &self,
+        config: &Config,
+        profiles: &Profiles,
+        slots: &Slots,
+    ) -> (SandboxLimits, Held, bool) {
+        let cloud = slots.checks.values().filter(|slot| slot.cloud).count();
+        let held = Held {
+            local: slots.checks.len() - cloud + slots.executors.len(),
+            cloud,
+        };
+        let limits = SandboxLimits {
+            local: config.factory.sandboxes.local,
+            cloud: config.factory.sandboxes.cloud,
+        };
+        let local = profiles.local.as_ref();
+        let local_fits = local.is_some_and(|name| fits(&self.state, config, name));
+        (limits, held, local_fits)
+    }
+
+    /// Removes an executor's sandbox that no step works in, `run`'s own before
+    /// another's. False when there is none.
+    async fn one_gives_way(&self, run: &str) -> bool {
+        let (whose, sandbox) = {
+            let mut slots = self.slots();
+            let rests = |slot: &ExecutorSlot| !slot.busy && slot.sandbox.is_some();
+            let own = slots.executors.get(run).is_some_and(rests);
+            let whose = match own {
+                true => Some(run.to_string()),
+                false => {
+                    let mut others = slots.executors.iter();
+                    others
+                        .find(|(_, slot)| rests(slot))
+                        .map(|(run, _)| run.clone())
+                }
+            };
+            let Some(whose) = whose else { return false };
+            let sandbox = slots.executors.get_mut(&whose).and_then(|slot| {
+                slot.busy = true;
+                slot.sandbox.take()
+            });
+            (whose, sandbox)
+        };
+        log::info!("the executor's sandbox of run {whose} gives way");
+        if let Some(sandbox) = sandbox {
+            sandbox.close().await;
+        }
+        self.slots().executors.remove(&whose);
+        self.changed.notify_waiters();
+        true
+    }
+
+    /// Removes the run's sandboxes, and gives their places free once they are
+    /// gone.
     pub async fn release(&self, run: &str) {
-        let sandbox = match self.slots.lock().unwrap_or_log().get_mut(run) {
+        self.release_checks(run).await;
+        self.release_executor(run).await;
+    }
+
+    /// [`release`](Self::release) for the sandbox of the checks alone.
+    pub async fn release_checks(&self, run: &str) {
+        let sandbox = match self.slots().checks.get_mut(run) {
             None => return,
             Some(slot) => slot.sandbox.take(),
         };
         if let Some(sandbox) = sandbox {
             sandbox.close().await;
         }
-        self.slots.lock().unwrap_or_log().remove(run);
+        self.slots().checks.remove(run);
+        self.changed.notify_waiters();
+    }
+
+    /// [`release`](Self::release) for the executor's sandbox alone.
+    pub async fn release_executor(&self, run: &str) {
+        let sandbox = match self.slots().executors.get_mut(run) {
+            None => return,
+            Some(slot) => {
+                slot.busy = true;
+                slot.sandbox.take()
+            }
+        };
+        if let Some(sandbox) = sandbox {
+            sandbox.close().await;
+        }
+        self.slots().executors.remove(run);
         self.changed.notify_waiters();
     }
 

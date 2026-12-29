@@ -145,11 +145,11 @@ pub struct FactorySandboxes {
     /// How many cloud sandboxes factory runs may hold at once. Default: 0.
     #[serde(default = "default_cloud")]
     pub cloud: usize,
-    /// The most disk space of one repository's build cache, such as
-    /// `"40GiB"`. A local sandbox for a factory run's checks has the cache
-    /// at `/cache`, so that a build is not from the beginning each time. It
-    /// is `.cache/<repository>-<hash>/checks` under
-    /// `workspace_root`, and is emptied
+    /// The most disk space of each of a repository's two build caches, such as
+    /// `"40GiB"`. A local sandbox of a factory run has its cache at
+    /// `/cache`, so that a build is not from the beginning each time. It
+    /// is `.cache/<repository>-<hash>/checks` or
+    /// `…/executor` under `workspace_root`, and is emptied
     /// before a sandbox opens when it holds more. `"0B"` means no cache.
     /// Default: `"40GiB"`.
     #[serde(default = "default_cache_max")]

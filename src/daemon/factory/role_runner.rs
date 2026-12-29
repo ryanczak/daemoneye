@@ -19,7 +19,7 @@ use crate::ai::filter::mask_sensitive;
 use crate::ai::{AiClient, Message};
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
-use crate::daemon::factory::pool::{CheckSandboxes, InCheckout};
+use crate::daemon::factory::pool::{InCheckout, RunSandboxes};
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::{make_step_home, text_env};
@@ -72,7 +72,7 @@ pub struct RoleRunner {
     make_client: Arc<MakeClient>,
     connect_executor: Arc<ConnectExecutor>,
     /// Where the gates and the reviewer's commands run with the sandbox on.
-    checks: Arc<CheckSandboxes>,
+    checks: Arc<RunSandboxes>,
 }
 
 /// The places and names of one step.
@@ -119,7 +119,7 @@ impl RoleRunner {
         config: Arc<ConfigHandle>,
         spend: Arc<SpendLedger>,
         home: PathBuf,
-        checks: Arc<CheckSandboxes>,
+        checks: Arc<RunSandboxes>,
     ) -> RoleRunner {
         RoleRunner {
             root,
@@ -242,7 +242,7 @@ impl RoleRunner {
             },
         };
         if task == Task::Review {
-            self.checks.release(&ready.place.run).await;
+            self.checks.release_checks(&ready.place.run).await;
         }
 
         let cost_usd = ended.cost_usd;

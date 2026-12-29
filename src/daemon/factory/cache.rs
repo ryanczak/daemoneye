@@ -1,10 +1,11 @@
-//! The build cache of a repository's checks: a directory on this host that
-//! each of their local sandboxes has at `/cache`. A repository has one run at a
-//! time and a run one sandbox, so nothing shares it at the same time.
+//! A repository's build caches: directories on this host that its local
+//! sandboxes have at `/cache`, one for the checks and one for the executor. A
+//! repository has one run at a time, and a run one sandbox of each kind, so
+//! nothing shares a cache at the same time.
 //!
 //! The code under review writes here, and a sandbox that could not be removed
 //! may still do so. So nothing on this host follows a link in it or runs
-//! anything from it, and the executor does not get it.
+//! anything from it, and the executor cannot reach the one of the checks.
 
 use std::collections::HashSet;
 use std::fs::{OpenOptions, Permissions};
@@ -35,7 +36,15 @@ const ENV: &[(&str, &str)] = &[
     ("npm_config_cache", "/cache/npm"),
 ];
 
-/// Where a repository's cache is, and how much it may hold.
+/// Whose sandboxes a cache is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The gates and the reviewer's commands.
+    Checks,
+    Executor,
+}
+
+/// Where a cache is, and how much it may hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildCache {
     dir: PathBuf,
@@ -43,9 +52,9 @@ pub struct BuildCache {
 }
 
 impl BuildCache {
-    /// The cache for the checks of `repo`, or none when the configuration
-    /// turns it off.
-    pub fn of(config: &Config, home: &Path, repo: &Path) -> Option<BuildCache> {
+    /// The cache of `repo` for `part`, or none when the configuration turns it
+    /// off.
+    pub fn of(config: &Config, home: &Path, repo: &Path, part: Part) -> Option<BuildCache> {
         let max = config.factory.sandboxes.cache_max.get();
         let hash = Sha256::digest(repo.as_os_str().as_encoded_bytes());
         let hash: String = hash[..4].iter().map(|b| format!("{b:02x}")).collect();
@@ -59,7 +68,10 @@ impl BuildCache {
         let root = config.factory.workspace_root_against(home);
         let dir = root.join(".cache").join(format!("{name}-{hash}"));
         (max > 0).then(|| BuildCache {
-            dir: dir.join("checks"),
+            dir: dir.join(match part {
+                Part::Checks => "checks",
+                Part::Executor => "executor",
+            }),
             max,
         })
     }

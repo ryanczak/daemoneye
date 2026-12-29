@@ -99,9 +99,13 @@ fn answer(argv: &[String], dir: &Path) -> VmRun {
             ok_run("")
         }
         ("cp", _) => {
-            let (name, to) = words[2].split_once(':').expect("a target");
-            let to = inside(&dir.join(name), to);
-            done(std::process::Command::new("cp").args([words[1], &to]))
+            // `-P`, as sbx: a link comes over as one.
+            let there = |word: &str| match word.split_once(':') {
+                Some((name, path)) => inside(&dir.join(name), path),
+                None => word.to_string(),
+            };
+            let (from, to) = (there(words[1]), there(words[2]));
+            done(std::process::Command::new("cp").args(["-P", &from, &to]))
         }
         ("exec", Some(sandbox)) if !sandbox.exists() => {
             vm_run(Some(1), "", "ERROR: no such sandbox")

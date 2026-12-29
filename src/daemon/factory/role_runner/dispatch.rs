@@ -25,11 +25,15 @@ use crate::config::{
 };
 use crate::cost::spend::SpendPath;
 use crate::cost::{CostAttribution, CostCall, compute_cost, emit_cost};
+use crate::daemon::factory::cache::{BuildCache, Part};
+use crate::daemon::factory::executor_box::{Bring, Packed, Serving};
+use crate::daemon::factory::pool::{ForExecutor, NoSandbox};
+use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::factory::checkout_file::check_plain_file;
 use crate::factory::diffcheck;
 use crate::factory::driver::StepReport;
 use crate::factory::executor::{
-    Poll, RunEnd, executor_config, guidance, last_usage, read_poll, run_end,
+    Poll, RunEnd, config_for_sandbox, executor_config, guidance, last_usage, read_poll, run_end,
 };
 use crate::factory::gates::{gate_env, make_executor_home};
 use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
@@ -127,10 +131,39 @@ struct Ready {
     home: PathBuf,
     /// The executor's model, when DaemonEye's config names it.
     model: Option<ModelEntry>,
-    server: McpServerEntry,
-    /// The tool that starts the run, and its arguments.
-    tool: &'static str,
-    arguments: Value,
+    program: PathBuf,
+    config_file: PathBuf,
+    /// The network rule for the model, when the executor gets a sandbox.
+    model_rule: Option<String>,
+    /// The phase doc's path in the checkout.
+    doc: String,
+    /// What a phase that goes on is told.
+    guidance: Option<String>,
+}
+
+impl Ready {
+    /// The tool that starts the run, and its arguments for a checkout at
+    /// `root`.
+    fn start_call(&self, root: &Path) -> (&'static str, Value) {
+        let mut arguments = json!({
+            "phase_doc_path": root.join(&self.doc),
+            "repo_path": root,
+        });
+        match &self.guidance {
+            None => ("execute_phase", arguments),
+            Some(guidance) => {
+                arguments["guidance"] = guidance.as_str().into();
+                ("continue_phase", arguments)
+            }
+        }
+    }
+}
+
+/// Where the executor works.
+enum Site {
+    /// The run's worktree on this host.
+    Host,
+    Sandbox(Arc<FactorySandbox>, Box<Serving>),
 }
 
 /// How the executor's run went.
@@ -139,6 +172,16 @@ struct Ran {
     /// rexyMCP's whole result, when there is one.
     result: Option<Value>,
     usage: Option<TokenBreakdown>,
+}
+
+impl Ran {
+    fn infra(why: String, usage: Option<TokenBreakdown>) -> Ran {
+        Ran {
+            end: RunEnd::Infra(why),
+            result: None,
+            usage,
+        }
+    }
 }
 
 impl RoleRunner {
@@ -172,21 +215,21 @@ impl RoleRunner {
             state.cap_approvals,
             state.total_cost,
         );
-        let ran = match (self.connect_executor)(ready.server.clone()).await {
-            Ok(link) => {
-                let ran = drive(link.as_ref(), &ready, left).await;
-                link.close().await;
-                ran
+        let (ran, packed) = match self.site(&ready).await {
+            Err(StepEnd::Infra(why)) => (Ran::infra(why, None), None),
+            Err(end) => {
+                forget_key(&ready.place);
+                let _ = std::fs::remove_dir_all(&ready.home);
+                return StepReport {
+                    cost_usd: 0.0,
+                    result: step_outcome(&end, None),
+                };
             }
-            Err(e) => Ran {
-                end: RunEnd::Infra(format!("rexyMCP did not start: {e}")),
-                result: None,
-                usage: None,
-            },
+            Ok(site) => self.work_at(&site, &ready, left).await,
         };
         let cost_usd = self.record_cost(&ready, ran.usage.as_ref());
         let finished = blocking(move || {
-            let outcome = end_dispatch(&ready, &ran);
+            let outcome = end_dispatch(&ready, &ran, packed.as_ref());
             keep_result(&ready.place, &outcome, cost_usd);
             outcome
         })
@@ -194,6 +237,120 @@ impl RoleRunner {
         StepReport {
             cost_usd,
             result: finished.unwrap_or_else(|e| blocked(&e)),
+        }
+    }
+
+    /// Where the executor is to work: a sandbox with its checkout in it, when
+    /// sandboxes are on.
+    async fn site(&self, ready: &Ready) -> Result<Site, StepEnd> {
+        let Some(model) = &ready.model_rule else {
+            return Ok(Site::Host);
+        };
+        let place = &ready.place;
+        let wanted = ForExecutor {
+            run: &place.run,
+            profile: ready.repo_config.sandbox_profile.as_deref(),
+            cache: BuildCache::of(
+                &self.config.current(),
+                &self.home,
+                &place.repo,
+                Part::Executor,
+            ),
+            model,
+        };
+        let work = own_config(place).with_file_name("");
+        let bring = Bring {
+            repo: &place.repo,
+            branch: &place.branch,
+            start: &ready.start,
+            program: &ready.program,
+            config: &ready.config_file,
+            work: &work,
+        };
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let sandbox = self.checks.executor(&self.config, &wanted).await;
+            let sandbox = sandbox.map_err(|e| match e {
+                NoSandbox::Blocked(why) => StepEnd::Rejected(why),
+                NoSandbox::Failed(why) => StepEnd::Infra(why),
+            })?;
+            match sandbox.bring_executor(&bring).await {
+                Ok(serving) => return Ok(Site::Sandbox(sandbox, Box::new(serving))),
+                Err(e) => {
+                    self.checks.release_executor(&place.run).await;
+                    // One that was kept can be gone or full; a new one is not.
+                    if tries == 2 {
+                        return Err(StepEnd::Infra(e));
+                    }
+                    log::warn!("run {} gets a new executor sandbox: {e}", place.run);
+                }
+            }
+        }
+    }
+
+    /// Runs the executor at `site`. From a sandbox, its work comes along.
+    async fn work_at(
+        &self,
+        site: &Site,
+        ready: &Ready,
+        left: Option<f64>,
+    ) -> (Ran, Option<Packed>) {
+        let place = &ready.place;
+        let server = match site {
+            Site::Host => self.host_server(ready),
+            Site::Sandbox(_, serving) => serving.server.clone(),
+        };
+        let mut ran = match (self.connect_executor)(server).await {
+            Ok(link) => {
+                let ran = drive(link.as_ref(), site, ready, left).await;
+                link.close().await;
+                ran
+            }
+            Err(e) => Ran::infra(format!("rexyMCP did not start: {e}"), None),
+        };
+        let Site::Sandbox(sandbox, serving) = site else {
+            return (ran, None);
+        };
+        let work = own_config(place).with_file_name("");
+        let packed = sandbox
+            .pack_executor(&ready.start, &serving.tag, &work)
+            .await;
+        self.checks.executor_rests(&place.run);
+        match packed {
+            Ok(packed) => (ran, Some(packed)),
+            Err(e) => {
+                let before = match &ran.end {
+                    RunEnd::Infra(why) => format!("{why}; "),
+                    RunEnd::Ended(_) => String::new(),
+                };
+                ran.end = RunEnd::Infra(format!(
+                    "{before}the executor's work did not come out of its sandbox: {e}"
+                ));
+                (ran, None)
+            }
+        }
+    }
+
+    /// The server that works in the run's worktree.
+    fn host_server(&self, ready: &Ready) -> McpServerEntry {
+        let worktree = &ready.place.worktree;
+        let env = gate_env(&self.base_env, &ready.home, worktree, &[]);
+        McpServerEntry {
+            transport: McpServerTransport::Stdio(StdioServer {
+                command: ready.program.to_string_lossy().into_owned(),
+                args: vec![
+                    "serve".into(),
+                    "--config".into(),
+                    ready.config_file.to_string_lossy().into_owned(),
+                ],
+                env: env.into_iter().collect(),
+                env_passthrough: Vec::new(),
+                cwd: Some(worktree.clone()),
+            }),
+            roots: vec![worktree.clone()],
+            timeout: ConfigDuration::from_secs(CONNECT_SECS),
+            ..McpServerEntry::default()
         }
     }
 
@@ -268,7 +425,19 @@ impl RoleRunner {
         let home = fresh_home(dir.path());
         make_executor_home(&home, &self.base_env)
             .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
-        let config_file = match &own_text {
+        let mut model_rule = None;
+        let mut text = own_text;
+        if config.sandbox.enabled {
+            // Theirs goes through the step's own file too: it is copied in.
+            let given = match text.take() {
+                Some(text) => text,
+                None => std::fs::read_to_string(&theirs)
+                    .map_err(|e| format!("cannot read {}: {e}", theirs.display()))?,
+            };
+            let (inside, rule) = config_for_sandbox(&given)?;
+            (text, model_rule) = (Some(inside), Some(rule));
+        }
+        let config_file = match &text {
             Some(text) => {
                 let file = own_config(&place);
                 write_private(&file, text)
@@ -278,33 +447,10 @@ impl RoleRunner {
             None => theirs,
         };
 
-        let mut arguments = json!({
-            "phase_doc_path": place.worktree.join(&doc),
-            "repo_path": place.worktree,
-        });
         // Whatever an earlier dispatch left is on the branch, one commit on
         // from where the phase began.
         let goes_on = base.is_some_and(|base| base != start);
-        if goes_on {
-            arguments["guidance"] = guidance(last_gates(state), sent_back(state)).into();
-        }
-        let env = gate_env(&self.base_env, &home, &place.worktree, &[]);
-        let server = McpServerEntry {
-            transport: McpServerTransport::Stdio(StdioServer {
-                command: program.to_string_lossy().into_owned(),
-                args: vec![
-                    "serve".into(),
-                    "--config".into(),
-                    config_file.to_string_lossy().into_owned(),
-                ],
-                env: env.into_iter().collect(),
-                env_passthrough: Vec::new(),
-                cwd: Some(place.worktree.clone()),
-            }),
-            roots: vec![place.worktree.clone()],
-            timeout: ConfigDuration::from_secs(CONNECT_SECS),
-            ..McpServerEntry::default()
-        };
+        let guidance = goes_on.then(|| guidance(last_gates(state), sent_back(state)));
         Ok(Ready {
             place,
             repo_config,
@@ -312,13 +458,11 @@ impl RoleRunner {
             start,
             home,
             model,
-            server,
-            tool: if goes_on {
-                "continue_phase"
-            } else {
-                "execute_phase"
-            },
-            arguments,
+            program,
+            config_file,
+            model_rule,
+            doc,
+            guidance,
         })
     }
 }
@@ -338,14 +482,15 @@ fn executor_model(config: &Config) -> Result<Option<ModelEntry>, String> {
 
 /// Starts the run and polls it to its end. It is stopped when its cost passes
 /// `left`.
-async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran {
+async fn drive(link: &dyn ExecutorLink, site: &Site, ready: &Ready, left: Option<f64>) -> Ran {
     let mut usage = None;
-    let gone = |why: String, usage| Ran {
-        end: RunEnd::Infra(why),
-        result: None,
-        usage,
+    let gone = Ran::infra;
+    let root = match site {
+        Site::Host => &ready.place.worktree,
+        Site::Sandbox(_, serving) => &serving.root,
     };
-    let started = link.call(ready.tool, object(&ready.arguments)).await;
+    let (tool, arguments) = ready.start_call(root);
+    let started = link.call(tool, object(&arguments)).await;
     let run_id = match started {
         Ok(answer) => match answer.get("run_id").and_then(Value::as_str) {
             Some(id) => json!({"run_id": id}),
@@ -358,8 +503,13 @@ async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran
     let (mut log_size, mut progress) = (None, Instant::now());
     loop {
         let polled = link.call("get_run_status", object(&run_id)).await;
-        let worktree = ready.place.worktree.clone();
-        let read = blocking(move || read_log(&worktree)).await.ok().flatten();
+        let read = match site {
+            Site::Host => {
+                let worktree = ready.place.worktree.clone();
+                blocking(move || read_log(&worktree)).await.ok().flatten()
+            }
+            Site::Sandbox(sandbox, _) => sandbox.executor_log().await,
+        };
         if let Some((size, totals)) = read {
             if log_size != Some(size) {
                 (log_size, progress) = (Some(size), Instant::now());
@@ -457,7 +607,7 @@ fn price(ready: &Ready, usage: Option<&TokenBreakdown>) -> f64 {
 
 /// The outcome of a dispatch, whose work is on the branch afterwards. Only
 /// what cannot be committed is undone.
-fn end_dispatch(ready: &Ready, ran: &Ran) -> OutcomeResult {
+fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<&Packed>) -> OutcomeResult {
     let place = &ready.place;
     forget_key(place);
     if let Err(e) = std::fs::remove_dir_all(&ready.home) {
@@ -476,7 +626,14 @@ fn end_dispatch(ready: &Ready, ran: &Ran) -> OutcomeResult {
         RunEnd::Ended(status) => OutcomeResult::Dispatched { status: *status },
         RunEnd::Infra(why) => step_outcome(&StepEnd::Infra(why.clone()), None),
     };
-    match set_log_aside(&place.worktree, &dir).and_then(|()| commit_work(ready, &dir, &ran.end)) {
+    let taken = match packed {
+        None => Ok(()),
+        Some(packed) => take_in(place, &dir, packed, &ready.start),
+    };
+    let committed = taken
+        .and_then(|()| set_log_aside(&place.worktree, &dir))
+        .and_then(|()| commit_work(ready, &dir, &ran.end));
+    match committed {
         Ok(changed) => match diffcheck::check(StepKind::Dispatch, &changed, &ready.repo_config) {
             None => outcome,
             Some((gate, detail)) => proposed(outcome, gate, &detail, &ready.start),
@@ -486,6 +643,21 @@ fn end_dispatch(ready: &Ready, ran: &Ran) -> OutcomeResult {
             put_back(place, &dir, &ready.start, dropped)
         }
     }
+}
+
+/// Puts what came out of the sandbox where the executor would have left it.
+fn take_in(place: &Place, dir: &StepDir, packed: &Packed, start: &str) -> Result<(), String> {
+    let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
+    let taken = tree.take(&packed.bundle, start);
+    if let Err(e) = std::fs::remove_file(&packed.bundle) {
+        log::warn!("cannot remove {}: {e}", packed.bundle.display());
+    }
+    taken?;
+    let sessions = place.worktree.join(REXY_DIR).join("sessions");
+    std::fs::create_dir_all(&sessions)
+        .and_then(|()| std::fs::copy(&packed.log, sessions.join("session.jsonl")))
+        .and_then(|_| std::fs::remove_file(&packed.log))
+        .map_err(|e| format!("the executor's log: {e}"))
 }
 
 /// Commits what the executor left and gives the files it changed.

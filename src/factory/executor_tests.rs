@@ -111,3 +111,44 @@ fn the_configuration_has_the_models_key() {
     let refused = executor_config(&repo, "r1", &claude).expect_err("not that provider");
     assert!(refused.contains("anthropic"), "{refused}");
 }
+
+#[test]
+fn a_model_on_this_host_has_another_name_in_a_sandbox() {
+    let of = |url: &str| {
+        let text = format!("# mine\n[executor]\nbase_url = \"{url}\"\nmodel = \"m\"\n");
+        config_for_sandbox(&text).map(|(changed, rule)| {
+            let table: toml::Table = changed.parse().expect("TOML");
+            let url = table["executor"]["base_url"].as_str().expect("the url");
+            (url.to_string(), rule, changed == text)
+        })
+    };
+    for (url, inside, rule) in [
+        ("http://brain:8000/v1", "http://brain:8000/v1", "brain:8000"),
+        (
+            "https://x.example/v1",
+            "https://x.example/v1",
+            "x.example:443",
+        ),
+        (
+            "http://localhost:1234/v1",
+            "http://host.docker.internal:1234/v1",
+            "localhost:1234",
+        ),
+        (
+            "http://127.0.0.1:1234",
+            "http://host.docker.internal:1234",
+            "localhost:1234",
+        ),
+        (
+            "http://[::1]:9/v1/",
+            "http://host.docker.internal:9/v1",
+            "localhost:9",
+        ),
+    ] {
+        let expected = (inside.to_string(), rule.to_string(), url == inside);
+        assert_eq!(of(url), Ok(expected), "{url}");
+    }
+    assert!(of("brain").expect_err("no url").contains("names no host"));
+    let none = config_for_sandbox("[executor]\n").expect_err("no url");
+    assert!(none.contains("base_url"), "{none}");
+}

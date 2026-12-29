@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use super::*;
 use crate::config::{McpServerEntry, McpServerTransport, StdioServer};
+use crate::daemon::factory::sandbox_fake::FakeSbx;
 use crate::factory::driver::{DriveControl, DriveEnd, drive};
 use crate::factory::ledger::{DispatchStatus, LedgerRecord, append};
 
@@ -589,13 +590,9 @@ async fn a_scripted_endpoint() -> String {
     format!("http://{address}/v1")
 }
 
-/// The installed `rexymcp` against a scripted model. It bills nothing. Run it
-/// at the review of a phase that touches the executor, and after rexyMCP is
-/// updated.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs rexymcp on the PATH"]
-async fn the_real_rexymcp_runs_a_phase() {
-    let (_guard, _home) = crate::test_home();
+/// A run whose executor is the installed `rexymcp`, against a scripted model
+/// on this host.
+async fn real_executor_fixture() -> Fixture {
     let mut fx = drafted_fixture();
     fx.commit(
         DOC,
@@ -615,7 +612,12 @@ async fn the_real_rexymcp_runs_a_phase() {
     fx.runner.config = Arc::new(ConfigHandle::new(config));
     fx.runner.base_env[0].1 = std::env::var("PATH").expect("PATH");
     fx.runner.connect_executor = Arc::new(super::super::dispatch::connect_rexymcp);
+    fx
+}
 
+/// The first dispatch of [`real_executor_fixture`], and the second, which goes
+/// through `continue_phase`.
+async fn dispatches_twice(fx: &mut Fixture) {
     let report = fx.dispatch(STEP).await;
     let kept = std::fs::read_to_string(fx.step_dir(STEP).join("executor.json"));
     println!("{report:?}\n{kept:?}");
@@ -629,10 +631,60 @@ async fn the_real_rexymcp_runs_a_phase() {
     assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
     assert!(fx.step_dir(STEP).join("rexymcp-1/sessions").is_dir());
 
-    // The second round goes through `continue_phase`.
     fx.state.intents.insert((1, StepKind::Dispatch), 1);
     let report = fx.dispatch("p01-dispatch-2").await;
     assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+}
+
+/// It bills nothing. Run it at the review of a phase that touches the
+/// executor, and after rexyMCP is updated.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs rexymcp on the PATH"]
+async fn the_real_rexymcp_runs_a_phase() {
+    let (_guard, _home) = crate::test_home();
+    dispatches_twice(&mut real_executor_fixture().await).await;
+}
+
+/// The same in a real sandbox. It needs a running local sbx daemon, makes one
+/// sandbox and removes it. `sbx` gets the real `HOME`, where its login is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs rexymcp and a running sbx daemon"]
+async fn the_real_rexymcp_runs_a_phase_in_a_sandbox() {
+    if std::env::var("DAEMONEYE_SBX_LIVE").as_deref() != Ok("1") {
+        println!("skipped: set DAEMONEYE_SBX_LIVE=1");
+        return;
+    }
+    let real_home = std::env::var("HOME").expect("HOME");
+    let sbx = crate::shell::which_sbx().expect("sbx");
+    let (_guard, _home) = crate::test_home();
+    let fx = real_executor_fixture().await;
+    let connect = Arc::clone(&fx.runner.connect_executor);
+    let (mut fx, _fake) = super::gates::sandboxed(fx);
+    fx.runner.connect_executor = connect;
+    let mut config = (*fx.runner.config.current()).clone();
+    config.sandbox.profile.clear();
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    let wrapper = format!("#!/bin/sh\nHOME='{real_home}' exec '{sbx}' \"$@\"\n");
+    let bin = fx.dir.path().join("sbx-bin");
+    put(&bin, "sbx", &wrapper);
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(bin.join("sbx"), mode).expect("chmod");
+    let path = std::env::var("PATH").expect("PATH");
+    unsafe { std::env::set_var("PATH", format!("{}:{path}", bin.display())) };
+    let state = Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default());
+    fx.runner.checks = Arc::new(RunSandboxes::new(state));
+
+    let start = std::time::Instant::now();
+    let done = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+        dispatches_twice(&mut fx),
+    ))
+    .await;
+    println!("both dispatches in {:?}", start.elapsed());
+    fx.runner.release(RUN).await;
+    unsafe { std::env::set_var("PATH", path) };
+    if let Err(panic) = done {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// The whole loop on the host: a draft, an executor whose first try the
@@ -999,4 +1051,135 @@ async fn failed_polls_count_only_in_a_row() {
     });
     let report = fx.dispatch(STEP).await;
     assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+}
+
+/// `fx` with the sandbox on, its model on the local network, and an executor
+/// that does `work` in the sandbox's checkout.
+fn in_a_sandbox(
+    fx: Fixture,
+    result: Value,
+    work: impl Fn(&Path) + Send + Sync + 'static,
+) -> (Fixture, Arc<FakeSbx>) {
+    let (mut fx, fake) = super::gates::sandboxed(fx);
+    let mut config = (*fx.runner.config.current()).clone();
+    // The built-in one, which has the network.
+    config.sandbox.profile.clear();
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    let fake = Arc::new(fake);
+    let inside = Arc::clone(&fake);
+    fx.answers(move |tool, arguments| match tool {
+        "execute_phase" | "continue_phase" => {
+            let root = PathBuf::from(arguments["repo_path"].as_str().expect("a path"));
+            let mut homes = inside
+                .sandboxes()
+                .into_iter()
+                .map(|name| inside.home(&name));
+            assert!(homes.any(|home| root == home.join("work")), "{root:?}");
+            let doc = arguments["phase_doc_path"].as_str().expect("a path");
+            assert!(Path::new(doc).is_file(), "the phase doc is there");
+            work(&root);
+            put(&root, LOG, &a_log(500_000));
+            Ok(json!({"run_id": "r-1"}))
+        }
+        _ => Ok(json!({"run_id": "r-1", "state": "done", "result": result})),
+    });
+    (fx, fake)
+}
+
+#[tokio::test]
+async fn a_sandboxed_executors_work_is_one_commit_too() {
+    let (_guard, _home) = crate::test_home();
+    let start = drafted_fixture();
+    let (mut fx, fake) = in_a_sandbox(start, json!({"status": "complete"}), |root| {
+        put(root, "src/one.rs", "fn one() {}\n");
+        git(root, &["add", "-A"]);
+        let who = ["-c", "user.name=x", "-c", "user.email=x@example.invalid"];
+        git(
+            root,
+            &[&who[..], &["commit", "-q", "--allow-empty", "-m", "mine"]].concat(),
+        );
+        put(root, "src/two.rs", "fn two() {}\n");
+    });
+    let head = fx.head();
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(
+        report.result,
+        dispatched(DispatchStatus::Complete),
+        "{report:?}"
+    );
+    assert!((report.cost_usd - 0.5).abs() < 1e-9, "{}", report.cost_usd);
+    let (files, parent) = fx.last_commit();
+    assert_eq!(files, ["src/one.rs", "src/two.rs"]);
+    assert_eq!(parent, head);
+    assert_eq!(fx.subject(), "feat: phase 01 t");
+    fx.assert_tidy(STEP);
+    let dir = fx.step_dir(STEP);
+    assert!(dir.join("rexymcp-1/sessions/session.jsonl").is_file());
+    for name in ["executor.bundle", "executor.log"] {
+        assert!(!dir.join(name).exists(), "{name} is left");
+    }
+    assert_eq!(fx.executor.process().args[..2], ["exec", "-i"]);
+
+    // The next one goes on in the same sandbox, from the branch as it is now.
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    let before = fake.sandboxes();
+    let report = fx.dispatch("p01-dispatch-2").await;
+    assert_eq!(
+        report.result,
+        dispatched(DispatchStatus::Complete),
+        "{report:?}"
+    );
+    assert_eq!(fx.executor.called("continue_phase").len(), 1);
+    assert_eq!(fake.sandboxes(), before);
+    fx.runner.release(RUN).await;
+    assert!(fake.sandboxes().is_empty(), "the drive's end removes it");
+}
+
+#[tokio::test]
+async fn a_sandboxed_executors_work_is_checked_like_any_other() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    watch_manifest(&fx);
+    let (fx, _fake) = in_a_sandbox(fx, json!({"status": "complete"}), |root| {
+        put(root, "Cargo.toml", "[package]\n");
+    });
+    let report = fx.dispatch(STEP).await;
+    let gate = match &report.result {
+        OutcomeResult::Park { gate, .. } | OutcomeResult::Proposed { gate, .. } => gate,
+        other => panic!("expected a park, got {other:?}"),
+    };
+    assert_eq!(*gate, ParkGate::Dependency);
+}
+
+#[tokio::test]
+async fn work_that_does_not_come_out_is_an_infra_park() {
+    let (_guard, _home) = crate::test_home();
+    let (fx, _fake) = in_a_sandbox(drafted_fixture(), json!({"status": "complete"}), |root| {
+        std::fs::remove_dir_all(root).expect("the checkout is lost");
+        std::fs::create_dir(root).expect("mkdir");
+    });
+    let head = fx.head();
+    let report = fx.dispatch(STEP).await;
+    assert!(infra_of(&report).contains("did not come out"), "{report:?}");
+    assert_eq!(fx.head(), head);
+    fx.assert_tidy(STEP);
+}
+
+#[tokio::test]
+async fn a_kept_sandbox_that_is_gone_is_made_again() {
+    let (_guard, _home) = crate::test_home();
+    let (mut fx, fake) = in_a_sandbox(drafted_fixture(), json!({"status": "complete"}), |root| {
+        put(root, "one.rs", "fn one() {}\n");
+    });
+    fx.dispatch(STEP).await;
+    let first = fake.sandboxes();
+    std::fs::remove_dir_all(fake.home(&first[0]).parent().expect("it")).expect("removed");
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    let report = fx.dispatch("p01-dispatch-2").await;
+    assert_eq!(
+        report.result,
+        dispatched(DispatchStatus::Complete),
+        "{report:?}"
+    );
+    assert_ne!(fake.sandboxes(), first);
 }

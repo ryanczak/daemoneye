@@ -425,6 +425,11 @@ in 2.17.0: a config holding one refuses to load.
   `daemoneye-factory`, 8 GiB) needs no definition. A local one has the
   repository's build cache at `/cache` (`daemon/factory/cache.rs`,
   `[factory.sandboxes] cache_max`).
+- **Factory executor** (M54 05b4, `daemon/factory/executor_box.rs`): rexyMCP
+  runs in a local sandbox of its run, spoken to over `sbx exec -i`. Its work
+  comes out as a git bundle and goes into the run's worktree through
+  `StepTree::take`. The sandbox stays between phases and gives way to a step
+  that waits for a place.
 - **Network:** `network = "none"` → `--deny-network '**'`; `"proxy"`
   inherits the global sbx policy, `proxy_allow` adds, `proxy_deny` denies.
 - **Egress audit:** `sbx policy log --json` is read before teardown — a

@@ -124,6 +124,15 @@ impl FactorySandbox {
         &self.name
     }
 
+    /// One call of `sbx`, for what else goes in and out.
+    pub(super) async fn sbx(&self, argv: Vec<String>) -> VmRun {
+        (self.run)(argv).await
+    }
+
+    pub(super) fn opts(&self) -> &ExecOpts {
+        &self.exec
+    }
+
     /// Brings `commit` of `repo`'s `branch` in, as a fresh checkout at
     /// `$HOME/<dir>`. The bundle is made under `work` and removed again.
     pub async fn put_commit(
@@ -281,7 +290,7 @@ impl Drop for HostBundle {
 
 /// An `sbx` call's exit code of 0, or the end of what it said, masked. The
 /// text may be the output of a command, and `sbx`'s own line is the last.
-fn succeeded(ran: &VmRun) -> Result<(), String> {
+pub(super) fn succeeded(ran: &VmRun) -> Result<(), String> {
     match (ran.code, ran.stderr.trim()) {
         (Some(0), _) => Ok(()),
         (Some(code), "") => Err(format!("exit code {code}")),

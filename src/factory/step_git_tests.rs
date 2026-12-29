@@ -1863,3 +1863,121 @@ fn a_step_leaves_one_commit() {
     assert_eq!(files, "the step\n\na.txt\nb.txt");
     assert_eq!(out(&worktree, &["status", "--porcelain"]), "");
 }
+
+/// A bundle with one commit on `start`: the files that `change` leaves in a
+/// clone, as the executor's sandbox makes it.
+fn work_bundle(
+    tmp: &std::path::Path,
+    start: &str,
+    change: impl Fn(&std::path::Path),
+) -> std::path::PathBuf {
+    let clone = tmp.join("clone");
+    let (from, to) = (tmp.join("repo"), clone.to_string_lossy().into_owned());
+    git(&from, &["worktree", "add", "-q", "--detach", &to, start]);
+    change(&clone);
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-q", "--allow-empty", "-m", "work"]);
+    git(&clone, &["update-ref", WORK_BRANCH, "HEAD"]);
+    let bundle = tmp.join("work.bundle");
+    let (file, range) = (bundle.to_string_lossy(), format!("{start}..{WORK_BRANCH}"));
+    git(&clone, &["bundle", "create", "-q", &file, &range]);
+    git(&from, &["update-ref", "-d", WORK_BRANCH]);
+    git(&from, &["worktree", "remove", "--force", &to]);
+    bundle
+}
+
+#[test]
+fn work_from_a_sandbox_is_taken_as_if_it_was_done_here() {
+    let (tmp, repo, dir, _) = repo();
+    let branch = "factory/m54";
+    let worktree = tmp.path().join("run");
+    std::fs::write(worktree.join("gone.txt"), "x\n").expect("write");
+    git(&worktree, &["add", "-A"]);
+    git(&worktree, &["commit", "-q", "-m", "one more"]);
+    let tree = StepTree::open(&repo, &worktree, &dir).expect("opens");
+    let start = tree.begin(branch).expect("begins");
+    let bundle = work_bundle(tmp.path(), &start, |clone| {
+        std::fs::remove_file(clone.join("gone.txt")).expect("remove");
+        std::fs::create_dir(clone.join("new")).expect("mkdir");
+        std::fs::write(clone.join("new/a.txt"), "a\n").expect("write");
+        std::os::unix::fs::symlink("/etc/passwd", clone.join("link")).expect("symlink");
+    });
+    tree.take(&bundle, &start).expect("taken");
+    assert_eq!(rev_parse(&worktree, "HEAD"), start, "nothing is committed");
+    assert!(!worktree.join("gone.txt").exists());
+    let link = std::fs::read_link(worktree.join("link")).expect("a link");
+    assert_eq!(link, std::path::Path::new("/etc/passwd"));
+    let commit = tree.commit(branch, &start, "feat: it").expect("commits");
+    let mut changed = tree.changed_files(&start).expect("the files");
+    changed.sort();
+    assert_eq!(changed, ["gone.txt", "link", "new/a.txt"]);
+    assert_eq!(rev_parse(&worktree, "HEAD^"), start);
+    assert_eq!(rev_parse(&worktree, "HEAD"), commit);
+    assert_eq!(porcelain(&worktree), "");
+    let refs = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .expect("git runs");
+    let refs = String::from_utf8_lossy(&refs.stdout).into_owned();
+    assert!(
+        !refs.contains("factory-out") && !refs.contains("refs/factory"),
+        "{refs}"
+    );
+}
+
+#[test]
+fn a_repository_in_the_work_is_refused() {
+    let (tmp, repo, dir, _) = repo();
+    let branch = "factory/m54";
+    let worktree = tmp.path().join("run");
+    let tree = StepTree::open(&repo, &worktree, &dir).expect("opens");
+    let start = tree.begin(branch).expect("begins");
+    let bundle = work_bundle(tmp.path(), &start, |clone| {
+        let inner = clone.join("inner");
+        std::fs::create_dir(&inner).expect("mkdir");
+        git(&inner, &["init", "-q"]);
+        git(&inner, &["config", "user.name", "x"]);
+        git(&inner, &["config", "user.email", "x@example.invalid"]);
+        git(&inner, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    });
+    let said = tree.take(&bundle, &start).expect_err("refused");
+    assert!(said.starts_with("inner is a git repository"), "{said}");
+    assert_eq!(porcelain(&worktree), "");
+}
+
+/// Objects that git would not make, but a program can.
+#[test]
+fn work_that_would_write_into_the_git_directory_is_refused() {
+    let (tmp, repo, dir, _) = repo();
+    let branch = "factory/m54";
+    let worktree = tmp.path().join("run");
+    let tree = StepTree::open(&repo, &worktree, &dir).expect("opens");
+    let start = tree.begin(branch).expect("begins");
+    let link = std::fs::read(worktree.join(".git")).expect("the link");
+    let script = "set -e
+        blob=$(echo evil | git hash-object -w --stdin)
+        tree=$(printf \"100644 .git\\0$(echo $blob | sed 's/../\\\\x&/g')\" |
+            git hash-object -w -t tree --literally --stdin)
+        git update-ref $2 $(git commit-tree $tree -p $1 -m evil)
+        git bundle create -q $3 $1..$2
+        git update-ref -d $2";
+    let bundle = tmp.path().join("evil.bundle");
+    // Git fetches no object that the repository has already.
+    let clone = tmp.path().join("clone");
+    let to = clone.to_string_lossy();
+    git(tmp.path(), &["clone", "-q", "repo", &to]);
+    git(&clone, &["config", "user.name", "x"]);
+    git(&clone, &["config", "user.email", "x@example.invalid"]);
+    let out = std::process::Command::new("bash")
+        .current_dir(&clone)
+        .args(["-c", script, "bash", &start, WORK_BRANCH])
+        .arg(&bundle)
+        .output()
+        .expect("bash runs");
+    assert!(out.status.success(), "{out:?}");
+    let said = tree.take(&bundle, &start).expect_err("refused");
+    assert!(said.contains("hasDotgit"), "{said}");
+    assert_eq!(std::fs::read(worktree.join(".git")).expect("still"), link);
+}
