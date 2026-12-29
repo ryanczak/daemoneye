@@ -540,6 +540,12 @@ async fn an_executor_keeps_its_sandbox_from_phase_to_phase() {
     assert_eq!(fx.checks.taken(), 0);
 }
 
+/// What a place that never comes free would keep waiting for ever.
+async fn soon<T>(place: impl Future<Output = T>) -> T {
+    let place = tokio::time::timeout(Duration::from_secs(20), place);
+    place.await.expect("it waits for ever")
+}
+
 #[tokio::test]
 async fn an_executor_that_rests_gives_way() {
     let (_guard, _home) = crate::test_home();
@@ -548,14 +554,14 @@ async fn an_executor_that_rests_gives_way() {
     assert!(fx.waits("r1").await, "a step works in it");
     fx.checks.executor_rests("r1");
     // Its own run's checks, which would wait for ever.
-    let checks = fx.take("r1", 0).await.expect("its place");
+    let checks = soon(fx.take("r1", 0)).await.expect("its place");
     assert_eq!(fx.fake.sandboxes(), [checks.name()]);
     fx.checks.release_checks("r1").await;
 
     // Another run's executor.
     fx.executor("r1", "m:1").await.expect("a new one");
     fx.checks.executor_rests("r1");
-    let other = fx.executor("r2", "m:1").await.expect("its place");
+    let other = soon(fx.executor("r2", "m:1")).await.expect("its place");
     assert_eq!(fx.fake.sandboxes(), [other.name()]);
     assert_eq!(fx.checks.taken(), 1);
 }
@@ -569,7 +575,7 @@ async fn memory_makes_an_executor_that_rests_give_way() {
     let fx = fixture(config);
     fx.executor("r1", "m:1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
-    let checks = fx.take("r1", 0).await.expect("its memory");
+    let checks = soon(fx.take("r1", 0)).await.expect("its memory");
     assert_eq!(fx.fake.sandboxes(), [checks.name()]);
 }
 
