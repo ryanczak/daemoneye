@@ -439,7 +439,7 @@ pub static TABLE: [Row; 24] = [
         aliases: &[],
         args: "[action] [args]",
         group: Group::Runs,
-        summary: "factory: status, answer a park, stop, start",
+        summary: "factory: status, answer a park, stop, start, check",
         see: Some("/runs"),
         forms: &[
             ("/factory [run]", "the factory runs, or one run's summary"),
@@ -451,6 +451,10 @@ pub static TABLE: [Row; 24] = [
             (
                 "/factory start <repo> <milestone>",
                 "start a factory run in a repo",
+            ),
+            (
+                "/factory check [repo]",
+                "try each role's model with a small call",
             ),
         ],
         completions: NONE_COMPLETIONS,

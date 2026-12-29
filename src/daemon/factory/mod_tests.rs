@@ -223,6 +223,55 @@ async fn start_refuses_what_it_cannot_run() {
     );
 }
 
+/// Parks as [`ParkingRunner`] does; its reviewer's model answers or does not.
+struct ProbedRunner(Option<&'static str>, Mutex<u32>);
+
+#[async_trait]
+impl StepRunner for ProbedRunner {
+    async fn run(&self, s: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+        ParkingRunner::default().run(s, step, note).await
+    }
+
+    async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
+        assert!(repo.is_some_and(Path::is_absolute));
+        *self.1.lock().expect("probes") += 1;
+        let probe = |role: &str, error: Option<&str>| crate::ipc::FactoryKeyProbe {
+            role: role.into(),
+            model: "some-model".into(),
+            error: error.map(String::from),
+        };
+        vec![probe("architect", None), probe("reviewer", self.0)]
+    }
+}
+
+#[tokio::test]
+async fn a_start_needs_every_roles_model() {
+    let (_guard, _home) = crate::test_home();
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let bad = Arc::new(ProbedRunner(Some("401 no such key"), Mutex::new(0)));
+    let fx = fixture(1, Arc::clone(&bad) as _);
+    let refused = start_proven(&fx.state, &repo, "milestones/M2").await;
+    assert!(refused.expect_err("no README").contains("README"));
+    assert_eq!(*bad.1.lock().expect("probes"), 0, "the cheap checks first");
+
+    let refused = start_proven(&fx.state, &repo, "milestones/M1").await;
+    let refused = refused.expect_err("a bad key");
+    assert!(
+        refused.contains("reviewer (some-model): 401 no such key"),
+        "{refused}"
+    );
+    assert!(!refused.contains("architect"), "{refused}");
+    assert!(!fx.root.path().join("factory").exists(), "no ledger");
+    let runs = std::fs::read_dir(fx._workspace.path()).expect("workspace");
+    assert_eq!(runs.count(), 0, "no worktree");
+
+    let fx = fixture(1, Arc::new(ProbedRunner(None, Mutex::new(0))));
+    let started = start_proven(&fx.state, &repo, "milestones/M1").await;
+    assert!(matches!(started, Ok(StartOutcome::Running(_))));
+    fx.state.factory.stop_all();
+}
+
 #[tokio::test]
 async fn a_second_run_on_the_same_repo_is_refused() {
     let (_guard, _home) = crate::test_home();

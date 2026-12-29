@@ -183,6 +183,7 @@ where
             top::handle_top_state(tx, state, config).await?;
         }
         Request::FactoryStart { .. }
+        | Request::FactoryCheck { .. }
         | Request::FactoryStatus { .. }
         | Request::FactoryAnswer { .. }
         | Request::FactoryStop { .. } => {

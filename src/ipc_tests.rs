@@ -1709,6 +1709,24 @@ fn factory_requests_round_trip() {
         other => panic!("wrong variant: {other:?}"),
     }
 
+    let check: Request = serde_json::from_str(r#"{"FactoryCheck":{}}"#).expect("no repo");
+    assert!(matches!(
+        roundtrip_req(&check),
+        Request::FactoryCheck { repo: None }
+    ));
+    let probe = crate::ipc::FactoryKeyProbe {
+        role: "reviewer".to_string(),
+        model: "openai".to_string(),
+        error: Some("401".to_string()),
+    };
+    let keys = Response::FactoryKeys {
+        probes: vec![probe.clone()],
+    };
+    match roundtrip_resp(&keys) {
+        Response::FactoryKeys { probes } => assert_eq!(probes, [probe]),
+        other => panic!("wrong variant: {other:?}"),
+    }
+
     let done = Response::FactoryDone {
         message: "run stopped".to_string(),
     };

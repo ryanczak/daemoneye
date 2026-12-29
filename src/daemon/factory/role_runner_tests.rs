@@ -24,6 +24,8 @@ mod escalation;
 mod executor;
 #[path = "role_runner/gates_tests.rs"]
 mod gates;
+#[path = "role_runner/probe_tests.rs"]
+mod keys;
 
 /// What the model was sent: the brief and the tools it could call.
 type Seen = (String, Vec<String>);

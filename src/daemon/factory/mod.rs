@@ -101,6 +101,11 @@ impl FactoryRuns {
         &self.root
     }
 
+    /// Tries each role's model. See [`StepRunner::probe`].
+    pub async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
+        self.runner.probe(repo).await
+    }
+
     /// Whether a run id is live.
     pub fn is_live(&self, run: &str) -> bool {
         self.live.lock().unwrap_or_log().contains_key(run)
@@ -189,13 +194,30 @@ impl FactoryRuns {
     }
 }
 
-/// Starts a run for `milestone` in `repo`. Each refusal writes nothing.
-pub fn start(
+/// [`start`], once each role's model has answered a small call. The cheap
+/// refusals come first, and once more after the calls.
+pub async fn start_proven(
     state: &Arc<DaemonState>,
     repo: &Path,
     milestone: &str,
 ) -> Result<StartOutcome, String> {
-    let config = state.config.current();
+    startable(state, repo, milestone)?;
+    let probes = state.factory.probe(Some(repo)).await;
+    let failed: Vec<String> = probes
+        .iter()
+        .filter_map(|p| Some(format!("{} ({}): {}", p.role, p.model, p.error.as_ref()?)))
+        .collect();
+    if !failed.is_empty() {
+        return Err(format!(
+            "a role's model cannot be used, so no run was started: {}",
+            failed.join("; ")
+        ));
+    }
+    start(state, repo, milestone)
+}
+
+/// The repository's real path, when a run for `milestone` can start in it.
+fn startable(state: &Arc<DaemonState>, repo: &Path, milestone: &str) -> Result<PathBuf, String> {
     crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
     let relative = Path::new(milestone);
     if relative.is_absolute()
@@ -235,6 +257,19 @@ pub fn start(
             run.as_str()
         ));
     }
+    Ok(canonical)
+}
+
+/// Starts a run for `milestone` in `repo`. Each refusal writes nothing.
+pub fn start(
+    state: &Arc<DaemonState>,
+    repo: &Path,
+    milestone: &str,
+) -> Result<StartOutcome, String> {
+    let canonical = startable(state, repo, milestone)?;
+    let repo_text = canonical.to_string_lossy().into_owned();
+    let config = state.config.current();
+    let runs = &state.factory;
     let base = git_head(&canonical)?;
     let now = chrono::Utc::now();
     let suffix = uuid::Uuid::new_v4().simple().to_string()[..4].to_string();

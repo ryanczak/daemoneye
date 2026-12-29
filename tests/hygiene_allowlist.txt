@@ -132,11 +132,6 @@ file src/shell/registry.rs 863
 file src/config/sandbox.rs 981
 file src/daemon/executor/sbx_lifecycle.rs 818
 
-# M51 08a — the `approvals` row's wiring (the field, the gather arm and the
-# evaluate entry) pushes doctor.rs past its cap; the check itself lives in
-# doctor_approvals.rs. A later split of doctor.rs's checks removes the line.
-file src/cli/doctor.rs 807
-
 # M52 phase-08a — the three role tools add one arm each to the exhaustive
 # ArtifactCall match (list, write, delete).
 fn src/daemon/executor/dispatch_artifacts.rs dispatch 158

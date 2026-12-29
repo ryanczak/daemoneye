@@ -6,8 +6,8 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
-use super::{answer_word, render_runs, resolve_repo};
-use crate::ipc::FactoryRunSummary;
+use super::{answer_word, render_keys, render_runs, resolve_repo};
+use crate::ipc::{FactoryKeyProbe, FactoryRunSummary};
 
 fn run(state_word: &str) -> FactoryRunSummary {
     FactoryRunSummary {
@@ -142,4 +142,25 @@ fn the_cwd_argument_is_what_resolve_repo_joins() {
         resolve_repo(cwd, "./r").expect("dot path resolves"),
         repo.canonicalize().expect("canonical"),
     );
+}
+
+#[test]
+fn render_keys_has_a_line_for_each_role() {
+    let probe = |role: &str, model: &str, error: Option<&str>| FactoryKeyProbe {
+        role: role.to_string(),
+        model: model.to_string(),
+        error: error.map(str::to_string),
+    };
+    let text = render_keys(&[
+        probe("architect", "opus", None),
+        probe("reviewer", "", Some("no\u{1b}[31m key")),
+    ]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines[0], "ok    architect  opus");
+    assert!(
+        lines[1].starts_with("FAIL  reviewer   no model: no"),
+        "{text}"
+    );
+    assert!(!text.contains('\u{1b}'), "{text}");
 }

@@ -1,10 +1,8 @@
 //! The factory control requests' daemon side (M54 06b): `FactoryStart`,
-//! `FactoryStatus`, `FactoryAnswer` and `FactoryStop`, each answered with
-//! one response through the registry's `start` and the control functions.
+//! `FactoryCheck`, `FactoryStatus`, `FactoryAnswer` and `FactoryStop`, each
+//! answered with one response through the registry and the control functions.
 
 use std::sync::Arc;
-
-use anyhow::Result;
 
 use crate::daemon::factory::StartOutcome;
 use crate::daemon::factory::control;
@@ -14,18 +12,18 @@ use crate::factory::ledger::AnswerKind;
 use crate::ipc::{Request, Response};
 use std::path::Path;
 
-/// Answers the four factory control requests. Every refusal is
+/// Answers the factory control requests. Every refusal is
 /// `Response::Error(String)`.
 pub(super) async fn handle_factory<W>(
     tx: &mut W,
     state: &Arc<DaemonState>,
     request: &Request,
-) -> Result<()>
+) -> anyhow::Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     let response = match request {
-        Request::FactoryStart { repo, milestone } => start_response(state, repo, milestone),
+        Request::FactoryStart { repo, milestone } => start_response(state, repo, milestone).await,
         Request::FactoryStatus { run } => match control::status(state, run.as_deref()) {
             Ok(runs) => Response::FactoryRuns { runs },
             Err(e) => Response::Error(e),
@@ -46,20 +44,35 @@ where
             Ok(message) => Response::FactoryDone { message },
             Err(e) => Response::Error(e),
         },
+        Request::FactoryCheck { repo } => match repo.as_deref().map(absolute).transpose() {
+            Ok(repo) => Response::FactoryKeys {
+                probes: state.factory.probe(repo).await,
+            },
+            Err(e) => Response::Error(e),
+        },
         _ => Response::Error("not a factory request".to_string()),
     };
     send_response_split(tx, response).await?;
     Ok(())
 }
 
-fn start_response(state: &Arc<DaemonState>, repo: &str, milestone: &str) -> Response {
+/// The client's repository path; a relative one would be the daemon's.
+fn absolute(repo: &str) -> Result<&Path, String> {
     let path = Path::new(repo);
-    if !path.is_absolute() {
-        return Response::Error(format!(
-            "repo {repo:?} must be an absolute path; resolve it against the working directory"
-        ));
+    if path.is_absolute() {
+        return Ok(path);
     }
-    match crate::daemon::factory::start(state, path, milestone) {
+    Err(format!(
+        "repo {repo:?} must be an absolute path; resolve it against the working directory"
+    ))
+}
+
+async fn start_response(state: &Arc<DaemonState>, repo: &str, milestone: &str) -> Response {
+    let path = match absolute(repo) {
+        Ok(path) => path,
+        Err(e) => return Response::Error(e),
+    };
+    match crate::daemon::factory::start_proven(state, path, milestone).await {
         Ok(StartOutcome::Running(run)) => Response::FactoryStarted {
             run: run.as_str().to_string(),
             queued: false,

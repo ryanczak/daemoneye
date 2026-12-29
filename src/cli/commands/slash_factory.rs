@@ -16,6 +16,8 @@ pub(crate) enum FactoryAction {
     },
     /// `/factory stop <run>`.
     Stop(String),
+    /// `/factory check [repo]`.
+    Check(Option<String>),
     /// `/factory start <repo> <milestone>`.
     Start { repo: String, milestone: String },
 }
@@ -29,6 +31,9 @@ pub(crate) fn factory_action(rest: &str) -> Option<FactoryAction> {
     };
     match head {
         "" => Some(FactoryAction::Status(None)),
+        "check" => Some(FactoryAction::Check(
+            (!tail.is_empty()).then(|| tail.to_string()),
+        )),
         "answer" => {
             let (run, tail) = tail.split_once(char::is_whitespace)?;
             let (run, tail) = (run.trim(), tail.trim());
@@ -98,35 +103,49 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
             }
         }
         FactoryAction::Stop(run) => Request::FactoryStop { run },
-        FactoryAction::Start { repo, milestone } => {
-            let cwd = match std::env::current_dir() {
-                Ok(cwd) => cwd,
-                Err(e) => {
-                    note(ctx.renderer, &format!("✗ the current directory: {e}"));
-                    return;
-                }
-            };
-            match crate::cli::commands::factory_run::resolve_repo(&cwd, &repo) {
-                Ok(path) => Request::FactoryStart {
-                    repo: path.to_string_lossy().into_owned(),
-                    milestone,
-                },
-                Err(e) => {
-                    note(ctx.renderer, &format!("✗ {e}"));
-                    return;
-                }
+        FactoryAction::Check(None) => Request::FactoryCheck { repo: None },
+        FactoryAction::Check(Some(repo)) => match absolute(&repo) {
+            Ok(repo) => Request::FactoryCheck { repo: Some(repo) },
+            Err(e) => {
+                note(ctx.renderer, &format!("✗ {e}"));
+                return;
             }
-        }
+        },
+        FactoryAction::Start { repo, milestone } => match absolute(&repo) {
+            Ok(repo) => Request::FactoryStart { repo, milestone },
+            Err(e) => {
+                note(ctx.renderer, &format!("✗ {e}"));
+                return;
+            }
+        },
     };
+    if matches!(
+        request,
+        Request::FactoryStart { .. } | Request::FactoryCheck { .. }
+    ) {
+        note(ctx.renderer, "trying each role's model…");
+    }
     match request_once(request).await {
         Ok(Response::FactoryRuns { runs }) => {
             let body = crate::cli::commands::factory_run::render_runs(&runs);
             let body: Vec<String> = body.lines().map(str::to_string).collect();
             let _ = ctx.renderer.commit_panel("factory", &body, false);
         }
+        Ok(Response::FactoryKeys { probes }) => {
+            let body = crate::cli::commands::factory_run::render_keys(&probes);
+            let body: Vec<String> = body.lines().map(str::to_string).collect();
+            let _ = ctx.renderer.commit_panel("factory check", &body, false);
+        }
         Ok(reply) => note(ctx.renderer, &factory_reply_line(reply)),
         Err(e) => note(ctx.renderer, &format!("✗ {e}")),
     }
+}
+
+/// The repository a person named, as the daemon needs it.
+fn absolute(repo: &str) -> Result<String, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("the current directory: {e}"))?;
+    let path = crate::cli::commands::factory_run::resolve_repo(&cwd, repo)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// The note line for a `/factory` reply other than the runs panel: what
@@ -192,6 +211,15 @@ mod tests {
         assert_eq!(
             factory_action("stop r1"),
             Some(FactoryAction::Stop("r1".to_string()))
+        );
+        assert_eq!(
+            factory_action("check"),
+            Some(FactoryAction::Check(None)),
+            "not a run of that name"
+        );
+        assert_eq!(
+            factory_action("check /repo"),
+            Some(FactoryAction::Check(Some("/repo".to_string())))
         );
         assert_eq!(
             factory_action("start /repo milestones/M2-chat"),

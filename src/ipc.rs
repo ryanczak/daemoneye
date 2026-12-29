@@ -247,6 +247,14 @@ pub enum Request {
     /// resolves `repo` to an absolute path; a relative path is refused.
     /// Answered with `Response::FactoryStarted`, or `Response::Error`.
     FactoryStart { repo: String, milestone: String },
+    /// Try each factory role's model with one small call (M54 09). `repo`, an
+    /// absolute path, is the repository whose `rexymcp.toml` names the
+    /// executor's model when the configuration does not. Answered with
+    /// `Response::FactoryKeys`.
+    FactoryCheck {
+        #[serde(default)]
+        repo: Option<String>,
+    },
     /// Where the factory runs stand (M54 06b). With `run`, only that run;
     /// an unknown run is refused. Answered with `Response::FactoryRuns`.
     FactoryStatus {
@@ -539,6 +547,9 @@ pub enum Response {
     /// The factory runs (response to `Request::FactoryStatus`, M54 06b),
     /// newest first.
     FactoryRuns { runs: Vec<FactoryRunSummary> },
+    /// Whether each factory role's model answers (response to
+    /// `Request::FactoryCheck`, M54 09).
+    FactoryKeys { probes: Vec<FactoryKeyProbe> },
     /// A factory control completed (response to `Request::FactoryAnswer`
     /// and `Request::FactoryStop`, M54 06b): one sentence naming what
     /// happened.

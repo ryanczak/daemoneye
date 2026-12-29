@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::ipc::FactoryRunSummary;
+use crate::ipc::{FactoryKeyProbe, FactoryRunSummary};
 
 /// The runs, one block per run, in the order given (the daemon sends newest
 /// first). Every piece of outside text goes through `mask_sensitive` then
@@ -47,6 +47,21 @@ pub(crate) fn render_runs(runs: &[FactoryRunSummary]) -> String {
         }
     }
     out
+}
+
+/// One line for each role: whether its model answered, and if not, why.
+pub(crate) fn render_keys(probes: &[FactoryKeyProbe]) -> String {
+    let line = |p: &FactoryKeyProbe| {
+        let model = match p.model.as_str() {
+            "" => "no model".to_string(),
+            model => safe(model),
+        };
+        match &p.error {
+            None => format!("ok    {:<9}  {model}\n", p.role),
+            Some(e) => format!("FAIL  {:<9}  {model}: {}\n", p.role, safe(e)),
+        }
+    };
+    probes.iter().map(line).collect()
 }
 
 /// Outside text a model may have written: masked, then escape-stripped.

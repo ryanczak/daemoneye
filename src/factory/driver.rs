@@ -41,6 +41,12 @@ pub trait StepRunner {
         None
     }
 
+    /// Tries each role's model with one small call, before a run starts. The
+    /// executor's can be named by the repository.
+    async fn probe(&self, _repo: Option<&std::path::Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
+        Vec::new()
+    }
+
     /// Whether a person has stopped the run: a step that only waits for
     /// something then gives up. A step at work goes on to its end.
     fn stopping(&self, _run: &str, _yes: bool) {}

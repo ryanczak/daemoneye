@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
-use super::factory_run::{answer_word, render_runs, resolve_repo};
+use super::factory_run::{answer_word, render_keys, render_runs, resolve_repo};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
 use crate::config::{
     RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, resolve_factory_repo,
@@ -38,6 +38,12 @@ pub enum FactoryCommands {
         repo: String,
         /// The milestone to drive, e.g. `milestones/M2-chat`
         milestone: String,
+    },
+    /// Try each role's model with one small call, as a start does.
+    Check {
+        /// The repository whose `rexymcp.toml` names the executor's model,
+        /// when `[factory.roles] executor_model` does not
+        repo: Option<String>,
     },
     /// Show where the factory runs stand; with `run`, only that run.
     Status {
@@ -72,6 +78,7 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
     match cmd {
         FactoryCommands::Init { repo, preset, yes } => run_init(&repo, preset.as_deref(), yes),
         FactoryCommands::Start { repo, milestone } => run_start(&repo, &milestone).await,
+        FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
         FactoryCommands::Answer {
             run,
@@ -133,6 +140,29 @@ async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
         },
     )
     .await
+}
+
+/// `daemoneye factory check [repo]`. It exits with 1 when a role fails.
+async fn run_check(repo: Option<&str>) -> anyhow::Result<()> {
+    let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("cwd: {e}"))?;
+    let repo = repo.map(|repo| resolve_repo(&cwd, repo)).transpose();
+    let repo = repo.map_err(|m| anyhow::anyhow!("{m}"))?;
+    let mut failed = false;
+    let request = Request::FactoryCheck {
+        repo: repo.map(|repo| repo.to_string_lossy().into_owned()),
+    };
+    factory_request("check", request, |response| match response {
+        Response::FactoryKeys { probes } => {
+            failed = probes.iter().any(|p| p.error.is_some());
+            Some(render_keys(&probes))
+        }
+        _ => None,
+    })
+    .await?;
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// `daemoneye factory status [run]`.

@@ -48,7 +48,7 @@ use crate::mcp::{McpCallOutcome, McpConnection};
 /// Where rexyMCP keeps its log, in the worktree it works in.
 pub(super) const REXY_DIR: &str = ".rexymcp";
 /// The executor's name on a cost record.
-const EXECUTOR: &str = "factory-executor";
+pub(super) const EXECUTOR: &str = "factory-executor";
 /// How long rexyMCP may take to start and to list its tools.
 const CONNECT_SECS: u64 = 60;
 /// How long one call may take. A poll waits about 15 seconds at rexyMCP.
@@ -470,7 +470,7 @@ impl RoleRunner {
 }
 
 /// The model entry the executor runs on, or `None` when the config names none.
-fn executor_model(config: &Config) -> Result<Option<ModelEntry>, String> {
+pub(super) fn executor_model(config: &Config) -> Result<Option<ModelEntry>, String> {
     let Some(name) = &config.factory.roles.executor_model else {
         return Ok(None);
     };
@@ -772,7 +772,7 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// The program `name` on the `PATH` of `env`.
-fn find_program(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
+pub(super) fn find_program(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
     let (_, path) = env.iter().find(|(key, _)| key == "PATH")?;
     std::env::split_paths(path)
         .map(|dir| dir.join(name))

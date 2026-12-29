@@ -557,6 +557,7 @@ impl Response {
             Response::Notice { .. } => "Notice",
             Response::FactoryStarted { .. } => "FactoryStarted",
             Response::FactoryRuns { .. } => "FactoryRuns",
+            Response::FactoryKeys { .. } => "FactoryKeys",
             Response::FactoryDone { .. } => "FactoryDone",
         }
     }
@@ -783,4 +784,15 @@ pub struct FactoryRunSummary {
     /// The open park's detail.
     #[serde(default)]
     pub park_detail: Option<String>,
+}
+
+/// Whether one factory role's model answers (M54 09).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactoryKeyProbe {
+    /// `architect`, `reviewer` or `executor`.
+    pub role: String,
+    /// The `[models]` name, empty when the role has none.
+    pub model: String,
+    /// What is wrong, masked. `None` when the model answered.
+    pub error: Option<String>,
 }

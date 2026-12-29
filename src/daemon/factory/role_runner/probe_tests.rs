@@ -1,0 +1,204 @@
+//! The keys' tests: a model double for each role's call; no provider is called.
+
+use super::*;
+use crate::daemon::factory::role_runner::probe::roles_present;
+
+/// What a model does with its one call.
+#[derive(Clone, Copy, Debug)]
+enum Does {
+    Answers,
+    Refuses(&'static str),
+    BreaksOff,
+    EndsInError,
+    Hangs,
+}
+
+struct KeyClient(Does, Arc<Script>);
+
+#[async_trait]
+impl AiClient for KeyClient {
+    async fn chat(
+        &self,
+        system: &str,
+        messages: Vec<Message>,
+        tx: UnboundedSender<AiEvent>,
+        use_tools: bool,
+        tools: ToolSelection,
+    ) -> anyhow::Result<()> {
+        assert!(use_tools, "a role's calls have tools");
+        match self.0 {
+            Does::Answers => {
+                self.1.replies.lock().expect("replies").push(vec![]);
+                let same = ScriptedClient(Arc::clone(&self.1));
+                return same.chat(system, messages, tx, use_tools, tools).await;
+            }
+            Does::Refuses(why) => anyhow::bail!("{why}"),
+            Does::BreaksOff => tx.send(AiEvent::Token("rea".into())).expect("heard"),
+            Does::EndsInError => tx.send(AiEvent::Error("overloaded".into())).expect("heard"),
+            Does::Hangs => std::future::pending().await,
+        }
+        Ok(())
+    }
+}
+
+/// A fixture whose agents' model does `agents`, and the executor's `glm`.
+fn keys_fixture(agents: Does, glm: Does) -> Fixture {
+    let mut fx = fixture(vec![]);
+    let script = Arc::clone(&fx.script);
+    fx.runner.make_client = Arc::new(move |entry| {
+        let does = if entry.model == "m" { agents } else { glm };
+        Box::new(KeyClient(does, Arc::clone(&script)))
+    });
+    fx
+}
+
+fn reconfigure(fx: &mut Fixture, change: impl FnOnce(&mut Config)) {
+    let mut config = (*fx.runner.config.current()).clone();
+    change(&mut config);
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+}
+
+/// Each role's error, in the order of the roles.
+async fn errors(fx: &Fixture) -> Vec<Option<String>> {
+    let probes = fx.runner.probe(Some(&fx.repo)).await;
+    let roles: Vec<_> = probes.iter().map(|p| p.role.as_str()).collect();
+    assert_eq!(roles, ["architect", "reviewer", "executor"]);
+    probes.into_iter().map(|p| p.error).collect()
+}
+
+#[tokio::test]
+async fn each_role_is_tried_once_with_a_tool_and_its_cost_counts() {
+    let (_guard, _home) = crate::test_home();
+    let fx = keys_fixture(Does::Answers, Does::Answers);
+    assert_eq!(errors(&fx).await, [None, None, None]);
+    let seen = fx.script.seen.lock().expect("seen").clone();
+    assert_eq!(seen.len(), 3);
+    for (_, tools) in seen {
+        assert_eq!(tools, ["submit_phase_doc"]);
+    }
+    let spent = fx.runner.spend.spent_today();
+    assert!((spent - 3.0).abs() < 1e-9, "one dollar a call: {spent}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_does_not_end_well_is_a_failure() {
+    let (_guard, _home) = crate::test_home();
+    for (does, why) in [
+        (Does::Refuses("401 invalid x-api-key"), "401 invalid"),
+        (Does::BreaksOff, "broke off"),
+        (Does::EndsInError, "overloaded"),
+        (Does::Hangs, "no answer in 120 s"),
+    ] {
+        let fx = keys_fixture(does, Does::Answers);
+        let limit = std::time::Duration::from_secs(3600);
+        let found = tokio::time::timeout(limit, errors(&fx)).await;
+        let found = found.expect("a call has a limit");
+        for error in &found[..2] {
+            let error = error.as_deref().unwrap_or_default();
+            assert!(error.contains(why), "{does:?}: {error}");
+        }
+        assert_eq!(found[2], None, "the executor's model is another");
+    }
+}
+
+#[tokio::test]
+async fn an_error_does_not_show_the_key() {
+    let (_guard, _home) = crate::test_home();
+    let quoted = "bad key plain-word-key, and sk-ant-REDACTED";
+    let mut fx = keys_fixture(Does::Refuses(quoted), Does::Answers);
+    reconfigure(&mut fx, |config| {
+        let entry = config.models.get_mut("opus").expect("the model");
+        entry.api_key = Some(crate::config::Secret::literal("plain-word-key"));
+    });
+    let error = errors(&fx).await[0].clone().expect("refused");
+    assert!(error.contains("bad key"), "{error}");
+    assert!(!error.contains("plain-word-key"), "{error}");
+    assert!(!error.contains("sk-ant-api03"), "{error}");
+}
+
+#[tokio::test]
+async fn what_a_role_lacks_needs_no_call() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Answers);
+    reconfigure(&mut fx, |config| {
+        config.models.remove("opus");
+        config.factory.roles.executor_model = Some("gone".into());
+    });
+    let found = errors(&fx).await;
+    let text = |i: usize| found[i].clone().unwrap_or_default();
+    assert!(text(0).contains("there is no [models.opus]"), "{found:?}");
+    assert!(text(2).contains("gone"), "{found:?}");
+    fx.runner.base_env = vec![("PATH".into(), "/nowhere".into())];
+    let found = errors(&fx).await;
+    assert!(
+        found[2].as_deref().is_some_and(|e| e.contains("PATH")),
+        "{found:?}"
+    );
+    assert!(fx.script.seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
+async fn past_the_spend_cap_no_model_is_called() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Answers);
+    reconfigure(&mut fx, |config| config.budget.max_cost_per_day = 1.0);
+    assert_eq!(errors(&fx).await, [None, None, None], "nothing spent yet");
+    let found = errors(&fx).await;
+    assert!(found.iter().all(Option::is_some), "{found:?}");
+    assert_eq!(fx.script.seen.lock().expect("seen").len(), 3);
+}
+
+#[tokio::test]
+async fn the_repositorys_own_executor_is_tried_and_gets_no_other_key() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Answers);
+    reconfigure(&mut fx, |config| config.factory.roles.executor_model = None);
+    let found = errors(&fx).await;
+    assert!(
+        found[2]
+            .as_deref()
+            .is_some_and(|e| e.contains("rexymcp.toml")),
+        "{found:?}"
+    );
+    let tried = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&tried);
+    let script = Arc::clone(&fx.script);
+    fx.runner.make_client = Arc::new(move |entry| {
+        if entry.model == "own" {
+            let at = (entry.effective_base_url(), entry.resolve_api_key());
+            sink.lock().expect("tried").push(at);
+        }
+        Box::new(KeyClient(Does::Answers, Arc::clone(&script)))
+    });
+    let own = "[executor]\nprovider = \"openai\"\nmodel = \"own\"\n\
+         base_url = \"http://localhost:7/v1\"\n";
+    put(&fx.repo, "rexymcp.toml", own);
+    assert_eq!(errors(&fx).await[2], None);
+    put(
+        &fx.repo,
+        "rexymcp.toml",
+        &format!("{own}api_key = \"theirs\"\n"),
+    );
+    assert_eq!(errors(&fx).await[2], None);
+    let at = "http://localhost:7/v1".to_string();
+    assert_eq!(
+        *tried.lock().expect("tried"),
+        [
+            (at.clone(), "local".to_string()),
+            (at, "theirs".to_string())
+        ],
+        "a missing key is never the person's OpenAI key"
+    );
+}
+
+#[test]
+fn doctor_reads_what_is_there() {
+    let (_guard, _home) = crate::test_home();
+    let config: Config = toml::from_str("[factory.roles]\nexecutor_model = \"glm\"\n").expect("ok");
+    let found = roles_present(&config, false);
+    let names: Vec<_> = found.iter().map(|(role, _)| role.as_str()).collect();
+    assert_eq!(names, ["architect", "reviewer", "executor"]);
+    assert!(found.iter().all(|(_, model)| model.is_err()), "{found:?}");
+    let own = roles_present(&Config::default(), true);
+    assert!(own[2].1.as_ref().is_ok_and(|m| m.contains("rexymcp.toml")));
+}

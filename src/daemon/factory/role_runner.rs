@@ -39,10 +39,12 @@ use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
+use crate::ipc::FactoryKeyProbe;
 
 mod dispatch;
 mod escalate;
 mod gates;
+pub mod probe;
 mod review;
 
 pub use dispatch::{ConnectExecutor, ExecutorLink, LinkError};
@@ -340,24 +342,8 @@ impl RoleRunner {
         })
     }
 
-    /// The agent `name` and its own model. Nothing stands in for a model that
-    /// is not there: a run must not go on with another one.
     fn agent(&self, config: &Config, name: &str) -> Result<(AgentConfig, ModelEntry), String> {
-        let agent =
-            (self.load_agent)(name).map_err(|e| format!("cannot load the agent {name}: {e}"))?;
-        let model = agent
-            .model
-            .as_deref()
-            .ok_or_else(|| format!("the agent {name} names no model"))?;
-        let entry = config.models.get(model).ok_or_else(|| {
-            format!("the agent {name} uses the model {model}, but there is no [models.{model}]")
-        })?;
-        if entry.resolve_api_key().trim().is_empty() {
-            return Err(format!(
-                "[models.{model}], which the agent {name} uses, has no API key"
-            ));
-        }
-        Ok((agent, entry.clone()))
+        probe::agent_model(config, self.load_agent.as_ref(), name)
     }
 }
 
@@ -382,6 +368,10 @@ impl StepRunner for RoleRunner {
             StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
             StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
         }
+    }
+
+    async fn probe(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
+        self.probe_roles(repo).await
     }
 
     fn stopping(&self, run: &str, yes: bool) {

@@ -19,6 +19,10 @@ mod doctor_config;
 mod doctor_daemon;
 #[path = "doctor_diagnose.rs"]
 mod doctor_diagnose;
+#[path = "doctor_factory.rs"]
+mod doctor_factory;
+#[path = "doctor_glyphs.rs"]
+mod doctor_glyphs;
 #[path = "doctor_secrets.rs"]
 mod doctor_secrets;
 #[path = "doctor_skills.rs"]
@@ -27,6 +31,8 @@ use doctor_approvals::approvals_check;
 use doctor_config::{binary_present, config_check};
 use doctor_daemon::{daemon_check, daemon_status};
 use doctor_diagnose::diagnose_check;
+use doctor_factory::{FactoryForCheck, factory_check};
+use doctor_glyphs::{glyph_report_line, glyphs_check};
 use doctor_secrets::secrets_check;
 use doctor_skills::{SkillsForCheck, skills_check};
 
@@ -158,6 +164,8 @@ pub struct DoctorInputs {
     pub skills_enabled: bool,
     /// The `[approvals]` section, for the `approvals` row (M51 08a).
     pub approvals: crate::config::ApprovalsConfig,
+    /// The factory's roles, for the `factory` row (M54 09).
+    pub factory: FactoryForCheck,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -207,6 +215,7 @@ impl Default for DoctorInputs {
             skills: None,
             skills_enabled: true,
             approvals: crate::config::ApprovalsConfig::default(),
+            factory: FactoryForCheck::default(),
         }
     }
 }
@@ -238,14 +247,8 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         glyphs_check(inputs),
         sudo_scripts_check(inputs),
         approvals_check(&inputs.approvals),
+        factory_check(&inputs.factory),
     ]
-}
-
-/// The dialect the status bar speaks and a one-line sample of its glyphs, so
-/// the user sees what their terminal does with the set before they rely on
-/// it. Always an `Ok` row: a dialect choice is a preference, not a problem.
-fn glyphs_check(inputs: &DoctorInputs) -> Check {
-    Check::ok("status bar glyphs", inputs.glyphs.clone())
 }
 
 /// One doctor row over the installed root-owned sudo copies. The copy stays
@@ -289,32 +292,6 @@ pub fn sudo_scripts_check(inputs: &DoctorInputs) -> Check {
         "sudo scripts",
         format!("sudo copies differ from their source: {}", named.join(", ")),
         "re-run `daemoneye install-sudoers <name>` for each stale copy",
-    )
-}
-
-/// The dialect name and its glyph sample, `name · sample`, with the locale
-/// rule applied — the same set the chat bar would speak in this environment.
-fn glyph_report_line() -> String {
-    let utf8 = crate::cli::status_bar::locale_is_utf8(
-        std::env::var("LANG").ok().as_deref(),
-        std::env::var("LC_ALL").ok().as_deref(),
-        std::env::var("LC_CTYPE").ok().as_deref(),
-    );
-    let configured = crate::config::Config::load()
-        .ok()
-        .map_or(&crate::cli::status_glyphs::EMOJI, |cfg| {
-            cfg.chat.glyph_set()
-        });
-    let set = crate::cli::status_bar::glyph_set_for_locale(configured, utf8);
-    let forced = if utf8 {
-        String::new()
-    } else {
-        " (locale is not UTF-8 — ASCII forced)".to_string()
-    };
-    format!(
-        "{}{forced} · {}",
-        crate::cli::status_bar::glyph_set_name(set),
-        crate::cli::status_glyphs::glyph_sample(set)
     )
 }
 
@@ -588,6 +565,7 @@ pub async fn gather() -> DoctorInputs {
         mcp_servers,
         cfg_skills_enabled,
         cfg_approvals,
+        factory,
     ) = match check.into_config(&path) {
         Ok(cfg) => {
             doctor_config::add_workspace(&cfg, &mut config_errors, &mut config_warnings);
@@ -602,6 +580,7 @@ pub async fn gather() -> DoctorInputs {
                 mcp_server_facts(&cfg),
                 skills_enabled,
                 cfg.approvals.clone(),
+                FactoryForCheck::of(&cfg),
             )
         }
         // A broken config fails only the config check; the rest of the
@@ -615,6 +594,7 @@ pub async fn gather() -> DoctorInputs {
             Vec::new(),
             true,
             crate::config::ApprovalsConfig::default(),
+            FactoryForCheck::default(),
         ),
     };
 
@@ -652,16 +632,10 @@ pub async fn gather() -> DoctorInputs {
             &crate::scripts::scripts_dir(),
         ),
         mcp_servers,
-        kits: Vec::new(),
-        global_secrets: Vec::new(),
-        bound_services: Vec::new(),
-        bound_services_error: None,
-        profile_secrets: Vec::new(),
-        unset_from_env: Vec::new(),
-        sandbox_diagnose: None,
-        skills: None,
         skills_enabled: cfg_skills_enabled,
         approvals: cfg_approvals,
+        factory,
+        ..DoctorInputs::default()
     };
 
     if inputs.sandbox_enabled {
@@ -839,6 +813,7 @@ mod tests {
             skills: None,
             skills_enabled: true,
             approvals: crate::config::ApprovalsConfig::default(),
+            factory: FactoryForCheck::default(),
         }
     }
 
@@ -1070,7 +1045,8 @@ mod tests {
                 "tmux",
                 "status bar glyphs",
                 "sudo scripts",
-                "approvals"
+                "approvals",
+                "factory"
             ],
             "the Spec's fixed order"
         );
