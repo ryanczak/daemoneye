@@ -1,7 +1,7 @@
 # Phase 05b4: The executor in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-05b3
 **Estimated diff:** ~1100 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -167,3 +167,23 @@ $ DAEMONEYE_SBX_LIVE=1 cargo test --lib -- --ignored --nocapture --test-threads=
 both dispatches in 48.48427512s
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5597 filtered out; finished in 50.44s
 ```
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05b4-1 blocker, -2 and -3 major, -4 minor). The architect wrote the phase and fixed the bugs in `776678b9`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `e6eff754`, each run once (lib `5587 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree, several at once:** 10. Seven made a named test fail: the two of bug-05b4-4, the exit code of the pack left out, a place on its way out taken again, no wait for it in `release_executor`, a lost sandbox taken for refused work, and the profile's content left out of `made_with`. Three did not: notes 1 to 3. The 60 tests of the pool and the dispatch pass on the code as it is.
+- **Read and found right:**
+  - Bug 1: the log is in the step's directory before the work is in the worktree. After that the driver uses a path of the worktree only through git, through the checks of `checkout_file.rs` that let no link through, or to rename or remove `.rexymcp` itself. Its parent is the worktree, removing it follows no link, and a step does not start when git has a `.rexymcp`, so nothing of the person's is there.
+  - Bug 2: only the holder of a `Leaving` removes a place, a second one is not given out, and it is never dropped under the lock. A wait has registered before it looks, and looks again after 5 s.
+  - Bug 3: with the script's own trap under `timeout`, on this host, a TERM or a KILL from outside gives 143 or 137 and not 3, so a sandbox that is stopped is an infra park.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that a pack which runs out of time (124) is a person's.
+  2. No test holds that the pack's files are removed from the sandbox.
+  3. A `.rexymcp` that is a link and is not removed by `take_in` changes no result, since `set_log_aside` then moves the link itself. The removal is a second guard.
+  4. A wait that is dropped while it removes a sandbox gives the place free and leaves the sandbox (tried). A drive is not aborted, so this is only at the daemon's end, and the next startup sweep removes it.
+  5. A program in the work that kills the pack makes it an infra park each time. That takes intent; the cost cap and the hourly delay bound it.
+- **Calibration:** none
