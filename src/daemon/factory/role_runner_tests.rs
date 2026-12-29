@@ -26,6 +26,8 @@ type Seen = (String, Vec<String>);
 struct Script {
     replies: Mutex<Vec<Vec<AiEvent>>>,
     seen: Mutex<Vec<Seen>>,
+    /// Every message of each call.
+    sent: Mutex<Vec<Vec<Message>>>,
 }
 
 struct ScriptedClient(Arc<Script>);
@@ -44,6 +46,7 @@ impl AiClient for ScriptedClient {
         names.extend(tools.dynamic.into_iter().map(|t| t.name));
         let brief = messages[0].content.clone();
         self.0.seen.lock().expect("seen").push((brief, names));
+        self.0.sent.lock().expect("sent").push(messages);
         for event in self.0.replies.lock().expect("replies").remove(0) {
             tx.send(event).expect("the loop listens");
         }
@@ -1131,6 +1134,11 @@ async fn a_reviewer_that_moves_a_commit_is_parked() {
         (format!("git {me} commit -q --amend -m x"), "its checkout"),
         (
             format!("cd RUN && git {me} commit -q --allow-empty -m x"),
+            "the run's branch",
+        ),
+        ("git checkout -q -b other".to_string(), "its checkout"),
+        (
+            "cd RUN && git checkout -q -b other".to_string(),
             "the run's branch",
         ),
         (

@@ -83,6 +83,7 @@ impl RoleRunner {
             agent,
             model,
             start,
+            session: Vec::new(),
             brief,
             home,
         })

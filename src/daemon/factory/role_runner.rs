@@ -15,8 +15,8 @@ use async_trait::async_trait;
 
 use super::runner::UnavailableRunner;
 use crate::agents::AgentConfig;
-use crate::ai::AiClient;
 use crate::ai::filter::mask_sensitive;
+use crate::ai::{AiClient, Message};
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
 use crate::factory::checkout_file::read_checkout_file;
@@ -28,8 +28,9 @@ use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names
 use crate::factory::role_tools::{DocsScope, HostTools};
 use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief};
 use crate::factory::run_facts::phase_lines;
+use crate::factory::session::{SESSION_CAP, Transcript, carried};
 use crate::factory::state::{RunState, StepRef};
-use crate::factory::step_dir::{StepDir, StepRecord, read_undone, write_undone};
+use crate::factory::step_dir::{StepDir, StepRecord, read_undone, transcript_of, write_undone};
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
@@ -85,6 +86,8 @@ struct Ready {
     agent: AgentConfig,
     model: ModelEntry,
     start: String,
+    /// What the architect said in its earlier steps.
+    session: Vec<Message>,
     brief: String,
     /// The step's own throwaway home.
     home: PathBuf,
@@ -160,6 +163,7 @@ impl RoleRunner {
                     max_turns,
                 },
             ),
+            session: ready.session,
             brief: ready.brief,
             tools: role_tool_names(role, ready.agent.tools.as_ref()),
             max_turns,
@@ -191,11 +195,14 @@ impl RoleRunner {
         let cost_usd = ended.cost_usd;
         let (place, repo_config) = (ready.place, ready.repo_config);
         let (start, home, review) = (ready.start, ready.home, ready.review);
+        let model = ready.model.model;
         let finished = blocking(move || {
             let outcome = match &review {
                 None => end_draft(&place, &start, &ended.end, &repo_config),
                 Some(review) => review.end(&place, &start, &ended.end, &repo_config),
             };
+            let transcript = Transcript::new(&model, &ended.end, ended.messages, &outcome);
+            keep_transcript(&place, &transcript);
             keep_result(&place, &outcome, cost_usd);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
@@ -229,6 +236,7 @@ impl RoleRunner {
         undo_rejected(&place, state, &tree)?;
         let start = tree.begin(&place.branch)?;
 
+        let session = earlier_session(state, &place.run_dir, &model.model);
         let readme = Path::new(&place.milestone).join("README.md");
         let brief = architect_brief(&ArchitectBrief {
             milestone_dir: place.milestone.clone(),
@@ -239,6 +247,7 @@ impl RoleRunner {
             phases: phase_lines(state),
             next_phase: step.phase,
             note: note.as_deref().map(mask_sensitive),
+            continues: !session.is_empty(),
         });
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
@@ -253,6 +262,7 @@ impl RoleRunner {
             agent,
             model,
             start,
+            session,
             brief,
             home,
         })
@@ -467,6 +477,32 @@ fn commit_draft(
             Some((gate, detail)) => proposed(outcome, gate, &detail, start),
         },
     )
+}
+
+/// What the architect said in the run's earlier steps. A transcript that is not
+/// there or cannot be read is left out: the docs alone are enough to go on.
+fn earlier_session(state: &RunState, run_dir: &Path, model: &str) -> Vec<Message> {
+    let earlier = state
+        .architect_steps
+        .iter()
+        .filter_map(|step| {
+            transcript_of(run_dir, step).unwrap_or_else(|e| {
+                log::warn!("the architect goes on without step {step}: {e}");
+                None
+            })
+        })
+        .collect();
+    carried(earlier, model, SESSION_CAP)
+}
+
+/// Keeps the step's conversation, for a person and for the architect's next
+/// step.
+fn keep_transcript(place: &Place, transcript: &Transcript) {
+    let kept =
+        open_dir(place).and_then(|dir| dir.write_transcript(transcript).map_err(|e| e.to_string()));
+    if let Err(e) = kept {
+        log::warn!("the transcript of step {} is not kept: {e}", place.step);
+    }
 }
 
 /// Keeps the outcome for `reconcile`. Without it a crash runs the step again.

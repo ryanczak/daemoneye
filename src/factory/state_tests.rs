@@ -1419,3 +1419,30 @@ fn a_step_that_parks_keeps_its_note() {
     );
     assert_eq!(next_note(&records, &limits(), "p01-dispatch-2"), None);
 }
+
+#[test]
+fn the_architects_steps_are_kept_in_order() {
+    let mut state = RunState::default();
+    for (step, kind) in [
+        ("p01-draft-1", StepKind::Draft),
+        ("p01-dispatch-1", StepKind::Dispatch),
+        ("p01-escalate-1", StepKind::Escalate),
+        ("p01-draft-2", StepKind::Draft),
+    ] {
+        state.open_step = Some(StepRef {
+            step: step.into(),
+            phase: 1,
+            kind,
+        });
+        let outcome = LedgerRecord::StepOutcome {
+            step: step.into(),
+            cost_usd: 0.0,
+            result: OutcomeResult::Refined,
+            ts: Utc::now(),
+        };
+        apply(&mut state, &outcome).expect("the outcome");
+        apply(&mut state, &outcome).expect("a duplicate");
+    }
+    let steps = ["p01-draft-1", "p01-escalate-1", "p01-draft-2"];
+    assert_eq!(state.architect_steps, steps);
+}

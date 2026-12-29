@@ -117,6 +117,8 @@ pub struct RunState {
     pub intents: BTreeMap<(u32, StepKind), u32>,
     /// The steps that already have an outcome, for the duplicate rule.
     pub outcomes: BTreeMap<String, OutcomeResult>,
+    /// The architect's steps that have an outcome, oldest first.
+    pub architect_steps: Vec<String>,
     /// The commit a rejected change is undone to. The next step does it, so
     /// this stays until a step finishes without a park or an error.
     pub undo_to: Option<String>,
@@ -145,6 +147,7 @@ impl Default for RunState {
             auto_resumes: 0,
             intents: BTreeMap::new(),
             outcomes: BTreeMap::new(),
+            architect_steps: Vec::new(),
             undo_to: None,
             step_note: None,
         }
@@ -269,6 +272,9 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             state.open_step = None;
             state.total_cost += cost_usd;
             state.outcomes.insert(step.clone(), result.clone());
+            if matches!(open.kind, StepKind::Draft | StepKind::Escalate) {
+                state.architect_steps.push(step.clone());
+            }
             state.last_result = Some((open, result.clone()));
             if !matches!(
                 result,

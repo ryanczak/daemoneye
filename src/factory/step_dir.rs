@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::factory::ledger::OutcomeResult;
+use crate::factory::session::Transcript;
 
 #[cfg(test)]
 #[path = "step_dir_tests.rs"]
@@ -87,6 +88,12 @@ impl StepDir {
         read_json(&self.path.join("result.json"))
     }
 
+    /// Writes `transcript.json`, the step's conversation.
+    pub fn write_transcript(&self, transcript: &Transcript) -> io::Result<()> {
+        let bytes = serde_json::to_vec(transcript).map_err(io::Error::other)?;
+        write_atomic(&self.path, "transcript.json", &bytes)
+    }
+
     /// The first free `dropped-<n>.patch` number, from 1.
     pub fn next_drop_number(&self) -> usize {
         let mut n = 1;
@@ -106,6 +113,11 @@ impl StepDir {
 /// none. Makes no directory for it.
 pub fn start_of(run_dir: &Path, step: &str) -> io::Result<Option<String>> {
     read_json(&run_dir.join("steps").join(step).join("start.json"))
+}
+
+/// The conversation of another step of the run, or `None` when it kept none.
+pub fn transcript_of(run_dir: &Path, step: &str) -> io::Result<Option<Transcript>> {
+    read_json(&run_dir.join("steps").join(step).join("transcript.json"))
 }
 
 /// The rejected changes of a run that are undone, by the step that made each.

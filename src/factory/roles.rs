@@ -76,6 +76,8 @@ pub struct ArchitectBrief {
     pub phases: Vec<PhaseLine>,
     pub next_phase: u32,
     pub note: Option<String>,
+    /// The step goes on from the architect's earlier steps.
+    pub continues: bool,
 }
 
 /// One phase line in the architect's brief.

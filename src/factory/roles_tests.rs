@@ -334,6 +334,7 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
         ],
         next_phase: 3,
         note: Some("use the ledger, not a file".into()),
+        continues: false,
     };
     let text = architect_brief(&brief);
     assert!(text.contains("01"), "the first phase id");
@@ -349,6 +350,7 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
         phases: vec![],
         next_phase: 1,
         note: None,
+        continues: false,
     };
     let text = architect_brief(&empty);
     assert!(
@@ -471,6 +473,7 @@ fn the_briefs_quote_what_the_repository_wrote() {
         }],
         next_phase: 2,
         note: Some("the person's note".into()),
+        continues: false,
     };
     let text = architect_brief(&architect);
     let pos = text

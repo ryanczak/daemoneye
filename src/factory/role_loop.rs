@@ -37,7 +37,9 @@ pub trait RoleTools: Send + Sync {
 pub struct RoleStep {
     pub role: Role,
     pub system_prompt: String,
-    /// The first user message: the brief the driver built.
+    /// What the role's earlier steps said, which this one goes on from.
+    pub session: Vec<Message>,
+    /// The step's own first message: the brief the driver built.
     pub brief: String,
     /// The `TOOLS` names the step renders.
     pub tools: Vec<String>,
@@ -82,11 +84,13 @@ pub enum StepEnd {
     Rejected(String),
 }
 
-/// The one-line report `run_role_step` returns.
+/// What `run_role_step` returns.
 pub struct StepReport {
     pub end: StepEnd,
     pub turns: usize,
     pub cost_usd: f64,
+    /// The step's own messages, from its brief on.
+    pub messages: Vec<Message>,
 }
 
 /// Run one role step to its end.
@@ -96,72 +100,65 @@ pub async fn run_role_step(
     step: &RoleStep,
     cost: &RoleCost<'_>,
 ) -> StepReport {
-    let result_tool = match step.role {
-        Role::Architect => "submit_phase_doc",
-        Role::Reviewer => "submit_review",
-    };
-    let mut history = vec![Message {
+    let mut history = step.session.clone();
+    history.push(Message {
         role: "user".to_string(),
         content: step.brief.clone(),
         tool_calls: None,
         tool_results: None,
         turn: Some(1),
-    }];
-    let mut turns = 0usize;
-    let mut cost_usd = 0.0f64;
+    });
+    let mut report = StepReport {
+        end: StepEnd::TurnBudget,
+        turns: 0,
+        cost_usd: 0.0,
+        messages: Vec::new(),
+    };
+    report.end = converse(client, tools, step, cost, &mut history, &mut report).await;
+    report.messages = history.split_off(step.session.len());
+    report
+}
+
+/// The turns of a step, counted in `report`, until something ends it.
+async fn converse(
+    client: &dyn AiClient,
+    tools: &dyn RoleTools,
+    step: &RoleStep,
+    cost: &RoleCost<'_>,
+    history: &mut Vec<Message>,
+    report: &mut StepReport,
+) -> StepEnd {
+    let result_tool = match step.role {
+        Role::Architect => "submit_phase_doc",
+        Role::Reviewer => "submit_review",
+    };
     let mut call_free = 0usize;
     let mut result_errors = 0usize;
 
-    while turns < step.max_turns {
+    while report.turns < step.max_turns {
         if let Err(m) = cost.spend.cost_gate(cost.config, SpendPath::Factory) {
-            return StepReport {
-                end: StepEnd::DailyCap(m),
-                turns,
-                cost_usd,
-            };
+            return StepEnd::DailyCap(m);
         }
-        compact_history(&mut history, ROLE_HISTORY_CAP);
-        turns += 1;
+        compact_history(history, ROLE_HISTORY_CAP);
+        report.turns += 1;
 
-        let events = match call_model(client, step, &history).await {
+        let events = match call_model(client, step, history).await {
             Ok(events) => events,
-            Err(end) => {
-                return StepReport {
-                    end,
-                    turns,
-                    cost_usd,
-                };
-            }
+            Err(end) => return end,
         };
-        let reply = match finish_turn(cost, step, events, &mut cost_usd) {
+        let reply = match finish_turn(cost, step, events, &mut report.cost_usd) {
             Ok(reply) => reply,
-            Err(end) => {
-                return StepReport {
-                    end,
-                    turns,
-                    cost_usd,
-                };
-            }
+            Err(end) => return end,
         };
 
         let results = match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
-            CallsOutcome::Ended(end) => {
-                return StepReport {
-                    end,
-                    turns,
-                    cost_usd,
-                };
-            }
+            CallsOutcome::Ended(end) => return end,
             CallsOutcome::Ran(results) => results,
         };
         if results.is_empty() {
             call_free += 1;
             if call_free >= 2 {
-                return StepReport {
-                    end: StepEnd::NoResult,
-                    turns,
-                    cost_usd,
-                };
+                return StepEnd::NoResult;
             }
             history.push(remind_message(result_tool));
         } else {
@@ -171,22 +168,14 @@ pub async fn run_role_step(
         }
 
         if let Some(left) = step.cost_left_usd
-            && cost_usd >= left
+            && report.cost_usd >= left
         {
-            return StepReport {
-                end: StepEnd::CostCap {
-                    spent_usd: cost_usd,
-                },
-                turns,
-                cost_usd,
+            return StepEnd::CostCap {
+                spent_usd: report.cost_usd,
             };
         }
     }
-    StepReport {
-        end: StepEnd::TurnBudget,
-        turns,
-        cost_usd,
-    }
+    StepEnd::TurnBudget
 }
 
 /// One model call, drained. The events are buffered: nothing streams to a
@@ -451,7 +440,7 @@ fn remind_message(result_tool: &str) -> Message {
 
 /// Measure a message's contribution to the history's byte total: the content,
 /// each tool call's arguments and each tool result's content.
-fn message_bytes(m: &Message) -> usize {
+pub(crate) fn message_bytes(m: &Message) -> usize {
     let mut n = m.content.len();
     for c in m.tool_calls.iter().flatten() {
         n += c.arguments.len();
