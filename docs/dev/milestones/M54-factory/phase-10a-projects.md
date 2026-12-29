@@ -1,7 +1,7 @@
 # Phase 10a: Projects
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-09
 **Estimated diff:** ~1000 lines, half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -266,3 +266,19 @@ error: test failed, to rerun pass `--test factory_cli`
 ```
 
 **Gates:** format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5626 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 571.22s`.
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10a-1 major, -2 and -3 minor). The architect wrote the phase and fixed the bugs in `f7bc1557`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `bb1d6e9d`, each run once (lib `5626 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **End to end, the built binary with a temporary home and a provider double on loopback:** with `M2-chat-old` in the repository, `factory start api M2-chat` is refused and leaves no run, and `M2` starts on it. A refusal that names a directory with an ESC in its name shows it as `\u{1b}`. No `sbx` call was made.
+- **Mutations, in a scratch worktree, each alone:** 8. The four of bug-10a-3 each make the test that the bug names fail. Of four on the changed lines, three make a test fail (the word as a plain prefix, the names not quoted, a refusal not escaped) and one does not: note 1.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that a refusal is masked; without `mask_sensitive` in `handle_factory` the tests stay green.
+  2. A refusal keeps its line breaks, so the text of a broken `factory.toml` can still take several lines on the terminal. The parser's message has several by itself.
+  3. The refusal of a milestone word that nothing matches names only `<repo>/<word>/README.md`, not the milestones directory that was searched too.
+  4. Notes 3 to 7 of the first review stand.
+- **Calibration:** none
