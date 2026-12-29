@@ -93,3 +93,7 @@ fn answer_kind(word: &str) -> Option<AnswerKind> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "factory_tests.rs"]
+mod tests;

@@ -29,7 +29,7 @@ use crate::daemon::factory::cache::{BuildCache, Part};
 use crate::daemon::factory::executor_box::{Bring, NotPacked, Packed, Serving};
 use crate::daemon::factory::pool::{ForExecutor, NoSandbox};
 use crate::daemon::factory::sandbox::FactorySandbox;
-use crate::factory::checkout_file::check_plain_file;
+use crate::factory::checkout_file::{check_plain_file, read_checkout_file};
 use crate::factory::diffcheck;
 use crate::factory::driver::StepReport;
 use crate::factory::executor::{
@@ -49,6 +49,8 @@ use crate::mcp::{McpCallOutcome, McpConnection};
 pub(super) const REXY_DIR: &str = ".rexymcp";
 /// The executor's name on a cost record.
 pub(super) const EXECUTOR: &str = "factory-executor";
+pub(super) const NO_EXECUTOR_MODEL: &str = "no model for the executor: set [factory.roles] \
+     executor_model to one of the [models], or give the repository a rexymcp.toml";
 /// How long rexyMCP may take to start and to list its tools.
 const CONNECT_SECS: u64 = 60;
 /// How long one call may take. A poll waits about 15 seconds at rexyMCP.
@@ -402,11 +404,7 @@ impl RoleRunner {
         };
         let theirs = place.repo.join("rexymcp.toml");
         if own_text.is_none() && !theirs.is_file() {
-            return Err(
-                "no model for the executor: set [factory.roles] executor_model to one of the \
-                 [models], or give the repository a rexymcp.toml"
-                    .to_string(),
-            );
+            return Err(NO_EXECUTOR_MODEL.to_string());
         }
 
         let dir = open_dir(&place)?;
@@ -433,8 +431,7 @@ impl RoleRunner {
             // Theirs goes through the step's own file too: it is copied in.
             let given = match text.take() {
                 Some(text) => text,
-                None => std::fs::read_to_string(&theirs)
-                    .map_err(|e| format!("cannot read {}: {e}", theirs.display()))?,
+                None => read_checkout_file(&place.repo, Path::new("rexymcp.toml"))?,
             };
             let (inside, rule) = config_for_sandbox(&given)?;
             (text, model_rule) = (Some(inside), Some(rule));
@@ -475,6 +472,9 @@ pub(super) fn executor_model(config: &Config) -> Result<Option<ModelEntry>, Stri
         return Ok(None);
     };
     match config.models.get(name) {
+        Some(entry) if entry.resolve_api_key().trim().is_empty() => Err(format!(
+            "[models.{name}], which the executor uses, has no API key"
+        )),
         Some(entry) => Ok(Some(entry.clone())),
         None => Err(format!(
             "[factory.roles] executor_model is {name}, but there is no [models.{name}]"

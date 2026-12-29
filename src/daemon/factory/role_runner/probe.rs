@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::dispatch::{EXECUTOR, executor_model, find_program};
+use super::dispatch::{EXECUTOR, NO_EXECUTOR_MODEL, executor_model, find_program};
 use super::{LoadAgent, RoleRunner};
 use crate::agents::AgentConfig;
 use crate::ai::tools::ToolSelection;
@@ -14,6 +14,7 @@ use crate::ai::{AiEvent, Message, TokenBreakdown, mask_sensitive};
 use crate::config::{CompatibleProvider, Config, ModelEntry, ModelProvider, Secret};
 use crate::cost::spend::SpendPath;
 use crate::cost::{CostAttribution, CostCall, emit_cost};
+use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::roles::{Task, result_tools};
 use crate::ipc::FactoryKeyProbe;
 
@@ -114,8 +115,10 @@ pub fn roles_present(config: &Config, has_rexymcp: bool) -> Vec<(String, Result<
 /// entry, since a missing key must never become the person's OpenAI key.
 fn own_model(repo: &Path) -> Result<ModelEntry, String> {
     let file = repo.join("rexymcp.toml");
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    if file.symlink_metadata().is_err() {
+        return Err(NO_EXECUTOR_MODEL.to_string());
+    }
+    let text = read_checkout_file(repo, Path::new("rexymcp.toml"))?;
     let table: toml::Table = text
         .parse()
         .map_err(|_| format!("{} is not TOML", file.display()))?;
@@ -136,19 +139,25 @@ fn own_model(repo: &Path) -> Result<ModelEntry, String> {
 }
 
 impl RoleRunner {
-    fn executor_role(&self, config: &Config, repo: Option<&Path>) -> Role {
+    async fn executor_role(&self, config: &Config, repo: Option<&Path>) -> Role {
         let named = config.factory.roles.executor_model.clone();
         let entry = match find_program("rexymcp", &self.base_env) {
             None => Err("rexymcp, the executor, is not on the daemon's PATH".to_string()),
-            Some(_) => executor_model(config).and_then(|entry| match (entry, repo) {
-                (Some(entry), _) => Ok(entry),
-                (None, Some(repo)) => own_model(repo),
-                (None, None) => Err(
+            Some(_) => match (executor_model(config), repo) {
+                (Err(e), _) => Err(e),
+                (Ok(Some(entry)), _) => Ok(entry),
+                (Ok(None), Some(repo)) => {
+                    let repo = repo.to_path_buf();
+                    // A file of the repository can be on a slow disk.
+                    let read = tokio::task::spawn_blocking(move || own_model(&repo)).await;
+                    read.unwrap_or_else(|e| Err(format!("the look at rexymcp.toml failed: {e}")))
+                }
+                (Ok(None), None) => Err(
                     "[factory.roles] executor_model names no model; name a repository to check \
                      the one of its rexymcp.toml"
                         .to_string(),
                 ),
-            }),
+            },
         };
         Role {
             name: "executor",
@@ -162,7 +171,7 @@ impl RoleRunner {
     pub(super) async fn probe_roles(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
         let config = self.config.current();
         let mut roles = agent_roles(&config, self.load_agent.as_ref());
-        roles.push(self.executor_role(&config, repo));
+        roles.push(self.executor_role(&config, repo).await);
         let capped = self.spend.cost_gate(&config, SpendPath::Factory).err();
         let tried = roles.into_iter().map(|role| {
             let capped = capped.clone();

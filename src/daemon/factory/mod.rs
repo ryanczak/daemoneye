@@ -564,7 +564,7 @@ pub(crate) mod test_support {
     }
 
     /// A repo with one commit, a factory.toml and `milestones/M1/README.md`.
-    pub(super) fn repo(parent: &Path, name: &str, with_config: bool) -> PathBuf {
+    pub(crate) fn repo(parent: &Path, name: &str, with_config: bool) -> PathBuf {
         let repo = parent.join(name);
         std::fs::create_dir_all(repo.join("milestones/M1")).expect("mkdir");
         std::fs::write(repo.join("milestones/M1/README.md"), "# M1\n").expect("readme");

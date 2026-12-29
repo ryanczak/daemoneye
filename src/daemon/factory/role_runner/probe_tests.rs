@@ -204,3 +204,119 @@ fn doctor_reads_what_is_there() {
     let own = roles_present(&Config::default(), true);
     assert!(own[2].1.as_ref().is_ok_and(|m| m.contains("rexymcp.toml")));
 }
+
+/// Gives the reviewer an agent and a model of its own.
+fn with_own_reviewer(fx: &mut Fixture, does: Does) {
+    fx.runner.load_agent = Arc::new(|name| {
+        let model = if name == "factory-reviewer" {
+            "rev"
+        } else {
+            "opus"
+        };
+        let agent = format!("name = \"{name}\"\nprompt = \"You.\"\nmodel = \"{model}\"\n");
+        Ok(toml::from_str(&agent).expect("the agent"))
+    });
+    reconfigure(fx, |config| {
+        let mut entry = config.models["opus"].clone();
+        entry.model = "r".into();
+        config.models.insert("rev".into(), entry);
+    });
+    let script = Arc::clone(&fx.script);
+    fx.runner.make_client = Arc::new(move |entry| {
+        let does = if entry.model == "r" {
+            does
+        } else {
+            Does::Answers
+        };
+        Box::new(KeyClient(does, Arc::clone(&script)))
+    });
+}
+
+#[tokio::test]
+async fn each_role_is_tried_with_its_own_model() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Answers);
+    with_own_reviewer(&mut fx, Does::Refuses("401 not this one"));
+    let probes = fx.runner.probe(Some(&fx.repo)).await;
+    let failed: Vec<_> = probes.iter().map(|p| p.error.is_some()).collect();
+    assert_eq!(failed, [false, true, false], "{probes:?}");
+    let models: Vec<_> = probes.iter().map(|p| p.model.as_str()).collect();
+    assert_eq!(models, ["opus", "rev", "glm"]);
+}
+
+#[tokio::test]
+async fn an_executor_without_a_key_is_named() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Answers);
+    reconfigure(&mut fx, |config| {
+        let entry = config.models.get_mut("glm").expect("the model");
+        entry.api_key = Some(crate::config::Secret::literal(""));
+    });
+    let config = fx.runner.config.current();
+    let present = roles_present(&config, true)[2].1.clone();
+    let tried = errors(&fx).await[2].clone();
+    for error in [present.err(), tried] {
+        let error = error.expect("the key is missing");
+        assert!(error.contains("[models.glm]"), "{error}");
+        assert!(error.contains("no API key"), "{error}");
+    }
+    let calls = fx.script.seen.lock().expect("seen").len();
+    assert_eq!(calls, 2, "the executor's model is not called");
+
+    reconfigure(&mut fx, |config| {
+        let entry = config.models.get_mut("glm").expect("the model");
+        entry.provider = crate::config::ModelProvider::Lmstudio(Default::default());
+        entry.api_key = None;
+    });
+    assert_eq!(errors(&fx).await[2], None, "a local model needs none");
+}
+
+/// The executor's probe with the `rexymcp.toml` that `make` puts in the
+/// repository. A blocked read never comes back, so it has its own thread.
+fn probe_of(make: impl FnOnce(&Path, &Path)) -> crate::ipc::FactoryKeyProbe {
+    let mut fx = keys_fixture(Does::Refuses("no"), Does::Refuses("called"));
+    reconfigure(&mut fx, |config| config.factory.roles.executor_model = None);
+    make(&fx.repo.join("rexymcp.toml"), fx.dir.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let mut probes = runtime.block_on(fx.runner.probe(Some(&fx.repo)));
+        let _ = tx.send(probes.pop().expect("the executor"));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the probe ends")
+}
+
+#[test]
+fn a_rexymcp_toml_that_is_no_plain_file_is_refused() {
+    let (_guard, _home) = crate::test_home();
+    let link = probe_of(|file, dir| {
+        put(
+            dir,
+            "elsewhere.toml",
+            "[executor]\nmodel = \"own\"\nbase_url = \"http://localhost:7/v1\"\n",
+        );
+        std::os::unix::fs::symlink(dir.join("elsewhere.toml"), file).expect("link");
+    });
+    let huge = probe_of(|file, _| {
+        let made = std::fs::File::create(file).expect("file");
+        made.set_len(9 * 1024 * 1024).expect("sparse");
+    });
+    let pipe = probe_of(|file, _| {
+        let made = std::process::Command::new("mkfifo").arg(file).status();
+        assert!(made.expect("mkfifo").success());
+    });
+    for (probe, why) in [
+        (link, "outside the checkout"),
+        (huge, "over the 8 MiB"),
+        (pipe, "not a regular file"),
+    ] {
+        let error = probe.error.expect("refused");
+        assert!(error.contains("rexymcp.toml"), "{error}");
+        assert!(error.contains(why), "{error}");
+        assert!(!error.contains("run_terminal_command"), "{error}");
+    }
+}

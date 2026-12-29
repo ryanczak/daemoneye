@@ -80,6 +80,15 @@ mod tests {
     }
 
     #[test]
+    fn doctor_factory_knows_whether_there_is_a_factory() {
+        let (_guard, _home) = crate::test_home();
+        assert!(!FactoryForCheck::of(&Config::default()).configured);
+        let mut config = Config::default();
+        config.factory.roles.executor_model = Some("glm".into());
+        assert!(FactoryForCheck::of(&config).configured);
+    }
+
+    #[test]
     fn doctor_factory_leaves_those_without_a_factory_alone() {
         for facts in [facts(false, Err("no key")), FactoryForCheck::default()] {
             let row = factory_check(&facts);

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 /// cap is refused, pointed at `run_terminal_command`.
 const READ_CAP_BYTES: u64 = 8 * 1024 * 1024;
 
+/// What a role does about a file over the cap. It is of no use to a person.
+const READ_ADVICE: &str = "; use run_terminal_command to inspect it.";
+
 /// A resolved path: where it lands below the checkout's canonical form, how it
 /// is named in results (relative to `root`), and that canonical form. Every
 /// check compares against `canon`, whichever form the call used.
@@ -34,7 +37,7 @@ pub(super) fn read_source(path: &Resolved) -> Result<Vec<u8>, String> {
     }
     if meta.len() > READ_CAP_BYTES {
         return Err(format!(
-            "Error: {name} is over the 8 MiB read cap; use run_terminal_command to inspect it."
+            "Error: {name} is over the 8 MiB read cap{READ_ADVICE}"
         ));
     }
     std::fs::read(&real).map_err(cannot)
@@ -50,7 +53,10 @@ pub fn read_checkout_file(root: &Path, path: &Path) -> Result<String, String> {
         canon,
         display: path.display().to_string(),
     })
-    .map_err(|e| e.trim_start_matches("Error: ").to_string())?;
+    .map_err(|e| {
+        let e = e.trim_start_matches("Error: ");
+        e.strip_suffix(READ_ADVICE).unwrap_or(e).to_string()
+    })?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
