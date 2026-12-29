@@ -760,7 +760,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          seeded_assets_name_no_retired_tools for the file-by-file list"
     );
     assert_eq!(
-        scanned, 20,
+        scanned, 21,
         "the asset walk saw a different file count than pinned; if this is a new \
          asset, update the assertion deliberately — do not let a silently-skipped \
          directory change it"

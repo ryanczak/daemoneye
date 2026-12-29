@@ -1,7 +1,7 @@
 # Phase 05b3: The factory's profile
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-05b2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -42,7 +42,7 @@ With `[sandbox] enabled` and nothing else configured, a run's checks build a Rus
 - `src/config/sandbox_factory.rs` (new), `sandbox_chat.rs`, `factory.rs`, `kits.rs`, `seeds.rs`, `mod.rs`; `assets/kits/daemoneye-factory/kit.yaml` (new); the generated `config-reference.md`
 - `src/daemon/factory/cache.rs` (new), `pool.rs`, `sandbox.rs`, `role_runner/gates.rs`, and their tests
 - `src/skills/install/git_tests.rs`, `pool_tests.rs`: the tests that needed `target/` or `sbx`
-- `tests/factory_sandbox_live.rs`, `CLAUDE.md`
+- `tests/factory_sandbox_live.rs`, `CLAUDE.md`, `tests/doc_truth.rs` (the number of asset files it pins)
 
 ## Spec
 
@@ -52,11 +52,11 @@ With `[sandbox] enabled` and nothing else configured, a run's checks build a Rus
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] With no profile configured, the create has the kit, 8 GiB and the cache (`the_built_in_profile_needs_no_configuration`).
-- [ ] The live check passes on the installed `sbx`: the Rust preset's gates pass on a crate with a dependency, and a second sandbox does not build the dependency again.
-- [ ] Mutations, each red: the size check; following a link while emptying; the cloud profile's exception; the built-in fallback of `factory_profile`; the refusal to write the kit.
-- [ ] No test calls the real `sbx`.
+- [x] The four gates pass.
+- [x] With no profile configured, the create has the kit, 8 GiB and the cache (`the_built_in_profile_needs_no_configuration`).
+- [x] The live check passes on the installed `sbx`: the Rust preset's gates pass on a crate with a dependency, and a second sandbox does not build the dependency again.
+- [x] Mutations, each red: the size check; following a link while emptying; the cloud profile's exception; the built-in fallback of `factory_profile`; the refusal to write the kit.
+- [x] No test calls the real `sbx`.
 
 ## Out of scope
 
@@ -64,3 +64,44 @@ With `[sandbox] enabled` and nothing else configured, a run's checks build a Rus
 - A `rust-toolchain.toml` for DaemonEye itself: for phase 12 and the PE.
 
 ## Update Log
+
+### Update — 2026-12-29 (implementation, architect)
+
+**Summary:** `SandboxConfig::factory_profile` gives the defined profile or the built-in one. `BuildCache` (`src/daemon/factory/cache.rs`) puts the mount and the environment into a copy of the `[sandbox]` section for the sandbox that opens. `FactorySandbox::open` has no new argument.
+
+**Gates:** fmt, build and clippy clean. `cargo test --no-fail-fast`, library:
+
+```
+test result: ok. 5556 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 544.04s
+```
+
+In that run every other binary passed except `doc_truth`, which pins the number of files under `assets/` and found the new kit. The number is now 21 and `doc_truth` passes (14). The whole suite was not run again after that one-line change to a test.
+
+**Mutations**, each red, then taken back:
+
+| Mutation | Red test |
+|---|---|
+| no size check | `a_cache_over_its_limit_is_emptied_and_nothing_else` |
+| a link is followed while emptying | the same; it was green until the test looked at the permissions behind the link |
+| a cloud profile gets the cache | `a_profile_with_no_room_for_the_cache_stays_as_it_is` |
+| no built-in fallback | `a_defined_factory_profile_stands_for_the_built_in_one`, `a_profile_gets_the_cache_and_keeps_its_own_words`, `the_built_in_profile_needs_no_configuration` |
+| the kit can be written | `delete_kit_dir_removes_the_kit_and_names_its_files` |
+
+**Known limits**
+- A build can write a `cargo/config.toml` or a build output into the cache that the next commit's checks then use. The checks of a repository trust its earlier commits.
+- The size is looked at only between sandboxes; one run of the checks can pass it.
+- The cache of a repository that is no longer worked on stays. Its directory can be deleted by hand.
+- Go, Python and TypeScript have their hosts and cache places in the kit and the environment, but only Rust was run.
+- `scheduled_script_fails_closed_when_the_sandbox_is_unavailable` still needs `sbx` on the `PATH`, so DaemonEye's own suite has one test that fails inside a sandbox.
+
+### Update — 2026-12-29 (end-to-end verification)
+
+`DAEMONEYE_SBX_LIVE=1 cargo test --test factory_sandbox_live -- --ignored --nocapture` against sbx v0.57.0:
+
+```
+cold: open in 39.86138869s
+warm: open in 34.800413151s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 97.70s
+```
+
+The Rust preset's gates passed in both sandboxes, and the second did not check the dependency again. The sandboxes were removed, and the sbx daemon was started for the check and stopped after it.
