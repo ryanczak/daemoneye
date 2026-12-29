@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use tokio::io::AsyncBufReadExt;
 
+use crate::ai::mask_sensitive;
 use crate::daemon::factory::StartOutcome;
 use crate::daemon::factory::control;
 use crate::daemon::state::DaemonState;
 use crate::daemon::utils::send_response_split;
 use crate::factory::ledger::AnswerKind;
 use crate::ipc::{Request, Response};
+use crate::util::escape_controls;
 
 /// Answers the factory control requests. Every refusal is
 /// `Response::Error(String)`. A client that goes away while a role's model is
@@ -28,7 +30,11 @@ where
 {
     let response = tokio::select! {
         biased;
-        response = respond(state, request) => response,
+        response = respond(state, request) => match response {
+            // It can quote the repository, and it goes to a terminal.
+            Response::Error(e) => Response::Error(escape_controls(&mask_sensitive(&e))),
+            response => response,
+        },
         () = gone(rx) => return Ok(()),
     };
     send_response_split(tx, response).await?;

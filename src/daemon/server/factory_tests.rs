@@ -160,3 +160,60 @@ async fn a_request_takes_a_projects_name_for_its_path() {
     let all = ask(&fx.state, Request::FactoryProjects).await;
     assert!(matches!(all, Response::FactoryProjects { projects } if projects[0].name == "app"));
 }
+
+/// The daemon's answer is what the command line and the chat both print.
+#[tokio::test]
+async fn a_refusal_shows_no_control_characters() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture();
+    let app = repo(fx.dir.path(), "app", true);
+    for name in ["M3-a", "M3-\u{1b}[31mred\nfactory: all is well"] {
+        let at = app.join("docs/dev/milestones").join(name);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::write(at.join("README.md"), "# M\n").expect("readme");
+    }
+    let start = || Request::FactoryStart {
+        repo: app.to_string_lossy().into_owned(),
+        milestone: "M3".into(),
+    };
+    let Response::Error(refused) = ask(&fx.state, start()).await else {
+        panic!("two milestones");
+    };
+    assert!(
+        refused.contains("M3-a") && refused.contains("31mred"),
+        "{refused:?}"
+    );
+    assert!(!refused.contains(char::is_control), "{refused:?}");
+
+    // The parser's message quotes the file's own line.
+    let layout = app.join(".daemoneye/factory.toml");
+    std::fs::write(layout, "preset = \u{1b}[31mred\n").expect("factory.toml");
+    let Response::Error(refused) = ask(&fx.state, start()).await else {
+        panic!("a broken factory.toml");
+    };
+    let shown = refused.replace('\n', "");
+    assert!(!shown.contains(char::is_control), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_client_that_only_says_more_still_gets_its_start() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture();
+    let factory = &mut Arc::get_mut(&mut fx.state).expect("the only one").factory;
+    factory.replace(fx.dir.path().join("factory"), Arc::new(SlowKey));
+    let app = repo(fx.dir.path(), "app", true);
+    let start = Request::FactoryStart {
+        repo: app.to_string_lossy().into_owned(),
+        milestone: "milestones/M1".into(),
+    };
+    let (mut client, daemons) = tokio::io::duplex(64);
+    let more = tokio::io::AsyncWriteExt::write_all(&mut client, b"more\n");
+    more.await.expect("written");
+    let mut rx = tokio::io::BufReader::new(daemons);
+    let mut sent = Vec::new();
+    let done = handle_factory(&mut rx, &mut sent, &fx.state, &start).await;
+    done.expect("no error");
+    let sent: Response = serde_json::from_slice(&sent).expect("one response");
+    assert!(matches!(sent, Response::FactoryStarted { .. }));
+    fx.state.factory.stop_all();
+}

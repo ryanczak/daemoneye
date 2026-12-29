@@ -603,3 +603,24 @@ async fn two_starts_at_one_instant_make_one_run() {
     });
     fx.state.factory.stop_all();
 }
+
+#[tokio::test]
+async fn a_milestones_number_ends_at_the_first_dash() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let milestones = repo.join("docs/dev/milestones");
+    std::fs::create_dir_all(milestones.join("M2-chat-old")).expect("mkdir");
+    std::fs::write(milestones.join("M2-chat-old/README.md"), "# M\n").expect("readme");
+    // Not a milestone: it has no README.
+    std::fs::create_dir(milestones.join("M2-notes")).expect("mkdir");
+    let refused = start(&fx.state, &repo, "M2-chat").expect_err("no such milestone");
+    assert!(refused.contains("no README"), "{refused}");
+    assert!(fx.state.factory.scan().is_empty(), "no run");
+    let run = run_of(&start(&fx.state, &repo, "M2").expect("the one with the number"));
+    let ledger = read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
+    let facts = fold(&ledger).expect("folds").facts.expect("facts");
+    assert_eq!(facts.milestone, "docs/dev/milestones/M2-chat-old");
+    fx.state.factory.stop_all();
+}

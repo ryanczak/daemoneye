@@ -1618,3 +1618,20 @@ fn a_step_that_runs_again_counts_its_assist_once() {
     records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
     assert_eq!(assists_with(&fold(&records).expect("fold"), &step), 1);
 }
+
+#[test]
+fn the_time_shown_is_the_newest_steps() {
+    let later = ts() + chrono::Duration::minutes(7);
+    let mut second = intent("p01-dispatch-1", 1, StepKind::Dispatch);
+    if let LedgerRecord::StepIntent { ts, .. } = &mut second {
+        *ts = later;
+    }
+    let first = [
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "phase-01"),
+    ];
+    assert_eq!(fold(&first).expect("folds").step_started, Some(ts()));
+    let both = [&first[..], &[second]].concat();
+    assert_eq!(fold(&both).expect("folds").step_started, Some(later));
+}

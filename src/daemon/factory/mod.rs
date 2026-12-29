@@ -244,13 +244,12 @@ fn milestone_called(repo: &Path, docs_root: &str, word: &str) -> Result<String, 
     if has_readme(&whole) {
         return Ok(whole);
     }
-    let begins = format!("{word}-");
     let mut found: Vec<String> = std::fs::read_dir(repo.join(&all))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.starts_with(&begins))
+        .filter(|name| name.split('-').next() == Some(word))
         .map(|name| format!("{all}/{name}"))
         .filter(|path| has_readme(path))
         .collect();
@@ -260,7 +259,10 @@ fn milestone_called(repo: &Path, docs_root: &str, word: &str) -> Result<String, 
         [one] => Ok(one.clone()),
         many => Err(format!(
             "the milestone {word:?} can be any of {}",
-            many.join(", ")
+            many.iter()
+                .map(|path| format!("{path:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         )),
     }
 }
@@ -317,7 +319,8 @@ fn startable(
 }
 
 /// Starts a run for `milestone` in `repo`, which becomes a project if it is
-/// none. Each refusal writes nothing.
+/// none. Each refusal writes nothing, except that a repository stays a project
+/// when its worktree or its ledger cannot be made.
 pub fn start(
     state: &Arc<DaemonState>,
     repo: &Path,

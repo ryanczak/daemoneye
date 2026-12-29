@@ -650,3 +650,27 @@ async fn a_run_at_work_says_which_step_and_since_when() {
     assert!((before..=ts().timestamp()).contains(&step().since.expect("since when")));
     fx.state.factory.stop_all();
 }
+
+#[tokio::test]
+async fn a_name_reaches_only_its_own_projects_run() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let real = repos.path().canonicalize().expect("real");
+    for name in ["web", "app"] {
+        std::fs::create_dir(real.join(name)).expect("mkdir");
+        crate::factory::projects::register(&fx.root, &real.join(name), None).expect("registered");
+    }
+    // The other project's run is the older one, and waits for a person too.
+    let other = parked_in(&fx, "aaaa", &real.join("web"), ParkGate::Blocker);
+    let run = parked_in(&fx, "bbbb", &real.join("app"), ParkGate::Blocker);
+    let others = || std::fs::read(ledger_path(&fx.root, &other)).expect("ledger");
+    let before = others();
+    let said = answer(&fx.state, "app", None, AnswerKind::Approve, None).expect("answered");
+    assert!(said.contains(run.as_str()), "{said}");
+    let said = stop(&fx.state, "app").expect("stopped");
+    assert!(said.contains(run.as_str()), "{said}");
+    assert_eq!(others(), before);
+    assert!(!fx.state.factory.is_live(other.as_str()));
+    fx.state.factory.stop_all();
+}
