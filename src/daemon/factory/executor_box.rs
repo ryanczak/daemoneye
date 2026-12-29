@@ -10,7 +10,7 @@ use crate::config::{ConfigDuration, McpServerEntry, McpServerTransport, StdioSer
 use crate::daemon::factory::sandbox::{FactorySandbox, succeeded};
 use crate::factory::executor::last_usage;
 use crate::factory::step_git::WORK_BRANCH;
-use crate::shell::sbx::{command_exec_args, fetch_cp_args, piped_exec_args, stage_cp_args};
+use crate::shell::sbx::{command_exec_args, stage_cp_args};
 
 #[cfg(test)]
 #[path = "executor_box_tests.rs"]
@@ -151,12 +151,16 @@ impl FactorySandbox {
             return Err(format!("the sandbox {} names no home", self.name()));
         }
         let serve = ["bash", "-c", SERVE_SCRIPT, "bash", DIR, &tag];
+        let mut serve = command_exec_args(self.name(), &serve, self.opts());
+        // It is spoken to over its stdin. `exec` is the first word: the
+        // sandbox is a local one.
+        serve.insert(1, "-i".to_string());
         let root = home.join(DIR);
         Ok(Serving {
             server: McpServerEntry {
                 transport: McpServerTransport::Stdio(StdioServer {
                     command: crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string()),
-                    args: piped_exec_args(self.name(), &serve, self.opts()),
+                    args: serve,
                     env_passthrough: SBX_ENV.map(String::from).to_vec(),
                     ..StdioServer::default()
                 }),
@@ -213,14 +217,11 @@ impl FactorySandbox {
             log: work.join("executor.log"),
         };
         for (from, to) in [("bundle", &packed.bundle), ("log", &packed.log)] {
-            let copy = fetch_cp_args(
-                self.name(),
-                &format!("{inside}.{from}"),
-                &to.to_string_lossy(),
-            );
+            let from_path = format!("{}:{inside}.{from}", self.name());
+            let copy = ["cp", &from_path, &to.to_string_lossy()].map(String::from);
             // One of an earlier try, which a copy could go into.
             let _ = std::fs::remove_file(to);
-            succeeded(&self.sbx(copy).await)?;
+            succeeded(&self.sbx(copy.to_vec()).await)?;
             let meta = std::fs::symlink_metadata(to).map_err(|e| format!("{from}: {e}"))?;
             if !meta.is_file() || meta.len() > FILE_BYTES {
                 let _ = std::fs::remove_file(to);

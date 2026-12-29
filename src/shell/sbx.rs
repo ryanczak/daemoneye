@@ -287,23 +287,6 @@ pub fn command_exec_args(name: &str, argv: &[&str], exec: &ExecOpts) -> Vec<Stri
     out
 }
 
-/// [`command_exec_args`] for a command that is spoken to over its stdin.
-pub fn piped_exec_args(name: &str, argv: &[&str], exec: &ExecOpts) -> Vec<String> {
-    let mut out = command_exec_args(name, argv, exec);
-    let at = out.iter().position(|word| word == "exec").unwrap_or(0);
-    out.insert(at + 1, "-i".to_string());
-    out
-}
-
-/// Argv that copies the sandbox's file `from` to `to` on this host. A link or
-/// a pipe comes over as one.
-pub fn fetch_cp_args(sandbox: &str, from: &str, to: &str) -> Vec<String> {
-    let mut argv = cloud_first(sandbox);
-    let from = format!("{sandbox}:{from}");
-    argv.extend(["cp".to_string(), from, to.to_string()]);
-    argv
-}
-
 /// The sandbox shell argv, tagged so a side `sbx exec` can find this shell's
 /// bash among the sandbox's other shells:
 /// `exec -it -e DE_SHELL=<tag> [-u <user>] [-w <dir>] <name> bash`.

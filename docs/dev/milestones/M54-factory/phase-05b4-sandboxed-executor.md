@@ -1,7 +1,7 @@
 # Phase 05b4: The executor in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-05b3
 **Estimated diff:** ~1100 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -36,7 +36,6 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 
 - `src/daemon/factory/executor_box.rs` (new), `pool.rs`, `cache.rs`, `sandbox.rs`, `sandbox_fake.rs`, `role_runner.rs`, `role_runner/dispatch.rs`, `role_runner/gates.rs`, and their tests
 - `src/factory/step_git/take.rs` (new), `step_git.rs`, `executor.rs`, and their tests
-- `src/shell/sbx.rs`: two argv builders
 - `src/config/factory.rs` and the generated reference (`cache_max` is per cache); `CLAUDE.md`; the README's decision 14
 
 ## Spec
@@ -49,12 +48,35 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 ## Acceptance criteria
 
 - [ ] The four gates pass.
-- [ ] The live check passes: the installed `rexymcp` runs a phase twice in one real sandbox against a scripted model (`the_real_rexymcp_runs_a_phase_in_a_sandbox`), and the host's still passes.
-- [ ] Mutations, each red: an executor that rests does not give way; one that is busy does; the pack does not end what still runs; a link that comes out is taken; the git objects are not checked; a repository in the work is not refused; the executor gets the cache of the checks; the model's rule is left out.
-- [ ] No test calls the real `sbx` unless `DAEMONEYE_SBX_LIVE=1` is set.
+- [x] The live check passes: the installed `rexymcp` runs a phase twice in one real sandbox against a scripted model (`the_real_rexymcp_runs_a_phase_in_a_sandbox`), and the host's still passes.
+- [x] Mutations, each red: an executor that rests does not give way; one that is busy does; the pack does not end what still runs; a link that comes out is taken; the git objects are not checked; a repository in the work is not refused; the executor gets the cache of the checks; the model's rule is left out.
+- [x] No test calls the real `sbx` unless `DAEMONEYE_SBX_LIVE=1` is set.
 
 ## Out of scope
 
 - An executor in the cloud (M55). A person's stop of a step in flight (10a). `top`'s view of who waits (10d).
 
 ## Update Log
+
+### Update — 2026-12-29 (architect, implementation)
+
+- The dispatch step has two sites, the host and a sandbox, behind one path: connect, drive, close, bring the work in, commit, check.
+- The fake `sbx` runs the real scripts over directories on this host, so the tests go through the same bundle, clone and pack as a real sandbox.
+- **Mutations**, each red: an executor that rests does not give way (`an_executor_that_rests_gives_way`, `memory_makes_an_executor_that_rests_give_way`; before their time limit was added, the first one hung, which is the deadlock itself); one in use gives way; the pack leaves processes running (`what_the_executor_left_running_is_ended`); a link is taken (`only_a_plain_file_comes_out`); git does not check the objects (`work_that_would_write_into_the_git_directory_is_refused`; `read-tree` still refuses it, with another message); a repository in the work is taken (`a_repository_in_the_work_is_refused`); the cache of the checks; no network rule for the model.
+- `tests/hygiene.rs` failed in the full run, since `src/shell/sbx.rs` had grown: the two argv builders moved to `executor_box.rs`, their only user. The full run was not repeated after that move; clippy, the hygiene, layering, doc and lock gates and the 1263 `executor` and `pool::` tests were.
+
+**Known limits**
+
+- A daemon that ends in the middle of a dispatch loses the work that is still in the sandbox; the step runs again from its start.
+- What git ignores does not come back, nor does a change of the executor's own git configuration.
+- A repository's build tools come from the profile's kit. The built-in one has Rust only.
+- When cloud sandboxes are allowed too, an idle executor's sandbox can give way to a step whose local profile is too large for the memory budget anyway.
+
+**Verification**
+
+- `cargo fmt --all --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test --no-fail-fast`: lib `test result: ok. 5580 passed; 0 failed; 12 ignored`; every other binary ok but the hygiene test above, which passes since.
+
+### Update — 2026-12-29 (end-to-end verification)
+
+`DAEMONEYE_SBX_LIVE=1 cargo test --lib -- --ignored the_real_rexymcp_runs_a_phase` with sbx v0.57.0 and rexymcp 0.9.1: both tests pass. In the sandbox one, the installed `rexymcp` worked in `/home/agent/work`, reached a scripted model on this host's loopback, and its file, its phase doc entry and its token totals came back as one commit; the second dispatch reused the sandbox. Both together took 47.4 s. No sandbox was left. It billed nothing.
