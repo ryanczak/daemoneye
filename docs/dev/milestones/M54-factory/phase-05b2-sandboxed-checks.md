@@ -1,7 +1,7 @@
 # Phase 05b2: Sandboxed checks
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-05b2-1 to 4)
+**Status:** review
 **Depends on:** phase-05b1
 **Estimated diff:** ~700 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -42,13 +42,13 @@ With `[sandbox] enabled`, a run's gates and its reviewer's commands run in a san
 - [x] The four gates pass.
 - [x] With `local = 0` and `cloud = 1` the sandbox is a cloud one; with both limits reached a step waits (`local_places_go_first_then_cloud_then_a_step_waits`).
 - [x] The reviewer's command runs in the sandbox that the gates ran in and sees their build (`a_reviewers_commands_run_where_the_gates_ran`).
-- [ ] No sandbox is left after a review, failed gates or a drive's end, nor after a create that fails late (bug-05b2-1).
+- [x] No sandbox is left after a review, failed gates or a drive's end, nor after a create that fails late (bug-05b2-1).
 - [x] Mutations, each red: the release after the review; the release after failed gates; the release at a drive's end; the wait's look at a stop; the memory check of a place; `put_back` on taking over.
 - [x] The live check passes on the installed `sbx`.
 - [x] No test calls the real `sbx`.
-- [ ] bug-05b2-1 to 4: `grep -rhoE 'fn (a_create_that_fails_late_leaves_no_sandbox|a_command_cannot_write_its_own_exit_code|a_repository_left_in_the_checkout_is_removed|a_place_given_back_wakes_a_waiting_step|a_place_is_free_only_when_its_sandbox_is_gone|a_sandboxed_review_is_told_where_its_commands_run|the_gates_use_the_repositorys_profile)\b' src | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
-- [ ] The Update Log pastes the red run that each bug file asks for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-05b2-1 to 4: `grep -rhoE 'fn (a_create_that_fails_late_leaves_no_sandbox|a_command_cannot_write_its_own_exit_code|a_repository_left_in_the_checkout_is_removed|a_place_given_back_wakes_a_waiting_step|a_place_is_free_only_when_its_sandbox_is_gone|a_sandboxed_review_is_told_where_its_commands_run|the_gates_use_the_repositorys_profile)\b' src | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
+- [x] The Update Log pastes the red run that each bug file asks for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -113,3 +113,35 @@ The sandbox was removed, and the sbx daemon was started for the check and stoppe
   4. When `sbx rm` fails, `close` logs it, and the place and the memory count as free although the sandbox may still be there. That is how every sandbox is treated, but `rm` has only 10 s.
   5. `factory.md` tells a reviewer that its environment is cleared and that a command may run on a person's machine; in a sandbox neither holds. It does no harm.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bug-05b2-1 to 4 fixed)
+
+**Fixed in 450c671c:**
+- **bug 1:** `finish_create` (`src/daemon/executor/ghost_sandbox.rs`) removes a factory's sandbox after a create that was tried and failed. A create that was not tried (no profile, no memory) asks `sbx` for nothing: `a_create_that_was_not_tried_removes_nothing`. Other kinds of sandbox behave as before.
+- **bug 2:** all that follows the marker must be one number, so a second code is an error. The comment of `exec` says what is still not found out.
+- **bug 3:** `git clean` is forced twice.
+- **bug 4:** the four tests.
+
+**Red runs**, each mutation made alone and taken back:
+
+| Mutation | Red test | Result |
+|---|---|---|
+| bug 1: no removal after the failed create | `a_create_that_fails_late_leaves_no_sandbox` | `test result: FAILED. 11 passed; 1 failed` |
+| bug 2: only the first line is read | `a_command_cannot_write_its_own_exit_code` | `test result: FAILED. 26 passed; 1 failed` |
+| bug 3: one `-f` | `a_repository_left_in_the_checkout_is_removed` | `test result: FAILED. 26 passed; 1 failed` |
+| bug 4.1: no `notify_waiters` in `release` | `a_place_given_back_wakes_a_waiting_step` | `test result: FAILED. 11 passed; 1 failed` |
+| bug 4.2: the slot removed before `close` | `a_place_is_free_only_when_its_sandbox_is_gone` | `test result: FAILED. 11 passed; 1 failed` |
+| bug 4.3: `sandboxed: false` | `a_sandboxed_review_is_told_where_its_commands_run` | `test result: FAILED. 12 passed; 1 failed` |
+| bug 4.4: `profile: None` | `the_gates_use_the_repositorys_profile` | `test result: FAILED. 12 passed; 1 failed` |
+
+These undo each fix in the fixed code; they are not runs of the checkout at `22e29052`.
+
+**Gates:** fmt, build and clippy clean; `cargo test --no-fail-fast` in one run, exit 0, library:
+
+```
+test result: ok. 5549 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 523.49s
+```
+
+The live check was run again, since the reading of the exit code is stricter: `test result: ok. 1 passed; 0 failed`.
+
+**Known limit:** a create that `sbx` finishes only after the removal was asked for still leaves its sandbox, to the next startup's sweep or a cloud one's `ttl`. Whether `sbx` does that was not measured.
