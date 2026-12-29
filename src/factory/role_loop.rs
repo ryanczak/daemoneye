@@ -153,6 +153,17 @@ async fn converse(
 
         let results = match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
             CallsOutcome::Ended(end) => return end,
+            CallsOutcome::Submitted {
+                end,
+                calls,
+                results,
+            } => {
+                history.push(assistant_message(&reply, calls));
+                if !results.is_empty() {
+                    history.push(results_message(&results));
+                }
+                return end;
+            }
             CallsOutcome::Ran(results) => results,
         };
         if results.is_empty() {
@@ -163,7 +174,7 @@ async fn converse(
             history.push(remind_message(result_tool));
         } else {
             call_free = 0;
-            history.push(assistant_message(&reply));
+            history.push(assistant_message(&reply, reply.calls.len()));
             history.push(results_message(&results));
         }
 
@@ -333,10 +344,17 @@ fn foreground_call(
     }
 }
 
-/// What running a reply's calls produced: either the step's end (a valid
-/// result) or one tool result per call, in call order.
+/// What running a reply's calls produced: the step's end, or one tool result
+/// per call, in call order.
 enum CallsOutcome {
     Ended(StepEnd),
+    /// A valid result: the last of the reply's first `calls` calls, with the
+    /// results of those before it.
+    Submitted {
+        end: StepEnd,
+        calls: usize,
+        results: Vec<ToolResult>,
+    },
     Ran(Vec<ToolResult>),
 }
 
@@ -350,7 +368,7 @@ async fn run_calls(
     result_errors: &mut usize,
 ) -> CallsOutcome {
     let mut results = Vec::new();
-    for call in &reply.calls {
+    for (i, call) in reply.calls.iter().enumerate() {
         let name = call.wire_name().to_string();
         if name == result_tool {
             let arguments = match &call.kind {
@@ -364,7 +382,13 @@ async fn run_calls(
                 Role::Reviewer => parse_review_result(&arguments).map(StepEnd::Review),
             };
             match parsed {
-                Ok(end) => return CallsOutcome::Ended(end),
+                Ok(end) => {
+                    return CallsOutcome::Submitted {
+                        end,
+                        calls: i + 1,
+                        results,
+                    };
+                }
                 Err(e) => match refuse_result(call, e, &mut results, result_errors) {
                     Some(end) => return CallsOutcome::Ended(end),
                     None => continue,
@@ -408,11 +432,19 @@ fn tool_result(call: &PendingCall, content: String) -> ToolResult {
     }
 }
 
-fn assistant_message(reply: &Reply) -> Message {
+/// The reply with its first `calls` calls.
+fn assistant_message(reply: &Reply, calls: usize) -> Message {
     Message {
         role: "assistant".to_string(),
         content: reply.content.clone(),
-        tool_calls: Some(reply.calls.iter().map(|c| c.to_tool_call()).collect()),
+        tool_calls: Some(
+            reply
+                .calls
+                .iter()
+                .take(calls)
+                .map(|c| c.to_tool_call())
+                .collect(),
+        ),
         tool_results: None,
         turn: None,
     }
@@ -455,6 +487,11 @@ fn history_bytes(history: &[Message]) -> usize {
     history.iter().map(message_bytes).sum()
 }
 
+/// What stands in for a tool result of `bytes` bytes that was cut.
+pub(crate) fn elided_text(bytes: usize) -> String {
+    format!("[elided: {bytes} bytes of earlier output; run the call again if you need it]")
+}
+
 /// Elide the oldest tool result while the history is over `cap`. The brief
 /// (message 0) and the last two messages are never touched, and an elided
 /// result is not elided again. When nothing more can be elided, the history
@@ -476,10 +513,7 @@ pub(crate) fn compact_history(history: &mut [Message], cap: usize) {
             else {
                 continue;
             };
-            r.content = format!(
-                "[elided: {} bytes of earlier output; run the call again if you need it]",
-                r.content.len()
-            );
+            r.content = elided_text(r.content.len());
             elided = true;
             break;
         }

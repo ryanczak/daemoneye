@@ -360,6 +360,29 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
     assert!(text.contains("none yet"), "no phases reads `none yet`");
 }
 
+#[test]
+fn a_brief_says_that_it_goes_on() {
+    let says = "The messages above are from your own earlier steps of this milestone. The \
+                checkout may have changed since then: read a file again before you rely on it.";
+    let mut brief = ArchitectBrief {
+        milestone_dir: "docs/dev/milestones/M2-chat".into(),
+        readme: "# M2".into(),
+        phases: vec![],
+        next_phase: 1,
+        note: None,
+        continues: false,
+    };
+    let fresh = architect_brief(&brief);
+    assert!(!fresh.contains("earlier steps"), "{fresh}");
+    brief.continues = true;
+    let task = "## Your task\n\n";
+    assert_eq!(
+        architect_brief(&brief),
+        fresh.replace(task, &format!("{task}{says}\n\n")),
+        "only the sentence is added"
+    );
+}
+
 /// The dispatch layer's result-tool names are exactly the two roles' result
 /// tools: a call to either reaches the caller as an MCP-shaped call.
 #[test]

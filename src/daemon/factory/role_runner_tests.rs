@@ -1161,3 +1161,60 @@ async fn a_reviewer_that_moves_a_commit_is_parked() {
         fx.assert_no_review(&commit);
     }
 }
+
+const GOES_ON: &str = "The messages above are from your own earlier steps of this milestone.";
+
+/// A fixture whose architect has made one draft, with the replies of a second.
+async fn after_a_draft() -> Fixture {
+    let more = format!("echo more >> {DOC}");
+    let mut fx = fixture(vec![
+        vec![write_doc(DOC)],
+        vec![submit_doc()],
+        vec![command(&more)],
+        vec![submit_doc()],
+    ]);
+    let first = fx.draft("p01-draft-1").await;
+    assert_eq!(first.result, the_draft());
+    fx.state.architect_steps.push("p01-draft-1".into());
+    fx.state.outcomes.insert("p01-draft-1".into(), first.result);
+    fx
+}
+
+#[tokio::test]
+async fn the_architect_remembers_its_earlier_step() {
+    let (_guard, _home) = crate::test_home();
+    let fx = after_a_draft().await;
+    let first = fx.brief("p01-draft-1");
+    assert!(!first.contains(GOES_ON), "{first}");
+    assert_eq!(fx.draft("p01-draft-2").await.result, the_draft());
+    let second = fx.brief("p01-draft-2");
+    assert!(second.contains(GOES_ON), "{second}");
+
+    let sent = fx.script.sent.lock().expect("sent");
+    let start = &sent[2];
+    assert_eq!(start.first().expect("a message").content, first);
+    assert_eq!(start.last().expect("a message").content, second);
+    let closing = &start[start.len() - 2];
+    let results = closing.tool_results.as_ref().expect("the first result");
+    assert_eq!(results[0].tool_name, "submit_phase_doc");
+    assert_eq!(results[0].content, "Accepted.");
+}
+
+#[tokio::test]
+async fn a_lost_transcript_starts_from_the_docs() {
+    let (_guard, _home) = crate::test_home();
+    for broken in [None, Some("not JSON")] {
+        let fx = after_a_draft().await;
+        let kept = fx.step_dir("p01-draft-1").join("transcript.json");
+        std::fs::remove_file(&kept).expect("it was kept");
+        if let Some(text) = broken {
+            std::fs::write(&kept, text).expect("write");
+        }
+        assert_eq!(fx.draft("p01-draft-2").await.result, the_draft());
+        let brief = fx.brief("p01-draft-2");
+        assert!(!brief.contains(GOES_ON), "{brief}");
+        let sent = fx.script.sent.lock().expect("sent");
+        assert_eq!(sent[2].len(), 1, "the brief alone");
+        assert_eq!(sent[2][0].content, brief);
+    }
+}

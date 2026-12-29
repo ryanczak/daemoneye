@@ -692,3 +692,70 @@ async fn the_loop_ends_on_a_blocked_review() {
     );
     assert_eq!(report.turns, 1, "the first submit ends the step");
 }
+
+#[tokio::test]
+async fn a_step_goes_on_from_its_session() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![reply_events(vec![valid_review()])]);
+    let (entry, cfg, spend) = (priced_entry(), config(), SpendLedger::new());
+    let mut step = step();
+    step.session = vec![
+        Message {
+            role: "user".to_string(),
+            content: "an earlier brief".to_string(),
+            tool_calls: None,
+            tool_results: None,
+            turn: None,
+        },
+        Message {
+            role: "assistant".to_string(),
+            content: "an earlier reply".to_string(),
+            tool_calls: None,
+            tool_results: None,
+            turn: None,
+        },
+    ];
+    let tools = FakeTools::new();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+
+    let calls = client.calls.lock().unwrap();
+    let sent: Vec<&str> = calls[0].0.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(sent, ["an earlier brief", "an earlier reply", "the brief"]);
+    let own: Vec<&str> = report.messages.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(own, ["the brief", "working"], "the step's own part only");
+}
+
+#[tokio::test]
+async fn the_reply_that_ends_a_step_is_kept() {
+    let (_home, _dir) = crate::test_home();
+    let (entry, cfg, spend) = (priced_entry(), config(), SpendLedger::new());
+    let step = step();
+    let names = |m: &Message| -> Vec<String> {
+        let calls = m.tool_calls.iter().flatten();
+        calls.map(|c| c.name.clone()).collect()
+    };
+
+    let client = ScriptedClient::new(vec![reply_events(vec![
+        read_file_call("a.md"),
+        valid_review(),
+        read_file_call("b.md"),
+    ])]);
+    let tools = FakeTools::new();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert_eq!(*tools.run_names.lock().unwrap(), ["read_file"]);
+    assert_eq!(
+        report.messages.len(),
+        3,
+        "the brief, the reply, its results"
+    );
+    assert_eq!(report.messages[1].role, "assistant");
+    assert_eq!(names(&report.messages[1]), ["read_file", "submit_review"]);
+    let results = report.messages[2].tool_results.as_ref().unwrap();
+    assert_eq!(results.len(), 1, "the result call has none yet");
+    assert_eq!(results[0].tool_call_id, "call-read-a.md");
+
+    let alone = ScriptedClient::new(vec![reply_events(vec![valid_review()])]);
+    let report = run_role_step(&alone, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert_eq!(report.messages.len(), 2, "no empty message of results");
+    assert_eq!(names(&report.messages[1]), ["submit_review"]);
+}

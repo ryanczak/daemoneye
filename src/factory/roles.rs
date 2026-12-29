@@ -598,8 +598,15 @@ pub fn architect_brief(brief: &ArchitectBrief) -> String {
             "## A person's note\n\nThe person rejected the last proposal: {note}\n\n"
         ));
     }
+    out.push_str("## Your task\n\n");
+    if brief.continues {
+        out.push_str(
+            "The messages above are from your own earlier steps of this milestone. The \
+             checkout may have changed since then: read a file again before you rely on it.\n\n",
+        );
+    }
     out.push_str(&format!(
-        "## Your task\n\nWrite phase {}'s doc inside the milestone directory \
+        "Write phase {}'s doc inside the milestone directory \
          `{}`, or submit `milestone_complete` when every in-scope phase is \
          done. The step ends with `submit_phase_doc`.\n",
         brief.next_phase, brief.milestone_dir
