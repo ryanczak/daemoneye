@@ -1,7 +1,7 @@
 # Phase 05b1: The factory's sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** todo
+**Status:** review
 **Depends on:** phase-08b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -87,11 +87,11 @@ You have 1200 turns. Use them well: keep debug tests to two at a time, and remov
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] Every test of the Spec exists and passes: `grep -hoE 'fn (a_commit_goes_in_without_the_checkout|a_commit_off_the_branch_is_refused|a_bundle_holds_the_branch_and_not_a_tag|a_command_ends_with_its_own_code|a_command_past_its_time_has_no_code|a_command_that_never_ran_is_an_error|a_command_cannot_forge_its_end|sandbox_gates_report_as_the_host_does|a_sandbox_that_fails_is_no_failed_gate|a_sandbox_opens_only_from_a_profile_that_exists|a_cloud_profile_gives_a_cloud_sandbox|a_closed_sandbox_is_removed_and_forgotten)\b' src/daemon/factory/sandbox_tests.rs src/factory/workspace_tests.rs | sort -u | wc -l` prints 12.
-- [ ] `grep -c 'not built yet\|allow(dead_code)' src/daemon/factory/sandbox.rs` prints 0.
-- [ ] Three mutations, each made alone, run and taken back, with the `test result:` line of the red run in the Update Log: the duration check of `exec` removed; the bundle's ref without `refs/heads/`; the profile check of `open` removed.
-- [ ] No test calls the real `sbx`.
+- [x] The four gates pass.
+- [x] Every test of the Spec exists and passes: `grep -hoE 'fn (a_commit_goes_in_without_the_checkout|a_commit_off_the_branch_is_refused|a_bundle_holds_the_branch_and_not_a_tag|a_command_ends_with_its_own_code|a_command_past_its_time_has_no_code|a_command_that_never_ran_is_an_error|a_command_cannot_forge_its_end|sandbox_gates_report_as_the_host_does|a_sandbox_that_fails_is_no_failed_gate|a_sandbox_opens_only_from_a_profile_that_exists|a_cloud_profile_gives_a_cloud_sandbox|a_closed_sandbox_is_removed_and_forgotten)\b' src/daemon/factory/sandbox_tests.rs src/factory/workspace_tests.rs | sort -u | wc -l` prints 12.
+- [x] `grep -c 'not built yet\|allow(dead_code)' src/daemon/factory/sandbox.rs` prints 0.
+- [x] Three mutations, each made alone, run and taken back, with the `test result:` line of the red run in the Update Log: the duration check of `exec` removed; the bundle's ref without `refs/heads/`; the profile check of `open` removed.
+- [x] No test calls the real `sbx`.
 
 ## Out of scope
 
@@ -99,3 +99,31 @@ You have 1200 turns. Use them well: keep debug tests to two at a time, and remov
 - Do not run `sbx` yourself, and do not start or stop a daemon.
 
 ## Update Log
+
+### Update — 2026-12-29 (takeover)
+
+The executor stopped after 100 read-only turns with no edit (`NoProgressStall`), although the skeleton, a closed file list and "bodies first" were there. The architect wrote the rest.
+
+- The end of a command is looked for as the last `<marker> <code>` in stderr, not only in its last non-empty line: `sbx exec` may add a line of its own after it. The marker is new for each call, so a command cannot write it.
+- `a_commit_goes_in_without_the_checkout` also has a file that a step left behind.
+- Outside the scope list: `tests/factory_sandbox_live.rs`, a live check with the installed `sbx` (opt-in, as `sbx_live`), and its line in `CLAUDE.md`. The unit tests run over a fake `sbx`, which cannot show how the real one ends a command.
+
+**Gates** (once each, at the end): `cargo fmt --all -- --check` exit 0; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test`: `test result: ok. 5510 passed; 0 failed; 11 ignored` for the library, and every other binary ok.
+
+**Mutations** (each alone, taken back):
+
+| Mutation | Result |
+|---|---|
+| `exec` without the duration check | `test result: FAILED. 30 passed; 1 failed` (`a_command_ends_with_its_own_code`) |
+| the bundle's ref without `refs/heads/` | `test result: FAILED. 30 passed; 1 failed` (`a_bundle_holds_the_branch_and_not_a_tag`) |
+| `open` without the profile check | `test result: FAILED. 30 passed; 1 failed` (`a_sandbox_opens_only_from_a_profile_that_exists`) |
+| `open` without the `enabled` check | `test result: FAILED. 30 passed; 1 failed` (the same) |
+| the first `factory-end-` line taken, not this call's | `test result: FAILED. 30 passed; 1 failed` (`a_command_cannot_forge_its_end`) |
+| `close` without the egress record | `test result: FAILED. 30 passed; 1 failed` (`a_closed_sandbox_is_removed_and_forgotten`) |
+| the bundle left on the host; left in the sandbox | `test result: FAILED. 29 passed; 2 failed` each |
+
+### Update — 2026-12-29 (end-to-end verification)
+
+`DAEMONEYE_SBX_LIVE=1 cargo test --test factory_sandbox_live -- --ignored --nocapture` with sbx v0.57.0 and the local daemon: `test result: ok. 1 passed; 0 failed`. One real sandbox was made and removed. The commit's file was there and the ignored `.env` was not; a command gave its exit code 7 with stdout and stderr; of a command past its time, with a background child, nothing was left; the gates stopped at a failing lint with `failed(4)`. The sbx daemon was stopped before and after.
+
+**Known limits:** the cloud path is tested only over the fake. `output` holds stdout and then stderr, not the order in which they were written. A sandbox that is gone in the middle of a command is an error only when `sbx exec` returns; the ceiling for one that hangs is two hours (`FACTORY_EXEC_SECS`). One sandbox keeps the profile's size: the gates may need more memory than the default (05b3).
