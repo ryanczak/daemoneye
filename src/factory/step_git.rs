@@ -24,6 +24,8 @@ use crate::factory::git_cmd::{
 use crate::factory::ignore_rules::rules_from_top;
 use crate::factory::step_dir::StepDir;
 
+mod look;
+
 /// The branch of the driver's own git directory, which never has a commit.
 const OWN_HEAD: &str = "ref: refs/heads/none\n";
 
@@ -272,40 +274,6 @@ impl<'a> StepTree<'a> {
         self.shared(&["update-ref", "--no-deref", &full(branch), &commit, &head])?;
         self.shared(&["read-tree", &commit])?;
         Ok(commit)
-    }
-
-    /// What changed between two commits, for a reader. No attribute that a role
-    /// wrote can make a text file count as a binary one.
-    pub fn diff(&self, from: &str, to: &str) -> Result<String, String> {
-        std::fs::write(self.own.join("info/attributes"), "* !diff\n")
-            .map_err(|e| format!("cannot write the step's git attributes: {e}"))?;
-        let args = [
-            "diff-tree",
-            "-r",
-            "-p",
-            "--no-renames",
-            "--ignore-submodules=none",
-            "--no-ext-diff",
-            "--no-textconv",
-            from,
-            to,
-        ];
-        run(self.own_git().args(args), &args).map(|out| lossy(&out))
-    }
-
-    /// The tracked files that differ from `start`: in `HEAD`, in the index or in
-    /// the tree. Untracked files are left out: a reviewer's build may leave
-    /// some. A rename counts as both names, and a name is the one on disk.
-    pub fn changed_files(&self, start: &str) -> Result<Vec<String>, String> {
-        let head = self
-            .commit_at("HEAD")?
-            .ok_or_else(|| "HEAD names no commit".to_string())?;
-        let tree = self.snapshot(start, "-u")?;
-        let mut files = BTreeSet::new();
-        files.extend(self.names(start, &head)?);
-        files.extend(self.names(start, &tree)?);
-        files.extend(self.index_names(start)?);
-        Ok(files.into_iter().collect())
     }
 
     /// The commit of `branch`, when the worktree is on it with nothing

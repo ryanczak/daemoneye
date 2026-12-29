@@ -47,13 +47,7 @@ impl RoleRunner {
             current_draft(state).ok_or("the run's record has no phase doc to review")?;
         let (passed, gates) =
             last_gates(state).ok_or("the run's record has no gate results for this phase")?;
-        // The whole phase, also when this is not its first round.
-        let dispatch = step_id(step.phase, StepKind::Dispatch, 1);
-        let base = start_of(&place.run_dir, &dispatch)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                format!("there is no diff to review: step {dispatch} kept no start commit")
-            })?;
+        let base = phase_base(state, step.phase, &place.run_dir)?;
 
         let dir = open_dir(&place)?;
         let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
@@ -62,7 +56,7 @@ impl RoleRunner {
         check_plain_file(&place.worktree, &doc).map_err(|e| format!("the phase doc: {e}"))?;
         let brief = reviewer_brief(&ReviewerBrief {
             phase_doc: mask_sensitive(&read_checkout_file(&place.worktree, &doc)?),
-            commit: start.clone(),
+            commit: format!("{start}\n\nThe diff below is from {base}, where the phase began."),
             diff: mask_sensitive(&tree.diff(&base, &start)?),
             gates: format!("{}\n{gates}", if passed { "passed" } else { "failed" }),
         });
@@ -123,8 +117,10 @@ impl Review {
         end: &StepEnd,
         repo_config: &RepoConfig,
     ) -> OutcomeResult {
-        // The reviewer could reach the run's worktree by its path. A restore
-        // that finds a difference keeps it as a patch.
+        // The reviewer could reach the run's worktree by its path.
+        let stood = StepTree::open(&place.repo, &place.worktree, dir)
+            .and_then(|tree| tree.stands_at(Some(&place.branch), start));
+        // A restore that finds another file or state keeps it as a patch.
         let patch = dir.next_drop_number();
         let ended = put_back(place, dir, start, step_outcome(end, None));
         let StepEnd::Review(ReviewerResult::Reviewed(review)) = end else {
@@ -139,13 +135,19 @@ impl Review {
                 dir.drop_patch_path(patch).display()
             ));
         }
-        let changed = StepTree::open(&place.repo, &self.checkout, dir)
-            .and_then(|tree| tree.changed_files(start));
-        match changed {
+        if stood != Ok(true) {
+            return blocked("the reviewer moved the run's branch or its worktree; it is put back");
+        }
+        let looked = StepTree::open(&place.repo, &self.checkout, dir)
+            .and_then(|tree| Ok((tree.changed_files(start)?, tree.stands_at(None, start)?)));
+        match looked {
             Err(e) => return blocked(&format!("cannot tell what the reviewer changed: {e}")),
-            Ok(files) => {
+            Ok((files, stood)) => {
                 if let Some((_, why)) = diffcheck::check(StepKind::Review, &files, repo_config) {
                     return blocked(&why);
+                }
+                if !stood {
+                    return blocked("the reviewer left its checkout at another commit or branch");
                 }
             }
         }
@@ -179,6 +181,24 @@ impl Review {
         );
         StepTree::open(&place.repo, &place.worktree, dir)?.commit(&place.branch, start, &message)
     }
+}
+
+/// The commit the phase began at: the start of its first dispatch that did
+/// start, so a later round still shows the whole phase. A dispatch that
+/// parked before it began kept none.
+fn phase_base(state: &RunState, phase: u32, run_dir: &Path) -> Result<String, String> {
+    let kind = StepKind::Dispatch;
+    let tried = state.intents.get(&(phase, kind)).copied().unwrap_or(0);
+    for n in 1..=tried {
+        if let Some(base) =
+            start_of(run_dir, &step_id(phase, kind, n)).map_err(|e| e.to_string())?
+        {
+            return Ok(base);
+        }
+    }
+    Err(format!(
+        "there is no diff to review: none of the phase's {tried} dispatches kept a start commit"
+    ))
 }
 
 fn word(verdict: ReviewVerdict) -> &'static str {

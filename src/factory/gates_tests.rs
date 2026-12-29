@@ -644,3 +644,18 @@ fn every_registry_name_gets_no_login() {
         "the extra wins: {extra:?}"
     );
 }
+
+#[test]
+fn an_odd_environment_does_not_stop_the_runner() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let odd = OsString::from_vec(vec![0xff]);
+    let vars = [
+        ("A".into(), "1".into()),
+        ("ODD".into(), odd.clone()),
+        (odd, "2".into()),
+        ("B".into(), "3".into()),
+    ];
+    let kept = super::text_env(vars.into_iter());
+    assert_eq!(kept, [("A".into(), "1".into()), ("B".into(), "3".into())]);
+}

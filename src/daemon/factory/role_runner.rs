@@ -21,7 +21,7 @@ use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
-use crate::factory::gates::make_step_home;
+use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, StepKind};
 use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
@@ -103,7 +103,7 @@ impl RoleRunner {
             config,
             spend,
             home,
-            base_env: std::env::vars().collect(),
+            base_env: text_env(std::env::vars_os()),
             load_agent: Arc::new(|name| {
                 crate::agents::load_agent(name).map_err(|e| format!("{e:#}"))
             }),

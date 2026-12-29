@@ -146,3 +146,90 @@ fn a_checkout_runs_no_hook() {
     assert!(!checkout.exists());
     remove_checkout(&repo, &checkout).expect("a second remove is not an error");
 }
+
+/// A repository with one commit, in a temp directory of its own.
+fn a_repo() -> (tempfile::TempDir, std::path::PathBuf, String) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one").expect("write");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let base = rev_parse(&repo, "HEAD");
+    (tmp, repo, base)
+}
+
+fn worktrees(repo: &std::path::Path) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .expect("git runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn a_locked_checkout_is_removed() {
+    let (tmp, repo, base) = a_repo();
+    let theirs = tmp.path().join("theirs");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &theirs.to_string_lossy(),
+        ],
+    );
+    git(&repo, &["worktree", "lock", &theirs.to_string_lossy()]);
+    let checkout = tmp.path().join("checkout");
+    for with_directory in [true, false] {
+        add_checkout(&repo, &checkout, &base).expect("add");
+        git(&repo, &["worktree", "lock", &checkout.to_string_lossy()]);
+        if !with_directory {
+            std::fs::remove_dir_all(&checkout).expect("remove");
+        }
+        remove_checkout(&repo, &checkout).expect("remove");
+        assert!(!checkout.exists());
+        assert!(
+            !worktrees(&repo).contains("checkout"),
+            "{}",
+            worktrees(&repo)
+        );
+    }
+    add_checkout(&repo, &checkout, &base).expect("the path is free");
+    assert!(worktrees(&repo).contains("theirs"));
+    assert!(theirs.join("a.txt").exists(), "the person's own stays");
+}
+
+#[test]
+fn removing_a_checkout_leaves_other_worktrees() {
+    let (tmp, repo, base) = a_repo();
+    let theirs = tmp.path().join("theirs");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &theirs.to_string_lossy(),
+        ],
+    );
+    std::fs::rename(&theirs, tmp.path().join("unmounted")).expect("move away");
+    let checkout = tmp.path().join("checkout");
+    add_checkout(&repo, &checkout, &base).expect("add");
+    remove_checkout(&repo, &checkout).expect("remove");
+    let run = tmp.path().join("run");
+    create_run_worktree(&repo, &run, "factory/r1", &base).expect("create");
+    std::fs::remove_dir_all(&run).expect("gone");
+    remove_worktree(&repo, &run).expect("remove");
+    let left = worktrees(&repo);
+    assert!(
+        left.contains("/theirs\n") && !left.contains("/run\n"),
+        "{left}"
+    );
+}

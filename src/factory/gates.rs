@@ -28,11 +28,20 @@ pub struct GateOptions {
 impl Default for GateOptions {
     fn default() -> Self {
         Self {
-            base_env: std::env::vars().collect(),
+            base_env: text_env(std::env::vars_os()),
             timeout: DEFAULT_GATE_TIMEOUT,
             extra_env: Vec::new(),
         }
     }
+}
+
+/// The variables of an environment that are text. One that is not is left
+/// out: `std::env::vars` would panic on it.
+pub fn text_env(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
+    vars.filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 /// How one gate ended.

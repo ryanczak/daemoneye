@@ -840,6 +840,7 @@ fn reviewed_fixture(replies: Vec<Vec<AiEvent>>) -> (Fixture, String) {
     };
     fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
     fx.state.outcomes.insert("p01-gates-1".into(), gates);
+    fx.state.intents.insert((1, StepKind::Dispatch), 2);
     let head = fx.head();
     (fx, head)
 }
@@ -1017,7 +1018,12 @@ async fn a_review_without_a_verdict_leaves_nothing() {
             arguments: json!({"verdict": "blocked", "blocker": "the tests need a network"}),
         },
     });
-    let (fx, commit) = reviewed_fixture(vec![vec![command("rm -rf .git src")], vec![blocked]]);
+    let (fx, commit) = reviewed_fixture(vec![]);
+    let change = format!(
+        "rm -rf .git src; echo x > {}/stray.rs",
+        fx.worktree.display()
+    );
+    *fx.script.replies.lock().expect("replies") = vec![vec![command(&change)], vec![blocked]];
     let report = fx.review().await;
     assert_eq!(blocker_of(&report), "the tests need a network");
     assert!(report.cost_usd > 1.9);
@@ -1038,13 +1044,22 @@ async fn a_review_that_cannot_start_parks_for_a_person() {
         assert!(blocker_of(&report).contains(says), "{report:?}");
         fx.state.outcomes = outcomes.clone();
     }
-    let start = fx.step_dir("p01-dispatch-1").join("start.json");
-    let kept = std::fs::read(&start).expect("the start");
-    std::fs::remove_file(&start).expect("remove");
+    let first = fx.step_dir("p01-dispatch-1").join("start.json");
+    let kept = std::fs::read(&first).expect("the start");
+    std::fs::write(&first, "\"").expect("tear");
     let report = fx.review().await;
     assert!(blocker_of(&report).contains("p01-dispatch-1"), "{report:?}");
+    for n in 1..=2 {
+        let start = fx.step_dir(&format!("p01-dispatch-{n}")).join("start.json");
+        std::fs::remove_file(start).expect("remove");
+    }
+    let report = fx.review().await;
+    assert!(
+        blocker_of(&report).contains("no diff to review"),
+        "{report:?}"
+    );
     fx.assert_no_review(&commit);
-    std::fs::write(&start, kept).expect("write");
+    std::fs::write(&first, kept).expect("write");
 
     // A link in the doc's place is refused before anyone pays for a review.
     std::fs::remove_file(fx.worktree.join(DOC)).expect("remove");
@@ -1087,4 +1102,54 @@ async fn a_review_that_was_cut_off_runs_again() {
     let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
     assert_eq!(doc.matches("### Review").count(), 1, "{doc}");
     fx.assert_no_checkout();
+}
+
+#[tokio::test]
+async fn a_review_finds_the_first_dispatch_that_started() {
+    let (_guard, _home) = crate::test_home();
+    let (fx, _) = reviewed_fixture(vec![vec![verdict("approved")]]);
+    std::fs::remove_file(fx.step_dir("p01-dispatch-1").join("start.json")).expect("remove");
+    let report = fx.review().await;
+    assert!(
+        matches!(report.result, OutcomeResult::Reviewed { .. }),
+        "{report:?}"
+    );
+    let brief = fx.brief("p01-review-1");
+    assert!(brief.contains("+fn number_2() {}"), "{brief}");
+    assert!(!brief.contains("+fn number_1() {}"), "{brief}");
+}
+
+#[tokio::test]
+async fn a_reviewer_that_moves_a_commit_is_parked() {
+    let (_guard, _home) = crate::test_home();
+    let me = "-c user.name=r -c user.email=r@example.invalid";
+    for (change, says) in [
+        (
+            format!("git {me} commit -q --allow-empty -m x"),
+            "its checkout",
+        ),
+        (format!("git {me} commit -q --amend -m x"), "its checkout"),
+        (
+            format!("cd RUN && git {me} commit -q --allow-empty -m x"),
+            "the run's branch",
+        ),
+        (
+            format!("git update-ref -d refs/heads/{BRANCH}"),
+            "the run's",
+        ),
+        (
+            "cd RUN && echo x >> src/one.rs && git add . && git show HEAD:src/one.rs > src/one.rs"
+                .to_string(),
+            "the run's branch",
+        ),
+    ] {
+        let (fx, commit) = reviewed_fixture(vec![]);
+        let change = change.replace("RUN", &fx.worktree.to_string_lossy());
+        *fx.script.replies.lock().expect("replies") =
+            vec![vec![command(&change)], vec![verdict("approved")]];
+        let report = fx.review().await;
+        let why = blocker_of(&report);
+        assert!(why.contains(says), "{change}: {why}");
+        fx.assert_no_review(&commit);
+    }
 }
