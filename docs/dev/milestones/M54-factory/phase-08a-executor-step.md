@@ -1,7 +1,7 @@
 # Phase 08a: the executor's step and the gates' step, on the host
 
 **Milestone:** M54 — Factory foundations
-**Status:** review (bounced: bug-08a-1 to bug-08a-5)
+**Status:** done
 **Depends on:** 05a, 07e3c
 **Estimated diff:** ~1000 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -203,3 +203,22 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5484 filtered out; f
 ```
 
 The end of a hung gate was tested with a scripted executor only, not with the real rexymcp.
+
+### Review verdict — 2026-12-28 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-08a-1 to bug-08a-5, four of them major). The architect wrote the phase directly and fixed the bugs in `07d099ac`. This second review filed none.
+- **Executor:** Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5474 passed; 0 failed; 11 ignored`), the live check (`1 passed; 0 failed`), every criterion above and every bug's definition of done. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged.
+- **A hung gate with the real rexymcp 0.9.1:** `test = "sleep 98765"`, with the two waits cut to 15 and 5 seconds in a scratch worktree. The step ended as `HardFail` after 47 seconds with `one.txt` committed on the start as `wip: phase 01`, a clean worktree and no key file. The `sleep` and `rexymcp serve` were gone when the step returned. Four gates of 10 seconds each, 40 in all, completed under the same 15 seconds: rexyMCP writes a line in its log before each gate, so the 40 minutes are for one gate and not for the four.
+- **More probes:** the mark in `unsettled.json` before a gates, a review, a draft and a dispatch step; a rejected change below unsettled work; a rejected change whose redraft leaves a repository; a crash between the undo and the removal of the mark; a torn mark. Each ends at the right commit with the work in a patch, or parks and names the file. A person's commit and loose file stay when no try began. A log that shrinks or is replaced counts as progress. One that is missing, a pipe or unchanged does not.
+- **Mutations of the new code:** 10. Eight made a named test fail, and two did not (notes 1 and 2).
+- **Scope deviations:** none.
+- **Notes, none blocking. 08b should take the first and the third:**
+  1. **No test holds `recover` before a gates or a review step.** With `recover` for drafts and dispatches only, all 58 tests of `role_runner` pass. The code is right.
+  2. No test holds `forget_key` after a failed setup, which is for a key file written half way.
+  3. `recover` skips `Escalate`, which has no runner yet. Once 08b gives it one that writes in the worktree, it needs the same undo.
+  4. **A run that is stopped gets no undo.** A person can stop a run at a "could not be put back" park, and what was not checked stays on its branch; the park does not say so. A cut-off run that waits in the queue after a restart can be stopped too. It then finishes without its rerun, and the key file stays in the step's directory.
+  5. When `unsettled.json` cannot be written, the park still says that the next step undoes. Only the log has the error. A panic in the step's last file work leaves no mark either.
+  6. A run whose log is gone or cannot be read is ended after 40 minutes, also when it works. rexyMCP refuses its executor `git clean`, so this takes an odd command.
+- **Calibration:** an undo that belongs to the next step needs an answer for the run that has no next step.
