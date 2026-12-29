@@ -1,7 +1,7 @@
 # Phase 09: Keys proven before a run
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-09-1 to 3)
+**Status:** review
 **Depends on:** phase-05b4
 **Estimated diff:** ~700 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -43,9 +43,9 @@ A run with a bad key, a model that does not exist or an executor that cannot be 
 - [x] A start with a role that fails writes no ledger and no worktree, and names the role.
 - [x] Mutations, each red: a failed probe does not refuse the start; a stream that breaks off counts as proven; an error text is not masked; the person's OpenAI key goes to a `rexymcp.toml` endpoint; the call has no time limit; doctor's row fails instead of warns.
 - [x] No test calls a real provider.
-- [ ] bug-09-1 to 3: `grep -rhoE 'fn (a_rexymcp_toml_that_is_no_plain_file_is_refused|an_executor_without_a_key_is_named|a_start_request_with_a_bad_key_starts_nothing|each_role_is_tried_with_its_own_model)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
-- [ ] The Update Log pastes the red runs that the bug files ask for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-09-1 to 3: `grep -rhoE 'fn (a_rexymcp_toml_that_is_no_plain_file_is_refused|an_executor_without_a_key_is_named|a_start_request_with_a_bad_key_starts_nothing|each_role_is_tried_with_its_own_model)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
+- [x] The Update Log pastes the red runs that the bug files ask for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -208,3 +208,79 @@ Each call had the one tool `submit_phase_doc`, and the key was in no log.
   6. A key shorter than 8 characters is not taken out of an error text.
   7. `README.md` and `CLAUDE.md` list doctor's rows without `factory`.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bugs 1 to 3 fixed by the architect; ready for review)
+
+Commit `daa1f853`.
+
+- **Bug 1:** `rexymcp.toml` is read with `read_checkout_file`, on a blocking thread: a regular file inside the repository and under 8 MiB, looked at before it is opened. The sandboxed dispatch reads it the same way. The refusal leaves out the advice that is meant for a model.
+- **Bug 2:** `executor_model` refuses an entry with no key, so the check, doctor and a dispatch agree.
+- **Bug 3:** tests through `handle_factory` (`server/factory_tests.rs`), with a reviewer's model of its own, and of the built command against a socket (`tests/factory_cli.rs`).
+- The doctor lists in `README.md` and `CLAUDE.md` have the `factory` row (note 7).
+
+**Red runs before the fix**, the tests of bugs 1 and 2 on the code of `94850ad1`:
+
+```
+a_rexymcp_toml_that_is_no_plain_file_is_refused:
+the probe ends: Timeout
+an_executor_without_a_key_is_named:
+the key is missing
+```
+
+**Mutations** (each alone, then undone; the numbers are bug 3's):
+
+```
+a plain read:
+thread 'daemon::factory::role_runner::tests::keys::a_rexymcp_toml_that_is_no_plain_file_is_refused' (2695222) panicked at src/daemon/factory/role_runner/probe_tests.rs:290:10:
+the probe ends: Timeout
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 5598 filtered out; finished in 11.66s
+error: test failed, to rerun pass `--lib`
+
+the executor needs no key:
+thread 'daemon::factory::role_runner::tests::keys::an_executor_without_a_key_is_named' (2694661) panicked at src/daemon/factory/role_runner/probe_tests.rs:259:27:
+the key is missing
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 5598 filtered out; finished in 0.67s
+error: test failed, to rerun pass `--lib`
+
+1 the start is not checked:
+thread 'daemon::server::factory::tests::a_start_request_with_a_bad_key_starts_nothing' (2693098) panicked at src/daemon/server/factory_tests.rs:67:9:
+a bad key starts nothing
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 5614 filtered out; finished in 0.10s
+error: test failed, to rerun pass `--lib`
+
+2 the architect twice:
+thread 'daemon::factory::role_runner::tests::keys::each_role_is_tried_with_its_own_model' (2693444) panicked at src/daemon/factory/role_runner/probe_tests.rs:242:5:
+assertion `left == right` failed: [FactoryKeyProbe { role: "architect", model: "opus", error: None }, FactoryKeyProbe { role: "reviewer", model: "opus", error: None }, FactoryKeyProbe { role: "executor", model: "glm", er
+  left: [false, false, false]
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 5598 filtered out; finished in 0.67s
+error: test failed, to rerun pass `--lib`
+
+3 the command exits with 0:
+thread 'factory_check_exits_with_1_when_a_role_fails' (2696013) panicked at tests/factory_cli.rs:43:5:
+assertion `left == right` failed: FAIL  reviewer   openai: 401
+
+  left: Some(0)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+error: test failed, to rerun pass `--test factory_cli`
+
+4 the handler drops the repository:
+thread 'daemon::server::factory::tests::a_check_request_is_about_the_repository_it_names' (2694017) panicked at src/daemon/server/factory_tests.rs:88:5:
+assertion `left == right` failed
+  left: [None, None]
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 5614 filtered out; finished in 0.02s
+error: test failed, to rerun pass `--lib`
+
+6 always configured:
+thread 'cli::doctor::doctor_factory::tests::doctor_factory_knows_whether_there_is_a_factory' (2694332) panicked at src/cli/doctor_factory.rs:85:9:
+assertion failed: !FactoryForCheck::of(&Config::default()).configured
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 5613 filtered out; finished in 0.01s
+error: test failed, to rerun pass `--lib`
+```
+
+**Gates:** format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5604 passed; 0 failed; 12 ignored`.
+
+**Left as they are:** a start whose client is gone still starts, and two starts at the same instant (notes 1 and 4) go to 10a, which changes how runs are started.
