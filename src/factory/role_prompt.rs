@@ -51,6 +51,8 @@ pub struct RolePlace {
     pub protected: Vec<String>,
     /// The repo config's `watch.manifests`; a takeover alone is told them.
     pub manifests: Vec<String>,
+    /// The commands run in a sandbox, on a checkout of its own.
+    pub sandboxed: bool,
     /// The step's turn budget, from `[factory] max_step_turns`.
     pub max_turns: usize,
 }
@@ -108,6 +110,14 @@ fn step_section(place: &RolePlace) -> String {
         place.max_turns,
         place.task.result_tool(),
     );
+    if place.sandboxed {
+        section.push_str(
+            "- Your commands run in a sandbox, in another checkout of the same commit, where \
+             the gates may have built already. Use relative paths: the path above is not \
+             there. `read_file` does not see what a command writes, so have the command \
+             print it.\n",
+        );
+    }
     if place.task != Task::Review {
         section.push_str(match place.task {
             Task::Takeover => "- `edit_file` writes anywhere in the checkout.\n",

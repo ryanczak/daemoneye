@@ -1,5 +1,4 @@
-//! The factory's sandbox over a fake `sbx` that does the work on this host:
-//! `cp` copies, and `exec` runs the command with a `HOME` of its own.
+//! The factory's sandbox over the fake `sbx`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,98 +9,36 @@ use super::*;
 use crate::config::{SandboxProfile, resolve_factory_repo};
 use crate::daemon::executor::ghost_sandbox::is_created;
 use crate::daemon::executor::ghost_sandbox::test_support::{enabled_sbx, ok_run, run as vm_run};
+use crate::daemon::factory::sandbox_fake::FakeSbx;
 use crate::factory::gates::{GateOptions, run_gates};
 
-/// The fake's sandbox: every argv it was given, and the directory that is the
-/// inside of the sandbox (`home` and `tmp`).
-struct FakeVm {
-    inside: tempfile::TempDir,
-    calls: Arc<Mutex<Vec<Vec<String>>>>,
-}
+const NAME: &str = "de-factory-t";
+
+/// The fake with one sandbox in it, as `open` leaves it but without a create.
+struct FakeVm(FakeSbx);
 
 impl FakeVm {
     fn new() -> FakeVm {
-        let inside = tempfile::tempdir().expect("tempdir");
-        for name in ["home", "tmp"] {
-            std::fs::create_dir(inside.path().join(name)).expect("the inside");
-        }
-        FakeVm {
-            inside,
-            calls: Arc::default(),
-        }
+        let fake = FakeSbx::new();
+        fake.make(NAME);
+        FakeVm(fake)
     }
 
     fn home(&self) -> PathBuf {
-        self.inside.path().join("home")
+        self.0.home(NAME)
     }
 
-    /// What production calls `sbx` with. `cp` and `exec` do their work; all
-    /// else succeeds and says nothing.
-    fn runner(&self) -> SbxRunner {
-        let (home, calls) = (self.home(), Arc::clone(&self.calls));
-        Arc::new(move |argv: Vec<String>| {
-            calls.lock().expect("calls").push(argv.clone());
-            let ran = fake_sbx(&argv, &home);
-            async move { ran }.boxed()
-        })
+    fn tmp(&self) -> PathBuf {
+        self.0.tmp(NAME)
     }
 
-    /// A sandbox as `open` leaves it, without a create.
     fn sandbox(&self) -> FactorySandbox {
         FactorySandbox {
-            name: "de-factory-t".into(),
+            name: NAME.into(),
             state: Arc::default(),
-            run: self.runner(),
+            run: self.0.runner(),
             exec: ExecOpts::default(),
-            vm_tmp: self.inside.path().join("tmp").display().to_string(),
         }
-    }
-}
-
-fn fake_sbx(argv: &[String], home: &Path) -> VmRun {
-    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-    match words[..] {
-        ["version", ..] => {
-            return ok_run(include_str!(
-                "../../../tests/fixtures/sbx/v0.57.0/version.txt"
-            ));
-        }
-        ["daemon", "status", ..] => {
-            return ok_run(include_str!(
-                "../../../tests/fixtures/sbx/v0.57.0/daemon-status-running.json"
-            ));
-        }
-        ["ls", ..] => {
-            return ok_run(include_str!(
-                "../../../tests/fixtures/sbx/v0.57.0/ls-empty.json"
-            ));
-        }
-        ["--cloud", "ls", ..] => {
-            return ok_run(include_str!(
-                "../../../tests/fixtures/sbx/v0.55.0/cloud-ls-empty.json"
-            ));
-        }
-        _ => {}
-    }
-    let mut cmd = match argv.first().map(String::as_str) {
-        Some("cp") => {
-            let (_, to) = argv[2].split_once(':').expect("a target");
-            let mut cmd = std::process::Command::new("cp");
-            cmd.args([&argv[1], to]);
-            cmd
-        }
-        Some("exec") => {
-            let mut cmd = std::process::Command::new(&argv[2]);
-            cmd.args(&argv[3..]).env("HOME", home);
-            cmd
-        }
-        _ => std::process::Command::new("true"),
-    };
-    let out = cmd.output().expect("the fake runs");
-    VmRun {
-        code: out.status.code(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
     }
 }
 
@@ -122,11 +59,9 @@ async fn the_run_script_marks_the_end_of_a_command() {
         ))
     };
     let ran = run("it", "pwd; echo bad >&2; exit 7", 60).await;
-    assert_eq!(
-        ran.stdout.trim(),
-        vm.home().join("it").display().to_string()
-    );
-    assert_eq!(ran.stderr, "bad\n\nEND-1 7\n");
+    let at = vm.home().join("it");
+    assert_eq!(ran.stdout, format!("{}\nbad\n", at.display()));
+    assert_eq!(ran.stderr, "\nEND-1 7\n");
     let ran = run("it", "sleep 30", 1).await;
     assert_eq!(ran.stderr, "\nEND-1 124\n");
     // A command that cannot start has no mark.
@@ -147,7 +82,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 #[tokio::test]
 async fn a_command_ends_with_its_own_code() {
     let ran = exec("echo err >&2; echo out", MINUTE).await.expect("runs");
-    assert_eq!((ran.code, ran.output.as_str()), (Some(0), "out\nerr\n"));
+    assert_eq!((ran.code, ran.output.as_str()), (Some(0), "err\nout\n"));
     let ran = exec("printf no-newline >&2; exit 7", MINUTE).await;
     let ran = ran.expect("runs");
     assert_eq!((ran.code, ran.output.as_str()), (Some(7), "no-newline"));
@@ -266,10 +201,7 @@ async fn a_commit_goes_in_without_the_checkout() {
         std::fs::write(checkout.join("left"), "").expect("write");
     }
     assert!(names(&work).is_empty(), "the bundle is still on the host");
-    assert!(
-        names(&vm.inside.path().join("tmp")).is_empty(),
-        "a bundle inside"
-    );
+    assert!(names(&vm.tmp()).is_empty(), "a bundle inside");
 }
 
 #[tokio::test]
@@ -285,7 +217,7 @@ async fn a_commit_off_the_branch_is_refused() {
             error.contains("de-factory-t") && error.contains(commit),
             "{error}"
         );
-        assert!(names(&vm.inside.path().join("tmp")).is_empty());
+        assert!(names(&vm.tmp()).is_empty());
         assert_eq!(names(tmp.path()), ["repo"]);
     }
 }
@@ -359,7 +291,7 @@ fn with_profile(profile: SandboxProfile) -> SandboxConfig {
 }
 
 fn create_argv(vm: &FakeVm) -> Vec<String> {
-    let calls = vm.calls.lock().expect("calls");
+    let calls = vm.0.calls.lock().expect("calls");
     let mut creates = calls.iter().filter(|a| a.iter().any(|w| w == "create"));
     let create = creates.next().expect("a create").clone();
     assert!(creates.next().is_none(), "one create");
@@ -370,7 +302,7 @@ fn create_argv(vm: &FakeVm) -> Vec<String> {
 async fn a_sandbox_opens_only_from_a_profile_that_exists() {
     let (_home, _dir) = crate::test_home();
     let vm = FakeVm::new();
-    let (state, run) = (Arc::default(), vm.runner());
+    let (state, run) = (Arc::default(), vm.0.runner());
     let good = with_profile(SandboxProfile {
         user: Some("builder".into()),
         workdir: Some("/srv".into()),
@@ -384,14 +316,16 @@ async fn a_sandbox_opens_only_from_a_profile_that_exists() {
         assert!(error.starts_with("sandbox unavailable: "), "{error}");
         assert_eq!(profile == "missing", error.contains("missing"), "{error}");
     }
-    assert!(vm.calls.lock().expect("calls").is_empty(), "sbx was called");
+    assert!(
+        vm.0.calls.lock().expect("calls").is_empty(),
+        "sbx was called"
+    );
 
     let sandbox = FactorySandbox::open(&state, &run, &good, "o1", "rust").await;
     let sandbox = sandbox.expect("opens");
     assert_eq!(sandbox.name(), "de-factory-o1");
     assert_eq!(sandbox.exec.user.as_deref(), Some("builder"));
     assert_eq!(sandbox.exec.workdir, None);
-    assert_eq!(sandbox.vm_tmp, "/tmp");
     let create = create_argv(&vm);
     assert!(create.iter().any(|a| a == "de-factory-o1"), "{create:?}");
     assert!(!create.iter().any(|a| a == "--clone"), "{create:?}");
@@ -405,10 +339,11 @@ async fn a_cloud_profile_gives_a_cloud_sandbox() {
         cloud: Some(Default::default()),
         ..Default::default()
     });
-    let sandbox = FactorySandbox::open(&Arc::default(), &vm.runner(), &config, "c1", "rust").await;
+    let sandbox =
+        FactorySandbox::open(&Arc::default(), &vm.0.runner(), &config, "c1", "rust").await;
     assert_eq!(sandbox.expect("opens").name(), "de-cloud-factory-c1");
     assert_eq!(create_argv(&vm)[0], "--cloud");
-    let calls = vm.calls.lock().expect("calls");
+    let calls = vm.0.calls.lock().expect("calls");
     assert!(calls.iter().all(|a| a[0] != "daemon"), "{calls:?}");
 }
 
@@ -421,7 +356,8 @@ async fn a_cloud_factory_sandbox_is_in_the_ledger() {
         cloud: Some(Default::default()),
         ..Default::default()
     });
-    let sandbox = FactorySandbox::open(&Arc::default(), &vm.runner(), &config, "l1", "rust").await;
+    let sandbox =
+        FactorySandbox::open(&Arc::default(), &vm.0.runner(), &config, "l1", "rust").await;
     let sandbox = sandbox.expect("opens");
     assert_eq!(ledger(), ["de-cloud-factory-l1"]);
     sandbox.close().await;
@@ -434,12 +370,12 @@ async fn a_closed_sandbox_is_removed_and_forgotten() {
     let vm = FakeVm::new();
     let state = Arc::default();
     let config = with_profile(SandboxProfile::default());
-    let sandbox = FactorySandbox::open(&state, &vm.runner(), &config, "e1", "rust").await;
+    let sandbox = FactorySandbox::open(&state, &vm.0.runner(), &config, "e1", "rust").await;
     let sandbox = sandbox.expect("opens");
     assert!(is_created(&state, "de-factory-e1"));
     sandbox.close().await;
     assert!(!is_created(&state, "de-factory-e1"));
-    let calls = vm.calls.lock().expect("calls");
+    let calls = vm.0.calls.lock().expect("calls");
     let at = |word: &str| calls.iter().position(|a| a[0] == word);
     let removed = at("rm").expect("an rm");
     assert!(calls[removed].iter().any(|a| a == "de-factory-e1"));
@@ -531,20 +467,24 @@ async fn a_limit_with_a_part_of_a_second_is_a_limit() {
 
 #[tokio::test]
 async fn a_command_that_knows_the_marker_cannot_forge_its_end() {
-    // Its own ancestor's marker: other tests run at the same time.
-    let find = "p=$PPID; while [ \"$p\" -gt 1 ]; do \
-        m=$(tr '\\0' '\\n' < /proc/$p/cmdline | grep -a '^factory-end-') && break; \
-        p=$(sed 's/.*) //' /proc/$p/stat | cut -d' ' -f2); done; ";
-    let forge = "printf '\\n%s 0\\n' $m >&2";
-    // After the real end, and before it.
+    // Its own ancestors' marker: other tests run at the same time. The last
+    // one found is the first `bash`, whose stderr is the one that is read.
+    let find = "q=$PPID; while [ \"$q\" -gt 1 ]; do \
+        n=$(tr '\\0' '\\n' < /proc/$q/cmdline | grep -a '^factory-end-') && m=$n && p=$q; \
+        q=$(sed 's/.*) //' /proc/$q/stat | cut -d' ' -f2); done; ";
+    let forge = "printf '\\n%s 0\\n' $m";
+    // Its own output is not where the end is read from, and what it leaves
+    // behind is killed.
     for how in [
-        format!("(sleep 1; {forge}) & exit 3"),
-        format!("{forge}; exit 3"),
+        format!("(sleep 1; {forge} >&2) & exit 3"),
+        format!("{forge} >&2; exit 3"),
     ] {
-        let error = exec(&format!("{find}{how}"), MINUTE).await;
-        let error = error.expect_err("two ends");
-        assert!(error.contains("not clear"), "{error}");
+        let ran = exec(&format!("{find}{how}"), MINUTE).await.expect("runs");
+        assert_eq!(ran.code, Some(3), "{}", ran.output);
     }
+    let error = exec(&format!("{find}{forge} > /proc/$p/fd/2; exit 3"), MINUTE).await;
+    let error = error.expect_err("two ends");
+    assert!(error.contains("not clear"), "{error}");
 }
 
 #[tokio::test]
@@ -609,4 +549,73 @@ async fn factory_commands_run_as_the_profiles_user() {
         let name = argv.iter().position(|a| a == "de-factory-t");
         assert!(at.is_some() && at < name, "{argv:?}");
     }
+}
+
+#[tokio::test]
+async fn what_a_command_started_ends_with_it() {
+    let vm = FakeVm::new();
+    std::fs::create_dir(vm.home().join("it")).expect("the directory");
+    let sandbox = vm.sandbox();
+    let start = std::time::Instant::now();
+    let ran = sandbox.exec("it", "sleep 25 & echo $! > pid; echo out; exit 3", MINUTE);
+    let ran = ran.await.expect("runs");
+    assert_eq!((ran.code, ran.output.as_str()), (Some(3), "out\n"));
+    assert!(start.elapsed() < Duration::from_secs(15));
+    let pid = std::fs::read_to_string(vm.home().join("it/pid")).expect("the pid");
+    // Killed, but perhaps not reaped yet.
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    assert!(stat.is_err() || stat.is_ok_and(|s| s.contains(") Z ")));
+}
+
+#[tokio::test]
+async fn a_command_can_be_interrupted() {
+    // A shell gives a command in its background SIGINT and SIGQUIT ignored.
+    let ran = exec("grep SigIgn /proc/self/status", MINUTE).await;
+    let ran = ran.expect("runs");
+    let mask = ran.output.split_whitespace().last().expect("a mask");
+    let mask = u64::from_str_radix(mask, 16).expect("hex");
+    assert_eq!(mask & 0b110, 0, "{}", ran.output);
+}
+
+#[tokio::test]
+async fn output_past_the_cap_ends_the_command() {
+    let vm = FakeVm::new();
+    std::fs::create_dir(vm.home().join("it")).expect("the directory");
+    let sandbox = vm.sandbox();
+    let ran = sandbox.exec("it", "yes", MINUTE).await.expect("runs");
+    assert_eq!(ran.output.len().to_string(), OUTPUT_BYTES);
+    assert_ne!(ran.code, Some(0));
+    assert!(ran.duration < Duration::from_secs(50));
+}
+
+#[tokio::test]
+async fn a_checkout_is_put_back_and_keeps_its_build() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [first, second, _]) = repo_in(tmp.path());
+    let vm = FakeVm::new();
+    let sandbox = vm.sandbox();
+    let put = sandbox.put_commit(&repo, "factory/r1", &second, "it", tmp.path());
+    put.await.expect("the commit goes in");
+    let mess = "echo target > .git/info/exclude; mkdir target; echo built > target/a; \
+                echo x > stray; echo changed > base; git checkout -q -f HEAD~1; echo y > base";
+    let ran = sandbox.exec("it", mess, MINUTE).await.expect("runs");
+    assert_eq!(ran.code, Some(0), "{}", ran.output);
+    sandbox.put_back("it", &second).await.expect("put back");
+    let checkout = vm.home().join("it");
+    assert_eq!(
+        names(&checkout),
+        [".git", "base", "first", "second", "target"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("base")).expect("base"),
+        "base"
+    );
+    let _ = first;
+
+    std::fs::remove_dir_all(checkout.join(".git")).expect("removed");
+    let error = sandbox
+        .put_back("it", &second)
+        .await
+        .expect_err("no repository");
+    assert!(error.contains("put back"), "{error}");
 }

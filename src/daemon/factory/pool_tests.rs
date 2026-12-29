@@ -1,0 +1,294 @@
+//! The places for the checks' sandboxes, over the fake `sbx`.
+
+use super::*;
+use crate::config::{SandboxProfile, SandboxSecret};
+use crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx;
+use crate::daemon::executor::sbx_budget::{forget_record, record_created};
+use crate::daemon::factory::sandbox_fake::FakeSbx;
+
+const GIB: u64 = 1 << 30;
+
+fn cloudy() -> SandboxProfile {
+    SandboxProfile {
+        cloud: Some(Default::default()),
+        ..Default::default()
+    }
+}
+
+/// A configuration with the profiles `factory` and `sky` (a cloud one).
+fn config(local: usize, cloud: usize) -> Config {
+    let mut config = Config {
+        sandbox: enabled_sbx(),
+        ..Default::default()
+    };
+    let profiles = &mut config.sandbox.profile;
+    profiles.insert("factory".into(), SandboxProfile::default());
+    profiles.insert("sky".into(), cloudy());
+    config.factory.sandboxes.local = local;
+    config.factory.sandboxes.cloud = cloud;
+    config.factory.sandboxes.cloud_profile = Some("sky".into());
+    config
+}
+
+struct Fixture {
+    fake: FakeSbx,
+    checks: Arc<CheckSandboxes>,
+    config: Arc<ConfigHandle>,
+    repo: std::path::PathBuf,
+    commits: [String; 2],
+    dir: tempfile::TempDir,
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn fixture(config: Config) -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    git(&repo, &["init", "-q", "-b", "b"]);
+    let commits = ["one", "two"].map(|name| {
+        std::fs::write(repo.join(name), name).expect("write");
+        git(&repo, &["add", name]);
+        git(&repo, &["commit", "-q", "-m", name]);
+        git(&repo, &["rev-parse", "HEAD"])
+    });
+    let fake = FakeSbx::new();
+    let checks = CheckSandboxes::default();
+    checks.state.set_sbx_runner(fake.runner());
+    Fixture {
+        fake,
+        checks: Arc::new(checks),
+        config: Arc::new(ConfigHandle::new(config)),
+        repo,
+        commits,
+        dir,
+    }
+}
+
+impl Fixture {
+    async fn take(&self, run: &str, commit: usize) -> Result<Arc<FactorySandbox>, NoSandbox> {
+        let wanted = Wanted {
+            run,
+            repo: &self.repo,
+            branch: "b",
+            commit: &self.commits[commit],
+            profile: None,
+            work: self.dir.path(),
+        };
+        self.checks.checkout(&self.config, &wanted).await
+    }
+
+    /// Whether `take` still waits after a time in which it could have ended.
+    async fn waits(&self, run: &str) -> bool {
+        let limit = Duration::from_millis(700);
+        tokio::time::timeout(limit, self.take(run, 0))
+            .await
+            .is_err()
+    }
+}
+
+#[tokio::test]
+async fn a_commit_keeps_its_sandbox_and_another_gets_its_own() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(2, 0));
+    let first = fx.take("r1", 0).await.expect("a sandbox");
+    let dirty = "echo x > one; echo y > left; exit 0";
+    let ran = first.exec(CHECKOUT, dirty, Duration::from_secs(60)).await;
+    assert_eq!(ran.expect("runs").code, Some(0));
+
+    let again = fx.take("r1", 0).await.expect("the same");
+    assert_eq!(again.name(), first.name());
+    let checkout = fx.fake.home(first.name()).join(CHECKOUT);
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("one")).expect("one"),
+        "one"
+    );
+    assert!(!checkout.join("left").exists(), "it is put back");
+
+    let next = fx.take("r1", 1).await.expect("another");
+    assert_ne!(next.name(), first.name());
+    assert_eq!(fx.fake.sandboxes(), [next.name()], "the first is removed");
+    assert!(
+        fx.fake
+            .home(next.name())
+            .join(CHECKOUT)
+            .join("two")
+            .exists()
+    );
+
+    let other = fx.take("r2", 1).await.expect("another run's");
+    assert_ne!(other.name(), next.name());
+    fx.checks.release("r1").await;
+    assert_eq!(fx.fake.sandboxes(), [other.name()]);
+}
+
+#[tokio::test]
+async fn a_sandbox_that_is_gone_is_replaced() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 0));
+    let first = fx.take("r1", 0).await.expect("a sandbox");
+    let gone = fx.fake.home(first.name());
+    std::fs::remove_dir_all(gone.parent().expect("its directory")).expect("removed");
+    let next = fx.take("r1", 0).await.expect("a new one");
+    assert_eq!(fx.fake.sandboxes(), [next.name()]);
+}
+
+#[tokio::test]
+async fn local_places_go_first_then_cloud_then_a_step_waits() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 1));
+    let local = fx.take("r1", 0).await.expect("a local one");
+    assert!(local.name().starts_with("de-factory-"), "{}", local.name());
+    let cloud = fx.take("r2", 0).await.expect("a cloud one");
+    let name = cloud.name();
+    assert!(name.starts_with("de-cloud-factory-"), "{name}");
+    assert!(fx.waits("r3").await);
+    let (freed, ()) = tokio::join!(fx.take("r3", 0), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        fx.checks.release("r1").await;
+    });
+    assert!(freed.expect("a place").name().starts_with("de-factory-"));
+
+    let fx = fixture(config(0, 1));
+    let only = fx.take("r1", 0).await.expect("a cloud one");
+    assert!(only.name().starts_with("de-cloud-factory-"));
+}
+
+#[tokio::test]
+async fn a_step_waits_for_memory() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = config(2, 0);
+    config.sandbox.max_memory = crate::config::MaxMemory::Sized(10 * GIB);
+    config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(4 * GIB);
+    let fx = fixture(config);
+    record_created(&fx.checks.state, "de-chat-a", 8 * GIB);
+    assert!(fx.waits("r1").await);
+    assert!(fx.fake.sandboxes().is_empty());
+    // Freed without a word to the factory.
+    forget_record(&fx.checks.state, "de-chat-a");
+    fx.take("r1", 0).await.expect("there is room");
+}
+
+#[tokio::test]
+async fn a_stopped_run_waits_no_more() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 0));
+    fx.take("r1", 0).await.expect("the only place");
+    let start = std::time::Instant::now();
+    let (end, ()) = tokio::join!(fx.take("r2", 0), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        fx.checks.stopping("r2", true);
+    });
+    let Err(NoSandbox::Failed(why)) = end else {
+        panic!("it got a sandbox");
+    };
+    assert!(why.contains("stopped"), "{why}");
+    assert!(start.elapsed() < LOOK_AGAIN);
+
+    fx.checks.release("r1").await;
+    fx.checks.stopping("r2", false);
+    fx.take("r2", 0).await.expect("it is driven again");
+}
+
+#[tokio::test]
+async fn a_sandbox_that_cannot_start_leaves_no_place_taken() {
+    let (_guard, _home) = crate::test_home();
+    let mut bad = config(1, 0);
+    let secret: SandboxSecret = serde_json::from_str(
+        "{\"service\": \"github\", \"source\": {\"from_env\": \"M54_NO_SUCH_VARIABLE\"}}",
+    )
+    .expect("a secret");
+    let profile = bad.sandbox.profile.get_mut("factory").expect("the profile");
+    profile.secrets.push(secret);
+    let fx = fixture(bad);
+    let Err(NoSandbox::Failed(why)) = fx.take("r1", 0).await else {
+        panic!("it got a sandbox");
+    };
+    assert!(why.contains("M54_NO_SUCH_VARIABLE"), "{why}");
+    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+
+    // A commit that does not get in.
+    let fx = fixture(config(1, 0));
+    std::fs::remove_dir_all(fx.repo.join(".git")).expect("removed");
+    let end = fx.take("r1", 0).await;
+    assert!(matches!(end, Err(NoSandbox::Failed(_))));
+    assert!(fx.fake.sandboxes().is_empty());
+    assert!(fx.checks.slots.lock().expect("slots").is_empty());
+}
+
+#[test]
+fn the_repositorys_profile_stands_for_its_kind() {
+    let mut config = config(1, 1);
+    let profiles = &mut config.sandbox.profile;
+    profiles.insert("mine".into(), SandboxProfile::default());
+    profiles.insert("my-sky".into(), cloudy());
+    for (own, local, cloud) in [
+        (None, "factory", "sky"),
+        (Some("mine"), "mine", "sky"),
+        (Some("my-sky"), "factory", "my-sky"),
+    ] {
+        let profiles = Profiles::of(&config, own).expect("profiles");
+        assert_eq!(profiles.local.as_deref(), Some(local));
+        assert_eq!(profiles.cloud.as_deref(), Some(cloud));
+    }
+}
+
+#[test]
+fn a_configuration_that_can_give_no_sandbox_is_an_error() {
+    let small = |config: &mut Config| {
+        config.sandbox.max_memory = crate::config::MaxMemory::Sized(GIB);
+        config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(2 * GIB);
+    };
+    let of = |local, cloud, change: &dyn Fn(&mut Config), own| {
+        let mut config = config(local, cloud);
+        change(&mut config);
+        Profiles::of(&config, own)
+    };
+    let as_is = |_: &mut Config| {};
+    for (refused, why) in [
+        (of(0, 0, &as_is, None), "allows no sandbox"),
+        (of(1, 0, &as_is, Some("nope")), "[sandbox.profile.nope]"),
+        (
+            of(1, 0, &|c| c.sandbox.profile.clear(), None),
+            "[sandbox.profile.factory]",
+        ),
+        (
+            of(
+                1,
+                0,
+                &|c| c.factory.sandboxes.local_profile = "sky".into(),
+                None,
+            ),
+            "is a cloud profile",
+        ),
+        (
+            of(0, 1, &|c| c.factory.sandboxes.cloud_profile = None, None),
+            "no cloud_profile",
+        ),
+        (
+            of(
+                0,
+                1,
+                &|c| c.factory.sandboxes.cloud_profile = Some("factory".into()),
+                None,
+            ),
+            "no cloud table",
+        ),
+        (of(1, 0, &small, None), "can never start"),
+    ] {
+        let refused = refused.expect_err(why);
+        assert!(refused.contains(why), "{refused}");
+    }
+    // The cloud takes what this machine has no room for.
+    of(1, 1, &small, None).expect("profiles");
+}

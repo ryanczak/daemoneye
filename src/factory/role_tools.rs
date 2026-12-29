@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -33,6 +34,16 @@ pub struct HostTools {
     home: PathBuf,
     scope: Option<EditScope>,
     base_env: Vec<(String, String)>,
+    commands: Option<Arc<dyn CommandPlace>>,
+}
+
+/// Where a step's commands run when that is not this host.
+#[async_trait]
+pub trait CommandPlace: Send + Sync {
+    /// Runs a `bash` command in the place's own checkout. Gives its exit code,
+    /// or `None` when its time ran out, and its output. An error means that
+    /// the command did not run to its end.
+    async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String>;
 }
 
 /// `read_file`'s page size: 200 lines by default, at most 500.
@@ -76,7 +87,14 @@ impl HostTools {
             home,
             scope,
             base_env,
+            commands: None,
         }
+    }
+
+    /// The same tools, with the commands at `place`.
+    pub fn with_commands_in(mut self, place: Arc<dyn CommandPlace>) -> Self {
+        self.commands = Some(place);
+        self
     }
 
     fn canon_root(&self) -> Result<PathBuf, String> {
@@ -483,6 +501,9 @@ impl HostTools {
             Err(e) => return format!("Error: cannot open the command output file: {e}"),
         };
         let _out_file = RemoveFile(&out_path);
+        if let Some(place) = &self.commands {
+            return run_elsewhere(place.as_ref(), cmd, timeout, file, &out_path).await;
+        }
         // Opened by path before the spawn, a separate descriptor from the two
         // writers: the size and the bytes are measured through it, so a
         // command that deletes the file by path cannot dodge the limit, and
@@ -577,6 +598,31 @@ impl HostTools {
         };
         format!("{first}\n{output}")
     }
+}
+
+/// Runs the command at `place`, with the result a command here has. Its output
+/// goes through the file `out`, which is cut and masked in the same way.
+async fn run_elsewhere(
+    place: &dyn CommandPlace,
+    cmd: &str,
+    timeout: u64,
+    mut out: std::fs::File,
+    out_path: &Path,
+) -> String {
+    let (code, output) = match place.run(cmd, Duration::from_secs(timeout)).await {
+        Ok(ran) => ran,
+        Err(e) => return format!("Error: {e}"),
+    };
+    let first = match code {
+        _ if output.len() as u64 >= MAX_OUTPUT_BYTES => "stopped: over 64 MiB of output".into(),
+        Some(code) => format!("exit {code}"),
+        None => format!("timed out after {timeout} s"),
+    };
+    let output = std::io::Write::write_all(&mut out, output.as_bytes())
+        .and_then(|()| std::fs::File::open(out_path))
+        .and_then(|mut file| read_output_file(&mut file))
+        .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
+    format!("{first}\n{output}")
 }
 
 /// How a command ended.

@@ -62,6 +62,7 @@ impl DaemonState {
         let factory = crate::daemon::factory::FactoryRuns::for_daemon(
             Arc::clone(&config),
             Arc::clone(&spend),
+            Arc::clone(&sandboxes),
         );
         Arc::new(Self {
             config,

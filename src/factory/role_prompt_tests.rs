@@ -12,6 +12,7 @@ fn place(task: Task, root: &str, protected: &[&str]) -> RolePlace {
         docs_root: "docs/dev".to_string(),
         manifests: vec!["Cargo.toml".into()],
         protected: protected.iter().map(|p| p.to_string()).collect(),
+        sandboxed: false,
         max_turns: 24,
     }
 }
@@ -248,4 +249,13 @@ fn each_architect_step_is_told_its_own_rule() {
             assert!(!prompt.contains(part), "{task:?}: {part}");
         }
     }
+}
+
+#[test]
+fn a_sandboxed_step_is_told_where_its_commands_run() {
+    let mut place = place(Task::Review, "/x", &[]);
+    assert!(!role_system_prompt("", &place).contains("run in a sandbox"));
+    place.sandboxed = true;
+    let prompt = role_system_prompt("", &place);
+    assert!(prompt.contains("- Your commands run in a sandbox, in another checkout"));
 }

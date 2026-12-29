@@ -410,7 +410,11 @@ async fn a_milestone_name_holds_one_line() {
 async fn the_daemon_runs_the_role_steps() {
     let (_guard, _home) = crate::test_home();
     let state = DaemonState::new_for_test(crate::config::Config::default());
-    let runs = FactoryRuns::for_daemon(Arc::clone(&state.config), Arc::clone(&state.spend));
+    let runs = FactoryRuns::for_daemon(
+        Arc::clone(&state.config),
+        Arc::clone(&state.spend),
+        Arc::clone(&state.sandboxes),
+    );
     assert_eq!(runs.root(), factory_root());
     let step = crate::factory::state::StepRef {
         step: "p01-draft-1".into(),
@@ -423,4 +427,54 @@ async fn the_daemon_runs_the_role_steps() {
     };
     assert_eq!(gate, ParkGate::Blocker);
     assert!(detail.contains("which repository"), "{detail}");
+}
+
+/// Waits in its step until its run is stopped, and keeps what it was told.
+#[derive(Default)]
+struct WaitingRunner {
+    told: Mutex<Vec<(String, &'static str)>>,
+    stopped: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl StepRunner for WaitingRunner {
+    async fn run(&self, _s: &RunState, _step: &StepRef, _note: Option<&str>) -> StepReport {
+        self.stopped.notified().await;
+        ParkingRunner::default().run(_s, _step, _note).await
+    }
+
+    fn stopping(&self, run: &str, yes: bool) {
+        let word = if yes { "stopped" } else { "driven" };
+        self.told.lock().expect("told").push((run.into(), word));
+        if yes {
+            self.stopped.notify_one();
+        }
+    }
+
+    async fn release(&self, run: &str) {
+        self.told
+            .lock()
+            .expect("told")
+            .push((run.into(), "released"));
+    }
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_steps_wait_and_the_drives_end_releases() {
+    let (_guard, _home) = crate::test_home();
+    let runner = Arc::new(WaitingRunner::default());
+    let fx = fixture(1, runner.clone());
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let started = start(&fx.state, &repo, "milestones/M1").expect("starts");
+    let run = run_of(&started).as_str().to_string();
+    control::stop(&fx.state, &run).expect("stops");
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while fx.state.factory.is_live(&run) {
+        assert!(std::time::Instant::now() < limit, "the run still waits");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let told = runner.told.lock().expect("told");
+    let expected = ["driven", "stopped", "released"].map(|word| (run.clone(), word));
+    assert_eq!(*told, expected);
 }

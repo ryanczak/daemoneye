@@ -117,6 +117,20 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
     println!("sleeps: {left}");
     assert!(!left.contains("987"), "a sleep is left: {left}");
 
+    // Nor is what a command that ended has started, and its output is whole.
+    let quick = sandbox.exec("it", "sleep 986 & echo x > stray; echo done", minute);
+    let quick = quick.await.expect("runs");
+    assert_eq!((quick.code, quick.output.as_str()), (Some(0), "done\n"));
+    let left = sandbox.exec("it", "pgrep -a sleep", minute).await;
+    let left = left.expect("runs").output;
+    assert!(!left.contains("986"), "a sleep is left: {left}");
+    let much = sandbox.exec("it", "yes", minute).await.expect("runs");
+    assert_eq!(much.output.len(), 64 << 20);
+
+    sandbox.put_back("it", &commit).await.expect("put back");
+    let clean = sandbox.exec("it", "ls", minute).await.expect("runs");
+    assert_eq!(clean.output, "kept\n");
+
     let gates = "preset = \"custom\"\n[gates]\nsetup = ['echo x > made']\nformat = 'true'\n\
                  build = 'cat made'\nlint = 'exit 4'\ntest = 'true'\n";
     let gates = resolve_factory_repo(gates).expect("resolves");

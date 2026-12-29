@@ -322,7 +322,7 @@ impl ExtendWithLocal for Vec<Diagnostic> {
                 text,
                 format!(
                     "local_profile `{}` names no configured [sandbox.profile.{}] — \
-                     local factory sandboxes fall back to the default profile",
+                     a factory run stops when it needs a local sandbox",
                     sandboxes.local_profile, sandboxes.local_profile
                 ),
             ));

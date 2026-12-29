@@ -23,14 +23,30 @@ use crate::shell::{SbxRunner, VmRun};
 #[path = "sandbox_tests.rs"]
 mod tests;
 
-/// Runs `$3` in `$HOME/$1` for at most `$2` seconds, then writes `$4` and the
-/// exit code to stderr. Without that line the command never ended: `sbx` or
-/// the sandbox failed, not the command. The limit is in the sandbox because a
-/// command outlives the `sbx exec` that started it. `bash` reads the
-/// sandbox's own environment file, which puts a kit's tools on the `PATH`.
+/// Runs `$3` in `$HOME/$1` for at most `$2` seconds and keeps the first
+/// `$5` bytes of its stdout and stderr, in the order they came. What it
+/// started is killed when it ends. Then `$4` and the exit code go to stderr:
+/// without that line the command never ended, and `sbx` or the sandbox failed,
+/// not the command. The limit is in the sandbox because a command outlives the
+/// `sbx exec` that started it. `bash` reads the sandbox's own environment
+/// file, which puts a kit's tools on the `PATH`.
+///
+/// `set -m` gives the command a process group of its own; what `bash` says
+/// about its jobs is not the command's. A process that left
+/// the group can still hold the pipe, so `head` has a limit too.
 const RUN_SCRIPT: &str = r#"cd "$HOME/$1" || exit 125
-timeout -k 10 "$2" nice -n 10 sh -c "$3"
-printf '\n%s %s\n' "$4" "$?" >&2"#;
+exec 4>&1
+code=$({ {
+    set -m
+    timeout -k 10 "$2" nice -n 10 sh -c "$3" </dev/null 2>&1 3>&- 4>&- &
+    wait "$!"
+    echo "$?" >&3
+    kill -KILL -- "-$!"
+} 2>/dev/null | timeout "$(($2 + 30))" head -c "$5" >&4; } 3>&1)
+printf '\n%s %s\n' "$4" "$code" >&2"#;
+
+/// The most output of a command that is kept.
+const OUTPUT_BYTES: &str = "67108864";
 
 /// Makes `$HOME/$1` a fresh checkout of the commit `$4`, from the branch `$3`
 /// in the bundle `$2`.
@@ -55,7 +71,7 @@ const SAID_BYTES: usize = 2048;
 pub struct SandboxRun {
     /// The command's own exit code, or `None` when its time ran out.
     pub code: Option<i32>,
-    /// Its stdout, then its stderr. Not masked.
+    /// Its stdout and stderr, cut at 64 MiB. Not masked.
     pub output: String,
     pub duration: Duration,
 }
@@ -68,8 +84,6 @@ pub struct FactorySandbox {
     /// The user of the profile. A profile's `workdir` is not taken: each
     /// command names its own.
     exec: ExecOpts,
-    /// Where `sbx cp` puts a bundle inside the sandbox: `/tmp`, but for tests.
-    vm_tmp: String,
 }
 
 impl FactorySandbox {
@@ -100,7 +114,6 @@ impl FactorySandbox {
                 workdir: None,
                 user: entry.user.clone(),
             },
-            vm_tmp: "/tmp".to_string(),
         })
     }
 
@@ -144,7 +157,7 @@ impl FactorySandbox {
         let bundle = made.await.map_err(|e| format!("the bundle: {e}"))??;
         let file = &bundle.0;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let inside = format!("{}/{name}", self.vm_tmp);
+        let inside = format!("/tmp/{name}");
         let copy = stage_cp_args(&file.to_string_lossy(), &self.name, &inside);
         succeeded(&(self.run)(copy).await)?;
         let script = [
@@ -165,9 +178,9 @@ impl FactorySandbox {
     /// whole seconds. An error means the command did not run to its end.
     ///
     /// The marker of the end is in the argv of the command's parent, so a
-    /// command can find it and write it. A second one is an error. A command
-    /// that writes it and then kills its parent is not found out; one that
-    /// wants that can as well change the tests that it runs.
+    /// command can find it, and write it to that parent's stderr. A second one
+    /// is an error. A command that writes it and then kills its parent is not
+    /// found out; one that wants that can as well change the tests it runs.
     pub async fn exec(
         &self,
         dir: &str,
@@ -206,8 +219,23 @@ impl FactorySandbox {
         })
     }
 
+    /// Puts the checkout at `$HOME/<dir>` back to `commit`. Files that git
+    /// ignores stay: they are the build's.
+    pub async fn put_back(&self, dir: &str, commit: &str) -> Result<(), String> {
+        let command = format!("git checkout -q -f --detach {commit} && git clean -q -f -d");
+        let ran = self.exec(dir, &command, Duration::from_secs(120)).await?;
+        match ran.code {
+            Some(0) => Ok(()),
+            _ => Err(format!(
+                "the checkout in the sandbox {} cannot be put back: {}",
+                self.name,
+                mask_sensitive(ran.output.trim())
+            )),
+        }
+    }
+
     /// Logs what the sandbox reached on the network, and removes it.
-    pub async fn close(self) {
+    pub async fn close(&self) {
         record_egress(&self.state, &self.run, &self.name).await;
         match forget_and_teardown(&self.state, &self.run, &self.name).await {
             Teardown::Removed | Teardown::Kept => {}
@@ -280,7 +308,15 @@ fn run_args(
 ) -> Vec<String> {
     let secs = timeout.as_secs().to_string();
     let script = [
-        "bash", "-c", RUN_SCRIPT, "bash", dir, &secs, command, marker,
+        "bash",
+        "-c",
+        RUN_SCRIPT,
+        "bash",
+        dir,
+        &secs,
+        command,
+        marker,
+        OUTPUT_BYTES,
     ];
     command_exec_args(name, &script, exec)
 }

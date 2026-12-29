@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::ai::{CallKind, FileCall, PendingCall};
 use crate::factory::role_loop::RoleTools;
-use crate::factory::role_tools::{EditScope, HostTools};
+use crate::factory::role_tools::{CommandPlace, EditScope, HostTools};
 
 const KEY: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -922,4 +922,63 @@ async fn a_role_command_gets_no_registry_login() {
         result.contains("it-is-empty"),
         "the command's registry token is set empty: {result}"
     );
+}
+
+/// A place that gives one answer and keeps what it was asked.
+struct Elsewhere(
+    Result<(Option<i32>, String), String>,
+    std::sync::Mutex<Vec<(String, Duration)>>,
+);
+
+#[async_trait::async_trait]
+impl CommandPlace for Elsewhere {
+    async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String> {
+        let mut asked = self.1.lock().expect("asked");
+        asked.push((command.to_string(), limit));
+        self.0.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_command_elsewhere_reads_as_one_here() {
+    let long = format!("{KEY}\n{}", "x".repeat(70_000));
+    for (answer, first, last) in [
+        (Ok((Some(3), "out\n".to_string())), "exit 3\nout\n", "out\n"),
+        (
+            Ok((None, "begun\n".into())),
+            "timed out after 9 s\nbegun\n",
+            "\n",
+        ),
+        (Ok((Some(0), long)), "exit 0\n<REDACTED>\nxx", "xx"),
+        (
+            Err("the place is gone".into()),
+            "Error: the place is gone",
+            "gone",
+        ),
+    ] {
+        let mut f = fixture();
+        let place = std::sync::Arc::new(Elsewhere(answer, Default::default()));
+        f.tools = f.tools.with_commands_in(place.clone());
+        let result = f
+            .tools
+            .run(&cmd_call("touch here", None, None, Some(9)))
+            .await;
+        assert!(
+            result.starts_with(first),
+            "{}",
+            &result[..result.len().min(200)]
+        );
+        assert!(result.ends_with(last));
+        assert!(result.len() < 61_000, "{}", result.len());
+        assert!(!f.root.join("here").exists());
+        let asked = place.1.lock().expect("asked");
+        assert_eq!(*asked, [("touch here".to_string(), Duration::from_secs(9))]);
+        assert_eq!(std::fs::read_dir(&f.home).expect("home").count(), 0);
+    }
+    let f = fixture();
+    let place = std::sync::Arc::new(Elsewhere(Err(String::new()), Default::default()));
+    let tools = f.tools.with_commands_in(place.clone());
+    let refused = tools.run(&cmd_call("true", None, Some("web"), None)).await;
+    assert!(refused.starts_with("Error"), "{refused}");
+    assert!(place.1.lock().expect("asked").is_empty());
 }

@@ -178,6 +178,7 @@ fn fixture_with(
             Box::new(ScriptedClient(Arc::clone(&client)))
         }),
         connect_executor: Arc::new(move |entry| connected.connect(entry)),
+        checks: Arc::default(),
     };
     let state = RunState {
         facts: Some(RunFacts {

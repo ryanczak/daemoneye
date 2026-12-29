@@ -40,6 +40,14 @@ pub trait StepRunner {
     async fn reconcile(&self, _state: &RunState, _step: &super::StepRef) -> Option<StepReport> {
         None
     }
+
+    /// Whether a person has stopped the run: a step that only waits for
+    /// something then gives up. A step at work goes on to its end.
+    fn stopping(&self, _run: &str, _yes: bool) {}
+
+    /// The run's drive has ended, by a park, a stop or its finish: what is
+    /// held for the run between its steps is let go.
+    async fn release(&self, _run: &str) {}
 }
 
 /// The driver's controls: the stop flag and the clock that stamps `ts`.

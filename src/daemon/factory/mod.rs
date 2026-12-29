@@ -4,9 +4,12 @@
 
 pub mod control;
 pub mod notices;
+pub mod pool;
 pub mod role_runner;
 pub mod runner;
 pub mod sandbox;
+#[cfg(test)]
+pub(crate) mod sandbox_fake;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +21,7 @@ use std::sync::{
 use crate::bus::Notice;
 use crate::config::ConfigHandle;
 use crate::cost::spend::SpendLedger;
+use crate::daemon::executor::ghost_sandbox::SandboxState;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
@@ -62,9 +66,14 @@ impl Default for FactoryRuns {
 
 impl FactoryRuns {
     /// The daemon's registry, which runs the role steps for real.
-    pub fn for_daemon(config: Arc<ConfigHandle>, spend: Arc<SpendLedger>) -> Self {
+    pub fn for_daemon(
+        config: Arc<ConfigHandle>,
+        spend: Arc<SpendLedger>,
+        sandboxes: Arc<SandboxState>,
+    ) -> Self {
         let root = factory_root();
-        let runner = role_runner::RoleRunner::new(root.clone(), config, spend, home_dir());
+        let checks = Arc::new(pool::CheckSandboxes::new(sandboxes));
+        let runner = role_runner::RoleRunner::new(root.clone(), config, spend, home_dir(), checks);
         Self::new(root, Arc::new(runner))
     }
 
@@ -122,6 +131,7 @@ impl FactoryRuns {
             Some(entry) => {
                 entry.finish_on_stop.store(true, Ordering::SeqCst);
                 entry.ctl.stop();
+                self.runner.stopping(run, true);
                 true
             }
         }
@@ -292,8 +302,11 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
     if live.contains_key(&key) || runs.shutting_down.load(Ordering::SeqCst) {
         return;
     }
+    // A stop that came too late for the last drive is not for this one.
+    runner.stopping(&key, false);
     let task = tokio::spawn(async move {
         let end = drive(&path, &limits, runner.as_ref(), &task_ctl).await;
+        runner.release(&task_key).await;
         let mut arm = None;
         let notice =
             match end {

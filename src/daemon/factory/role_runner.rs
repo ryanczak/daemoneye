@@ -19,11 +19,12 @@ use crate::ai::filter::mask_sensitive;
 use crate::ai::{AiClient, Message};
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
+use crate::daemon::factory::pool::{CheckSandboxes, InCheckout};
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, StepKind};
-use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
+use crate::factory::role_loop::{self, RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
 use crate::factory::role_tools::{EditScope, HostTools};
 use crate::factory::roles::{ArchitectBrief, ArchitectResult, Task, architect_brief};
@@ -55,7 +56,8 @@ pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
 /// Makes the client that talks to a model.
 pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
 
-/// Runs every step of a factory run on the host.
+/// Runs every step of a factory run. With the sandbox on, the gates and the
+/// reviewer's commands run in one; all else is on the host.
 #[derive(Clone)]
 pub struct RoleRunner {
     /// Where the runs' directories are.
@@ -69,6 +71,8 @@ pub struct RoleRunner {
     load_agent: Arc<LoadAgent>,
     make_client: Arc<MakeClient>,
     connect_executor: Arc<ConnectExecutor>,
+    /// Where the gates and the reviewer's commands run with the sandbox on.
+    checks: Arc<CheckSandboxes>,
 }
 
 /// The places and names of one step.
@@ -115,6 +119,7 @@ impl RoleRunner {
         config: Arc<ConfigHandle>,
         spend: Arc<SpendLedger>,
         home: PathBuf,
+        checks: Arc<CheckSandboxes>,
     ) -> RoleRunner {
         RoleRunner {
             root,
@@ -135,6 +140,7 @@ impl RoleRunner {
                 )
             }),
             connect_executor: Arc::new(dispatch::connect_rexymcp),
+            checks,
         }
     }
 
@@ -169,6 +175,14 @@ impl RoleRunner {
             }
         };
 
+        let sandbox = if task == Task::Review && config.sandbox.enabled {
+            let work = ready.home.join("sandbox");
+            let (place, repo_config) = (&ready.place, &ready.repo_config);
+            let taken = self.sandbox_for(place, repo_config, &ready.start, &work);
+            Some(taken.await)
+        } else {
+            None
+        };
         let max_turns = max_turns(&config, &ready.agent);
         let role_step = RoleStep {
             task,
@@ -180,6 +194,7 @@ impl RoleRunner {
                     docs_root: ready.repo_config.docs_root.clone(),
                     protected: ready.repo_config.protected.clone(),
                     manifests: ready.repo_config.manifests.clone(),
+                    sandboxed: sandbox.is_some(),
                     max_turns,
                 },
             ),
@@ -213,7 +228,22 @@ impl RoleRunner {
             run_id: &ready.place.run,
         };
         let client = (self.make_client)(&ready.model);
-        let ended = run_role_step(client.as_ref(), &tools, &role_step, &cost).await;
+        let ended = match sandbox {
+            None => run_role_step(client.as_ref(), &tools, &role_step, &cost).await,
+            Some(Ok(sandbox)) => {
+                let tools = tools.with_commands_in(Arc::new(InCheckout(sandbox)));
+                run_role_step(client.as_ref(), &tools, &role_step, &cost).await
+            }
+            Some(Err(end)) => role_loop::StepReport {
+                end,
+                turns: 0,
+                cost_usd: 0.0,
+                messages: Vec::new(),
+            },
+        };
+        if task == Task::Review {
+            self.checks.release(&ready.place.run).await;
+        }
 
         let cost_usd = ended.cost_usd;
         let (place, repo_config) = (ready.place, ready.repo_config);
@@ -352,6 +382,14 @@ impl StepRunner for RoleRunner {
             StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
             StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
         }
+    }
+
+    fn stopping(&self, run: &str, yes: bool) {
+        self.checks.stopping(run, yes);
+    }
+
+    async fn release(&self, run: &str) {
+        self.checks.release(run).await;
     }
 
     async fn reconcile(&self, state: &RunState, step: &StepRef) -> Option<StepReport> {

@@ -416,6 +416,11 @@ in 2.17.0: a config holding one refuses to load.
   the sbx credential binding (`~/.config/sbx/credentials.yaml`, services
   and domains only) all-or-nothing (`executor/fit_apply_commit.rs`), then
   reloads. A runbook's `profile:` wins over its agent's `sandbox`.
+- **Factory checks** (M54 05b2, `daemon/factory/pool.rs`): a factory run's
+  gates and its reviewer's commands share one `de-factory-*` (or
+  `de-cloud-factory-*`) sandbox for each commit, removed after the review and
+  whenever the run's drive ends. `[factory.sandboxes]` limits how many there
+  are; past the limits or the memory budget a step waits.
 - **Network:** `network = "none"` → `--deny-network '**'`; `"proxy"`
   inherits the global sbx policy, `proxy_allow` adds, `proxy_deny` denies.
 - **Egress audit:** `sbx policy log --json` is read before teardown — a
