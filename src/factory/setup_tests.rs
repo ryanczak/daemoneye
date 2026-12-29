@@ -336,19 +336,29 @@ fn a_repository_on_no_branch_or_in_a_merge_is_left_alone() {
         git(&repo, &["commit", "-q", "-a", "-m", "trunk"]);
         repo
     };
-    let stops: [(&str, &[&str], &str); 6] = [
+    let stops: [(&str, &[&str], &str); 7] = [
         ("detached", &["checkout", "-q", "--detach"], "no branch"),
         ("rebase", &["rebase", "side"], "no branch"),
-        ("merge", &["merge", "side"], "merge"),
+        ("merge", &["merge", "side"], "a merge is open"),
+        (
+            "resolved",
+            &["merge", "-q", "--no-commit", "-s", "ours", "side"],
+            "a merge is open",
+        ),
         ("squash", &["merge", "--squash", "side"], "conflicts"),
-        ("pick", &["cherry-pick", "side"], "cherry-pick"),
-        ("revert", &["revert", "--no-edit", "HEAD~1"], "revert"),
+        ("pick", &["cherry-pick", "side"], "a cherry-pick is open"),
+        (
+            "revert",
+            &["revert", "--no-edit", "HEAD~1"],
+            "a revert is open",
+        ),
     ];
     for (name, args, reason) in stops {
         let repo = forked(name);
         let on_branch = plan_add(&place.root(), &repo, Choice::default()).expect("a plan");
         let out = bounded(base_git(&repo).args(args)).expect("git runs");
-        assert_eq!(out.status.success(), name == "detached", "{name}");
+        let goes_well = matches!(name, "detached" | "resolved");
+        assert_eq!(out.status.success(), goes_well, "{name}");
         let state = || {
             let status = git(&repo, &["status", "--porcelain"]);
             (status, git(&repo, &["rev-parse", "HEAD"]))
