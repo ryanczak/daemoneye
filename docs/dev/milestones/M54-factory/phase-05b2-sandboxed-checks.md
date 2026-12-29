@@ -1,7 +1,7 @@
 # Phase 05b2: Sandboxed checks
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** phase-05b1
 **Estimated diff:** ~700 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -39,13 +39,13 @@ With `[sandbox] enabled`, a run's gates and its reviewer's commands run in a san
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] With `local = 0` and `cloud = 1` the sandbox is a cloud one; with both limits reached a step waits (`local_places_go_first_then_cloud_then_a_step_waits`).
-- [ ] The reviewer's command runs in the sandbox that the gates ran in and sees their build (`a_reviewers_commands_run_where_the_gates_ran`).
-- [ ] No sandbox is left after a review, failed gates or a drive's end.
-- [ ] Mutations, each red: the release after the review; the release after failed gates; the release at a drive's end; the wait's look at a stop; the memory check of a place; `put_back` on taking over.
-- [ ] The live check passes on the installed `sbx`.
-- [ ] No test calls the real `sbx`.
+- [x] The four gates pass.
+- [x] With `local = 0` and `cloud = 1` the sandbox is a cloud one; with both limits reached a step waits (`local_places_go_first_then_cloud_then_a_step_waits`).
+- [x] The reviewer's command runs in the sandbox that the gates ran in and sees their build (`a_reviewers_commands_run_where_the_gates_ran`).
+- [x] No sandbox is left after a review, failed gates or a drive's end.
+- [x] Mutations, each red: the release after the review; the release after failed gates; the release at a drive's end; the wait's look at a stop; the memory check of a place; `put_back` on taking over.
+- [x] The live check passes on the installed `sbx`.
+- [x] No test calls the real `sbx`.
 
 ## Out of scope
 
@@ -53,3 +53,43 @@ With `[sandbox] enabled`, a run's gates and its reviewer's commands run in a san
 - The executor in a sandbox (05b4). A waiting step's line in `top` (10d); it is in the daemon's log.
 
 ## Update Log
+
+### Update — 2026-12-29 (implementation, architect)
+
+**Summary:** `CheckSandboxes` (`src/daemon/factory/pool.rs`) places, waits, keeps one sandbox a run and removes it. The gates' step and the review take theirs from it when `[sandbox] enabled`. The reviewer's commands go through a new seam, `CommandPlace`, since `src/factory` may not name `crate::daemon`. `RUN_SCRIPT` changed: one stream for stdout and stderr, a 64 MiB cap, and the command's process group killed at its end.
+
+**Gates:** fmt, build and clippy clean. `cargo test`, library:
+
+```
+test result: ok. 5541 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 521.04s
+```
+
+That run stopped at `lock_invariant`, which read the test-only `sandbox_fake.rs` as production code. After the one-line fix, the factory's library tests (358) and every other test binary passed, run with `--no-fail-fast`; the whole suite was not run again in one go.
+
+**Mutations**, each red, then taken back:
+
+| Mutation | Red test |
+|---|---|
+| no release after the review | `a_reviewers_commands_run_where_the_gates_ran` |
+| no release after failed gates | `sandboxed_gates_keep_their_sandbox_only_when_they_pass` |
+| no release at a drive's end | `a_stop_ends_a_steps_wait_and_the_drives_end_releases` |
+| a wait that does not look at a stop | `a_stopped_run_waits_no_more` |
+| a place without the memory check | `a_step_waits_for_memory` |
+| no `put_back` on taking over | `a_commit_keeps_its_sandbox_and_another_gets_its_own`, `a_sandbox_that_is_gone_is_replaced` |
+
+The stop and memory mutations did not fail at first (one hung, one passed); both tests were tightened.
+
+**Known limits**
+- A process that leaves its command's process group (`setsid`) is not killed at the command's end; it goes with the sandbox.
+- The cloud path is tested over the fake only.
+- A shutdown leaves the sandbox to the next startup's sweep.
+
+### Update — 2026-12-29 (end-to-end verification)
+
+`DAEMONEYE_SBX_LIVE=1 cargo test --test factory_sandbox_live -- --ignored --nocapture` against sbx v0.57.0, with the new assertions (a finished command's background child is gone, 64 MiB of `yes`, `put_back`):
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.78s
+```
+
+The sandbox was removed, and the sbx daemon was started for the check and stopped after it.
