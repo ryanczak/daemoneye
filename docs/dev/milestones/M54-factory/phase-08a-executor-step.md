@@ -1,7 +1,7 @@
 # Phase 08a: the executor's step and the gates' step, on the host
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress
+**Status:** review
 **Depends on:** 05a, 07e3c
 **Estimated diff:** ~1000 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -106,3 +106,27 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 - Escalations and takeovers (08b). The executor in a sandbox (05b). Stopping a step in flight (10a).
 
 ## Update Log
+
+### Update — 2026-12-28 (ready for review, written by the architect)
+
+**Summary:** The `RoleRunner` runs a dispatch over rexyMCP and the gates by itself. A test drives a whole milestone on the host: a draft, an executor whose first try the gates refuse, a second try, a review, and the end.
+
+**Commits:** 3aca8a4f, 8a1b561a, 412c950e.
+
+**Found by the live check:** rexyMCP refuses a config without `[budget] max_context_pct`, so no config from 02e could have started a run. It is 70 now, the value rexyMCP's own `init` writes.
+
+**Beyond the Spec's test list:** `an_executor_that_does_not_stop_is_left`, `the_daily_cap_starts_no_executor`, `a_dispatch_whose_work_cannot_be_kept_is_undone`, `a_dispatch_that_was_cut_off_runs_again`, `a_log_that_was_left_is_set_aside`, `gates_with_no_clean_worktree_park_for_a_person`, `a_gate_that_cannot_be_started_is_an_infra_park`, `an_executors_home_leads_to_the_toolchains`, `a_kept_change_of_a_step_the_endpoint_ended_runs_on`.
+
+**Gates:** format, build and lint exit 0. Test:
+
+```
+test result: ok. 5468 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 422.49s
+```
+
+**Mutations:** 14 rules taken out one at a time. 13 made a named test fail. The other, the limit on a run that ignores its stop, made its test run forever. One more, the log set aside before the start, was caught only after `a_log_that_was_left_is_set_aside` was added; the 14 count it.
+
+**Live check (end-to-end verification):** `the_real_rexymcp_runs_a_phase` against the installed rexymcp 0.9.1, with a scripted model on the loopback: `execute_phase`, then `continue_phase`.
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5478 filtered out; finished in 1.09s
+```
