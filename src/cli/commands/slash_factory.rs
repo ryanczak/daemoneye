@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::cli::commands::factory_overview::render_overview;
-use crate::cli::commands::factory_run::{Front, project_or_repo};
+use crate::cli::commands::factory_run::{Front, answer_word, project_or_repo};
 
 /// What a `/factory …` line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,39 +89,12 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
             return;
         }
     };
-    let request = match action {
-        FactoryAction::Status(None) => Request::FactoryProjects,
-        FactoryAction::Status(run) => Request::FactoryStatus { run },
-        FactoryAction::Answer { run, word, note } => {
-            match crate::cli::commands::factory_run::answer_word(&word) {
-                Ok(word) => Request::FactoryAnswer {
-                    run,
-                    park: None,
-                    answer: word.to_string(),
-                    note,
-                },
-                Err(e) => {
-                    super::note(ctx.renderer, &format!("✗ {e}"));
-                    return;
-                }
-            }
+    let request = match request_for(action) {
+        Ok(request) => request,
+        Err(e) => {
+            note(ctx.renderer, &format!("✗ {e}"));
+            return;
         }
-        FactoryAction::Stop(run) => Request::FactoryStop { run },
-        FactoryAction::Check(None) => Request::FactoryCheck { repo: None },
-        FactoryAction::Check(Some(repo)) => match project_or_repo(&repo) {
-            Ok(repo) => Request::FactoryCheck { repo: Some(repo) },
-            Err(e) => {
-                note(ctx.renderer, &format!("✗ {e}"));
-                return;
-            }
-        },
-        FactoryAction::Start { repo, milestone } => match project_or_repo(&repo) {
-            Ok(repo) => Request::FactoryStart { repo, milestone },
-            Err(e) => {
-                note(ctx.renderer, &format!("✗ {e}"));
-                return;
-            }
-        },
     };
     if matches!(
         request,
@@ -149,6 +122,28 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
         Ok(reply) => note(ctx.renderer, &factory_reply_line(reply)),
         Err(e) => note(ctx.renderer, &format!("✗ {e}")),
     }
+}
+
+/// What the daemon is asked for an action.
+fn request_for(action: FactoryAction) -> Result<Request, String> {
+    Ok(match action {
+        FactoryAction::Status(None) => Request::FactoryProjects,
+        FactoryAction::Status(run) => Request::FactoryStatus { run },
+        FactoryAction::Answer { run, word, note } => Request::FactoryAnswer {
+            run,
+            park: None,
+            answer: answer_word(&word)?.to_string(),
+            note,
+        },
+        FactoryAction::Stop(run) => Request::FactoryStop { run },
+        FactoryAction::Check(repo) => Request::FactoryCheck {
+            repo: repo.as_deref().map(project_or_repo).transpose()?,
+        },
+        FactoryAction::Start { repo, milestone } => Request::FactoryStart {
+            repo: project_or_repo(&repo)?,
+            milestone,
+        },
+    })
 }
 
 /// The note line for a `/factory` reply other than the runs panel: what
@@ -184,6 +179,31 @@ mod tests {
             "run r is finished"
         );
         assert!(factory_reply_line(Response::Ok).contains("unexpected reply from daemon"));
+    }
+
+    #[test]
+    fn each_action_asks_for_its_project() {
+        let (_guard, home) = crate::test_home();
+        let ask = |line: &str| request_for(factory_action(line).expect("an action"));
+        assert!(matches!(ask(""), Ok(Request::FactoryProjects)));
+        assert!(
+            matches!(ask("app"), Ok(Request::FactoryStatus { run: Some(run) }) if run == "app")
+        );
+        assert!(ask("answer app maybe").is_err());
+        let root = crate::factory::factory_root();
+        let repo = home.path().canonicalize().expect("real").join("shop");
+        std::fs::create_dir(&repo).expect("mkdir");
+        let path = repo.to_string_lossy().into_owned();
+        assert!(ask("start shop M1").is_err(), "no project yet");
+        crate::factory::projects::register(&root, &repo, None).expect("registered");
+        assert!(matches!(
+            ask("start shop M1"),
+            Ok(Request::FactoryStart { repo, milestone }) if repo == "shop" && milestone == "M1"
+        ));
+        assert!(matches!(
+            ask(&format!("check {path}")),
+            Ok(Request::FactoryCheck { repo: Some(repo) }) if repo == path
+        ));
     }
 
     #[test]
