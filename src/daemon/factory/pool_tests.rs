@@ -173,7 +173,8 @@ async fn a_step_waits_for_memory() {
     let fx = fixture(config);
     record_created(&fx.checks.state, "de-chat-a", 8 * GIB);
     assert!(fx.waits("r1").await);
-    assert!(fx.fake.sandboxes().is_empty());
+    let calls = fx.fake.calls.lock().expect("calls").len();
+    assert_eq!(calls, 0, "it waits before it asks sbx for anything");
     // Freed without a word to the factory.
     forget_record(&fx.checks.state, "de-chat-a");
     fx.take("r1", 0).await.expect("there is room");
@@ -185,11 +186,12 @@ async fn a_stopped_run_waits_no_more() {
     let fx = fixture(config(1, 0));
     fx.take("r1", 0).await.expect("the only place");
     let start = std::time::Instant::now();
-    let (end, ()) = tokio::join!(fx.take("r2", 0), async {
+    let taken = tokio::time::timeout(LOOK_AGAIN * 2, fx.take("r2", 0));
+    let (end, ()) = tokio::join!(taken, async {
         tokio::time::sleep(Duration::from_millis(200)).await;
         fx.checks.stopping("r2", true);
     });
-    let Err(NoSandbox::Failed(why)) = end else {
+    let Err(NoSandbox::Failed(why)) = end.expect("it still waits") else {
         panic!("it got a sandbox");
     };
     assert!(why.contains("stopped"), "{why}");
