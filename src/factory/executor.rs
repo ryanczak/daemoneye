@@ -153,7 +153,8 @@ pub fn config_for_sandbox(text: &str) -> Result<(String, String), String> {
     let host = url.host_str().ok_or_else(no_host)?.to_string();
     let port = url.port_or_known_default().ok_or_else(no_host)?;
     let address = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
-    let here = address.map_or(host == "localhost", |ip| {
+    let here = address.map_or(host.trim_end_matches('.') == "localhost", |ip| {
+        let ip = ip.to_canonical();
         ip.is_loopback() || ip.is_unspecified()
     });
     if !here {

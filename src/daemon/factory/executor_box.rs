@@ -22,8 +22,13 @@ const DIR: &str = "work";
 /// The most seconds that what comes out may take to be made.
 const PACK_SECS: &str = "900";
 
+/// The exit code of [`PACK_SCRIPT`] for work that cannot come out, and the one
+/// of `timeout`.
+const REFUSED: i32 = 3;
+const LATE: i32 = 124;
+
 /// The most bytes of one file that comes out.
-const FILE_BYTES: u64 = 1 << 30;
+const FILE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
 
 /// What `sbx` may need of the daemon's environment to find its own daemon and
 /// its login, beside what every server gets.
@@ -68,8 +73,10 @@ tail -c 1048576 "$log" | grep '"metrics"' | tail -n 3"#;
 /// Ends what is left of the step `$3`, and packs the files of the checkout
 /// `$1` as one commit on `$2` into `$4.bundle`, and rexyMCP's log into
 /// `$4.log`. The repository there is the executor's, so only its files count,
-/// not its index, its branch or its commits.
-const PACK_SCRIPT: &str = r#"for _ in 1 2 3; do
+/// not its index, its branch or its commits. An end of [`REFUSED`] is about
+/// the work: it would not come out at another try either.
+const PACK_SCRIPT: &str = r#"trap '[ $? = 0 ] || exit 3' EXIT
+for _ in 1 2 3; do
     for file in $(grep -lzxF "FACTORY_STEP=$3" /proc/[0-9]*/environ 2>/dev/null); do
         pid=${file#/proc/}
         kill -KILL "${pid%/environ}" 2>/dev/null
@@ -118,6 +125,15 @@ pub struct Packed {
     /// For [`StepTree::take`](crate::factory::step_git::StepTree::take).
     pub bundle: PathBuf,
     pub log: PathBuf,
+}
+
+/// Why the work did not come out.
+#[derive(Debug)]
+pub enum NotPacked {
+    /// The sandbox is gone or does not answer.
+    Lost(String),
+    /// It is the work itself, so another try ends the same way.
+    Refused(String),
 }
 
 impl FactorySandbox {
@@ -190,7 +206,7 @@ impl FactorySandbox {
         start: &str,
         tag: &str,
         work: &Path,
-    ) -> Result<Packed, String> {
+    ) -> Result<Packed, NotPacked> {
         let inside = format!("/tmp/{tag}");
         let most = FILE_BYTES.to_string();
         let script = [
@@ -207,11 +223,14 @@ impl FactorySandbox {
             WORK_BRANCH,
             &most,
         ];
-        succeeded(
-            &self
-                .sbx(command_exec_args(self.name(), &script, self.opts()))
-                .await,
-        )?;
+        let ran = self
+            .sbx(command_exec_args(self.name(), &script, self.opts()))
+            .await;
+        succeeded(&ran).map_err(|said| match ran.code {
+            Some(REFUSED) => NotPacked::Refused(said),
+            Some(LATE) => NotPacked::Refused(format!("git took more than {PACK_SECS} s for it")),
+            _ => NotPacked::Lost(said),
+        })?;
         let packed = Packed {
             bundle: work.join("executor.bundle"),
             log: work.join("executor.log"),
@@ -221,13 +240,21 @@ impl FactorySandbox {
             let copy = ["cp", &from_path, &to.to_string_lossy()].map(String::from);
             // One of an earlier try, which a copy could go into.
             let _ = std::fs::remove_file(to);
-            succeeded(&self.sbx(copy.to_vec()).await)?;
-            let meta = std::fs::symlink_metadata(to).map_err(|e| format!("{from}: {e}"))?;
+            succeeded(&self.sbx(copy.to_vec()).await).map_err(NotPacked::Lost)?;
+            let meta = std::fs::symlink_metadata(to)
+                .map_err(|e| NotPacked::Lost(format!("{from}: {e}")))?;
             if !meta.is_file() || meta.len() > FILE_BYTES {
                 let _ = std::fs::remove_file(to);
-                return Err(format!("what came out as the {from} is not a plain file"));
+                return Err(NotPacked::Refused(format!(
+                    "what came out as the {from} is not a plain file, or too large"
+                )));
             }
         }
+        // The next phase works in the same sandbox.
+        let left = ["bundle", "log", "index"].map(|end| format!("{inside}.{end}"));
+        let remove = ["rm", "-f", &left[0], &left[1], &left[2]];
+        self.sbx(command_exec_args(self.name(), &remove, self.opts()))
+            .await;
         Ok(packed)
     }
 }

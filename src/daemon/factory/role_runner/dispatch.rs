@@ -26,7 +26,7 @@ use crate::config::{
 use crate::cost::spend::SpendPath;
 use crate::cost::{CostAttribution, CostCall, compute_cost, emit_cost};
 use crate::daemon::factory::cache::{BuildCache, Part};
-use crate::daemon::factory::executor_box::{Bring, Packed, Serving};
+use crate::daemon::factory::executor_box::{Bring, NotPacked, Packed, Serving};
 use crate::daemon::factory::pool::{ForExecutor, NoSandbox};
 use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::factory::checkout_file::check_plain_file;
@@ -229,7 +229,7 @@ impl RoleRunner {
         };
         let cost_usd = self.record_cost(&ready, ran.usage.as_ref());
         let finished = blocking(move || {
-            let outcome = end_dispatch(&ready, &ran, packed.as_ref());
+            let outcome = end_dispatch(&ready, &ran, packed);
             keep_result(&ready.place, &outcome, cost_usd);
             outcome
         })
@@ -289,13 +289,14 @@ impl RoleRunner {
         }
     }
 
-    /// Runs the executor at `site`. From a sandbox, its work comes along.
+    /// Runs the executor at `site`. From a sandbox its work comes along, or why
+    /// it cannot be kept.
     async fn work_at(
         &self,
         site: &Site,
         ready: &Ready,
         left: Option<f64>,
-    ) -> (Ran, Option<Packed>) {
+    ) -> (Ran, Option<Result<Packed, String>>) {
         let place = &ready.place;
         let server = match site {
             Site::Host => self.host_server(ready),
@@ -318,8 +319,9 @@ impl RoleRunner {
             .await;
         self.checks.executor_rests(&place.run);
         match packed {
-            Ok(packed) => (ran, Some(packed)),
-            Err(e) => {
+            Ok(packed) => (ran, Some(Ok(packed))),
+            Err(NotPacked::Refused(e)) => (ran, Some(Err(e))),
+            Err(NotPacked::Lost(e)) => {
                 let before = match &ran.end {
                     RunEnd::Infra(why) => format!("{why}; "),
                     RunEnd::Ended(_) => String::new(),
@@ -607,7 +609,7 @@ fn price(ready: &Ready, usage: Option<&TokenBreakdown>) -> f64 {
 
 /// The outcome of a dispatch, whose work is on the branch afterwards. Only
 /// what cannot be committed is undone.
-fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<&Packed>) -> OutcomeResult {
+fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<Result<Packed, String>>) -> OutcomeResult {
     let place = &ready.place;
     forget_key(place);
     if let Err(e) = std::fs::remove_dir_all(&ready.home) {
@@ -628,7 +630,7 @@ fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<&Packed>) -> OutcomeRes
     };
     let taken = match packed {
         None => Ok(()),
-        Some(packed) => take_in(place, &dir, packed, &ready.start),
+        Some(packed) => packed.and_then(|packed| take_in(place, &dir, &packed, &ready.start)),
     };
     let committed = taken
         .and_then(|()| set_log_aside(&place.worktree, &dir))
@@ -645,19 +647,36 @@ fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<&Packed>) -> OutcomeRes
     }
 }
 
-/// Puts what came out of the sandbox where the executor would have left it.
+/// Puts what came out of the sandbox where a step on the host has it: the log
+/// in the step's directory, the work in the worktree. Once the work is there,
+/// a path in the worktree can lead anywhere, so nothing is written through one.
 fn take_in(place: &Place, dir: &StepDir, packed: &Packed, start: &str) -> Result<(), String> {
+    let sessions = free_log_dir(dir)?.join("sessions");
+    std::fs::create_dir_all(&sessions)
+        .and_then(|()| std::fs::rename(&packed.log, sessions.join("session.jsonl")))
+        .map_err(|e| format!("the executor's log: {e}"))?;
     let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
     let taken = tree.take(&packed.bundle, start);
     if let Err(e) = std::fs::remove_file(&packed.bundle) {
         log::warn!("cannot remove {}: {e}", packed.bundle.display());
     }
     taken?;
-    let sessions = place.worktree.join(REXY_DIR).join("sessions");
-    std::fs::create_dir_all(&sessions)
-        .and_then(|()| std::fs::copy(&packed.log, sessions.join("session.jsonl")))
-        .and_then(|_| std::fs::remove_file(&packed.log))
-        .map_err(|e| format!("the executor's log: {e}"))
+    // The pack leaves it out, but a bundle can be made to have one.
+    let own = place.worktree.join(REXY_DIR);
+    let removed = match own.symlink_metadata() {
+        Err(_) => Ok(()),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&own),
+        Ok(_) => std::fs::remove_file(&own),
+    };
+    removed.map_err(|e| format!("cannot remove {}: {e}", own.display()))
+}
+
+/// Where the next log of rexyMCP is kept in the step's directory.
+fn free_log_dir(dir: &StepDir) -> Result<PathBuf, String> {
+    (1..)
+        .map(|n| dir.path().join(format!("rexymcp-{n}")))
+        .find(|to| to.symlink_metadata().is_err())
+        .ok_or_else(|| "no name is free for rexyMCP's log".to_string())
 }
 
 /// Commits what the executor left and gives the files it changed.
@@ -680,10 +699,7 @@ pub(super) fn set_log_aside(worktree: &Path, dir: &StepDir) -> Result<(), String
     if from.symlink_metadata().is_err() {
         return Ok(());
     }
-    let to = (1..)
-        .map(|n| dir.path().join(format!("rexymcp-{n}")))
-        .find(|to| to.symlink_metadata().is_err())
-        .ok_or("no name is free for rexyMCP's log")?;
+    let to = free_log_dir(dir)?;
     // Not a rename: the two can be on different file systems.
     let mut mv = Command::new("mv");
     mv.args(["-T", "--"]).arg(&from).arg(&to);

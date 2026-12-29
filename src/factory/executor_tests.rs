@@ -140,6 +140,16 @@ fn a_model_on_this_host_has_another_name_in_a_sandbox() {
             "localhost:1234",
         ),
         (
+            "http://localhost.:9/v1",
+            "http://host.docker.internal:9/v1",
+            "localhost:9",
+        ),
+        (
+            "http://[::ffff:127.0.0.1]:9/v1",
+            "http://host.docker.internal:9/v1",
+            "localhost:9",
+        ),
+        (
             "http://[::1]:9/v1/",
             "http://host.docker.internal:9/v1",
             "localhost:9",

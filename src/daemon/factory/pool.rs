@@ -80,11 +80,43 @@ struct Slot {
 
 /// A run's place for its executor.
 struct ExecutorSlot {
-    /// The profile and the network rule it was made with.
-    made_with: (String, String),
-    /// Whether a step works in it, or it is being made or removed.
+    /// See [`made_with`].
+    made_with: String,
+    /// Whether a step works in it, or it is being made.
     busy: bool,
+    /// Whether its sandbox is being removed, by its own run or by another that
+    /// waits. The place is taken until that is done.
+    leaving: bool,
     sandbox: Option<Arc<FactorySandbox>>,
+}
+
+/// What an executor's sandbox is made with. One that was made with something
+/// else is not used again.
+fn made_with(config: &Config, profile: &str, model: &str) -> String {
+    let entry = config.sandbox.factory_profile(profile);
+    format!("{profile} {model} {entry:?}")
+}
+
+/// An executor's place that is given up. It is free when this value goes.
+struct Leaving<'a> {
+    places: &'a RunSandboxes,
+    run: String,
+    sandbox: Option<Arc<FactorySandbox>>,
+}
+
+impl Leaving<'_> {
+    async fn close(self) {
+        if let Some(sandbox) = &self.sandbox {
+            sandbox.close().await;
+        }
+    }
+}
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.places.slots().executors.remove(&self.run);
+        self.places.changed.notify_waiters();
+    }
 }
 
 /// The places that are taken, each by its run.
@@ -302,7 +334,7 @@ impl RunSandboxes {
         let profile = Profiles::of(config, wanted.profile).ok()?.local?;
         let mut slots = self.slots();
         let slot = slots.executors.get_mut(wanted.run)?;
-        if slot.busy || slot.made_with != (profile, wanted.model.to_string()) {
+        if slot.busy || slot.made_with != made_with(config, &profile, wanted.model) {
             return None;
         }
         let sandbox = slot.sandbox.clone()?;
@@ -393,8 +425,9 @@ impl RunSandboxes {
             return Ok(None);
         }
         let slot = ExecutorSlot {
-            made_with: (profile.clone(), wanted.model.to_string()),
+            made_with: made_with(config, &profile, wanted.model),
             busy: true,
+            leaving: false,
             sandbox: None,
         };
         slots.executors.insert(wanted.run.to_string(), slot);
@@ -426,33 +459,35 @@ impl RunSandboxes {
     /// Removes an executor's sandbox that no step works in, `run`'s own before
     /// another's. False when there is none.
     async fn one_gives_way(&self, run: &str) -> bool {
-        let (whose, sandbox) = {
+        let leaving = {
             let mut slots = self.slots();
             let rests = |slot: &ExecutorSlot| !slot.busy && slot.sandbox.is_some();
             let own = slots.executors.get(run).is_some_and(rests);
+            let mut others = slots.executors.iter();
             let whose = match own {
                 true => Some(run.to_string()),
-                false => {
-                    let mut others = slots.executors.iter();
-                    others
-                        .find(|(_, slot)| rests(slot))
-                        .map(|(run, _)| run.clone())
-                }
+                false => others
+                    .find(|(_, slot)| rests(slot))
+                    .map(|(run, _)| run.clone()),
             };
-            let Some(whose) = whose else { return false };
-            let sandbox = slots.executors.get_mut(&whose).and_then(|slot| {
-                slot.busy = true;
-                slot.sandbox.take()
-            });
-            (whose, sandbox)
+            whose.and_then(|whose| self.leaves(&mut slots, &whose))
         };
-        log::info!("the executor's sandbox of run {whose} gives way");
-        if let Some(sandbox) = sandbox {
-            sandbox.close().await;
-        }
-        self.slots().executors.remove(&whose);
-        self.changed.notify_waiters();
+        let Some(leaving) = leaving else { return false };
+        log::info!("the executor's sandbox of run {} gives way", leaving.run);
+        leaving.close().await;
         true
+    }
+
+    /// Takes the sandbox out of the run's executor slot. `None` when there is
+    /// no slot, or it is on its way out already.
+    fn leaves(&self, slots: &mut Slots, run: &str) -> Option<Leaving<'_>> {
+        let slot = slots.executors.get_mut(run).filter(|slot| !slot.leaving)?;
+        slot.leaving = true;
+        Some(Leaving {
+            places: self,
+            run: run.to_string(),
+            sandbox: slot.sandbox.take(),
+        })
     }
 
     /// Removes the run's sandboxes, and gives their places free once they are
@@ -475,20 +510,28 @@ impl RunSandboxes {
         self.changed.notify_waiters();
     }
 
-    /// [`release`](Self::release) for the executor's sandbox alone.
+    /// [`release`](Self::release) for the executor's sandbox alone. The place is
+    /// free afterwards, whoever removed the sandbox.
     pub async fn release_executor(&self, run: &str) {
-        let sandbox = match self.slots().executors.get_mut(run) {
-            None => return,
-            Some(slot) => {
-                slot.busy = true;
-                slot.sandbox.take()
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let leaving = {
+                let mut slots = self.slots();
+                if !slots.executors.contains_key(run) {
+                    return;
+                }
+                self.leaves(&mut slots, run)
+            };
+            match leaving {
+                Some(leaving) => return leaving.close().await,
+                // Another run's step removes it just now.
+                None => {
+                    let _ = tokio::time::timeout(LOOK_AGAIN, changed).await;
+                }
             }
-        };
-        if let Some(sandbox) = sandbox {
-            sandbox.close().await;
         }
-        self.slots().executors.remove(run);
-        self.changed.notify_waiters();
     }
 
     /// Whether a person has stopped the run: it then waits no more.

@@ -1077,8 +1077,8 @@ fn in_a_sandbox(
             assert!(homes.any(|home| root == home.join("work")), "{root:?}");
             let doc = arguments["phase_doc_path"].as_str().expect("a path");
             assert!(Path::new(doc).is_file(), "the phase doc is there");
-            work(&root);
             put(&root, LOG, &a_log(500_000));
+            work(&root);
             Ok(json!({"run_id": "r-1"}))
         }
         _ => Ok(json!({"run_id": "r-1", "state": "done", "result": result})),
@@ -1160,8 +1160,8 @@ async fn a_sandboxed_executors_work_is_checked_like_any_other() {
 async fn work_that_does_not_come_out_is_an_infra_park() {
     let (_guard, _home) = crate::test_home();
     let (fx, _fake) = in_a_sandbox(drafted_fixture(), json!({"status": "complete"}), |root| {
-        std::fs::remove_dir_all(root).expect("the checkout is lost");
-        std::fs::create_dir(root).expect("mkdir");
+        let sandbox = root.ancestors().nth(2).expect("it");
+        std::fs::remove_dir_all(sandbox).expect("the sandbox is gone");
     });
     let head = fx.head();
     let report = fx.dispatch(STEP).await;
@@ -1187,4 +1187,159 @@ async fn a_kept_sandbox_that_is_gone_is_made_again() {
         "{report:?}"
     );
     assert_ne!(fake.sandboxes(), first);
+}
+
+#[tokio::test]
+async fn a_link_in_the_work_leads_no_write_outside() {
+    let (_guard, _home) = crate::test_home();
+    let mut wrong = Vec::new();
+    for at in [
+        ".rexymcp/sessions/session.jsonl",
+        ".rexymcp/sessions",
+        ".rexymcp",
+    ] {
+        let outside = tempfile::tempdir().expect("tempdir");
+        put(outside.path(), "dir/mine", "mine");
+        let is_log = at.ends_with(".jsonl");
+        let target = outside.path().join(if is_log { "dir/mine" } else { "dir" });
+        // Git runs it while the work is packed, after rexyMCP's directory was
+        // removed from it.
+        let hook = format!(
+            "#!/bin/sh\nrm -rf .rexymcp\nmkdir -p \"$(dirname {at})\"\nln -s {} {at}\n",
+            target.display()
+        );
+        let result = json!({"status": "complete"});
+        let (fx, _fake) = in_a_sandbox(drafted_fixture(), result, move |root| {
+            put(root, "one.rs", "fn one() {}\n");
+            put(root, ".git/hooks/post-index-change", &hook);
+            let mode = std::fs::Permissions::from_mode(0o755);
+            let file = root.join(".git/hooks/post-index-change");
+            std::fs::set_permissions(file, mode).expect("chmod");
+        });
+        let report = fx.dispatch(STEP).await;
+        assert_eq!(report.result, dispatched(DispatchStatus::Complete), "{at}");
+        let mine = std::fs::read_to_string(outside.path().join("dir/mine"));
+        let there = std::fs::read_dir(outside.path().join("dir")).expect("it");
+        if mine.expect("it is there") != "mine" || there.count() != 1 {
+            wrong.push(at);
+        }
+        let names = git(&fx.repo, &["log", "--format=", "--name-only", BRANCH]);
+        assert!(
+            names.contains("one.rs") && !names.contains(".rexymcp"),
+            "{names}"
+        );
+        fx.assert_tidy(STEP);
+    }
+    assert!(wrong.is_empty(), "written outside through {wrong:?}");
+}
+
+#[tokio::test]
+async fn work_that_git_cannot_add_waits_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let mut wrong = Vec::new();
+    for cause in ["inner/", "closed", "too large"] {
+        let result = json!({"status": "complete"});
+        let (fx, _fake) = in_a_sandbox(drafted_fixture(), result, move |root| match cause {
+            "inner/" => {
+                std::fs::create_dir(root.join("inner")).expect("mkdir");
+                git(&root.join("inner"), &["init", "-q"]);
+            }
+            "closed" => {
+                put(root, "closed", "x");
+                let mode = std::fs::Permissions::from_mode(0o000);
+                std::fs::set_permissions(root.join("closed"), mode).expect("chmod");
+            }
+            _ => {
+                use std::io::Read;
+                let mut noise = Vec::new();
+                let random = std::fs::File::open("/dev/urandom").expect("opens");
+                random.take(2 << 20).read_to_end(&mut noise).expect("reads");
+                std::fs::write(root.join("noise"), noise).expect("write");
+            }
+        });
+        let head = fx.head();
+        let report = fx.dispatch(STEP).await;
+        match &report.result {
+            OutcomeResult::Park {
+                gate: ParkGate::Blocker,
+                detail,
+            } if detail.contains(cause) => {}
+            other => wrong.push(format!("{cause}: {other:?}")),
+        }
+        assert_eq!(fx.head(), head);
+        fx.assert_tidy(STEP);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An executor whose polls take as long as the real one's.
+struct Slow(Arc<dyn ExecutorLink>);
+
+#[async_trait::async_trait]
+impl ExecutorLink for Slow {
+    async fn call(&self, tool: &str, arguments: Map<String, Value>) -> Result<Value, LinkError> {
+        tokio::time::sleep(std::time::Duration::from_secs(14)).await;
+        self.0.call(tool, arguments).await
+    }
+
+    async fn close(&self) {
+        self.0.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sandboxed_executor_is_held_to_its_limits() {
+    let (_guard, _home) = crate::test_home();
+    // Its cost cap, how many polls its log grows for, and its end. It would be
+    // done after 200 polls, which are 50 minutes.
+    for (cap, grows, status) in [
+        (Some(3.0), 200, DispatchStatus::BudgetExceeded),
+        (None, 200, DispatchStatus::Complete),
+        (None, 1, DispatchStatus::HardFail),
+    ] {
+        let (mut fx, _fake) = in_a_sandbox(drafted_fixture(), json!({}), |_| ());
+        let mut config = (*fx.runner.config.current()).clone();
+        config.factory.cost_cap_usd = cap;
+        fx.runner.config = Arc::new(ConfigHandle::new(config));
+        let connect = Arc::clone(&fx.runner.connect_executor);
+        fx.runner.connect_executor = Arc::new(move |server| {
+            let link = connect(server);
+            Box::pin(async move { Ok(Arc::new(Slow(link.await?)) as Arc<dyn ExecutorLink>) })
+        });
+        let root = std::sync::OnceLock::new();
+        let (polls, stopped) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        fx.answers(move |tool, arguments| {
+            let n = match tool {
+                "execute_phase" => {
+                    let path = arguments["repo_path"].as_str().expect("a path");
+                    root.set(PathBuf::from(path)).expect("one run");
+                    0
+                }
+                "stop_phase" => {
+                    stopped.store(1, Ordering::SeqCst);
+                    return Ok(json!({"stopped": true}));
+                }
+                _ => polls.fetch_add(1, Ordering::SeqCst) + 1,
+            };
+            if stopped.load(Ordering::SeqCst) == 1 {
+                return Ok(json!({"state": "done", "result": {"status": "cancelled"}}));
+            }
+            if n < grows {
+                let log = (1..=n as u32 + 1).map(|n| a_log(n * 500_000));
+                let root = root.get().expect("it was started");
+                put(root, LOG, &log.collect::<String>());
+            }
+            if n == 200 {
+                return Ok(json!({"state": "done", "result": {"status": "complete"}}));
+            }
+            Ok(json!({"run_id": "r-1", "state": "running"}))
+        });
+        let start = tokio::time::Instant::now();
+        let report = fx.dispatch(STEP).await;
+        assert_eq!(report.result, dispatched(status), "{cap:?} {grows}");
+        let past = start.elapsed().as_secs() >= 40 * 60;
+        assert_eq!(past, cap.is_none(), "{:?}", start.elapsed());
+        let stops = fx.executor.called("stop_phase").len();
+        assert_eq!(stops, usize::from(status != DispatchStatus::Complete));
+    }
 }

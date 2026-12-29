@@ -73,7 +73,10 @@ impl Fixture {
         let out = self
             .sandbox
             .pack_executor(&self.start, tag, self.dir.path());
-        out.await
+        out.await.map_err(|e| match e {
+            NotPacked::Refused(why) => why,
+            NotPacked::Lost(why) => panic!("the sandbox is there: {why}"),
+        })
     }
 }
 

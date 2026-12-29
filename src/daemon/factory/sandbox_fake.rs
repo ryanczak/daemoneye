@@ -29,6 +29,11 @@ impl FakeSbx {
         make(&self.dir.path().join(name));
     }
 
+    /// Where the sandboxes are.
+    pub(crate) fn dir(&self) -> PathBuf {
+        self.dir.path().to_path_buf()
+    }
+
     /// The inside of a sandbox.
     pub(crate) fn home(&self, name: &str) -> PathBuf {
         self.dir.path().join(name).join("home")
