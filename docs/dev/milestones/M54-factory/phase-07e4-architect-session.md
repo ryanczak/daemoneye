@@ -1,7 +1,7 @@
 # Phase 07e4: the architect's session
 
 **Milestone:** M54 — Factory foundations
-**Status:** todo
+**Status:** review
 **Depends on:** 07e3c
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -102,17 +102,17 @@ The tests, by name:
 
 ## Acceptance criteria
 
-- [ ] The ten tests above exist and pass. This prints 10:
+- [x] The ten tests above exist and pass. This prints 10:
   `grep -rhoE 'fn (a_finished_step_is_closed_with_its_outcome|a_step_without_a_result_is_not_carried|a_transcript_holds_no_secret|old_output_is_cut_and_old_steps_are_dropped|another_models_steps_are_not_carried|a_step_goes_on_from_its_session|the_reply_that_ends_a_step_is_kept|a_brief_says_that_it_goes_on|the_architect_remembers_its_earlier_step|a_lost_transcript_starts_from_the_docs)\b' src | sort -u | wc -l`
-- [ ] `grep -rn 'bytes of earlier output' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1.
-- [ ] `git diff --stat 771ad8fb -- src/daemon/factory/role_runner.rs src/factory/state.rs src/factory/step_dir.rs tests Cargo.toml` prints nothing.
-- [ ] Each of these mutations makes a named test fail. Run `cargo test --lib factory::` once for each, restore the file by undoing the edit (not from a backup copy), and paste the `panicked at` line and the `test result:` line of that run:
+- [x] `grep -rn 'bytes of earlier output' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1.
+- [x] `git diff --stat 771ad8fb -- src/daemon/factory/role_runner.rs src/factory/state.rs src/factory/step_dir.rs tests Cargo.toml` prints nothing.
+- [x] Each of these mutations makes a named test fail. Run `cargo test --lib factory::` once for each, restore the file by undoing the edit (not from a backup copy), and paste the `panicked at` line and the `test result:` line of that run:
   1. `carried` keeps transcripts that are not closed;
   2. `carried` keeps transcripts of another model;
   3. the calls after the result call are kept in the last reply;
   4. the arguments are not masked.
-- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e4-architect-session.md` prints 1. That entry holds the mutations and the `test result:` line of the full `cargo test`.
-- [ ] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`. The full test run takes about 7 minutes: give it `timeout_secs` 1200 and run it once.
+- [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e4-architect-session.md` prints 1. That entry holds the mutations and the `test result:` line of the full `cargo test`.
+- [x] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`. The full test run takes about 7 minutes: give it `timeout_secs` 1200 and run it once.
 
 ## Out of scope
 
@@ -121,3 +121,56 @@ The tests, by name:
 - Showing a transcript in the chat or in `top` (10d).
 
 ## Update Log
+
+### Update — 2026-12-29 01:20 (started)
+
+Working through the Spec in order: `Transcript::new` and `carried` first, then
+the loop's last reply, the brief, and the runner's tests. The skeleton
+(`771ad8fb`) compiles; the two session functions are stubs.
+
+### Update — 2026-12-29 03:24 (takeover)
+
+The executor's run was stopped by the PE after 211 turns (`user_stop`). One of its tests failed because `the_result_call` looked only at the last message, which holds the results when the reply had other calls. It then wrote over 100 `dbg_*` tests, one per turn, without changing the function. The governor does not see such a loop, because every turn edits a file.
+
+The architect took the phase over (assist 1 of 3), commit `419d7e25`. Kept from the run: `outcome_text`, the masking and the shape of the module. Changed: the closing call is looked for in the last assistant message; a transcript is masked after it is closed, so the outcome's detail is masked too; long output is cut before the cap is applied, not after; no `expect`. The tests of `session.rs` are written again.
+
+### Update — 2026-12-29 03:24 (end-to-end verification)
+
+Each mutation was made alone, run with `cargo test --lib factory::` and undone. The first four are those of the criteria.
+
+```text
+1 unclosed kept
+thread 'factory::session::tests::a_step_without_a_result_is_not_carried' panicked at src/factory/session_tests.rs:149:9:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.20s
+
+2 other model kept
+thread 'factory::session::tests::another_models_steps_are_not_carried' panicked at src/factory/session_tests.rs:225:5:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.24s
+
+3 later calls kept
+thread 'factory::role_loop::tests::the_reply_that_ends_a_step_is_kept' panicked at src/factory/role_loop_tests.rs:752:5:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.23s
+
+4 arguments unmasked
+thread 'factory::session::tests::a_transcript_holds_no_secret' panicked at src/factory/session_tests.rs:168:5:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.17s
+
+5 answered call counts
+thread 'factory::session::tests::a_step_without_a_result_is_not_carried' panicked at src/factory/session_tests.rs:148:9:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.22s
+
+6 not cut first
+thread 'factory::session::tests::old_output_is_cut_and_old_steps_are_dropped' panicked at src/factory/session_tests.rs:187:5:
+test result: FAILED. 257 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 47.20s
+
+7 session sent, sentence missing
+thread 'daemon::factory::role_runner::tests::the_architect_remembers_its_earlier_step' panicked at src/daemon/factory/role_runner_tests.rs:1191:5:
+thread 'factory::roles::tests::a_brief_says_that_it_goes_on' panicked at src/factory/roles_tests.rs:379:5:
+test result: FAILED. 256 passed; 2 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 46.94s
+```
+
+The gates: `cargo fmt --all -- --check`, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` exit 0. `cargo test` exits 0; the library's line:
+
+```text
+test result: ok. 5437 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 379.17s
+```
