@@ -1,0 +1,106 @@
+# Phase 08a: the executor's step and the gates' step, on the host
+
+**Milestone:** M54 — Factory foundations
+**Status:** in-progress
+**Depends on:** 05a, 07e3c
+**Estimated diff:** ~1000 lines, about two thirds tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+A dispatch step runs the rexyMCP executor on the phase doc, and a gates step runs the gate runner of 05a. With both, a run on the host goes from a draft through the executor, the gates and the review to the next draft, without a person. Only an escalation still waits, for 08b.
+
+The architect writes this phase directly, without a dispatch (PE, 2026-12-28). It gets the same gates and an independent review.
+
+The executor inside a sandbox moves to 05b, beside the sandbox gates, so the host path works end to end first.
+
+## Behaviour
+
+### Setting up a dispatch
+
+As for the other steps, any failure here parks on `Blocker`: it repeats until a person acts.
+
+1. The repo config from the person's repository, and the phase doc of `current_draft`, which must be a plain file in the run worktree.
+2. `rexymcp` is found on the daemon's `PATH`.
+3. **The executor's config** is `<step dir>/rexymcp.toml`, mode 0600, never in the worktree:
+   - with `[factory.roles] executor_model`, it is `generate_rexymcp_toml`'s text and the model's API key, when there is one;
+   - without, the person's own `<repo>/rexymcp.toml` is used where it stands. When there is none, the step parks and says to set `executor_model`.
+
+   The key is in that file and not in the environment, because rexyMCP hands its whole environment to the repository's own gate commands. The file is removed when the step ends.
+4. `begin` on the run worktree. The first dispatch's `start.json` is where the review's diff begins.
+5. The step's home, as for the roles, with two additions, because rexyMCP passes only `PATH`, `HOME` and a few harmless names to the executor's commands: `.rustup` leads to the person's toolchains, and a `.gitconfig` names a placeholder author. The executor's own commits are squashed, so that author never reaches the branch.
+
+### Running it
+
+- The driver starts `rexymcp serve --config <file>` over stdio with DaemonEye's MCP client, in the worktree, with the environment of a gate.
+- It calls `execute_phase` when the branch still stands where the phase's first dispatch began, and otherwise `continue_phase` with guidance. The guidance says why the phase came back: the last gates' failure, or the review at the end of the phase doc. It holds nothing rexyMCP would read as a task.
+- It polls `get_run_status` until the run ends. No call blocks for the whole run. A failed poll is tried again, five times in a row at most; a closed connection ends the step at once.
+- **Cost.** rexyMCP's session log holds the run's token totals. At each poll the driver prices them by the model's entry. When they pass what the run's cost cap leaves, it stops the run through `stop_phase`. When the step ends, the totals are one `ai_cost` event, under the name `factory-executor`. The daily cap is checked before the run starts, as for a role.
+- The connection is closed on every way out.
+
+### Ending it
+
+| rexyMCP's answer | Outcome |
+|---|---|
+| `complete` | `Dispatched(Complete)` |
+| `hard_fail` | `Dispatched(HardFail)`, but an `Infra` park when the blocker is the model's endpoint (`BackendError`) |
+| `budget_exceeded` | `Dispatched(BudgetExceeded)` |
+| `cancelled` | `Dispatched(Cancelled)`; `BudgetExceeded` when the driver stopped it for its cost |
+| the run failed or is unknown, or the connection broke | an `Infra` park |
+
+- **What the executor left is always kept**, whatever the end was: one commit on the step's start, `feat: phase <id>` when it was complete and `wip: phase <id>` otherwise. The next dispatch goes on from it, and 08b's architect can see it.
+- The boundary check applies to every end. A changed manifest or protected path makes the outcome a proposal for a person.
+- Work that cannot be committed (a branch switched, a repository inside the worktree) is undone, with a patch, and the step parks on `Blocker`.
+- rexyMCP's `.rexymcp/` directory is moved from the worktree into the step's directory before the commit, so the log is kept and never committed. A repository that has `.rexymcp` in git is refused at the setup.
+- rexyMCP's whole result is kept as `executor.json` in the step's directory, for 08b.
+
+### The gates' step
+
+- The commit is the run worktree's, by `begin`. The gates run in a fresh checkout of it, with the repo config from the person's repository.
+- The outcome is `Gates { passed, summary }`, where the summary begins with the commit. A gate that could not be started at all is an `Infra` park: the code is not to blame.
+- Each try has its own `<step dir>/gates-<n>`, so a crash neither blocks the next try nor loses the logs. The checkout a crash left is removed.
+
+**Known limits.**
+- A person's stop waits for a dispatch or a gate to end, as for every step. `rexymcp stop --repo <worktree>` ends the executor at once, and the run then parks.
+- A daemon restart ends the executor. The step runs again from its start, with the earlier work in a patch, and the cost of the cut-off run is not counted.
+- The executor can write its own session log, so the token totals are only as honest as it is. rexyMCP's turn budget holds either way.
+- Without `executor_model` there is no price, and the step costs nothing on the record.
+- The repo config's `setup` commands run for the gates only.
+- On the host the executor runs as the person. What it can read, it can read; the sandbox is 05b's.
+
+## Scope
+
+- `src/factory/executor.rs` (new): the pure parts. `src/factory/`: `mod.rs`, `gates.rs`, `step_dir.rs`, `step_git/look.rs`.
+- `src/daemon/factory/role_runner.rs`, `role_runner/dispatch.rs` (new), `role_runner/gates.rs` (new), `role_runner/review.rs` (`phase_base` shared), and tests.
+
+## Spec
+
+1. **The pure parts:** the poll's answer, the end of a run, the guidance, the token totals, the config with its key.
+2. **The gates' step.**
+3. **The dispatch step:** the setup, the connection behind a seam, the poll loop, the ending.
+4. **Tests**, with a scripted executor in place of rexyMCP:
+   - `an_executors_work_is_one_commit`
+   - `an_executor_that_fails_leaves_its_work`
+   - `a_dead_endpoint_is_an_infra_park`
+   - `a_lost_connection_is_an_infra_park`
+   - `a_second_dispatch_is_told_why`
+   - `an_executor_past_the_cost_cap_is_stopped`
+   - `an_executor_that_changes_a_manifest_waits_for_a_person`
+   - `a_dispatch_that_cannot_start_parks_for_a_person`
+   - `the_executors_key_is_in_its_config_only`
+   - `gates_run_on_the_branchs_commit`
+   - `gates_that_were_cut_off_run_again`
+5. **A live check**, `the_real_rexymcp_runs_a_phase`: ignored by default, the installed `rexymcp` against a scripted model endpoint on the loopback. It bills nothing.
+
+## Acceptance criteria
+
+- [ ] The four gates pass.
+- [ ] Every test of the Spec exists and passes, and each fails when its rule is taken out.
+- [ ] The live check passes with the installed `rexymcp`.
+- [ ] No test reads or writes the real home, and none starts a real model call.
+
+## Out of scope
+
+- Escalations and takeovers (08b). The executor in a sandbox (05b). Stopping a step in flight (10a).
+
+## Update Log

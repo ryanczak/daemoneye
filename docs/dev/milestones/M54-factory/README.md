@@ -177,7 +177,7 @@
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
 | 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | done |
-| 05b | sandbox gates: the gates in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08a: the sandbox-off path works end to end first | todo |
+| 05b | sandbox mode: the gates and the executor in a local clone sandbox, else a cloud sandbox over a git bundle, by the placement rule. Drafted after phase 08b: the sandbox-off path works end to end first | todo |
 | 06a | run-task ([phase-06a-run-task.md](phase-06a-run-task.md)): the run as a daemon task (`FactoryRuns`, `max_concurrent_runs` queueing, startup resume, stop on shutdown), `Source::Factory`, the factory notices, the default park route | done |
 | 06b | run-control ([phase-06b-run-control.md](phase-06b-run-control.md)): status, answer and stop in the daemon (a person's stop finishes the run, a shutdown stop does not), the four `Factory*` IPC requests and their handler | done |
 | 06c | commands ([phase-06c-commands.md](phase-06c-commands.md)): `daemoneye factory` start, status, answer, stop over IPC, and `/factory` | done |
@@ -193,7 +193,7 @@
 | 07e3b | architect step ([phase-07e3b-architect-step.md](phase-07e3b-architect-step.md)): the daemon's role runner for a draft (the agent and its exact model, the brief, the tools, the diff boundary check, the commit, the undo, parks for a person), reconciling after a crash | done |
 | 07e3c | reviewer step ([phase-07e3c-reviewer-step.md](phase-07e3c-reviewer-step.md)): the fresh checkout, the diff since the phase's first dispatch, the review entry in the phase doc and its commit; the role runner installed in the daemon | done |
 | 07e4 | architect session ([phase-07e4-architect-session.md](phase-07e4-architect-session.md)): one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | done |
-| 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
+| 08a | executor step ([phase-08a-executor-step.md](phase-08a-executor-step.md)): the dispatch step over rexyMCP on the host (its config, status polling, the cost cap, the result mapping, one commit for its work) and the gates' step | in-progress |
 | 08b | escalation and takeover: the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
 | 10a | projects: the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | todo |
