@@ -178,7 +178,7 @@
 | 03 | run record ([phase-03-run-record.md](phase-03-run-record.md)): the ledger, the pure state machine and its fold | done |
 | 04 | driver ([phase-04-driver.md](phase-04-driver.md)): the drive loop over the ledger, restart reconciliation, the torn-tail repair, `Owner::Factory`, the placement rule, fake runners | done |
 | 05a | host-gates ([phase-05a-host-gates.md](phase-05a-host-gates.md)): the run worktree and branch, the host gate runner (fresh checkout, throwaway `HOME`, cleared env, logs, masked tails), the diff checks | done |
-| 05b1 | the factory's sandbox ([phase-05b1-sandbox-core.md](phase-05b1-sandbox-core.md)): a commit into a sandbox as a git bundle, commands with a time limit and a sure exit code, the gates there with the host's report, its removal; local and cloud | review |
+| 05b1 | the factory's sandbox ([phase-05b1-sandbox-core.md](phase-05b1-sandbox-core.md)): a commit into a sandbox as a git bundle, commands with a time limit and a sure exit code, the gates there with the host's report, its removal; local and cloud | in-progress |
 | 05b2 | sandboxed checks: the placement rule at run time (`[factory.sandboxes]`, the memory budget, waiting), one sandbox for the gates and the reviewer's commands of a commit, what a park and a restart leave | todo |
 | 05b3 | the factory's profile: a default `factory` profile, a Rust kit and its hosts, the build cache on a writable mount with a size limit | todo |
 | 05b4 | the executor in a sandbox: rexyMCP over `sbx exec -i` in one local sandbox per run, its work brought back as a bundle before the sandbox goes | todo |

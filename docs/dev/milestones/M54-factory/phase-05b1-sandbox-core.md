@@ -1,7 +1,7 @@
 # Phase 05b1: The factory's sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-05b1-1..5)
 **Depends on:** phase-08b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -92,6 +92,10 @@ You have 1200 turns. Use them well: keep debug tests to two at a time, and remov
 - [x] `grep -c 'not built yet\|allow(dead_code)' src/daemon/factory/sandbox.rs` prints 0.
 - [x] Three mutations, each made alone, run and taken back, with the `test result:` line of the red run in the Update Log: the duration check of `exec` removed; the bundle's ref without `refs/heads/`; the profile check of `open` removed.
 - [x] No test calls the real `sbx`.
+- [ ] bug-05b1-1, 2, 4 and 5: `grep -rhoE 'fn (a_cancelled_put_leaves_no_bundle|a_killed_git_leaves_no_bundle|a_limit_with_a_part_of_a_second_is_a_limit|a_lost_sandbox_gives_a_short_error|a_factory_command_has_its_own_ceiling|a_cloud_factory_sandbox_is_in_the_ledger|a_failed_put_shows_no_secret|factory_commands_run_as_the_profiles_user|a_factory_sandbox_in_use_is_not_removed)\b' src | sort -u | wc -l` prints 9 (0 at the bounce), and all nine pass.
+- [ ] bug-05b1-3: its test passes, or the limit is written down as its second item says.
+- [ ] The Update Log pastes the red run that each bug file asks for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -127,3 +131,20 @@ The executor stopped after 100 read-only turns with no edit (`NoProgressStall`),
 `DAEMONEYE_SBX_LIVE=1 cargo test --test factory_sandbox_live -- --ignored --nocapture` with sbx v0.57.0 and the local daemon: `test result: ok. 1 passed; 0 failed`. One real sandbox was made and removed. The commit's file was there and the ignored `.env` was not; a command gave its exit code 7 with stdout and stderr; of a command past its time, with a background child, nothing was left; the gates stopped at a failing lint with `failed(4)`. The sbx daemon was stopped before and after.
 
 **Known limits:** the cloud path is tested only over the fake. `output` holds stdout and then stderr, not the order in which they were written. A sandbox that is gone in the middle of a command is an error only when `sbx exec` returns; the ceiling for one that hangs is two hours (`FACTORY_EXEC_SECS`). One sandbox keeps the profile's size: the gates may need more memory than the default (05b3).
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-05b1-1 (major), bug-05b1-2, -3, -4, -5 (minor)
+- **Executor:** GLM-5.3-Flash stalled with no edit; the code is Claude Code's (direct)
+- **Verified at review:** the four gates, each run once (lib `5510 passed; 0 failed; 11 ignored`, every other binary ok). Every test of the Spec exists and passes. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree:** 13. Four made a named test fail: the old checkout not removed, `is_daemon_sandbox` without the prefix, `open` without its profile, and gates that go on after a failure. Nine did not: the seven of bug-05b1-5 (its item 5 has two), and the two in note 1.
+- **Read and found right:** the arguments of both scripts never reach the shell as text; the cloud path of `ensure_sandbox` for ghosts is as before; the local sweep takes `de-factory-*` and leaves `de-cloud-*` to the ledger; a profile's `clone` is used for kept sandboxes only, so a factory sandbox never has it.
+- **Scope deviations:** `tests/factory_sandbox_live.rs` and its line in `CLAUDE.md`, both stated in the Update Log.
+- **Notes, none blocking:**
+  1. No test holds the KILL ten seconds after the limit (`-k 10`), or the word `factory` in `list_sandboxes`. `CLAUDE.md`'s row of that tool does not name the new kind.
+  2. A directory without write permission that a step leaves in the checkout makes each later `put_commit` into the same sandbox fail on `rm`. The error is clear. It matters when 05b2 keeps one sandbox for several commits.
+  3. A sandbox name is cut at 63 characters, which leaves 46 for the id of a cloud one. 05b2 must give ids that differ within that length.
+  4. Over the fake, a background child that keeps stdout open holds `exec` past its limit, up to the two hours. The host's runner has the same gap. Not measured with the real `sbx`.
+  5. The bundle inside is copied with `sbx cp` and removed by the profile's user. If those two users differ, the `rm` in `/tmp` can fail without a word. Not measured.
+- **Calibration:** none

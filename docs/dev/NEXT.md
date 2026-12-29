@@ -35,7 +35,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M54 phase 05b1 the factory's sandbox
 ([`phase-05b1-sandbox-core.md`](milestones/M54-factory/phase-05b1-sandbox-core.md))
-review (taken over by the architect: the executor stalled with no edit).
+in-progress (taken over by the architect: the executor stalled with no edit; bounced, bug-05b1-1..5).
 M54 phase 08b escalation and takeover
 ([`phase-08b-escalation-takeover.md`](milestones/M54-factory/phase-08b-escalation-takeover.md))
 done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
