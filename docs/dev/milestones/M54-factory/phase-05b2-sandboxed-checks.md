@@ -1,7 +1,7 @@
 # Phase 05b2: Sandboxed checks
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-05b2-1 to 4)
 **Depends on:** phase-05b1
 **Estimated diff:** ~700 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -42,10 +42,13 @@ With `[sandbox] enabled`, a run's gates and its reviewer's commands run in a san
 - [x] The four gates pass.
 - [x] With `local = 0` and `cloud = 1` the sandbox is a cloud one; with both limits reached a step waits (`local_places_go_first_then_cloud_then_a_step_waits`).
 - [x] The reviewer's command runs in the sandbox that the gates ran in and sees their build (`a_reviewers_commands_run_where_the_gates_ran`).
-- [x] No sandbox is left after a review, failed gates or a drive's end.
+- [ ] No sandbox is left after a review, failed gates or a drive's end, nor after a create that fails late (bug-05b2-1).
 - [x] Mutations, each red: the release after the review; the release after failed gates; the release at a drive's end; the wait's look at a stop; the memory check of a place; `put_back` on taking over.
 - [x] The live check passes on the installed `sbx`.
 - [x] No test calls the real `sbx`.
+- [ ] bug-05b2-1 to 4: `grep -rhoE 'fn (a_create_that_fails_late_leaves_no_sandbox|a_command_cannot_write_its_own_exit_code|a_repository_left_in_the_checkout_is_removed|a_place_given_back_wakes_a_waiting_step|a_place_is_free_only_when_its_sandbox_is_gone|a_sandboxed_review_is_told_where_its_commands_run|the_gates_use_the_repositorys_profile)\b' src | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
+- [ ] The Update Log pastes the red run that each bug file asks for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -93,3 +96,20 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ```
 
 The sandbox was removed, and the sbx daemon was started for the check and stopped after it.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-05b2-1 (major), bug-05b2-2, -3, -4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once (lib `5541 passed; 0 failed; 11 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree:** 12. Eight made a named test fail: the six of the table above, the kill at a command's end, and the release after a failed open. Four did not: bug-05b2-4.
+- **Read and found right:** a change between the look and the wait is not missed, and a wait does not spin; no lock is held over an await; a run gives its sandbox back before it waits for another, so runs cannot wait for each other; two runs that pass the memory check together end with one of them waiting; a stop reaches the runner after the drive's own flag, so its park is never acted on; the id of a cloud sandbox is under 63 characters; a script's ceiling (30 minutes and 30 s, or 60 minutes and 30 s) is under the two hours of `sbx exec`. With the sandbox off the gates' and the reviewer's paths are as before.
+- **Scope deviations:** `CLAUDE.md` has a paragraph on the phase; it is not in the Scope list.
+- **Notes, none blocking:**
+  1. A process that left the command's group and keeps its stdout holds the call to its limit and 30 s: `setsid sleep 60 & sleep 0.5; echo hi` with a limit of 2 s took 32 s. For a gate that is up to 30 minutes. On the host a reviewer's command does not wait for it. This is note 4 of 05b1's first review, now with an end.
+  2. A command whose output is not UTF-8 can be reported as `stopped: over 64 MiB of output` when it was not: each bad byte becomes three before `run_elsewhere` measures. 30,000,000 bytes of `0xff` with exit 0 are 90,000,000 there. Exactly 64 MiB is also called over, which the host does not do.
+  3. A sandbox that is lost during a review gives the model an `Error:` for each command. Nothing ends the step as an infra park, so the reviewer may judge the phase without having run anything.
+  4. When `sbx rm` fails, `close` logs it, and the place and the memory count as free although the sandbox may still be there. That is how every sandbox is treated, but `rm` has only 10 s.
+  5. `factory.md` tells a reviewer that its environment is cleared and that a command may run on a person's machine; in a sandbox neither holds. It does no harm.
+- **Calibration:** none
