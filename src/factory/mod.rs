@@ -5,6 +5,7 @@
 pub mod checkout_file;
 pub mod diffcheck;
 pub mod driver;
+pub mod executor;
 pub mod gates;
 mod git_cmd;
 pub mod ignore_rules;

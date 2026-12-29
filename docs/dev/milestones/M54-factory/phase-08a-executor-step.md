@@ -71,6 +71,7 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 ## Scope
 
 - `src/factory/executor.rs` (new): the pure parts. `src/factory/`: `mod.rs`, `gates.rs`, `step_dir.rs`, `step_git/look.rs`.
+- `src/config/factory_rexymcp.rs`: the generated config gets `max_context_pct`. The live check found that rexyMCP refuses one without it.
 - `src/daemon/factory/role_runner.rs`, `role_runner/dispatch.rs` (new), `role_runner/gates.rs` (new), `role_runner/review.rs` (`phase_base` shared), and tests.
 
 ## Spec
@@ -90,6 +91,7 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
    - `the_executors_key_is_in_its_config_only`
    - `gates_run_on_the_branchs_commit`
    - `gates_that_were_cut_off_run_again`
+   - `a_run_goes_from_a_draft_to_the_end_of_the_milestone`: the driver over all of it
 5. **A live check**, `the_real_rexymcp_runs_a_phase`: ignored by default, the installed `rexymcp` against a scripted model endpoint on the loopback. It bills nothing.
 
 ## Acceptance criteria

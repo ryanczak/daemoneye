@@ -47,7 +47,9 @@ impl RoleRunner {
             current_draft(state).ok_or("the run's record has no phase doc to review")?;
         let (passed, gates) =
             last_gates(state).ok_or("the run's record has no gate results for this phase")?;
-        let base = phase_base(state, step.phase, &place.run_dir)?;
+        let base = phase_base(state, step.phase, &place.run_dir)?.ok_or(
+            "there is no diff to review: none of the phase's dispatches kept a start commit",
+        )?;
 
         let dir = open_dir(&place)?;
         let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
@@ -187,19 +189,21 @@ impl Review {
 /// The commit the phase began at: the start of its first dispatch that did
 /// start, so a later round still shows the whole phase. A dispatch that
 /// parked before it began kept none.
-fn phase_base(state: &RunState, phase: u32, run_dir: &Path) -> Result<String, String> {
+pub(super) fn phase_base(
+    state: &RunState,
+    phase: u32,
+    run_dir: &Path,
+) -> Result<Option<String>, String> {
     let kind = StepKind::Dispatch;
     let tried = state.intents.get(&(phase, kind)).copied().unwrap_or(0);
     for n in 1..=tried {
         if let Some(base) =
             start_of(run_dir, &step_id(phase, kind, n)).map_err(|e| e.to_string())?
         {
-            return Ok(base);
+            return Ok(Some(base));
         }
     }
-    Err(format!(
-        "there is no diff to review: none of the phase's {tried} dispatches kept a start commit"
-    ))
+    Ok(None)
 }
 
 fn word(verdict: ReviewVerdict) -> &'static str {

@@ -40,6 +40,12 @@ impl StepTree<'_> {
         Ok(files.into_iter().collect())
     }
 
+    /// Whether `commit` has a file or directory `name` at its top.
+    pub fn holds(&self, commit: &str, name: &str) -> Result<bool, String> {
+        self.shared(&["ls-tree", "--name-only", commit, "--", name])
+            .map(|found| !found.is_empty())
+    }
+
     /// Whether the worktree still stands at `commit`: `HEAD` on `branch`, or on
     /// no branch when there is none, that very commit, and no tracked file
     /// changed. A new commit with the same files counts as a move.

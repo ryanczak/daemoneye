@@ -94,6 +94,12 @@ impl StepDir {
         write_atomic(&self.path, "transcript.json", &bytes)
     }
 
+    /// Writes `executor.json`, what the executor said of its run.
+    pub fn write_executor(&self, result: &serde_json::Value) -> io::Result<()> {
+        let bytes = serde_json::to_vec(result).map_err(io::Error::other)?;
+        write_atomic(&self.path, "executor.json", &bytes)
+    }
+
     /// The first free `dropped-<n>.patch` number, from 1.
     pub fn next_drop_number(&self) -> usize {
         let mut n = 1;

@@ -1,0 +1,690 @@
+//! The dispatch step, with a scripted executor in place of rexyMCP, and one
+//! live check of the installed one against a scripted model.
+
+use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use futures_util::future::BoxFuture;
+use serde_json::{Map, Value};
+
+use super::*;
+use crate::config::{McpServerEntry, McpServerTransport, StdioServer};
+use crate::factory::ledger::DispatchStatus;
+
+const STEP: &str = "p01-dispatch-1";
+const LOG: &str = ".rexymcp/sessions/session-1.jsonl";
+
+type Answers = dyn Fn(&str, &Value) -> Result<Value, LinkError> + Send + Sync;
+
+/// What stands in for a rexyMCP server.
+#[derive(Default)]
+pub(super) struct FakeExecutor {
+    /// How it answers a call. Without one it does not start.
+    answers: Mutex<Option<Arc<Answers>>>,
+    calls: Mutex<Vec<(String, Value)>>,
+    server: Mutex<Option<McpServerEntry>>,
+    closed: AtomicUsize,
+}
+
+struct FakeLink(Arc<FakeExecutor>);
+
+impl FakeExecutor {
+    pub(super) fn connect(
+        self: &Arc<Self>,
+        entry: McpServerEntry,
+    ) -> BoxFuture<'static, Result<Arc<dyn ExecutorLink>, String>> {
+        *self.server.lock().expect("server") = Some(entry);
+        let starts = self.answers.lock().expect("answers").is_some();
+        let link: Arc<dyn ExecutorLink> = Arc::new(FakeLink(Arc::clone(self)));
+        Box::pin(async move { starts.then_some(link).ok_or_else(|| "it is broken".into()) })
+    }
+
+    fn called(&self, tool: &str) -> Vec<Value> {
+        let calls = self.calls.lock().expect("calls");
+        let of_it = calls.iter().filter(|(name, _)| name == tool);
+        of_it.map(|(_, arguments)| arguments.clone()).collect()
+    }
+
+    fn process(&self) -> StdioServer {
+        match self
+            .server
+            .lock()
+            .expect("server")
+            .clone()
+            .map(|s| s.transport)
+        {
+            Some(McpServerTransport::Stdio(stdio)) => stdio,
+            other => panic!("no process: {other:?}"),
+        }
+    }
+}
+
+#[async_trait]
+impl ExecutorLink for FakeLink {
+    async fn call(&self, tool: &str, arguments: Map<String, Value>) -> Result<Value, LinkError> {
+        let arguments = Value::Object(arguments);
+        let mut calls = self.0.calls.lock().expect("calls");
+        calls.push((tool.to_string(), arguments.clone()));
+        drop(calls);
+        let answers = self.0.answers.lock().expect("answers").clone();
+        answers.expect("connected")(tool, &arguments)
+    }
+
+    async fn close(&self) {
+        self.0.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// A directory with a program `rexymcp` in it, which nothing starts.
+pub(super) fn a_program(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    put(&bin, "rexymcp", "#!/bin/sh\nexit 1\n");
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(bin.join("rexymcp"), mode).expect("chmod");
+    bin
+}
+
+/// A session log that has used `input` tokens, of which a million cost one
+/// dollar.
+fn a_log(input: u32) -> String {
+    let event = json!({"event_type": "metrics", "input_tokens": input, "output_tokens": 0,
+        "cache_read_tokens": 0, "cache_write_tokens": 0});
+    format!("{}\n", json!({"ts": 1, "turn": 1, "event": event}))
+}
+
+/// A run whose first phase is drafted.
+fn drafted_fixture() -> Fixture {
+    let mut fx = fixture(vec![]);
+    fx.commit(DOC, "# Phase 1\nThe plan.\n");
+    fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
+    fx
+}
+
+impl Fixture {
+    /// The executor does `work` in the worktree when it is started, and then
+    /// says that the run ended with `result`.
+    fn executes(&self, result: Value, work: impl Fn(&Path) + Send + Sync + 'static) {
+        let worktree = self.worktree.clone();
+        self.answers(move |tool, _| match tool {
+            "execute_phase" | "continue_phase" => {
+                work(&worktree);
+                put(&worktree, LOG, &a_log(500_000));
+                Ok(json!({"run_id": "r-1"}))
+            }
+            _ => Ok(json!({"run_id": "r-1", "state": "done", "result": result})),
+        });
+    }
+
+    fn answers(
+        &self,
+        answers: impl Fn(&str, &Value) -> Result<Value, LinkError> + Send + Sync + 'static,
+    ) {
+        *self.executor.answers.lock().expect("answers") = Some(Arc::new(answers));
+    }
+
+    async fn dispatch(&self, step: &str) -> StepReport {
+        self.runner
+            .run(&self.state, &a_step(step, StepKind::Dispatch), None)
+            .await
+    }
+
+    fn subject(&self) -> String {
+        git(&self.repo, &["log", "-1", "--format=%s %an", BRANCH])
+    }
+
+    /// The worktree is clean, and nothing the step made for itself is left.
+    fn assert_tidy(&self, step: &str) {
+        assert_eq!(git(&self.worktree, &["status", "--porcelain"]), "");
+        let dir = self.step_dir(step);
+        for name in ["rexymcp.toml", "home-1"] {
+            assert!(!dir.join(name).exists(), "{name} is left");
+        }
+        assert_eq!(self.executor.closed.load(Ordering::SeqCst), 1, "closed");
+    }
+}
+
+fn dispatched(status: DispatchStatus) -> OutcomeResult {
+    OutcomeResult::Dispatched { status }
+}
+
+#[tokio::test]
+async fn an_executors_work_is_one_commit() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let start = fx.head();
+    fx.executes(json!({"status": "complete", "files_changed": []}), |tree| {
+        // It commits by itself, its own log too, and leaves some unfinished.
+        put(tree, "src/one.rs", "fn one() {}\n");
+        put(tree, LOG, "early\n");
+        git(tree, &["add", "-A"]);
+        let who = ["-c", "user.name=x", "-c", "user.email=x@example.invalid"];
+        git(tree, &[&who[..], &["commit", "-q", "-m", "mine"]].concat());
+        put(tree, "src/two.rs", "fn two() {}\n");
+    });
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert!((report.cost_usd - 0.5).abs() < 1e-9, "{}", report.cost_usd);
+    let (files, parent) = fx.last_commit();
+    assert_eq!(files, ["src/one.rs", "src/two.rs"]);
+    assert_eq!(parent, start);
+    assert_eq!(fx.subject(), "feat: phase 01 t");
+    fx.assert_tidy(STEP);
+    let dir = fx.step_dir(STEP);
+    assert!(dir.join("rexymcp-1/sessions/session-1.jsonl").is_file());
+    let kept = std::fs::read_to_string(dir.join("executor.json")).expect("the result");
+    assert!(kept.contains("files_changed"), "{kept}");
+
+    let started = fx.executor.called("execute_phase");
+    assert_eq!(started.len(), 1);
+    let doc = fx.worktree.join(DOC).to_string_lossy().into_owned();
+    assert_eq!(started[0]["phase_doc_path"], json!(doc));
+    assert_eq!(started[0]["repo_path"], json!(fx.worktree));
+    assert!(fx.executor.called("continue_phase").is_empty());
+
+    let step = a_step(STEP, StepKind::Dispatch);
+    let again = fx.runner.reconcile(&fx.state, &step).await;
+    assert_eq!(again.map(|r| r.result), Some(report.result));
+}
+
+#[tokio::test]
+async fn an_executor_that_fails_leaves_its_work() {
+    let (_guard, _home) = crate::test_home();
+    for (word, status) in [
+        ("hard_fail", DispatchStatus::HardFail),
+        ("budget_exceeded", DispatchStatus::BudgetExceeded),
+        ("cancelled", DispatchStatus::Cancelled),
+    ] {
+        let fx = drafted_fixture();
+        fx.executes(json!({"status": word}), |tree| put(tree, "half.rs", "fn\n"));
+        let report = fx.dispatch(STEP).await;
+        assert_eq!(report.result, dispatched(status));
+        assert_eq!(fx.last_commit().0, ["half.rs"]);
+        assert_eq!(fx.subject(), "wip: phase 01 t");
+        fx.assert_tidy(STEP);
+    }
+}
+
+fn infra_of(report: &StepReport) -> &str {
+    match &report.result {
+        OutcomeResult::Park {
+            gate: ParkGate::Infra,
+            detail,
+        } => detail,
+        other => panic!("expected an infra park, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_dead_endpoint_is_an_infra_park() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let blocker = json!({"HardFail": {"BackendError": {"message": "connection refused"}}});
+    let result = json!({"status": "hard_fail", "briefing": {"current_blocker": blocker}});
+    fx.executes(result, |tree| put(tree, "half.rs", "fn\n"));
+    let report = fx.dispatch(STEP).await;
+    assert!(
+        infra_of(&report).contains("connection refused"),
+        "{report:?}"
+    );
+    assert_eq!(fx.last_commit().0, ["half.rs"], "the work is kept");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_is_an_infra_park() {
+    let (_guard, _home) = crate::test_home();
+    let failure = |lost| LinkError {
+        message: "the pipe broke".into(),
+        lost,
+    };
+    for (lost, polls) in [(true, 1), (false, 5)] {
+        let fx = drafted_fixture();
+        let worktree = fx.worktree.clone();
+        fx.answers(move |tool, _| {
+            if tool != "execute_phase" {
+                return Err(failure(lost));
+            }
+            put(&worktree, "half.rs", "fn\n");
+            Ok(json!({"run_id": "r-1"}))
+        });
+        let report = fx.dispatch(STEP).await;
+        assert!(infra_of(&report).contains("the pipe broke"), "{report:?}");
+        assert_eq!(fx.executor.called("get_run_status").len(), polls);
+        assert_eq!(fx.last_commit().0, ["half.rs"]);
+        fx.assert_tidy(STEP);
+    }
+
+    let fx = drafted_fixture();
+    let start = fx.head();
+    let report = fx.dispatch(STEP).await;
+    assert!(infra_of(&report).contains("it is broken"), "{report:?}");
+    assert_eq!(fx.head(), start);
+}
+
+#[tokio::test]
+async fn a_second_dispatch_is_told_why() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = drafted_fixture();
+    fx.executes(json!({"status": "complete"}), |tree| {
+        put(tree, "one.rs", "fn one() {}\n")
+    });
+    fx.dispatch(STEP).await;
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    for (n, passed, says) in [(2, false, "> test: failed"), (3, true, "Update Log")] {
+        let gates = OutcomeResult::Gates {
+            passed,
+            summary: "test: failed(1)".into(),
+        };
+        fx.state.outcomes.insert(format!("p01-gates-{n}"), gates);
+        let report = fx.dispatch(&format!("p01-dispatch-{n}")).await;
+        assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+        let told = fx.executor.called("continue_phase").pop().expect("a call");
+        let guidance = told["guidance"].as_str().expect("guidance");
+        assert!(guidance.contains(says), "{guidance}");
+    }
+    assert_eq!(fx.executor.called("execute_phase").len(), 1);
+
+    // One that left nothing is started afresh.
+    let mut fx = drafted_fixture();
+    fx.executes(json!({"status": "cancelled"}), |_| {});
+    fx.dispatch(STEP).await;
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    fx.dispatch("p01-dispatch-2").await;
+    assert_eq!(fx.executor.called("execute_phase").len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_executor_past_the_cost_cap_is_stopped() {
+    let (_guard, _home) = crate::test_home();
+    for (cap, status, cost) in [
+        (Some(3.0), DispatchStatus::BudgetExceeded, 2.0),
+        (None, DispatchStatus::Complete, 4.0),
+    ] {
+        let mut fx = drafted_fixture();
+        let mut config = (*fx.runner.config.current()).clone();
+        config.factory.cost_cap_usd = cap;
+        fx.runner.config = Arc::new(ConfigHandle::new(config));
+        // One and a half are left, or no cap at all.
+        fx.state.total_cost = 1.5;
+        let (worktree, polls) = (fx.worktree.clone(), AtomicUsize::new(0));
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        fx.answers(move |tool, arguments| {
+            if tool.ends_with("_phase") && tool != "execute_phase" {
+                assert_eq!(arguments["run_id"], "r-1");
+                stopped.store(true, Ordering::SeqCst);
+                return Ok(json!({"stopped": true}));
+            }
+            if tool == "execute_phase" {
+                return Ok(json!({"run_id": "r-1"}));
+            }
+            let n = polls.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+            let ended = if stopped.load(Ordering::SeqCst) {
+                "cancelled"
+            } else if n == 4 {
+                "complete"
+            } else {
+                put(&worktree, LOG, &a_log(n * 1_000_000));
+                return Ok(json!({"state": "running"}));
+            };
+            if n == 4 {
+                put(&worktree, LOG, &a_log(4_000_000));
+            }
+            Ok(json!({"state": "done", "result": {"status": ended}}))
+        });
+        let report = fx.dispatch(STEP).await;
+        assert_eq!(report.result, dispatched(status), "{cap:?}");
+        assert!((report.cost_usd - cost).abs() < 1e-9, "{}", report.cost_usd);
+        let stops = fx.executor.called("stop_phase").len();
+        assert_eq!(stops, usize::from(cap.is_some()));
+    }
+}
+
+#[tokio::test]
+async fn an_executor_that_changes_a_manifest_waits_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    for status in ["complete", "hard_fail"] {
+        let fx = drafted_fixture();
+        put(
+            &fx.repo,
+            ".daemoneye/factory.toml",
+            "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+             lint = \"true\"\ntest = \"true\"\n[watch]\nmanifests = [\"Cargo.toml\"]\n",
+        );
+        let start = fx.head();
+        fx.executes(json!({"status": status}), |tree| {
+            put(tree, "Cargo.toml", "[package]\n")
+        });
+        let report = fx.dispatch(STEP).await;
+        match &report.result {
+            OutcomeResult::Proposed {
+                gate: ParkGate::Dependency,
+                start: from,
+                outcome,
+                ..
+            } => {
+                assert_eq!(from, &start);
+                assert!(matches!(**outcome, OutcomeResult::Dispatched { .. }));
+            }
+            other => panic!("expected a proposal, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dispatch_whose_work_cannot_be_kept_is_undone() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let start = fx.head();
+    fx.executes(json!({"status": "complete"}), |tree| {
+        put(tree, "one.rs", "fn one() {}\n");
+        git(tree, &["checkout", "-q", "-b", "elsewhere"]);
+    });
+    let report = fx.dispatch(STEP).await;
+    assert!(blocker_of(&report).contains("cannot be kept"), "{report:?}");
+    assert_eq!(fx.head(), start);
+    fx.assert_tidy(STEP);
+    assert!(fx.step_dir(STEP).join("dropped-1.patch").is_file());
+}
+
+#[tokio::test]
+async fn a_dispatch_that_cannot_start_parks_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let without_model = |fx: &mut Fixture, name: Option<&str>| {
+        let mut config = (*fx.runner.config.current()).clone();
+        config.factory.roles.executor_model = name.map(str::to_string);
+        fx.runner.config = Arc::new(ConfigHandle::new(config));
+    };
+    let mut cases: Vec<(Fixture, &str)> = Vec::new();
+    let mut fx = drafted_fixture();
+    fx.state.outcomes.clear();
+    cases.push((fx, "no phase doc"));
+    let fx = drafted_fixture();
+    std::fs::remove_file(fx.worktree.join(DOC)).expect("remove");
+    cases.push((fx, "the phase doc"));
+    let mut fx = drafted_fixture();
+    without_model(&mut fx, None);
+    cases.push((fx, "executor_model"));
+    let mut fx = drafted_fixture();
+    without_model(&mut fx, Some("gone"));
+    cases.push((fx, "[models.gone]"));
+    let mut fx = drafted_fixture();
+    without_model(&mut fx, Some("opus"));
+    cases.push((fx, "anthropic"));
+    let mut fx = drafted_fixture();
+    fx.runner.base_env[0].1 = "/nonexistent".into();
+    cases.push((fx, "not on the daemon's PATH"));
+    let fx = drafted_fixture();
+    fx.commit(LOG, "theirs\n");
+    cases.push((fx, "take it out of git"));
+    let fx = drafted_fixture();
+    put(&fx.worktree, "stray.rs", "x\n");
+    cases.push((fx, "not clean"));
+    for (fx, says) in cases {
+        let head = fx.head();
+        let report = fx.dispatch(STEP).await;
+        assert!(blocker_of(&report).contains(says), "{says}: {report:?}");
+        assert_eq!(fx.head(), head);
+        assert!(
+            fx.executor.server.lock().expect("server").is_none(),
+            "{says}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_executors_key_is_in_its_config_only() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let config = fx.step_dir(STEP).join("rexymcp.toml");
+    let home = fx.step_dir(STEP).join("home-1");
+    let (seen, path) = (Arc::new(Mutex::new(String::new())), config.clone());
+    let text = Arc::clone(&seen);
+    fx.executes(json!({"status": "complete"}), move |_| {
+        let mode = path.metadata().expect("the config").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        *text.lock().expect("text") = std::fs::read_to_string(&path).expect("read");
+        let identity = std::fs::read_to_string(home.join(".gitconfig")).expect("read");
+        assert!(identity.contains("factory executor"), "{identity}");
+    });
+    fx.dispatch(STEP).await;
+    assert!(seen.lock().expect("text").contains("api_key = \"glm-key\""));
+    let process = fx.executor.process();
+    assert_eq!(
+        process.args,
+        ["serve", "--config", &config.to_string_lossy()]
+    );
+    assert!(
+        process.command.ends_with("/bin/rexymcp"),
+        "{}",
+        process.command
+    );
+    assert!(process.env["HOME"].ends_with("home-1"), "{:?}", process.env);
+    let text = format!("{process:?}");
+    assert!(!text.contains("glm-key"), "{text}");
+    fx.assert_tidy(STEP);
+
+    // Without a model of DaemonEye's, the repository's own file is used, and
+    // left where it is.
+    let mut fx = drafted_fixture();
+    let mut config = (*fx.runner.config.current()).clone();
+    config.factory.roles.executor_model = None;
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    put(&fx.repo, "rexymcp.toml", "[executor]\n");
+    fx.executes(json!({"status": "complete"}), |_| {});
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert!(report.cost_usd.abs() < 1e-9);
+    let theirs = fx.repo.join("rexymcp.toml");
+    assert_eq!(fx.executor.process().args[2], theirs.to_string_lossy());
+    assert!(theirs.is_file());
+}
+
+#[tokio::test]
+async fn a_dispatch_that_was_cut_off_runs_again() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let start = serde_json::to_string(&fx.head()).expect("json");
+    put(&fx.step_dir(STEP), "start.json", &start);
+    put(&fx.step_dir(STEP), "rexymcp.toml", "old");
+    // The executor had committed its own log with the work.
+    fx.commit("half.rs", "fn\n");
+    fx.commit(LOG, "early\n");
+    fx.executes(json!({"status": "complete"}), |tree| {
+        assert!(!tree.join("half.rs").exists(), "from the start again");
+        put(tree, "one.rs", "fn one() {}\n");
+    });
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert_eq!(fx.last_commit().0, ["one.rs"]);
+    assert_eq!(fx.executor.called("execute_phase").len(), 1);
+    fx.assert_tidy(STEP);
+}
+
+/// A model that writes one file and then says it is done, over the wire of
+/// an OpenAI-compatible endpoint. It gives its address.
+async fn a_scripted_endpoint() -> String {
+    use axum::{Router, http::header::CONTENT_TYPE, routing::post};
+    let turn = Arc::new(AtomicUsize::new(0));
+    let reply = move || {
+        let n = turn.fetch_add(1, Ordering::SeqCst);
+        let call = |name: &str, arguments: Value| {
+            let function = json!({"name": name, "arguments": arguments.to_string()});
+            let call = json!({"index": 0, "id": "c", "type": "function", "function": function});
+            (
+                json!({"role": "assistant", "tool_calls": [call]}),
+                "tool_calls",
+            )
+        };
+        // Each run is three turns. rexyMCP completes a phase only when each
+        // task of its Spec is done.
+        let (delta, reason) = match n % 3 {
+            0 => call(
+                "write_file",
+                json!({"path": "one.txt", "content": format!("{n}\n")}),
+            ),
+            1 => call("update_task", json!({"id": "1", "state": "done"})),
+            _ => {
+                let text = "**Summary:** one.txt is written.";
+                (json!({"role": "assistant", "content": text}), "stop")
+            }
+        };
+        let choice = json!({"index": 0, "delta": delta, "finish_reason": null});
+        let end = json!({"index": 0, "delta": {}, "finish_reason": reason});
+        let usage = json!({"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010});
+        let mut body = String::new();
+        for chunk in [
+            json!({"id": "x", "choices": [choice]}),
+            json!({"id": "x", "choices": [end]}),
+            json!({"id": "x", "choices": [], "usage": usage}),
+        ] {
+            body.push_str(&format!("data: {chunk}\n\n"));
+        }
+        body.push_str("data: [DONE]\n\n");
+        async move { ([(CONTENT_TYPE, "text/event-stream")], body) }
+    };
+    let app = Router::new().route("/v1/chat/completions", post(reply));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("the address");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{address}/v1")
+}
+
+/// The installed `rexymcp` against a scripted model. It bills nothing. Run it
+/// at the review of a phase that touches the executor, and after rexyMCP is
+/// updated.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs rexymcp on the PATH"]
+async fn the_real_rexymcp_runs_a_phase() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = drafted_fixture();
+    fx.commit(
+        DOC,
+        "# Phase 1\n\n**Status:** todo\n\n## Goal\n\nOne file.\n\n## Spec\n\n\
+         1. **Write it** — one.txt.\n\n## Acceptance criteria\n\n- [ ] It is there.\n\n\
+         ## Update Log\n",
+    );
+    let mut config = (*fx.runner.config.current()).clone();
+    let model = toml::from_str(&format!(
+        "provider = {{ openai = {{ base_url = \"{}\" }} }}\nmodel = \"glm\"\napi_key = \"k\"\n\
+         input_cost_per_mtok = 1.0\noutput_cost_per_mtok = 1.0\n",
+        a_scripted_endpoint().await
+    ));
+    config
+        .models
+        .insert("glm".into(), model.expect("the entry"));
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    fx.runner.base_env[0].1 = std::env::var("PATH").expect("PATH");
+    fx.runner.connect_executor = Arc::new(super::super::dispatch::connect_rexymcp);
+
+    let report = fx.dispatch(STEP).await;
+    let kept = std::fs::read_to_string(fx.step_dir(STEP).join("executor.json"));
+    println!("{report:?}\n{kept:?}");
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert!(report.cost_usd > 0.0, "the tokens are read from its log");
+    // The phase doc has rexyMCP's own entry.
+    assert_eq!(fx.last_commit().0, [DOC, "one.txt"]);
+    assert_eq!(fx.subject(), "feat: phase 01 t");
+    let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+    assert!(doc.contains("**Status:** review"), "{doc}");
+    assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
+    assert!(fx.step_dir(STEP).join("rexymcp-1/sessions").is_dir());
+
+    // The second round goes through `continue_phase`.
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    let report = fx.dispatch("p01-dispatch-2").await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+}
+
+/// The whole loop on the host: a draft, an executor whose first try the
+/// gates refuse, its second try, a review, and the end of the milestone.
+#[tokio::test]
+async fn a_run_goes_from_a_draft_to_the_end_of_the_milestone() {
+    use crate::factory::driver::{DriveControl, DriveEnd, drive};
+    use crate::factory::ledger::{LedgerRecord, append};
+    let (_guard, _home) = crate::test_home();
+    let done = submit(json!({"outcome": "milestone_complete"}));
+    let fx = fixture(vec![
+        vec![write_doc(DOC)],
+        vec![submit_doc()],
+        vec![verdict("approved")],
+        vec![done],
+    ]);
+    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+                 lint = \"true\"\ntest = \"cat two.rs\"\n";
+    put(&fx.repo, ".daemoneye/factory.toml", gates);
+    let tries = AtomicUsize::new(0);
+    fx.executes(json!({"status": "complete"}), move |tree| {
+        let name = ["one.rs", "two.rs"][tries.fetch_add(1, Ordering::SeqCst)];
+        put(tree, name, "fn f() {}\n");
+    });
+    let run = RunId::parse(RUN).expect("the run id");
+    let ledger = crate::factory::ledger_path(&fx.dir.path().join("factory"), &run);
+    let facts = fx.state.facts.clone().expect("the facts");
+    let first = LedgerRecord::RunStarted {
+        ts: chrono::Utc::now(),
+        run: facts.run,
+        repo: facts.repo,
+        milestone: facts.milestone,
+        branch: facts.branch,
+        base_sha: facts.base_sha,
+    };
+    append(&ledger, &first).expect("the ledger");
+    let limits = crate::factory::state::Limits {
+        max_assists: 3,
+        cost_cap_usd: None,
+    };
+    let ctl = DriveControl::new(chrono::Utc::now);
+    let end = drive(&ledger, &limits, &fx.runner, &ctl).await;
+    let records = crate::factory::read_ledger(&ledger).expect("the ledger");
+    let steps: Vec<&str> = records
+        .iter()
+        .filter_map(|r| match r {
+            LedgerRecord::StepOutcome { step, .. } => Some(step.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "p01-draft-1",
+            "p01-dispatch-1",
+            "p01-gates-1",
+            "p01-dispatch-2",
+            "p01-gates-2",
+            "p01-review-1",
+            "p02-draft-1"
+        ],
+        "{records:?}"
+    );
+    assert!(
+        matches!(
+            &end,
+            Ok(DriveEnd::Parked {
+                gate: ParkGate::Boundary,
+                ..
+            })
+        ),
+        "{end:?}"
+    );
+    let told = fx.executor.called("continue_phase");
+    let guidance = told[0]["guidance"].as_str().expect("guidance");
+    assert!(guidance.contains("> test: failed(1)"), "{guidance}");
+    // The review saw both tries, and the branch has one commit a step.
+    let brief = fx.brief("p01-review-1");
+    assert!(
+        brief.contains("one.rs") && brief.contains("two.rs"),
+        "{brief}"
+    );
+    let range = format!("{}..{BRANCH}", fx.base);
+    let subjects = git(&fx.repo, &["log", "--reverse", "--format=%s", &range]);
+    assert_eq!(
+        subjects.lines().collect::<Vec<_>>(),
+        [
+            "docs: draft phase 01",
+            "feat: phase 01",
+            "feat: phase 01",
+            "docs: review phase 01: approved"
+        ]
+    );
+}

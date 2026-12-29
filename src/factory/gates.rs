@@ -309,6 +309,29 @@ pub fn make_step_home(home: &Path, base_env: &[(String, String)]) -> std::io::Re
     Ok(())
 }
 
+/// Make the home of a step whose own tools run the commands, and pass them
+/// little more than `PATH` and `HOME`: also the person's Rust toolchains, where
+/// they are looked for, and a git identity. What such a step commits is
+/// squashed, so the name is never on the branch.
+pub fn make_executor_home(home: &Path, base_env: &[(String, String)]) -> std::io::Result<()> {
+    make_step_home(home, base_env)?;
+    let toolchains = gate_env(base_env, home, home, &[])
+        .into_iter()
+        .find(|(name, _)| name == "RUSTUP_HOME")
+        .map(|(_, path)| PathBuf::from(path));
+    if let Some(real) = toolchains
+        && real.is_absolute()
+        && real.is_dir()
+    {
+        link_once(&real, &home.join(".rustup"))?;
+    }
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[user]\n\tname = factory executor\n\temail = executor@factory.invalid\n\
+         [commit]\n\tgpgsign = false\n",
+    )
+}
+
 /// Links `link` to `source`, leaving alone whatever is already there: an
 /// earlier call's link, or a directory cargo made itself.
 fn link_once(source: &Path, link: &Path) -> std::io::Result<()> {

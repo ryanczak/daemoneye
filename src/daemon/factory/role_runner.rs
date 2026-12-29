@@ -1,7 +1,8 @@
 //! The runner of the role steps. The architect agent drafts in the run's
 //! worktree, and what it leaves is committed, proposed to a person, or
-//! undone. The reviewer's part is in `review`. A step's outcome is kept in its directory, so a step that ended
-//! before a crash is not run again.
+//! undone. The reviewer's part is in `review`, the executor's in `dispatch`
+//! and the gates' in `gates`. A step's outcome is kept in its directory, so a
+//! step that ended before a crash is not run again.
 //!
 //! What stops a step before its model is called repeats until a person acts,
 //! so it parks as a blocker and never as an infra park, which retries itself.
@@ -36,7 +37,11 @@ use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 
+mod dispatch;
+mod gates;
 mod review;
+
+pub use dispatch::{ConnectExecutor, ExecutorLink, LinkError};
 
 #[cfg(test)]
 #[path = "role_runner_tests.rs"]
@@ -47,8 +52,7 @@ pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
 /// Makes the client that talks to a model.
 pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
 
-/// Runs the steps that a DaemonEye agent does. Every other step still waits
-/// for its runner.
+/// Runs every step but an escalation, which still waits for its runner.
 #[derive(Clone)]
 pub struct RoleRunner {
     /// Where the runs' directories are.
@@ -61,6 +65,7 @@ pub struct RoleRunner {
     base_env: Vec<(String, String)>,
     load_agent: Arc<LoadAgent>,
     make_client: Arc<MakeClient>,
+    connect_executor: Arc<ConnectExecutor>,
 }
 
 /// The places and names of one step.
@@ -119,6 +124,7 @@ impl RoleRunner {
                     entry.effective_max_tokens(),
                 )
             }),
+            connect_executor: Arc::new(dispatch::connect_rexymcp),
         }
     }
 
@@ -313,9 +319,9 @@ impl StepRunner for RoleRunner {
         match step.kind {
             StepKind::Draft => self.step(Role::Architect, state, step, note).await,
             StepKind::Review => self.step(Role::Reviewer, state, step, note).await,
-            StepKind::Dispatch | StepKind::Gates | StepKind::Escalate => {
-                UnavailableRunner.run(state, step, note).await
-            }
+            StepKind::Dispatch => self.dispatch(state, step).await,
+            StepKind::Gates => self.gates(state, step).await,
+            StepKind::Escalate => UnavailableRunner.run(state, step, note).await,
         }
     }
 

@@ -52,6 +52,7 @@ fn the_generated_rexymcp_toml_carries_the_executor_and_gates() {
 
     let budget = table["budget"].as_table().expect("budget");
     assert_eq!(budget["context_length"].as_integer(), Some(1048576));
+    assert_eq!(budget["max_context_pct"].as_integer(), Some(70));
     assert_eq!(budget["max_turns"].as_integer(), Some(1200));
 
     let commands = table["commands"].as_table().expect("commands");

@@ -8,6 +8,9 @@ use crate::config::models::ModelProvider;
 
 /// The turn budget rexyMCP's executor gets. One value, fixed for now.
 const MAX_TURNS: u32 = 1200;
+/// How full the model's context may get before rexyMCP compacts it: the value
+/// its own `init` writes. It refuses a config without one.
+const MAX_CONTEXT_PCT: u32 = 70;
 
 /// The `rexymcp.toml` text for a run's worktree: the project id, the
 /// executor's model entry, the budget and the repo's four gate commands.
@@ -43,6 +46,7 @@ pub fn generate_rexymcp_toml(
 
     let mut budget = toml::Table::new();
     budget.insert("context_length".into(), entry.context_window().into());
+    budget.insert("max_context_pct".into(), MAX_CONTEXT_PCT.into());
     budget.insert("max_turns".into(), MAX_TURNS.into());
     table.insert("budget".into(), budget.into());
 

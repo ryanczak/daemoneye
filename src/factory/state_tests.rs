@@ -1232,6 +1232,29 @@ fn an_approved_last_change_goes_on_to_the_boundary() {
 }
 
 #[test]
+fn a_kept_change_of_a_step_the_endpoint_ended_runs_on() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        outcome("p01-draft-1", 0.0, a_draft()),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        outcome(
+            "p01-dispatch-1",
+            0.0,
+            proposed(ParkGate::Dependency, parked_on(ParkGate::Infra)),
+        ),
+    ];
+    for gate in [ParkGate::Dependency, ParkGate::Infra] {
+        park_and_answer(&mut records, &limits(), gate, AnswerKind::Approve, None);
+    }
+    let state = fold(&records).expect("the run");
+    match next_action(&state, &limits()) {
+        Action::Step { step, .. } => assert_eq!(step, "p01-dispatch-2"),
+        other => panic!("expected the next dispatch, got {other:?}"),
+    }
+}
+
+#[test]
 fn rejecting_a_proposed_change_asks_for_its_undo() {
     let mut records = vec![
         run_started(),

@@ -1,0 +1,535 @@
+//! The executor's part of the runner: a dispatch step runs rexyMCP on the
+//! phase doc in the run's worktree, and what it leaves is one commit on the
+//! run's branch.
+
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use futures_util::future::BoxFuture;
+use serde_json::{Map, Value, json};
+
+use super::review::phase_base;
+use super::{Place, RoleRunner, blocking, cost_left, fresh_home, keep_result, open_dir, put_back};
+use crate::ai::TokenBreakdown;
+use crate::config::{
+    Config, ConfigDuration, McpServerEntry, McpServerTransport, ModelEntry, RepoConfig, StdioServer,
+};
+use crate::cost::spend::SpendPath;
+use crate::cost::{CostAttribution, CostCall, compute_cost, emit_cost};
+use crate::factory::checkout_file::check_plain_file;
+use crate::factory::diffcheck;
+use crate::factory::driver::StepReport;
+use crate::factory::executor::{
+    Poll, RunEnd, executor_config, guidance, last_usage, read_poll, run_end,
+};
+use crate::factory::gates::{gate_env, make_executor_home};
+use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
+use crate::factory::role_loop::StepEnd;
+use crate::factory::run_facts::{current_draft, last_gates};
+use crate::factory::state::{RunState, StepRef};
+use crate::factory::step_dir::StepDir;
+use crate::factory::step_git::StepTree;
+use crate::factory::step_outcome::{blocked, proposed, step_outcome};
+use crate::mcp::{McpCallOutcome, McpConnection};
+
+/// Where rexyMCP keeps its log, in the worktree it works in.
+const REXY_DIR: &str = ".rexymcp";
+/// The executor's name on a cost record.
+const EXECUTOR: &str = "factory-executor";
+/// How long rexyMCP may take to start and to list its tools.
+const CONNECT_SECS: u64 = 60;
+/// How long one call may take. A poll waits about 15 seconds at rexyMCP.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// The pause between two polls, should rexyMCP answer at once.
+const POLL_PAUSE: Duration = Duration::from_secs(1);
+/// The failed polls in a row that end the step.
+const POLL_FAILURES: u32 = 5;
+/// How long a run that was told to stop may take to end.
+const STOP_WAIT: Duration = Duration::from_secs(120);
+/// How much of the end of a session log is read for the token totals.
+const LOG_TAIL: u64 = 1024 * 1024;
+
+/// A call that gave no answer. `lost` means that no later one can.
+#[derive(Debug, Clone)]
+pub struct LinkError {
+    pub message: String,
+    pub lost: bool,
+}
+
+/// A started rexyMCP server.
+#[async_trait]
+pub trait ExecutorLink: Send + Sync {
+    /// Calls a tool and gives its structured answer.
+    async fn call(&self, tool: &str, arguments: Map<String, Value>) -> Result<Value, LinkError>;
+    async fn close(&self);
+}
+
+/// Starts a rexyMCP server and connects to it.
+pub type ConnectExecutor = dyn Fn(McpServerEntry) -> BoxFuture<'static, Result<Arc<dyn ExecutorLink>, String>>
+    + Send
+    + Sync;
+
+/// The connection to a real rexyMCP.
+pub(super) fn connect_rexymcp(
+    entry: McpServerEntry,
+) -> BoxFuture<'static, Result<Arc<dyn ExecutorLink>, String>> {
+    Box::pin(async move {
+        let link = McpConnection::connect(EXECUTOR, &entry)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(Arc::new(link) as Arc<dyn ExecutorLink>)
+    })
+}
+
+#[async_trait]
+impl ExecutorLink for McpConnection {
+    async fn call(&self, tool: &str, arguments: Map<String, Value>) -> Result<Value, LinkError> {
+        let never = std::future::pending();
+        let message = match McpConnection::call(self, tool, arguments, CALL_TIMEOUT, never).await {
+            McpCallOutcome::Done(result) => match result.structured {
+                Some(value) if !result.is_error => return Ok(value),
+                _ => format!("rexyMCP refused {tool}: {:?}", result.blocks),
+            },
+            McpCallOutcome::TimedOut => format!("rexyMCP did not answer {tool} in time"),
+            McpCallOutcome::Cancelled => format!("the call of {tool} was cancelled"),
+            McpCallOutcome::Failed(e) => e,
+        };
+        Err(LinkError {
+            message,
+            lost: self.is_closed(),
+        })
+    }
+
+    async fn close(&self) {
+        McpConnection::close(self).await;
+    }
+}
+
+/// A dispatch that can start: the worktree is at `start`.
+struct Ready {
+    place: Place,
+    repo_config: RepoConfig,
+    phase_id: String,
+    start: String,
+    home: PathBuf,
+    /// The step's own configuration file, which can hold a key.
+    own_config: Option<PathBuf>,
+    /// The executor's model, when DaemonEye's config names it.
+    model: Option<ModelEntry>,
+    server: McpServerEntry,
+    /// The tool that starts the run, and its arguments.
+    tool: &'static str,
+    arguments: Value,
+}
+
+/// How the executor's run went.
+struct Ran {
+    end: RunEnd,
+    /// rexyMCP's whole result, when there is one.
+    result: Option<Value>,
+    usage: Option<TokenBreakdown>,
+}
+
+impl RoleRunner {
+    pub(super) async fn dispatch(&self, state: &RunState, step: &StepRef) -> StepReport {
+        let config = self.config.current();
+        if let Err(cap) = self.spend.cost_gate(&config, SpendPath::Factory) {
+            return StepReport {
+                cost_usd: 0.0,
+                result: step_outcome(&StepEnd::DailyCap(cap), None),
+            };
+        }
+        let setup = {
+            let (runner, config) = (self.clone(), Arc::clone(&config));
+            let (state, step) = (state.clone(), step.clone());
+            blocking(move || runner.set_up_dispatch(&config, &state, &step)).await
+        };
+        let ready = match setup.and_then(|ready| ready) {
+            Ok(ready) => ready,
+            Err(e) => {
+                return StepReport {
+                    cost_usd: 0.0,
+                    result: blocked(&e),
+                };
+            }
+        };
+        let left = cost_left(
+            config.factory.cost_cap_usd,
+            state.cap_approvals,
+            state.total_cost,
+        );
+        let ran = match (self.connect_executor)(ready.server.clone()).await {
+            Ok(link) => {
+                let ran = drive(link.as_ref(), &ready, left).await;
+                link.close().await;
+                ran
+            }
+            Err(e) => Ran {
+                end: RunEnd::Infra(format!("rexyMCP did not start: {e}")),
+                result: None,
+                usage: None,
+            },
+        };
+        let cost_usd = self.record_cost(&ready, ran.usage.as_ref());
+        let finished = blocking(move || {
+            let outcome = end_dispatch(&ready, &ran);
+            keep_result(&ready.place, &outcome, cost_usd);
+            outcome
+        })
+        .await;
+        StepReport {
+            cost_usd,
+            result: finished.unwrap_or_else(|e| blocked(&e)),
+        }
+    }
+
+    /// The run's one cost record. Without a model entry there is no price.
+    fn record_cost(&self, ready: &Ready, usage: Option<&TokenBreakdown>) -> f64 {
+        let (Some(model_entry), Some(usage)) = (&ready.model, usage) else {
+            return 0.0;
+        };
+        emit_cost(CostCall {
+            model_entry,
+            usage,
+            attribution: &CostAttribution {
+                agent_name: EXECUTOR.to_string(),
+                is_ghost: false,
+                parent_job_id: None,
+            },
+            session_id: "-",
+            run_id: &ready.place.run,
+            now: chrono::Utc::now(),
+            spend: &self.spend,
+        })
+        .cost
+        .total_cost_usd
+    }
+
+    /// All the executor needs before it starts. An error says what a person
+    /// has to put right.
+    fn set_up_dispatch(
+        &self,
+        config: &Config,
+        state: &RunState,
+        step: &StepRef,
+    ) -> Result<Ready, String> {
+        let place = self.place(config, state, step)?;
+        let repo_config =
+            crate::config::load_factory_repo(&place.repo).map_err(|e| e.join("; "))?;
+        let (phase_id, doc) =
+            current_draft(state).ok_or("the run's record has no phase doc to dispatch")?;
+        check_plain_file(&place.worktree, Path::new(&doc))
+            .map_err(|e| format!("the phase doc: {e}"))?;
+        let program = find_program("rexymcp", &self.base_env)
+            .ok_or("rexymcp, the executor, is not on the daemon's PATH")?;
+        let model = executor_model(config)?;
+        let own_text = match &model {
+            Some(model) => Some(executor_config(&repo_config, &place.run, model)?),
+            None => None,
+        };
+        let theirs = place.repo.join("rexymcp.toml");
+        if own_text.is_none() && !theirs.is_file() {
+            return Err(
+                "no model for the executor: set [factory.roles] executor_model to one of the \
+                 [models], or give the repository a rexymcp.toml"
+                    .to_string(),
+            );
+        }
+
+        let dir = open_dir(&place)?;
+        let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
+        // The step's own start, should a crash have cut it off after the
+        // executor committed its log.
+        let started = dir.read_start().map_err(|e| e.to_string())?;
+        if tree.holds(started.as_deref().unwrap_or("HEAD"), REXY_DIR)? {
+            return Err(format!(
+                "the repository has {REXY_DIR} in git, where rexyMCP keeps its log: \
+                 take it out of git"
+            ));
+        }
+        set_log_aside(&place.worktree, &dir)?;
+        let start = tree.begin(&place.branch)?;
+        let base = phase_base(state, step.phase, &place.run_dir)?;
+
+        let home = fresh_home(dir.path());
+        make_executor_home(&home, &self.base_env)
+            .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
+        let own_config = dir.path().join("rexymcp.toml");
+        if let Some(text) = &own_text {
+            write_private(&own_config, text)
+                .map_err(|e| format!("cannot write {}: {e}", own_config.display()))?;
+        }
+        let own_config = own_text.map(|_| own_config);
+
+        let mut arguments = json!({
+            "phase_doc_path": place.worktree.join(&doc),
+            "repo_path": place.worktree,
+        });
+        // Whatever an earlier dispatch left is on the branch, one commit on
+        // from where the phase began.
+        let goes_on = base.is_some_and(|base| base != start);
+        if goes_on {
+            arguments["guidance"] = guidance(last_gates(state)).into();
+        }
+        let env = gate_env(&self.base_env, &home, &place.worktree, &[]);
+        let server = McpServerEntry {
+            transport: McpServerTransport::Stdio(StdioServer {
+                command: program.to_string_lossy().into_owned(),
+                args: vec![
+                    "serve".into(),
+                    "--config".into(),
+                    own_config
+                        .as_ref()
+                        .unwrap_or(&theirs)
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
+                env: env.into_iter().collect(),
+                env_passthrough: Vec::new(),
+                cwd: Some(place.worktree.clone()),
+            }),
+            roots: vec![place.worktree.clone()],
+            timeout: ConfigDuration::from_secs(CONNECT_SECS),
+            ..McpServerEntry::default()
+        };
+        Ok(Ready {
+            place,
+            repo_config,
+            phase_id,
+            start,
+            home,
+            own_config,
+            model,
+            server,
+            tool: if goes_on {
+                "continue_phase"
+            } else {
+                "execute_phase"
+            },
+            arguments,
+        })
+    }
+}
+
+/// The model entry the executor runs on, or `None` when the config names none.
+fn executor_model(config: &Config) -> Result<Option<ModelEntry>, String> {
+    let Some(name) = &config.factory.roles.executor_model else {
+        return Ok(None);
+    };
+    match config.models.get(name) {
+        Some(entry) => Ok(Some(entry.clone())),
+        None => Err(format!(
+            "[factory.roles] executor_model is {name}, but there is no [models.{name}]"
+        )),
+    }
+}
+
+/// Starts the run and polls it to its end. It is stopped when its cost passes
+/// `left`.
+async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran {
+    let mut usage = None;
+    let gone = |why: String, usage| Ran {
+        end: RunEnd::Infra(why),
+        result: None,
+        usage,
+    };
+    let started = link.call(ready.tool, object(&ready.arguments)).await;
+    let run_id = match started {
+        Ok(answer) => match answer.get("run_id").and_then(Value::as_str) {
+            Some(id) => json!({"run_id": id}),
+            None => return gone("rexyMCP gave no run id".to_string(), usage),
+        },
+        Err(e) => return gone(e.message, usage),
+    };
+    let mut failures = 0;
+    let mut stopped: Option<Instant> = None;
+    loop {
+        let polled = link.call("get_run_status", object(&run_id)).await;
+        let worktree = ready.place.worktree.clone();
+        let read = blocking(move || read_usage(&worktree)).await;
+        usage = read.ok().flatten().or(usage);
+        let poll = match polled {
+            Ok(answer) => {
+                failures = 0;
+                read_poll(&answer)
+            }
+            Err(e) => {
+                failures += 1;
+                if e.lost || failures >= POLL_FAILURES {
+                    Poll::Gone(e.message)
+                } else {
+                    Poll::Running
+                }
+            }
+        };
+        match poll {
+            Poll::Done(result) => {
+                return Ran {
+                    end: run_end(&result, stopped.is_some()),
+                    result: Some(result),
+                    usage,
+                };
+            }
+            Poll::Gone(why) => return gone(why, usage),
+            Poll::Running => {}
+        }
+        match stopped {
+            Some(at) if at.elapsed() >= STOP_WAIT => {
+                // Closing the connection ends it.
+                return Ran {
+                    end: RunEnd::Ended(DispatchStatus::BudgetExceeded),
+                    result: None,
+                    usage,
+                };
+            }
+            None if left.is_some_and(|left| price(ready, usage.as_ref()) > left) => {
+                match link.call("stop_phase", object(&run_id)).await {
+                    Ok(_) => stopped = Some(Instant::now()),
+                    Err(e) => log::warn!("the executor over its cost did not stop: {}", e.message),
+                }
+            }
+            _ => {}
+        }
+        tokio::time::sleep(POLL_PAUSE).await;
+    }
+}
+
+fn object(value: &Value) -> Map<String, Value> {
+    value.as_object().cloned().unwrap_or_default()
+}
+
+fn price(ready: &Ready, usage: Option<&TokenBreakdown>) -> f64 {
+    let pricing = ready.model.as_ref().and_then(ModelEntry::pricing);
+    match (usage, pricing) {
+        (Some(usage), Some(pricing)) => compute_cost(usage, &pricing).total_cost_usd,
+        _ => 0.0,
+    }
+}
+
+/// The outcome of a dispatch, whose work is on the branch afterwards. Only
+/// what cannot be committed is undone.
+fn end_dispatch(ready: &Ready, ran: &Ran) -> OutcomeResult {
+    let place = &ready.place;
+    if let Some(config) = &ready.own_config
+        && let Err(e) = std::fs::remove_file(config)
+    {
+        log::warn!("cannot remove {}: {e}", config.display());
+    }
+    if let Err(e) = std::fs::remove_dir_all(&ready.home) {
+        log::warn!("cannot remove {}: {e}", ready.home.display());
+    }
+    let dir = match open_dir(place) {
+        Ok(dir) => dir,
+        Err(e) => return blocked(&format!("the executor's work was not kept: {e}")),
+    };
+    if let Some(result) = &ran.result
+        && let Err(e) = dir.write_executor(result)
+    {
+        log::warn!("the executor's result is not kept: {e}");
+    }
+    let outcome = match &ran.end {
+        RunEnd::Ended(status) => OutcomeResult::Dispatched { status: *status },
+        RunEnd::Infra(why) => step_outcome(&StepEnd::Infra(why.clone()), None),
+    };
+    match set_log_aside(&place.worktree, &dir).and_then(|()| commit_work(ready, &dir, &ran.end)) {
+        Ok(changed) => match diffcheck::check(StepKind::Dispatch, &changed, &ready.repo_config) {
+            None => outcome,
+            Some((gate, detail)) => proposed(outcome, gate, &detail, &ready.start),
+        },
+        Err(e) => {
+            let dropped = blocked(&format!("the executor's work cannot be kept: {e}"));
+            put_back(place, &dir, &ready.start, dropped)
+        }
+    }
+}
+
+/// Commits what the executor left and gives the files it changed.
+fn commit_work(ready: &Ready, dir: &StepDir, end: &RunEnd) -> Result<Vec<String>, String> {
+    let place = &ready.place;
+    let word = match end {
+        RunEnd::Ended(DispatchStatus::Complete) => "feat",
+        _ => "wip",
+    };
+    let message = format!("{word}: phase {}", ready.phase_id);
+    let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
+    tree.commit(&place.branch, &ready.start, &message)?;
+    tree.changed_files(&ready.start)
+}
+
+/// Moves rexyMCP's directory out of the worktree into the step's, so that its
+/// log is kept and never committed.
+fn set_log_aside(worktree: &Path, dir: &StepDir) -> Result<(), String> {
+    let from = worktree.join(REXY_DIR);
+    if from.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let to = (1..)
+        .map(|n| dir.path().join(format!("rexymcp-{n}")))
+        .find(|to| to.symlink_metadata().is_err())
+        .ok_or("no name is free for rexyMCP's log")?;
+    // Not a rename: the two can be on different file systems.
+    let mut mv = Command::new("mv");
+    mv.args(["-T", "--"]).arg(&from).arg(&to);
+    let out = crate::process::bounded_output_with(&mut mv, Duration::from_secs(120))
+        .map_err(|e| format!("cannot move {}: {e}", from.display()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot move {}: {}",
+        from.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+/// The run's token totals so far, from the newest session log in the
+/// worktree.
+fn read_usage(worktree: &Path) -> Option<TokenBreakdown> {
+    let newest = std::fs::read_dir(worktree.join(REXY_DIR).join("sessions"))
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            // Not through a link, and never a pipe, which would block.
+            let meta = entry.metadata().ok().filter(|m| m.is_file())?;
+            Some((meta.modified().ok()?, entry.path()))
+        })
+        .max()?
+        .1;
+    let mut log = std::fs::File::open(newest).ok()?;
+    let len = log.metadata().ok()?.len();
+    log.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL)))
+        .ok()?;
+    let mut tail = Vec::new();
+    log.take(LOG_TAIL).read_to_end(&mut tail).ok()?;
+    last_usage(&String::from_utf8_lossy(&tail))
+}
+
+/// Writes a file only its owner can read, in place of an earlier one.
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// The program `name` on the `PATH` of `env`.
+fn find_program(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
+    let (_, path) = env.iter().find(|(key, _)| key == "PATH")?;
+    std::env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|file| {
+            file.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
