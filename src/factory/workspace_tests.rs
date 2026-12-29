@@ -233,3 +233,28 @@ fn removing_a_checkout_leaves_other_worktrees() {
         "{left}"
     );
 }
+
+#[test]
+fn a_bundle_holds_the_branch_and_not_a_tag() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&repo, &["tag", "factory/r1"]);
+    git(&repo, &["checkout", "-q", "-b", "factory/r1"]);
+    git(
+        &repo,
+        &["commit", "-q", "--allow-empty", "-m", "on the branch"],
+    );
+    let tip = rev_parse(&repo, "HEAD");
+    let file = tmp.path().join("b.bundle");
+    super::bundle_branch(&repo, "factory/r1", &file).expect("bundles");
+    let out = Command::new("git")
+        .args(["bundle", "list-heads"])
+        .arg(&file)
+        .output()
+        .expect("git runs");
+    let heads = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(heads, format!("{tip} refs/heads/factory/r1\n"));
+}

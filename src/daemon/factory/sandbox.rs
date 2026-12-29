@@ -4,30 +4,44 @@
 //! (an ignored `.env`, a login in `.git/config`) stays on the host. A cloud
 //! sandbox works the same way: its name tells every `sbx` call.
 
-// Until the bodies are written (M54 05b1).
-#![allow(dead_code)]
-
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::ai::filter::mask_sensitive;
 use crate::config::{RepoConfig, SandboxConfig};
-use crate::daemon::executor::ghost_sandbox::SandboxState;
-use crate::factory::gates::GateReport;
-use crate::shell::SbxRunner;
-use crate::shell::sbx::ExecOpts;
+use crate::daemon::executor::ghost_sandbox::{
+    SandboxState, ensure_sandbox, forget_and_teardown, record_egress,
+};
+use crate::daemon::executor::sbx_lifecycle::Teardown;
+use crate::factory::gates::{GateOutcome, GateReport, GateRun, gate_log, gate_steps, gate_tail};
+use crate::factory::workspace::bundle_branch;
+use crate::shell::sbx::{ExecOpts, SandboxKind, command_exec_args, stage_cp_args};
+use crate::shell::{SbxRunner, VmRun};
 
 #[cfg(test)]
 #[path = "sandbox_tests.rs"]
 mod tests;
 
 /// Runs `$3` in `$HOME/$1` for at most `$2` seconds, then writes `$4` and the
-/// exit code as the last line of stderr. Without that line the command never
-/// ended: `sbx` or the sandbox failed, not the command. The limit is in the
-/// sandbox because a command outlives the `sbx exec` that started it.
+/// exit code to stderr. Without that line the command never ended: `sbx` or
+/// the sandbox failed, not the command. The limit is in the sandbox because a
+/// command outlives the `sbx exec` that started it. `bash` reads the
+/// sandbox's own environment file, which puts a kit's tools on the `PATH`.
 const RUN_SCRIPT: &str = r#"cd "$HOME/$1" || exit 125
 timeout -k 10 "$2" nice -n 10 sh -c "$3"
 printf '\n%s %s\n' "$4" "$?" >&2"#;
+
+/// Makes `$HOME/$1` a fresh checkout of the commit `$4`, from the branch `$3`
+/// in the bundle `$2`.
+const CHECKOUT_SCRIPT: &str = r#"set -e
+trap 'rm -f "$2"' EXIT
+rm -rf "$HOME/$1"
+git clone -q -n -b "$3" "$2" "$HOME/$1"
+git -C "$HOME/$1" checkout -q --detach "$4""#;
+
+/// The most seconds the checkout may take.
+const CHECKOUT_SECS: &str = "600";
 
 /// How a command in a sandbox ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,13 +69,32 @@ impl FactorySandbox {
     /// Makes the sandbox of `id` from the profile `profile`, or takes the one
     /// this daemon made before. An error starts with `sandbox unavailable:`.
     pub async fn open(
-        _state: &Arc<SandboxState>,
-        _run: &SbxRunner,
-        _config: &SandboxConfig,
-        _id: &str,
-        _profile: &str,
+        state: &Arc<SandboxState>,
+        run: &SbxRunner,
+        config: &SandboxConfig,
+        id: &str,
+        profile: &str,
     ) -> Result<Self, String> {
-        Err("sandbox unavailable: not built yet".to_string())
+        if !config.enabled {
+            return Err("sandbox unavailable: [sandbox] enabled is false".to_string());
+        }
+        let Some(entry) = config.profile.get(profile) else {
+            return Err(format!(
+                "sandbox unavailable: there is no [sandbox.profile.{profile}]"
+            ));
+        };
+        let kind = SandboxKind::Factory;
+        let name = ensure_sandbox(state, run, config, kind, id, Some(profile), None).await?;
+        Ok(FactorySandbox {
+            name,
+            state: Arc::clone(state),
+            run: Arc::clone(run),
+            exec: ExecOpts {
+                workdir: None,
+                user: entry.user.clone(),
+            },
+            vm_tmp: "/tmp".to_string(),
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -72,28 +105,112 @@ impl FactorySandbox {
     /// `$HOME/<dir>`. The bundle is made under `work` and removed again.
     pub async fn put_commit(
         &self,
-        _repo: &Path,
-        _branch: &str,
-        _commit: &str,
-        _dir: &str,
-        _work: &Path,
+        repo: &Path,
+        branch: &str,
+        commit: &str,
+        dir: &str,
+        work: &Path,
     ) -> Result<(), String> {
-        Err(format!("{}: not built yet", self.name))
+        let file = work.join(format!("{}.bundle", uuid::Uuid::new_v4()));
+        let put = self.put_bundle(repo, branch, commit, dir, &file).await;
+        if let Err(e) = std::fs::remove_file(&file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("cannot remove {}: {e}", file.display());
+        }
+        put.map_err(|e| {
+            let said = mask_sensitive(&e);
+            format!(
+                "commit {commit} did not reach the sandbox {}: {said}",
+                self.name
+            )
+        })
+    }
+
+    async fn put_bundle(
+        &self,
+        repo: &Path,
+        branch: &str,
+        commit: &str,
+        dir: &str,
+        file: &Path,
+    ) -> Result<(), String> {
+        let (from, of, to) = (repo.to_path_buf(), branch.to_string(), file.to_path_buf());
+        tokio::task::spawn_blocking(move || bundle_branch(&from, &of, &to))
+            .await
+            .map_err(|e| format!("the bundle: {e}"))??;
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let inside = format!("{}/{name}", self.vm_tmp);
+        let copy = stage_cp_args(&file.to_string_lossy(), &self.name, &inside);
+        succeeded(&(self.run)(copy).await)?;
+        let script = [
+            "bash",
+            "-c",
+            CHECKOUT_SCRIPT,
+            "bash",
+            dir,
+            &inside,
+            branch,
+            commit,
+        ];
+        let argv = [&["timeout", CHECKOUT_SECS][..], &script].concat();
+        succeeded(&(self.run)(command_exec_args(&self.name, &argv, &self.exec)).await)
     }
 
     /// Runs a shell command in `$HOME/<dir>`. An error means the command did
     /// not run to its end.
     pub async fn exec(
         &self,
-        _dir: &str,
-        _command: &str,
-        _timeout: Duration,
+        dir: &str,
+        command: &str,
+        timeout: Duration,
     ) -> Result<SandboxRun, String> {
-        Err(format!("{}: not built yet", self.name))
+        let marker = format!("factory-end-{}", uuid::Uuid::new_v4());
+        let argv = run_args(&self.name, &self.exec, dir, command, timeout, &marker);
+        let start = Instant::now();
+        let ran = (self.run)(argv).await;
+        let duration = start.elapsed();
+        let ended = ran.stderr.rsplit_once(&format!("\n{marker} "));
+        let Some((stderr, code)) = ended.and_then(|(said, rest)| {
+            let code = rest.lines().next()?.parse::<i32>().ok()?;
+            Some((said, code))
+        }) else {
+            let said = succeeded(&ran).err().unwrap_or("no exit code".to_string());
+            return Err(format!(
+                "the command did not run to its end in the sandbox {}: {}",
+                self.name,
+                mask_sensitive(&said)
+            ));
+        };
+        // 124 and 137 are `timeout`'s words, and a command's own as well.
+        let late = matches!(code, 124 | 137) && duration >= timeout;
+        Ok(SandboxRun {
+            code: (!late).then_some(code),
+            output: format!("{}{stderr}", ran.stdout),
+            duration,
+        })
     }
 
     /// Logs what the sandbox reached on the network, and removes it.
-    pub async fn close(self) {}
+    pub async fn close(self) {
+        record_egress(&self.state, &self.run, &self.name).await;
+        match forget_and_teardown(&self.state, &self.run, &self.name).await {
+            Teardown::Removed | Teardown::Kept => {}
+            // The next startup sweep removes it.
+            Teardown::StoppedOnly { rm_error: e } | Teardown::Failed { error: e } => {
+                log::warn!("cannot remove the sandbox {}: {e}", self.name);
+            }
+        }
+    }
+}
+
+/// An `sbx` call's exit code of 0, or what it said.
+fn succeeded(ran: &VmRun) -> Result<(), String> {
+    match (ran.code, ran.stderr.trim()) {
+        (Some(0), _) => Ok(()),
+        (Some(code), "") => Err(format!("exit code {code}")),
+        (_, said) => Err(said.to_string()),
+    }
 }
 
 /// The argv that runs `command` with [`RUN_SCRIPT`].
@@ -106,23 +223,58 @@ fn run_args(
     marker: &str,
 ) -> Vec<String> {
     let secs = timeout.as_secs().max(1).to_string();
-    crate::shell::sbx::command_exec_args(
-        name,
-        &[
-            "bash", "-c", RUN_SCRIPT, "bash", dir, &secs, command, marker,
-        ],
-        exec,
-    )
+    let script = [
+        "bash", "-c", RUN_SCRIPT, "bash", dir, &secs, command, marker,
+    ];
+    command_exec_args(name, &script, exec)
 }
 
 /// The setup commands and the four gates in `$HOME/<dir>` of `sandbox`, with
 /// the report the host's gates give. The logs go to `work`'s `logs`.
 pub async fn run_sandbox_gates(
-    _sandbox: &FactorySandbox,
-    _dir: &str,
-    _config: &RepoConfig,
-    _work: &Path,
-    _timeout: Duration,
+    sandbox: &FactorySandbox,
+    dir: &str,
+    config: &RepoConfig,
+    work: &Path,
+    timeout: Duration,
 ) -> Result<GateReport, String> {
-    Err("not built yet".to_string())
+    let logs = work.join("logs");
+    std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+    let mut gates = Vec::new();
+    for (index, (name, command)) in gate_steps(config).into_iter().enumerate() {
+        let start = Instant::now();
+        let ran = sandbox.exec(dir, &command, timeout).await;
+        let (mut outcome, mut text) = match ran {
+            Ok(ran) => match ran.code {
+                Some(0) => (GateOutcome::Passed, ran.output),
+                Some(code) => (GateOutcome::Failed(code), ran.output),
+                None => {
+                    let note = format!("\ntimed out after {} s\n", timeout.as_secs());
+                    (GateOutcome::TimedOut, ran.output + &note)
+                }
+            },
+            Err(e) => (GateOutcome::SpawnError(e.clone()), e),
+        };
+        let log = gate_log(&logs, index, &name);
+        if let Err(e) = std::fs::write(&log, &text) {
+            text = format!("{}: {e}", log.display());
+            outcome = GateOutcome::SpawnError(text.clone());
+        }
+        let passed = outcome == GateOutcome::Passed;
+        gates.push(GateRun {
+            name,
+            command,
+            outcome,
+            duration: start.elapsed(),
+            log,
+            tail: gate_tail(&text),
+        });
+        if !passed {
+            return Ok(GateReport { passed, gates });
+        }
+    }
+    Ok(GateReport {
+        passed: true,
+        gates,
+    })
 }

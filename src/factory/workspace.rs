@@ -45,6 +45,15 @@ pub fn add_checkout(repo: &Path, path: &Path, commit: &str) -> Result<(), String
     git(repo, &["worktree", "add", "--detach", &path, commit])
 }
 
+/// Write the branch, with all its history and nothing else of the repository,
+/// into the git bundle `file`.
+pub fn bundle_branch(repo: &Path, branch: &str, file: &Path) -> Result<(), String> {
+    let name = file.to_string_lossy();
+    // In full: a tag may have the branch's name.
+    let branch = format!("refs/heads/{branch}");
+    git(repo, &["bundle", "create", "-q", &name, &branch])
+}
+
 /// Remove a checkout of [`add_checkout`], whatever became of it: its link to
 /// the repository broken by what ran in it, or its entry still locked by a
 /// git that was killed while it made it.

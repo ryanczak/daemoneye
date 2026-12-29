@@ -153,13 +153,13 @@ fn run_all(
     let mut gates = Vec::new();
     let mut passed = true;
     for (index, (name, command)) in gate_steps(config).iter().enumerate() {
-        let log = logs.join(format!("{index:02}-{name}.log"));
+        let log = gate_log(logs, index, name);
         let (outcome, duration) = run_one(command, checkout, &env, &log, opts.timeout);
         let text = match &outcome {
             GateOutcome::SpawnError(msg) => msg.clone(),
             _ => String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned(),
         };
-        let tail = crate::ai::filter::mask_sensitive(&tail_lines(&text, TAIL_LINES));
+        let tail = gate_tail(&text);
         if !matches!(outcome, GateOutcome::Passed) {
             passed = false;
         }
@@ -346,6 +346,16 @@ fn link_once(source: &Path, link: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     std::os::unix::fs::symlink(source, link)
+}
+
+/// Where the log of a run's step goes.
+pub(crate) fn gate_log(logs: &Path, index: usize, name: &str) -> PathBuf {
+    logs.join(format!("{index:02}-{name}.log"))
+}
+
+/// The end of a gate's output as a report shows it, with no secret in it.
+pub(crate) fn gate_tail(text: &str) -> String {
+    crate::ai::filter::mask_sensitive(&tail_lines(text, TAIL_LINES))
 }
 
 fn tail_lines(text: &str, lines: usize) -> String {
