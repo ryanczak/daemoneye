@@ -420,7 +420,11 @@ in 2.17.0: a config holding one refuses to load.
   gates and its reviewer's commands share one `de-factory-*` (or
   `de-cloud-factory-*`) sandbox for each commit, removed after the review and
   whenever the run's drive ends. `[factory.sandboxes]` limits how many there
-  are; past the limits or the memory budget a step waits.
+  are; past the limits or the memory budget a step waits. The built-in profile
+  `factory` (`config/sandbox_factory.rs`: the daemon-owned kit
+  `daemoneye-factory`, 8 GiB) needs no definition. A local one has the
+  repository's build cache at `/cache` (`daemon/factory/cache.rs`,
+  `[factory.sandboxes] cache_max`).
 - **Network:** `network = "none"` → `--deny-network '**'`; `"proxy"`
   inherits the global sbx policy, `proxy_allow` adds, `proxy_deny` denies.
 - **Egress audit:** `sbx policy log --json` is read before teardown — a

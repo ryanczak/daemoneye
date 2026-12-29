@@ -84,6 +84,7 @@ impl Fixture {
             commit: &self.commits[commit],
             profile: None,
             work: self.dir.path(),
+            cache: None,
         }
     }
 
@@ -223,6 +224,8 @@ async fn a_sandbox_that_cannot_start_leaves_no_place_taken() {
     let profile = bad.sandbox.profile.get_mut("factory").expect("the profile");
     profile.secrets.push(secret);
     let fx = fixture(bad);
+    let stdin: crate::shell::SbxStdinRunner = Arc::new(|_, _| unreachable!("no value to set"));
+    *fx.checks.state.secret_runner.lock().expect("runner") = Some(stdin);
     let Err(NoSandbox::Failed(why)) = fx.take("r1", 0).await else {
         panic!("it got a sandbox");
     };
@@ -271,8 +274,13 @@ fn a_configuration_that_can_give_no_sandbox_is_an_error() {
         (of(0, 0, &as_is, None), "allows no sandbox"),
         (of(1, 0, &as_is, Some("nope")), "[sandbox.profile.nope]"),
         (
-            of(1, 0, &|c| c.sandbox.profile.clear(), None),
-            "[sandbox.profile.factory]",
+            of(
+                1,
+                0,
+                &|c| c.factory.sandboxes.local_profile = "nope".into(),
+                None,
+            ),
+            "[sandbox.profile.nope]",
         ),
         (
             of(
@@ -391,4 +399,31 @@ async fn a_place_is_free_only_when_its_sandbox_is_gone() {
     fx.checks.release("r1").await;
     assert_eq!(*held.lock().expect("held"), [1], "held during the removal");
     assert!(fx.checks.slots.lock().expect("slots").is_empty());
+}
+
+#[tokio::test]
+async fn the_built_in_profile_needs_no_configuration() {
+    let (_guard, _home) = crate::test_home();
+    let mut config = config(1, 0);
+    config.sandbox.profile.clear();
+    config.factory.workspace_root = "~/runs".into();
+    let fx = fixture(config);
+    let cache = BuildCache::of(&fx.config.current(), fx.dir.path(), &fx.repo);
+    let mut wanted = fx.wanted("r1", 0);
+    wanted.cache = cache;
+    let taken = fx.checks.checkout(&fx.config, &wanted).await;
+    taken.expect("a sandbox");
+    let calls = fx.fake.calls.lock().expect("calls").clone();
+    let create = calls.iter().find(|argv| argv[0] == "create");
+    let create = create.expect("a create").join(" ");
+    let host = fx.dir.path().join("runs/.cache/repo-");
+    for part in [
+        "--memory 8g",
+        "/.daemoneye/kits/daemoneye-factory ",
+        "CARGO_HOME=/cache/cargo",
+        &format!(" {}", host.display()),
+        "/checks:/cache",
+    ] {
+        assert!(create.contains(part), "{part}: {create}");
+    }
 }

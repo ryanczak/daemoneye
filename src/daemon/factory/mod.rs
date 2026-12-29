@@ -2,6 +2,7 @@
 //! resumes the eligible ones at startup, and stops every live run on
 //! shutdown. A run parks, finishes or fails onto the notice bus.
 
+pub mod cache;
 pub mod control;
 pub mod notices;
 pub mod pool;

@@ -1,7 +1,7 @@
 //! The factory's sandbox against the **installed** `sbx`, never a fixture.
 //! Opt-in: `DAEMONEYE_SBX_LIVE=1 cargo test --test factory_sandbox_live --
-//! --ignored --nocapture`. It needs a running local sbx daemon and makes one
-//! sandbox, which it removes. DaemonEye gets a temporary `HOME`; `sbx` keeps
+//! --ignored --nocapture`. It needs a running local sbx daemon and makes
+//! three sandboxes, one after the other, which it removes. DaemonEye gets a temporary `HOME`; `sbx` keeps
 //! the real one, where its sign-in is.
 
 #![cfg(test)]
@@ -11,8 +11,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use daemoneye::config::{SandboxConfig, SandboxProfile, resolve_factory_repo};
+use daemoneye::config::{Config, SandboxConfig, SandboxProfile, resolve_factory_repo};
 use daemoneye::daemon::executor::ghost_sandbox::SandboxState;
+use daemoneye::daemon::factory::cache::BuildCache;
 use daemoneye::daemon::factory::sandbox::{FactorySandbox, run_sandbox_gates};
 use daemoneye::factory::gates::GateOutcome;
 use daemoneye::shell::{real_runner, which_sbx};
@@ -147,4 +148,68 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
         !output("sbx", &["ls", "--json"]).contains(&name),
         "not removed"
     );
+
+    // The built-in profile: Rust, the registry, and a cache that the second
+    // sandbox finds.
+    let mut config = Config::default();
+    config.sandbox.enabled = true;
+    config.factory.workspace_root = "~/runs".into();
+    let repo = tmp.path().join("crate");
+    let commit = crate_in(&repo);
+    let cache = BuildCache::of(&config, tmp.path(), &repo).expect("a cache");
+    let gates = resolve_factory_repo("preset = \"rust\"\n").expect("resolves");
+    let long = Duration::from_secs(600);
+    for round in ["cold", "warm"] {
+        let id = format!("live-{round}-{}", std::process::id());
+        let _guard = Guard(id.clone());
+        let with = cache.into_profile(&config.sandbox, "factory");
+        let start = Instant::now();
+        let runner = real_runner("sbx".to_string());
+        let opened = FactorySandbox::open(&state, &runner, &with, &id, "factory").await;
+        let sandbox = opened.expect("opens");
+        println!("{round}: open in {:?}", start.elapsed());
+        let put = sandbox.put_commit(&repo, "factory/live", &commit, "it", &work);
+        put.await.expect("the commit goes in");
+        let report = run_sandbox_gates(&sandbox, "it", &gates, &work, long).await;
+        let report = report.expect("a report");
+        println!("{}", report.summary());
+        assert!(report.passed, "{round}");
+        let built = sandbox
+            .exec(
+                "it",
+                "cargo build 2>&1; test ! -e target || echo HERE",
+                minute,
+            )
+            .await;
+        let built = built.expect("runs").output;
+        assert!(!built.contains("Compiling"), "{built}");
+        assert!(!built.contains("HERE"), "{built}");
+        if round == "warm" {
+            let test = std::fs::read_to_string(work.join("logs/02-lint.log"));
+            let test = test.expect("the log");
+            assert!(
+                !test.contains("Checking itoa"),
+                "it was in the cache: {test}"
+            );
+        }
+        sandbox.close().await;
+    }
+}
+
+/// A crate with a dependency.
+fn crate_in(repo: &Path) -> String {
+    let at = repo.to_string_lossy().into_owned();
+    std::fs::create_dir_all(repo.join("src")).expect("mkdir");
+    output("git", &["init", "-q", "-b", "factory/live", &at]);
+    let manifest = "[package]\nname = \"small\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                    [dependencies]\nitoa = \"1\"\n";
+    std::fs::write(repo.join("Cargo.toml"), manifest).expect("write");
+    let code = "pub fn text(n: u8) -> String {\n    itoa::Buffer::new().format(n).to_string()\n}\n\n\
+                #[test]\nfn seven() {\n    assert_eq!(text(7), \"7\");\n}\n";
+    std::fs::write(repo.join("src/lib.rs"), code).expect("write");
+    let git = |args: &[&str]| output("git", &[&["-C", &at][..], args].concat());
+    git(&["add", "."]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    git(&[&who[..], &["commit", "-q", "-m", "one"]].concat());
+    git(&["rev-parse", "HEAD"])
 }

@@ -153,12 +153,12 @@ async fn gates_with_no_sandbox_to_have_park() {
     let step = a_step(STEP, StepKind::Gates);
     let (mut fx, _fake) = sandboxed(gated_fixture("true"));
     let mut config = (*fx.runner.config.current()).clone();
-    config.sandbox.profile.clear();
+    config.factory.sandboxes.local_profile = "nope".into();
     fx.runner.config = Arc::new(ConfigHandle::new(config));
     let report = fx.runner.run(&fx.state, &step, None).await;
     let (gate, detail) = gate_of(&report);
     assert_eq!(gate, ParkGate::Blocker);
-    assert!(detail.contains("[sandbox.profile.factory]"), "{detail}");
+    assert!(detail.contains("[sandbox.profile.nope]"), "{detail}");
 
     let (fx, _fake) = sandboxed(gated_fixture("true"));
     let state = Arc::new(SandboxState::default());

@@ -1,0 +1,38 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: DaemonEye factory
+description: The Rust toolchain, a C linker and the package registries for a factory run's checks
+args:
+  toolchain:
+    default: stable
+    pattern: '^[A-Za-z0-9._-]+$'
+    description: The rustup toolchain. A repository's rust-toolchain.toml goes before it
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      install:
+        allow: [deb.debian.org, dhi.io, sh.rustup.rs, static.rust-lang.org]
+      runtime:
+        allow:
+          - static.rust-lang.org
+          - crates.io
+          - index.crates.io
+          - static.crates.io
+          - proxy.golang.org
+          - sum.golang.org
+          - pypi.org
+          - files.pythonhosted.org
+          - registry.npmjs.org
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: [sh, -c, "apt-get update -q && apt-get install -y -q --no-install-recommends gcc libc6-dev"]
+          user: "0"
+          description: A C compiler and linker
+        - command: [bash, -c, "set -o pipefail; curl -sSf https://sh.rustup.rs | sh -s -- -y --profile default --no-modify-path --default-toolchain ${{ kit.args.toolchain }}"]
+          user: "1000"
+          description: The Rust toolchain
+        - command: [sh, -c, "ln -sf /home/agent/.cargo/bin/* /usr/local/bin/"]
+          user: "0"
+          description: cargo and its companions on the PATH

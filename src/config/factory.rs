@@ -129,7 +129,8 @@ impl Default for FactoryRoles {
 #[serde(deny_unknown_fields)]
 pub struct FactorySandboxes {
     /// The `[sandbox.profile.<name>]` a factory run's local sandbox is
-    /// created from. Default: `"factory"`. Used only while `[sandbox]
+    /// created from. Default: `"factory"`, which needs no definition: the
+    /// built-in one has Rust, the package registries and 8 GiB. Used only while `[sandbox]
     /// enabled` is on and `local` is above zero.
     #[serde(default = "default_local_profile")]
     pub local_profile: String,
@@ -144,6 +145,14 @@ pub struct FactorySandboxes {
     /// How many cloud sandboxes factory runs may hold at once. Default: 0.
     #[serde(default = "default_cloud")]
     pub cloud: usize,
+    /// The most disk space of one repository's build cache, such as
+    /// `"40GiB"`. A local sandbox for a factory run's checks has the cache
+    /// at `/cache`, so that a build is not from the beginning each time. It
+    /// is `.cache/<repository>` under `workspace_root`, and is emptied
+    /// before a sandbox opens when it holds more. `"0B"` means no cache.
+    /// Default: `"40GiB"`.
+    #[serde(default = "default_cache_max")]
+    pub cache_max: super::ByteSize,
 }
 
 fn default_local_profile() -> String {
@@ -158,6 +167,10 @@ fn default_cloud() -> usize {
     0
 }
 
+fn default_cache_max() -> super::ByteSize {
+    super::ByteSize::from_bytes(40 << 30)
+}
+
 impl Default for FactorySandboxes {
     fn default() -> Self {
         Self {
@@ -165,6 +178,7 @@ impl Default for FactorySandboxes {
             local: default_local(),
             cloud_profile: None,
             cloud: default_cloud(),
+            cache_max: default_cache_max(),
         }
     }
 }
@@ -310,7 +324,10 @@ impl ExtendWithLocal for Vec<Diagnostic> {
         let sandboxes = &cfg.factory.sandboxes;
         if cfg.sandbox.enabled
             && sandboxes.local > 0
-            && !cfg.sandbox.profile.contains_key(&sandboxes.local_profile)
+            && cfg
+                .sandbox
+                .factory_profile(&sandboxes.local_profile)
+                .is_none()
         {
             self.push(pathed(
                 Severity::Warning,

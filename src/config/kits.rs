@@ -118,6 +118,10 @@ pub fn list_kits(kits_dir: &Path) -> Vec<KitInfo> {
 /// written or deleted through the store.
 pub const DAEMON_KIT: &str = "daemoneye";
 
+/// The kit of the built-in `factory` profile, seeded and restored like
+/// [`DAEMON_KIT`].
+pub const FACTORY_KIT: &str = "daemoneye-factory";
+
 fn invalid_name(name: &str) -> String {
     format!(
         "invalid kit name '{name}': 1-63 characters from [a-z0-9_-], starting with a letter or digit"
@@ -137,16 +141,16 @@ pub fn read_kit(kits_dir: &Path, name: &str) -> Result<String, String> {
 }
 
 /// May the store write or delete the kit `name`? Refuses an invalid name,
-/// the daemon's own `daemoneye`, a kit path that is a symlink or not a
+/// the daemon's own `daemoneye` and `daemoneye-factory`, a kit path that is a symlink or not a
 /// directory, and a `kit.yaml` that is not a regular file. An absent kit
 /// passes: a write creates it.
 pub fn check_kit_writable(kits_dir: &Path, name: &str) -> Result<(), String> {
     if !kit_name_is_valid(name) {
         return Err(invalid_name(name));
     }
-    if name == DAEMON_KIT {
+    if name == DAEMON_KIT || name == FACTORY_KIT {
         return Err(format!(
-            "kit '{DAEMON_KIT}' is daemon-owned and restored at every start; write a mixin \
+            "kit '{name}' is daemon-owned and restored at every start; write a mixin \
              of your own and add it to a profile's `mixins`"
         ));
     }
@@ -441,6 +445,13 @@ mod tests {
         assert!(!tmp.path().join("mine").exists());
         let err = delete_kit_dir(tmp.path(), "mine").expect_err("already gone");
         assert!(err.contains("not found"), "got: {err}");
+        for name in [DAEMON_KIT, FACTORY_KIT] {
+            let err = check_kit_writable(tmp.path(), name).expect_err("daemon-owned");
+            assert!(
+                err.contains(&format!("kit '{name}' is daemon-owned")),
+                "{err}"
+            );
+        }
         let err = delete_kit_dir(tmp.path(), "daemoneye").expect_err("daemon-owned");
         assert!(err.contains("daemon-owned"), "got: {err}");
     }

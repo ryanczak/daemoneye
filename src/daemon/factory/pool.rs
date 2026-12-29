@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::config::{Config, ConfigHandle};
+use crate::config::{Config, ConfigHandle, SandboxConfig};
 use crate::daemon::executor::ghost_sandbox::SandboxState;
 use crate::daemon::executor::sbx_budget::{create_refusal, meminfo, running_memory};
+use crate::daemon::factory::cache::BuildCache;
 use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::utils::sh_single_quote;
 use crate::factory::role_tools::CommandPlace;
@@ -50,6 +51,8 @@ pub struct Wanted<'a> {
     pub profile: Option<&'a str>,
     /// A directory on the host for the way in.
     pub work: &'a Path,
+    /// Where the repository's builds are kept.
+    pub cache: Option<BuildCache>,
 }
 
 /// A run's place, taken before its sandbox is there.
@@ -99,7 +102,8 @@ impl CheckSandboxes {
             // sbx's logs.
             let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
             let id = format!("{}-{suffix}", wanted.run);
-            match FactorySandbox::open(&self.state, &run, &config.sandbox, &id, &profile).await {
+            let sandbox = with_cache(&config, wanted.cache.clone(), &profile).await;
+            match FactorySandbox::open(&self.state, &run, &sandbox, &id, &profile).await {
                 Ok(sandbox) => return self.fill(sandbox, wanted).await,
                 Err(e) => {
                     self.release(wanted.run).await;
@@ -249,7 +253,7 @@ impl Profiles {
     /// would wait for ever or work in the wrong kind of sandbox.
     fn of(config: &Config, own: Option<&str>) -> Result<Profiles, String> {
         let factory = &config.factory.sandboxes;
-        let is_cloud = |name: &str| match config.sandbox.profile.get(name) {
+        let is_cloud = |name: &str| match config.sandbox.factory_profile(name) {
             None => Err(format!("there is no [sandbox.profile.{name}]")),
             Some(profile) => Ok(profile.cloud.is_some()),
         };
@@ -288,6 +292,24 @@ impl Profiles {
         }
         Ok(Profiles { local, cloud })
     }
+}
+
+/// The sandbox section for a sandbox of `profile`, with the cache in it. The
+/// cache's size is read off the runtime, since it can hold many files.
+async fn with_cache(
+    config: &Arc<Config>,
+    cache: Option<BuildCache>,
+    profile: &str,
+) -> SandboxConfig {
+    let Some(cache) = cache else {
+        return config.sandbox.clone();
+    };
+    let (from, name) = (Arc::clone(config), profile.to_string());
+    let made = tokio::task::spawn_blocking(move || cache.into_profile(&from.sandbox, &name));
+    made.await.unwrap_or_else(|e| {
+        log::warn!("no build cache for this sandbox: {e}");
+        config.sandbox.clone()
+    })
 }
 
 /// Whether the memory budget has room for a sandbox of the profile now.

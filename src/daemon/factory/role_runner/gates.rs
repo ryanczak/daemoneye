@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::{Place, RoleRunner, blocking, keep_result, open_dir};
 use crate::config::{Config, RepoConfig};
+use crate::daemon::factory::cache::BuildCache;
 use crate::daemon::factory::pool::{CHECKOUT, NoSandbox, Wanted};
 use crate::daemon::factory::sandbox::{FactorySandbox, run_sandbox_gates};
 use crate::factory::driver::StepReport;
@@ -122,6 +123,7 @@ impl RoleRunner {
             commit,
             profile: repo_config.sandbox_profile.as_deref(),
             work,
+            cache: BuildCache::of(&self.config.current(), &self.home, &place.repo),
         };
         self.checks
             .checkout(&self.config, &wanted)

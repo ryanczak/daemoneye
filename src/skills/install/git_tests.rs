@@ -219,6 +219,8 @@ fn local_specs_stay_local() {
     // An existing directory `owner/repo` under the cwd is local. Built
     // under the cwd's `target/` with tempfile; no `set_current_dir`.
     let cwd = std::env::current_dir().expect("cwd");
+    // Not there when `CARGO_TARGET_DIR` is somewhere else.
+    fs::create_dir_all(cwd.join("target")).expect("target");
     let base = tempfile::Builder::new()
         .prefix("de_local_dir_test_")
         .tempdir_in(cwd.join("target"))
@@ -242,6 +244,7 @@ fn a_lock_source_reparses_by_its_kind() {
     // A git lock entry reparses by the git rules — even when a directory
     // now exists at the spec's relative path.
     let cwd = std::env::current_dir().expect("cwd");
+    fs::create_dir_all(cwd.join("target")).expect("target");
     let base = tempfile::Builder::new()
         .prefix("de_reparse_test_")
         .tempdir_in(cwd.join("target"))

@@ -99,7 +99,7 @@ impl FactorySandbox {
         if !config.enabled {
             return Err("sandbox unavailable: [sandbox] enabled is false".to_string());
         }
-        let Some(entry) = config.profile.get(profile) else {
+        let Some(entry) = config.factory_profile(profile) else {
             return Err(format!(
                 "sandbox unavailable: there is no [sandbox.profile.{profile}]"
             ));

@@ -46,26 +46,28 @@ impl Config {
         // User-managed top-level directories
         std::fs::create_dir_all(scripts_dir())?;
         std::fs::create_dir_all(runbooks_dir())?;
-        // The daemon's sbx kits dir. The `daemoneye` mixin is daemon-owned:
-        // ensure_dirs writes it when missing or stale, and a user customises
-        // the sandbox with their own mixin kit alongside it.
+        // The daemon's sbx kits dir. Its own mixins are written when missing
+        // or stale, and a user customises a sandbox with a mixin kit of
+        // their own alongside them.
         let kits = kits_dir();
         std::fs::create_dir_all(&kits)?;
         std::fs::create_dir_all(skills_dir())?;
-        let daemoneye = kits.join("daemoneye");
-        std::fs::create_dir_all(&daemoneye)?;
-        let kit_path = daemoneye.join("kit.yaml");
-        let seeded = std::fs::read_to_string(&kit_path).unwrap_or_default();
-        if seeded != DAEMONEYE_KIT_YAML {
-            if !kit_path.exists() {
-                log::info!("seeding the daemoneye sbx mixin at {}", kit_path.display());
-            } else {
-                log::info!(
-                    "restoring the daemon-owned daemoneye sbx mixin at {}",
-                    kit_path.display()
-                );
+        for (name, text) in [
+            (super::DAEMON_KIT, DAEMONEYE_KIT_YAML),
+            (super::FACTORY_KIT, FACTORY_KIT_YAML),
+        ] {
+            let kit_path = kits.join(name).join("kit.yaml");
+            std::fs::create_dir_all(kits.join(name))?;
+            if std::fs::read_to_string(&kit_path).unwrap_or_default() == text {
+                continue;
             }
-            std::fs::write(&kit_path, DAEMONEYE_KIT_YAML)?;
+            let word = if kit_path.exists() {
+                "restoring"
+            } else {
+                "seeding"
+            };
+            log::info!("{word} the daemon-owned sbx mixin {}", kit_path.display());
+            std::fs::write(&kit_path, text)?;
         }
 
         let cfg_path = etc_dir().join("config.toml");
@@ -342,6 +344,9 @@ fn sync_role(name: &str) -> Result<()> {
 /// The daemon's sbx mixin, verbatim from `assets/kits/daemoneye/kit.yaml`.
 pub const DAEMONEYE_KIT_YAML: &str = include_str!("../../assets/kits/daemoneye/kit.yaml");
 
+/// The factory's sbx mixin, verbatim from `assets/kits/daemoneye-factory/kit.yaml`.
+pub const FACTORY_KIT_YAML: &str = include_str!("../../assets/kits/daemoneye-factory/kit.yaml");
+
 // ---------------------------------------------------------------------------
 // Seeded knowledge memories (written to ~/.daemoneye/memory/knowledge/ on first run)
 // ---------------------------------------------------------------------------
@@ -593,6 +598,24 @@ mod tests {
 #[cfg(test)]
 mod kit_seed_tests {
     use super::*;
+
+    #[test]
+    fn ensure_dirs_keeps_the_factory_kit() {
+        let (_guard, home) = crate::test_home();
+        let path = home
+            .path()
+            .join(".daemoneye/kits/daemoneye-factory/kit.yaml");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("seeded"),
+            FACTORY_KIT_YAML
+        );
+        std::fs::write(&path, "edited").expect("write");
+        Config::ensure_dirs().expect("ensure_dirs");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("restored"),
+            FACTORY_KIT_YAML
+        );
+    }
 
     #[test]
     fn ensure_dirs_writes_the_daemoneye_kit() {
