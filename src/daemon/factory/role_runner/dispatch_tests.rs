@@ -732,3 +732,22 @@ async fn the_daily_cap_starts_no_executor() {
     );
     assert!(fx.executor.server.lock().expect("server").is_none());
 }
+
+#[tokio::test]
+async fn a_log_that_was_left_is_set_aside() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    fx.commit(".gitignore", ".rexymcp/\n");
+    put(&fx.worktree, LOG, &a_log(9_000_000));
+    fx.executes(json!({"status": "complete"}), |tree| {
+        assert!(!tree.join(".rexymcp").exists(), "it is not this run's");
+        put(tree, "one.rs", "fn one() {}\n");
+    });
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert!((report.cost_usd - 0.5).abs() < 1e-9, "{}", report.cost_usd);
+    for n in 1..=2 {
+        let log = format!("rexymcp-{n}/sessions/session-1.jsonl");
+        assert!(fx.step_dir(STEP).join(log).is_file(), "log {n} is kept");
+    }
+}
