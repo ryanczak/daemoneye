@@ -1,7 +1,7 @@
 # Phase 08b: Escalation and takeover
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-08a
 **Written by:** the architect, directly (PE, 2026-12-28)
 
@@ -183,3 +183,19 @@ test result: ok. 5496 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; 
 ```
 
 No file under the real `~/.daemoneye` was written.
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-08b-1 major, bug-08b-2 minor). The architect wrote the phase directly and fixed the bugs in `c97c6f8c`. This second review filed none.
+- **Executor:** Claude Code (direct)
+- **Verified at review:** the four gates, each run once (lib `5496 passed; 0 failed; 11 ignored`), every criterion above and both bugs' definitions of done. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged.
+- **bug-08b-1, with the first review's own whole-loop reproduction:** the brief of `p01-escalate-3` now has the second failure. With the old check put back, the reproduction and `a_new_failure_after_a_takeover_is_told` both fail.
+- **`last_gates` against a simple model of what it should say:** 3,000 random ledgers driven through `fold` and `next_action`, with approved and rejected proposals, redrafts, infra parks with their self-resumes, blocker parks, errors and the cost cap. The two agreed before and after the intent of 57,926 steps, 7,243 of them reviews, and each review had gates that passed. With the old gates kept, the model disagrees.
+- **Mutations of the new code, in a scratch worktree:** 6, each caught by a named test: the old check of a takeover, the old gates kept, the three of bug-08b-2, and the cut of the executor's words.
+- **Prompts and briefs:** no contradiction left in the four kinds of step.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. An executor's run or a takeover that ends in a park may keep part of its work. The gates from before it still stand, so a brief can show them as the newest run although the work has moved on. They are the newest gates there are, and their summary names its commit, but the comment "of the work as it is now" on `PhaseInHand::gates` says a little too much.
+  2. Notes 2, 3 and 6 of the first round stay open.
+- **Calibration:** none
