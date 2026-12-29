@@ -1,7 +1,7 @@
 # Phase 05b1: The factory's sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-05b1-1..5)
+**Status:** review (bounced: bug-05b1-1..5)
 **Depends on:** phase-08b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -92,10 +92,10 @@ You have 1200 turns. Use them well: keep debug tests to two at a time, and remov
 - [x] `grep -c 'not built yet\|allow(dead_code)' src/daemon/factory/sandbox.rs` prints 0.
 - [x] Three mutations, each made alone, run and taken back, with the `test result:` line of the red run in the Update Log: the duration check of `exec` removed; the bundle's ref without `refs/heads/`; the profile check of `open` removed.
 - [x] No test calls the real `sbx`.
-- [ ] bug-05b1-1, 2, 4 and 5: `grep -rhoE 'fn (a_cancelled_put_leaves_no_bundle|a_killed_git_leaves_no_bundle|a_limit_with_a_part_of_a_second_is_a_limit|a_lost_sandbox_gives_a_short_error|a_factory_command_has_its_own_ceiling|a_cloud_factory_sandbox_is_in_the_ledger|a_failed_put_shows_no_secret|factory_commands_run_as_the_profiles_user|a_factory_sandbox_in_use_is_not_removed)\b' src | sort -u | wc -l` prints 9 (0 at the bounce), and all nine pass.
-- [ ] bug-05b1-3: its test passes, or the limit is written down as its second item says.
-- [ ] The Update Log pastes the red run that each bug file asks for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-05b1-1, 2, 4 and 5: `grep -rhoE 'fn (a_cancelled_put_leaves_no_bundle|a_killed_git_leaves_no_bundle|a_limit_with_a_part_of_a_second_is_a_limit|a_lost_sandbox_gives_a_short_error|a_factory_command_has_its_own_ceiling|a_cloud_factory_sandbox_is_in_the_ledger|a_failed_put_shows_no_secret|factory_commands_run_as_the_profiles_user|a_factory_sandbox_in_use_is_not_removed)\b' src | sort -u | wc -l` prints 9 (0 at the bounce), and all nine pass.
+- [x] bug-05b1-3: its test passes, or the limit is written down as its second item says.
+- [x] The Update Log pastes the red run that each bug file asks for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -148,3 +148,37 @@ The executor stopped after 100 read-only turns with no edit (`NoProgressStall`),
   4. Over the fake, a background child that keeps stdout open holds `exec` past its limit, up to the two hours. The host's runner has the same gap. Not measured with the real `sbx`.
   5. The bundle inside is copied with `sbx cp` and removed by the profile's user. If those two users differ, the `rm` in `/tmp` can fail without a word. Not measured.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bugs 1 to 5, takeover)
+
+Fixed in `b6456da0`, with two tests made stricter in the commit after it.
+
+- **Bug 1:** the bundle is a value (`HostBundle`) that removes the file and git's `.lock` when it is dropped. The blocking task owns it while git writes, so a dropped call leaves nothing either.
+- **Bug 2:** the limit is rounded up to whole seconds once, and that number is used in the sandbox and for the check.
+- **Bug 3:** both ways. The end must be there exactly once: a second one, before or after the real one, is an error and never a code. The sentence of the first update, "a command cannot write it", was wrong. What is left (a command that writes it and kills its parent) is in the doc comment of `exec`.
+- **Bug 4:** an error has the last 2,048 bytes of what was said, masked.
+- **Bug 5:** a test for each rule.
+- **Notes 1 and 2 of the review:** the `factory` kind has a test and is in `CLAUDE.md`'s row; a directory that a step made read-only no longer stops the next `put_commit` (`a_checkout_that_cannot_be_removed_is_replaced`).
+
+**Red runs** (each mutation alone, taken back; 70 tests of the sandbox pass without one):
+
+| Bug | Mutation | Red |
+|---|---|---|
+| 1 | the drop does nothing | `FAILED. 66 passed; 4 failed`, with `a_cancelled_put_leaves_no_bundle` and `a_killed_git_leaves_no_bundle` |
+| 1 | the lock file is not removed | `FAILED. 69 passed; 1 failed` (`a_killed_git_leaves_no_bundle`) |
+| 1 | the task does not own the file | `FAILED. 69 passed; 1 failed` (`a_cancelled_put_leaves_no_bundle`) |
+| 2 | the limit cut to whole seconds | `FAILED. 69 passed; 1 failed` (`a_limit_with_a_part_of_a_second_is_a_limit`) |
+| 3 | the last end wins | `FAILED. 69 passed; 1 failed` (`a_command_that_knows_the_marker_cannot_forge_its_end`) |
+| 4 | no bound | `FAILED. 69 passed; 1 failed` (`a_lost_sandbox_gives_a_short_error`) |
+| 5 | the `exec` ceiling 10 s; the `cp` ceiling 10 s | `FAILED. 69 passed; 1 failed` each (`a_factory_command_has_its_own_ceiling`) |
+| 5 | the ledger only for `CloudGhost` | `FAILED. 69 passed; 1 failed` (`a_cloud_factory_sandbox_is_in_the_ledger`) |
+| 5 | the error of `put_commit` not masked | `FAILED. 69 passed; 1 failed` (`a_failed_put_shows_no_secret`) |
+| 5 | the default user for the checkout; for a command | `FAILED. 69 passed; 1 failed` each (`factory_commands_run_as_the_profiles_user`) |
+| 5 | the refusal without factory sandboxes | `FAILED. 69 passed; 1 failed` (`a_factory_sandbox_in_use_is_not_removed`) |
+| note 2 | no `chmod` | `FAILED. 69 passed; 1 failed` |
+
+These are mutations of the fixed code, not runs of the new tests against `f5d0711f`.
+
+**Gates:** fmt, build and clippy clean; `cargo test` at `b6456da0`: `test result: ok. 5522 passed; 0 failed; 11 ignored` for the library, every other binary ok. After it only two tests changed: clippy clean, and the 70 sandbox tests pass. The live check passed again on the fixed code: `test result: ok. 1 passed; 0 failed`.
+
+**Seen once, not explained:** during the mutation runs a test process wrote `~/.daemoneye/var/run/shells/s3.lock` in the real home. The only test of the group that takes that lock is `a_live_host_is_not_stamped` (M50), which has a test home. It did not come back in 120 runs of the group with a throwaway `HOME`, nor in the full run. The file was removed.
