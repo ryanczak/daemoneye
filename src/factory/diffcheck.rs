@@ -1,38 +1,10 @@
 //! The pure diff checks over a commit range's changed paths: each rule names
 //! the park a step sits behind when it crossed a boundary.
 
-use std::io;
 use std::path::Path;
-use std::process::Command;
 
 use crate::config::RepoConfig;
 use crate::factory::ledger::{ParkGate, StepKind};
-
-const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// The repo-relative paths a range changed, renames counted as both names.
-pub fn changed_paths(repo: &Path, from: &str, to: &str) -> io::Result<Vec<String>> {
-    let out = crate::process::bounded_output_with(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .arg("diff")
-            .arg("--name-only")
-            .arg("--no-renames")
-            .arg(from)
-            .arg(to)
-            .env("GIT_TERMINAL_PROMPT", "0"),
-        GIT_TIMEOUT,
-    )?;
-    if !out.status.success() {
-        return Err(io::Error::other(git_stderr(&out)));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect())
-}
 
 /// The first rule that matches decides: a reviewer step touching anything, an
 /// architect step (draft or escalate) leaving the docs, a protected path, a
@@ -97,15 +69,6 @@ fn name_up_to_three(paths: &[&str]) -> String {
     } else {
         shown
     }
-}
-
-fn git_stderr(out: &std::process::Output) -> String {
-    let text = String::from_utf8_lossy(&out.stderr);
-    let mut cut = text.len().min(2048);
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    text[..cut].to_string()
 }
 
 #[cfg(test)]

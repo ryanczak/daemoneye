@@ -241,7 +241,9 @@ impl<'a> StepTree<'a> {
     }
 
     /// The commit everything the step left goes into: tracked and untracked,
-    /// not ignored. With nothing to commit it returns the current `HEAD`. It
+    /// not ignored. It is the one commit after `start`: those the step made
+    /// itself are dropped, so no file that came and went stays in the branch's
+    /// history. When nothing differs from `start`, that is the commit. It
     /// is an error, and nothing is committed, when `HEAD` is not on `branch`,
     /// `start` is not an ancestor of it, a merge is unfinished, or the
     /// worktree holds a git repository. The author is the person's own git
@@ -262,13 +264,33 @@ impl<'a> StepTree<'a> {
             _ => return Err(failed(&ancestor, &out)),
         }
         let tree = self.snapshot(&head, "-A")?;
-        if tree == self.tree_of(&head)? {
-            return Ok(head);
-        }
-        let commit = self.shared(&["commit-tree", &tree, "-p", &head, "-m", message])?;
+        let commit = if tree == self.tree_of(start)? {
+            start.to_string()
+        } else {
+            self.shared(&["commit-tree", &tree, "-p", start, "-m", message])?
+        };
         self.shared(&["update-ref", "--no-deref", &full(branch), &commit, &head])?;
         self.shared(&["read-tree", &commit])?;
         Ok(commit)
+    }
+
+    /// What changed between two commits, for a reader. No attribute that a role
+    /// wrote can make a text file count as a binary one.
+    pub fn diff(&self, from: &str, to: &str) -> Result<String, String> {
+        std::fs::write(self.own.join("info/attributes"), "* !diff\n")
+            .map_err(|e| format!("cannot write the step's git attributes: {e}"))?;
+        let args = [
+            "diff-tree",
+            "-r",
+            "-p",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--no-ext-diff",
+            "--no-textconv",
+            from,
+            to,
+        ];
+        run(self.own_git().args(args), &args).map(|out| lossy(&out))
     }
 
     /// The tracked files that differ from `start`: in `HEAD`, in the index or in

@@ -1,7 +1,8 @@
 use std::process::Command;
 
 use crate::factory::workspace::{
-    create_run_worktree, remove_run_workspace, remove_worktree, run_worktree_path,
+    add_checkout, create_run_worktree, remove_checkout, remove_run_workspace, remove_worktree,
+    run_worktree_path,
 };
 
 #[test]
@@ -115,4 +116,33 @@ fn a_vanished_worktree_is_pruned_so_its_path_can_be_used_again() {
     remove_worktree(&repo, &path).expect("remove a vanished worktree");
     create_run_worktree(&repo, &path, "factory/r1-again", &base)
         .expect("the path is usable again once git has pruned it");
+}
+
+#[test]
+fn a_checkout_runs_no_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one").expect("write");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let base = rev_parse(&repo, "HEAD");
+    let ran = tmp.path().join("ran");
+    let hook = repo.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let checkout = tmp.path().join("checkout");
+    add_checkout(&repo, &checkout, &base).expect("add");
+    assert_eq!(rev_parse(&checkout, "HEAD"), base);
+    create_run_worktree(&repo, &tmp.path().join("run"), "factory/r1", &base).expect("create");
+    assert!(!ran.exists(), "the hook ran");
+
+    std::fs::remove_file(checkout.join(".git")).expect("unlink");
+    remove_checkout(&repo, &checkout).expect("remove a broken one");
+    assert!(!checkout.exists());
+    remove_checkout(&repo, &checkout).expect("a second remove is not an error");
 }

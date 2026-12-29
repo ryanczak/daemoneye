@@ -471,7 +471,16 @@ fn a_step_commit_runs_no_hook() {
     assert_ne!(commit, start, "a commit was made");
 
     let again = commit_step(&worktree, "factory/m54", &start, "nothing").expect("second commit");
-    assert_eq!(again, commit, "a second call returns the same commit");
+    assert_eq!(
+        rev_parse(&worktree, &format!("{again}^{{tree}}")),
+        rev_parse(&worktree, &format!("{commit}^{{tree}}")),
+        "a second call keeps the same files"
+    );
+    assert_eq!(
+        rev_parse(&worktree, &format!("{again}^")),
+        start,
+        "and is still the one commit"
+    );
 }
 
 #[test]
@@ -1828,4 +1837,29 @@ fn a_patch_that_does_not_give_the_files_back_is_refused() {
     // What was written is what is checked, and here nothing is kept.
     let none = std::path::Path::new("/dev/null");
     tree.write_checked(none, &from, &both).expect_err("empty");
+}
+
+#[test]
+fn a_step_leaves_one_commit() {
+    let (_tmp, worktree, dir, start) = repo();
+    begin_step(&worktree, BRANCH, &dir).expect("begin");
+    std::fs::write(worktree.join("secret.txt"), "came and went").expect("write");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "one"]);
+    std::fs::remove_file(worktree.join("secret.txt")).expect("remove");
+    git(&worktree, &["commit", "-q", "-a", "-m", "two"]);
+    let nothing = commit_step(&worktree, BRANCH, &start, "none").expect("commit");
+    assert_eq!(nothing, start, "nothing changed in the end");
+    assert_eq!(rev_parse(&worktree, "HEAD"), start);
+
+    std::fs::write(worktree.join("a.txt"), "a").expect("write");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "three"]);
+    std::fs::write(worktree.join("b.txt"), "b").expect("write");
+    let commit = commit_step(&worktree, BRANCH, &start, "the step").expect("commit");
+    assert_eq!(rev_parse(&worktree, "HEAD"), commit);
+    assert_eq!(rev_parse(&worktree, "HEAD^"), start);
+    let files = out(&worktree, &["show", "--name-only", "--format=%s", "HEAD"]);
+    assert_eq!(files, "the step\n\na.txt\nb.txt");
+    assert_eq!(out(&worktree, &["status", "--porcelain"]), "");
 }

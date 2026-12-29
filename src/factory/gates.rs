@@ -8,8 +8,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::config::RepoConfig;
+use crate::factory::workspace::{add_checkout, remove_checkout};
 
-const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_GATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const TAIL_LINES: usize = 40;
 
@@ -108,25 +108,9 @@ pub fn run_gates(
     let logs = work.join("logs");
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     make_step_home(&home, &opts.base_env).map_err(|e| e.to_string())?;
-    let out = git(
-        repo,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            &checkout.to_string_lossy(),
-            commit,
-        ],
-    );
-    let report = match out {
-        Ok(o) if o.status.success() => run_all(config, &checkout, &home, &logs, opts),
-        Ok(o) => Err(format!(
-            "git worktree add --detach failed: {}",
-            stderr_of(&o)
-        )),
-        Err(e) => Err(e.to_string()),
-    };
-    let _ = crate::factory::workspace::remove_worktree(repo, &checkout);
+    let report = add_checkout(repo, &checkout, commit)
+        .and_then(|()| run_all(config, &checkout, &home, &logs, opts));
+    let _ = remove_checkout(repo, &checkout);
     let _ = std::fs::remove_dir_all(&home);
     report
 }
@@ -381,26 +365,6 @@ pub(crate) fn gate_env(
         env.push((k.clone(), v.clone()));
     }
     env
-}
-
-fn git(repo: &Path, args: &[&str]) -> io::Result<std::process::Output> {
-    crate::process::bounded_output_with(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0"),
-        GIT_TIMEOUT,
-    )
-}
-
-fn stderr_of(out: &std::process::Output) -> String {
-    let text = String::from_utf8_lossy(&out.stderr);
-    let mut cut = text.len().min(2048);
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    text[..cut].to_string()
 }
 
 #[cfg(test)]

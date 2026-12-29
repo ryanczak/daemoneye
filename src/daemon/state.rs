@@ -59,6 +59,10 @@ impl DaemonState {
         mcp: Arc<crate::mcp::McpSupervisor>,
         started_at: Instant,
     ) -> Arc<Self> {
+        let factory = crate::daemon::factory::FactoryRuns::for_daemon(
+            Arc::clone(&config),
+            Arc::clone(&spend),
+        );
         Arc::new(Self {
             config,
             sessions,
@@ -75,7 +79,7 @@ impl DaemonState {
             counters: Mutex::new(CountersTracker::default()),
             started_at,
             restart_notice: Mutex::new(None),
-            factory: crate::daemon::factory::FactoryRuns::default(),
+            factory,
         })
     }
 

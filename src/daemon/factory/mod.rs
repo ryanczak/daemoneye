@@ -15,6 +15,8 @@ use std::sync::{
 };
 
 use crate::bus::Notice;
+use crate::config::ConfigHandle;
+use crate::cost::spend::SpendLedger;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
@@ -58,6 +60,13 @@ impl Default for FactoryRuns {
 }
 
 impl FactoryRuns {
+    /// The daemon's registry, which runs the role steps for real.
+    pub fn for_daemon(config: Arc<ConfigHandle>, spend: Arc<SpendLedger>) -> Self {
+        let root = factory_root();
+        let runner = role_runner::RoleRunner::new(root.clone(), config, spend, home_dir());
+        Self::new(root, Arc::new(runner))
+    }
+
     /// A registry over `root`, driving steps through `runner`.
     pub fn new(root: PathBuf, runner: Arc<dyn StepRunner + Send + Sync>) -> Self {
         FactoryRuns {

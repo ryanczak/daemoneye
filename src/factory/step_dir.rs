@@ -102,6 +102,12 @@ impl StepDir {
     }
 }
 
+/// The commit another step of the run started from, or `None` when it kept
+/// none. Makes no directory for it.
+pub fn start_of(run_dir: &Path, step: &str) -> io::Result<Option<String>> {
+    read_json(&run_dir.join("steps").join(step).join("start.json"))
+}
+
 /// The rejected changes of a run that are undone, by the step that made each.
 /// A change is undone once, so what a person commits afterwards stays.
 pub fn read_undone(run_dir: &Path) -> io::Result<BTreeSet<String>> {

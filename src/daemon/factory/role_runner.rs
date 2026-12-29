@@ -1,6 +1,6 @@
-//! The runner of the role steps: the architect agent drafts in the run's
+//! The runner of the role steps. The architect agent drafts in the run's
 //! worktree, and what it leaves is committed, proposed to a person, or
-//! undone. A step's outcome is kept in its directory, so a step that ended
+//! undone. The reviewer's part is in `review`. A step's outcome is kept in its directory, so a step that ended
 //! before a crash is not run again.
 //!
 //! What stops a step before its model is called repeats until a person acts,
@@ -19,13 +19,14 @@ use crate::ai::AiClient;
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
+use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{OutcomeResult, StepKind};
 use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
-use crate::factory::role_tools::{DocsScope, HostTools, read_checkout_file};
-use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief, tidy_path};
+use crate::factory::role_tools::{DocsScope, HostTools};
+use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief};
 use crate::factory::run_facts::phase_lines;
 use crate::factory::state::{RunState, StepRef};
 use crate::factory::step_dir::{StepDir, StepRecord, read_undone, write_undone};
@@ -33,6 +34,8 @@ use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
+
+mod review;
 
 #[cfg(test)]
 #[path = "role_runner_tests.rs"]
@@ -73,6 +76,10 @@ struct Place {
 
 /// A step that can start: the worktree is at `start` and the brief is kept.
 struct Ready {
+    /// Where the role works.
+    root: PathBuf,
+    /// What a reviewer's step is about.
+    review: Option<review::Review>,
     place: Place,
     repo_config: RepoConfig,
     agent: AgentConfig,
@@ -112,13 +119,23 @@ impl RoleRunner {
         }
     }
 
-    async fn draft(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+    async fn step(
+        &self,
+        role: Role,
+        state: &RunState,
+        step: &StepRef,
+        note: Option<&str>,
+    ) -> StepReport {
         let config = self.config.current();
         let setup = {
             let (runner, config) = (self.clone(), Arc::clone(&config));
             let (state, step) = (state.clone(), step.clone());
             let note = note.map(str::to_string);
-            blocking(move || runner.set_up_draft(&config, &state, &step, note)).await
+            blocking(move || match role {
+                Role::Architect => runner.set_up_draft(&config, &state, &step, note),
+                Role::Reviewer => runner.set_up_review(&config, &state, &step),
+            })
+            .await
         };
         let ready = match setup.and_then(|ready| ready) {
             Ok(ready) => ready,
@@ -130,7 +147,6 @@ impl RoleRunner {
             }
         };
 
-        let role = Role::Architect;
         let max_turns = max_turns(&config, &ready.agent);
         let role_step = RoleStep {
             role,
@@ -138,7 +154,7 @@ impl RoleRunner {
                 &ready.agent.prompt,
                 &RolePlace {
                     role,
-                    root: ready.place.worktree.clone(),
+                    root: ready.root.clone(),
                     docs_root: ready.repo_config.docs_root.clone(),
                     protected: ready.repo_config.protected.clone(),
                     max_turns,
@@ -155,9 +171,9 @@ impl RoleRunner {
             milestone_dir: ready.place.milestone.clone(),
         };
         let tools = HostTools::new(
-            ready.place.worktree.clone(),
+            ready.root.clone(),
             ready.home.clone(),
-            Some(DocsScope {
+            (role == Role::Architect).then(|| DocsScope {
                 root: ready.repo_config.docs_root.clone(),
                 protected: ready.repo_config.protected.clone(),
             }),
@@ -174,9 +190,12 @@ impl RoleRunner {
 
         let cost_usd = ended.cost_usd;
         let (place, repo_config) = (ready.place, ready.repo_config);
-        let (start, home) = (ready.start, ready.home);
+        let (start, home, review) = (ready.start, ready.home, ready.review);
         let finished = blocking(move || {
-            let outcome = end_draft(&place, &start, &ended.end, &repo_config);
+            let outcome = match &review {
+                None => end_draft(&place, &start, &ended.end, &repo_config),
+                Some(review) => review.end(&place, &start, &ended.end, &repo_config),
+            };
             keep_result(&place, &outcome, cost_usd);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
@@ -227,6 +246,8 @@ impl RoleRunner {
         make_step_home(&home, &self.base_env)
             .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
         Ok(Ready {
+            root: place.worktree.clone(),
+            review: None,
             place,
             repo_config,
             agent,
@@ -251,7 +272,7 @@ impl RoleRunner {
             worktree: run_worktree_path(&workspace_root, &repo, &facts.run),
             repo,
             branch: facts.branch.clone(),
-            milestone: tidy_path(&facts.milestone),
+            milestone: facts.milestone.clone(),
         })
     }
 
@@ -280,8 +301,9 @@ impl RoleRunner {
 impl StepRunner for RoleRunner {
     async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
         match step.kind {
-            StepKind::Draft => self.draft(state, step, note).await,
-            StepKind::Dispatch | StepKind::Gates | StepKind::Review | StepKind::Escalate => {
+            StepKind::Draft => self.step(Role::Architect, state, step, note).await,
+            StepKind::Review => self.step(Role::Reviewer, state, step, note).await,
+            StepKind::Dispatch | StepKind::Gates | StepKind::Escalate => {
                 UnavailableRunner.run(state, step, note).await
             }
         }
@@ -383,7 +405,13 @@ fn end_draft(place: &Place, start: &str, end: &StepEnd, repo_config: &RepoConfig
         Ok(outcome) => return outcome,
         Err(outcome) => outcome,
     };
-    let restored = StepTree::open(&place.repo, &place.worktree, &dir)
+    put_back(place, &dir, start, dropped)
+}
+
+/// Restores the worktree to `start`, then gives `dropped`, the outcome of a
+/// step whose work does not stay.
+fn put_back(place: &Place, dir: &StepDir, start: &str, dropped: OutcomeResult) -> OutcomeResult {
+    let restored = StepTree::open(&place.repo, &place.worktree, dir)
         .and_then(|tree| tree.restore(&place.branch, start));
     match restored {
         Ok(()) => dropped,

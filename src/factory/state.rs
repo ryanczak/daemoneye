@@ -572,6 +572,11 @@ fn step_action(state: &RunState, phase: u32, kind: StepKind, note: Option<String
 
 fn next_step_id(state: &RunState, phase: u32, kind: StepKind) -> String {
     let n = state.intents.get(&(phase, kind)).copied().unwrap_or(0) + 1;
+    step_id(phase, kind, n)
+}
+
+/// The id of the `n`th step of a kind in a phase, from 1.
+pub fn step_id(phase: u32, kind: StepKind, n: u32) -> String {
     format!("p{phase:02}-{}-{n}", kind_name(kind))
 }
 

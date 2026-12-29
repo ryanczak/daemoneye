@@ -150,7 +150,7 @@ fn fixture_with(
             ("HOME".into(), home.to_string_lossy().into_owned()),
         ],
         load_agent: Arc::new(move |name| {
-            assert_eq!(name, "factory-architect");
+            assert!(name == "factory-architect" || name == "factory-reviewer");
             agent.clone()
         }),
         make_client: Arc::new(move |entry| {
@@ -603,12 +603,7 @@ fn an_agent_can_only_lower_the_turns() {
 #[tokio::test]
 async fn the_other_steps_still_wait_for_their_runner() {
     let fx = fixture(vec![]);
-    for kind in [
-        StepKind::Dispatch,
-        StepKind::Gates,
-        StepKind::Review,
-        StepKind::Escalate,
-    ] {
+    for kind in [StepKind::Dispatch, StepKind::Gates, StepKind::Escalate] {
         let step = a_step("p01-other-1", kind);
         let ours = fx.runner.run(&fx.state, &step, None).await;
         let theirs = UnavailableRunner.run(&fx.state, &step, None).await;
@@ -633,6 +628,11 @@ async fn a_persons_commit_after_the_undo_stays() {
     let report = fx.draft("p01-draft-2").await;
     assert_eq!(blocker_of(&report), "STANDARDS.md needs a line");
     fx.assert_untouched();
+
+    // The record of the step that did the undo, as the fold keeps it.
+    fx.state
+        .outcomes
+        .insert("p01-draft-2".into(), report.result);
 
     let theirs = fx.commit("docs/dev/STANDARDS.md", "Be better.\n");
     let report = fx.draft("p01-draft-3").await;
@@ -805,4 +805,286 @@ async fn a_step_keeps_to_its_agent_and_its_docs() {
         .map(|e| e["run_id"].clone())
         .collect();
     assert_eq!(runs, [RUN, RUN], "one record a call, on the run");
+}
+
+#[tokio::test]
+async fn a_torn_undo_record_parks_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture(vec![]);
+    let rejected = fx.commit("src/rejected.rs", "fn no() {}\n");
+    fx.reject("p01-draft-1");
+    put(&fx.dir.path().join("factory").join(RUN), "undone.json", "[");
+    let report = fx.draft("p01-draft-2").await;
+    assert!(
+        blocker_of(&report).contains("cannot tell which changes are undone"),
+        "{report:?}"
+    );
+    assert_eq!(fx.head(), rejected, "nothing is reset on a guess");
+}
+
+/// A run whose phase 01 is drafted, dispatched twice and through its gates.
+/// The second return is the commit under review.
+fn reviewed_fixture(replies: Vec<Vec<AiEvent>>) -> (Fixture, String) {
+    let mut fx = fixture(replies);
+    let drafted = fx.commit(DOC, "# Phase 1\nThe plan.\n");
+    for (n, name) in [(1, "src/one.rs"), (2, "src/two.rs")] {
+        let start = serde_json::to_string(&fx.head()).expect("json");
+        let step = format!("p01-dispatch-{n}");
+        put(&fx.step_dir(&step), "start.json", &start);
+        fx.commit(name, &format!("fn number_{n}() {{}}\n"));
+    }
+    assert_ne!(fx.head(), drafted);
+    let gates = OutcomeResult::Gates {
+        passed: true,
+        summary: "build: passed\ntest: passed".into(),
+    };
+    fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
+    fx.state.outcomes.insert("p01-gates-1".into(), gates);
+    let head = fx.head();
+    (fx, head)
+}
+
+impl Fixture {
+    async fn review(&self) -> StepReport {
+        self.runner
+            .run(&self.state, &a_step("p01-review-1", StepKind::Review), None)
+            .await
+    }
+
+    /// The branch and the worktree are at `commit`, the phase doc has no
+    /// review, and nothing of the reviewer's place is left.
+    fn assert_no_review(&self, commit: &str) {
+        assert_eq!(self.head(), commit);
+        assert_eq!(git(&self.worktree, &["status", "--porcelain"]), "");
+        assert_eq!(git(&self.worktree, &["rev-parse", "HEAD"]), commit);
+        self.assert_no_checkout();
+    }
+
+    fn assert_no_checkout(&self) {
+        assert!(!self.step_dir("p01-review-1").join("checkout").exists());
+        let trees = git(&self.repo, &["worktree", "list"]);
+        assert_eq!(trees.lines().count(), 2, "{trees}");
+    }
+}
+
+fn verdict(verdict: &str) -> AiEvent {
+    let severity = if verdict == "approved" {
+        "minor"
+    } else {
+        "major"
+    };
+    AiEvent::Tool(PendingCall {
+        id: "review".into(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "submit_review".into(),
+            arguments: json!({
+                "verdict": verdict,
+                "summary": "I read it all.",
+                "findings": [
+                    {"file": "src/one.rs", "line": 1, "summary": "a dull name", "severity": severity}
+                ],
+                "checks_run": ["read the diff"],
+            }),
+        },
+    })
+}
+
+#[tokio::test]
+async fn a_review_is_written_into_the_phase_doc() {
+    let (_guard, _home) = crate::test_home();
+    for word in ["approved", "bounced"] {
+        let look = command("cat src/two.rs && mkdir target && echo x > target/x");
+        let (fx, commit) = reviewed_fixture(vec![vec![look], vec![verdict(word)]]);
+        let report = fx.review().await;
+        let head = fx.head();
+        let OutcomeResult::Reviewed {
+            verdict,
+            commit: kept,
+        } = &report.result
+        else {
+            panic!("expected a review, got {report:?}");
+        };
+        assert_eq!(format!("{verdict:?}").to_lowercase(), word);
+        assert_eq!(kept.as_ref(), Some(&head));
+        assert!((report.cost_usd - 2.0).abs() < 1e-9, "{}", report.cost_usd);
+        assert_eq!(fx.last_commit(), (vec![DOC.to_string()], commit.clone()));
+        let subject = git(&fx.repo, &["log", "-1", "--format=%s", BRANCH]);
+        assert_eq!(subject, format!("docs: review phase 01: {word}"));
+        assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
+        fx.assert_no_checkout();
+
+        let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+        assert!(
+            doc.starts_with("# Phase 1\nThe plan.\n\n### Review"),
+            "{doc}"
+        );
+        for part in [
+            "(factory reviewer, m)",
+            &format!("- **Verdict:** {word}"),
+            "`src/one.rs:1`: a dull name",
+            "- read the diff",
+        ] {
+            assert!(doc.contains(part), "{part}: {doc}");
+        }
+
+        let step = a_step("p01-review-1", StepKind::Review);
+        let again = fx.runner.reconcile(&fx.state, &step).await.expect("kept");
+        assert_eq!(again.result, report.result);
+        let seen = fx.script.seen.lock().expect("seen");
+        let (brief, tools) = &seen[0];
+        assert_eq!(*brief, fx.brief("p01-review-1"));
+        for part in ["The plan.", &commit, "passed\nbuild: passed"] {
+            assert!(brief.contains(part), "{part}: {brief}");
+        }
+        assert_eq!(
+            tools,
+            &["read_file", "run_terminal_command", "submit_review"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_review_sees_the_whole_diff_and_no_secret() {
+    let (_guard, _home) = crate::test_home();
+    let key = format!("sk-ant-api03-{}", "a1B2".repeat(20));
+    let mut review = verdict("approved");
+    if let AiEvent::Tool(PendingCall {
+        kind: CallKind::Mcp { arguments, .. },
+        ..
+    }) = &mut review
+    {
+        arguments["summary"] = json!(format!("I saw {key} in it."));
+    }
+    let (fx, _) = reviewed_fixture(vec![vec![review]]);
+    fx.commit(DOC, &format!("# Phase 1\nThe plan.\nUse {key}.\n"));
+    let raw = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+    fx.commit(".gitattributes", "* -diff\n");
+    fx.commit("src/key.rs", &format!("const KEY: &str = \"{key}\";\n"));
+    let report = fx.review().await;
+    assert!(
+        matches!(report.result, OutcomeResult::Reviewed { .. }),
+        "{report:?}"
+    );
+    let brief = fx.brief("p01-review-1");
+    for part in ["+fn number_1() {}", "+fn number_2() {}", "+const KEY"] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    assert!(!brief.contains("+# Phase 1"), "the draft is not in it");
+    assert!(!brief.contains(&key), "{brief}");
+    let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+    let entry = doc.strip_prefix(&raw).expect("the doc is only added to");
+    assert!(entry.contains("I saw "), "{entry}");
+    assert!(!entry.contains(&key), "{entry}");
+}
+
+#[tokio::test]
+async fn a_reviewer_that_changes_a_file_is_parked() {
+    let (_guard, _home) = crate::test_home();
+    for change in [
+        "echo x >> src/one.rs",
+        "echo x > new.rs && git add new.rs && \
+         git -c user.name=r -c user.email=r@example.invalid commit -q -m mine",
+    ] {
+        let (fx, commit) = reviewed_fixture(vec![vec![command(change)], vec![verdict("approved")]]);
+        let report = fx.review().await;
+        let why = blocker_of(&report);
+        assert!(why.contains("the reviewer changed 1 file(s)"), "{why}");
+        fx.assert_no_review(&commit);
+    }
+
+    let (fx, commit) = reviewed_fixture(vec![]);
+    let change = format!("echo x > {}/stray.rs", fx.worktree.display());
+    *fx.script.replies.lock().expect("replies") =
+        vec![vec![command(&change)], vec![verdict("approved")]];
+    let report = fx.review().await;
+    let why = blocker_of(&report);
+    assert!(
+        why.contains("the run's worktree") && why.contains("dropped-1.patch"),
+        "{why}"
+    );
+    fx.assert_no_review(&commit);
+}
+
+#[tokio::test]
+async fn a_review_without_a_verdict_leaves_nothing() {
+    let (_guard, _home) = crate::test_home();
+    let blocked = AiEvent::Tool(PendingCall {
+        id: "review".into(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "submit_review".into(),
+            arguments: json!({"verdict": "blocked", "blocker": "the tests need a network"}),
+        },
+    });
+    let (fx, commit) = reviewed_fixture(vec![vec![command("rm -rf .git src")], vec![blocked]]);
+    let report = fx.review().await;
+    assert_eq!(blocker_of(&report), "the tests need a network");
+    assert!(report.cost_usd > 1.9);
+    fx.assert_no_review(&commit);
+}
+
+#[tokio::test]
+async fn a_review_that_cannot_start_parks_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let (mut fx, commit) = reviewed_fixture(vec![]);
+    let outcomes = fx.state.outcomes.clone();
+    for (without, says) in [
+        ("p01-draft-1", "no phase doc"),
+        ("p01-gates-1", "no gate results"),
+    ] {
+        fx.state.outcomes.remove(without);
+        let report = fx.review().await;
+        assert!(blocker_of(&report).contains(says), "{report:?}");
+        fx.state.outcomes = outcomes.clone();
+    }
+    let start = fx.step_dir("p01-dispatch-1").join("start.json");
+    let kept = std::fs::read(&start).expect("the start");
+    std::fs::remove_file(&start).expect("remove");
+    let report = fx.review().await;
+    assert!(blocker_of(&report).contains("p01-dispatch-1"), "{report:?}");
+    fx.assert_no_review(&commit);
+    std::fs::write(&start, kept).expect("write");
+
+    // A link in the doc's place is refused before anyone pays for a review.
+    std::fs::remove_file(fx.worktree.join(DOC)).expect("remove");
+    std::os::unix::fs::symlink("README.md", fx.worktree.join(DOC)).expect("link");
+    git(&fx.worktree, &["commit", "-q", "-a", "-m", "link"]);
+    let report = fx.review().await;
+    assert!(
+        blocker_of(&report).contains("not a plain file"),
+        "{report:?}"
+    );
+    assert_eq!(fx.calls(), 0);
+    fx.assert_no_checkout();
+}
+
+#[tokio::test]
+async fn a_review_that_was_cut_off_runs_again() {
+    let (_guard, _home) = crate::test_home();
+    let (fx, commit) = reviewed_fixture(vec![vec![verdict("approved")]]);
+    // Cut off after its commit: the checkout and the first entry are there.
+    let dir = fx.step_dir("p01-review-1");
+    let start = serde_json::to_string(&commit).expect("json");
+    put(&dir, "start.json", &start);
+    let checkout = dir.join("checkout");
+    let place = checkout.to_string_lossy();
+    git(
+        &fx.repo,
+        &["worktree", "add", "-q", "--detach", &place, &commit],
+    );
+    std::fs::remove_file(checkout.join(".git")).expect("remove");
+    fx.commit(DOC, "# Phase 1\nThe plan.\n\n### Review: the first try\n");
+
+    let step = a_step("p01-review-1", StepKind::Review);
+    assert!(fx.runner.reconcile(&fx.state, &step).await.is_none());
+    let report = fx.review().await;
+    assert!(
+        matches!(report.result, OutcomeResult::Reviewed { .. }),
+        "{report:?}"
+    );
+    assert_eq!(fx.last_commit().1, commit);
+    let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+    assert_eq!(doc.matches("### Review").count(), 1, "{doc}");
+    fx.assert_no_checkout();
 }

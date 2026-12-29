@@ -1,5 +1,5 @@
 use crate::config::resolve_factory_repo;
-use crate::factory::diffcheck::{changed_paths, check};
+use crate::factory::diffcheck::check;
 use crate::factory::ledger::{ParkGate, StepKind};
 
 fn config() -> crate::config::RepoConfig {
@@ -71,40 +71,4 @@ fn the_diff_checks_name_their_park() {
     let (_, why) = check(StepKind::Review, &five, &config).expect("five paths park");
     assert!(why.ends_with("and 2 more"), "tail: {why}");
     assert!(why.contains("a.rs, b.rs, c.rs"), "head: {why}");
-}
-
-#[test]
-fn changed_paths_lists_both_names_of_a_rename() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = tmp.path();
-    git(repo, &["init", "-q"]);
-    std::fs::write(repo.join("old.txt"), "one").expect("write");
-    git(repo, &["add", "."]);
-    git(repo, &["commit", "-q", "-m", "first"]);
-    git(repo, &["mv", "old.txt", "new.txt"]);
-    git(repo, &["commit", "-q", "-m", "rename"]);
-
-    let paths = changed_paths(repo, "HEAD~1", "HEAD").expect("diff");
-    assert!(paths.contains(&"old.txt".to_string()), "paths: {paths:?}");
-    assert!(paths.contains(&"new.txt".to_string()), "paths: {paths:?}");
-}
-
-fn git(repo: &std::path::Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .output()
-        .expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&out.stderr)
-    );
 }

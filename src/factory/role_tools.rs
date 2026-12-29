@@ -4,7 +4,7 @@
 //! every refusal and failure comes back as `Error:` text, never a panic.
 
 use std::ffi::OsStr;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use async_trait::async_trait;
 
 use crate::ai::mask_sensitive;
 use crate::ai::{CallKind, FileCall, PendingCall};
+use crate::factory::checkout_file::{Resolved, read_source, replace_file, write_new};
 use crate::factory::gates::gate_env;
 use crate::factory::role_loop::RoleTools;
 
@@ -33,10 +34,6 @@ pub struct HostTools {
     docs: Option<DocsScope>,
     base_env: Vec<(String, String)>,
 }
-
-/// A local `read_file` never reads more than this many bytes: a file over the
-/// cap is refused, pointed at `run_terminal_command`.
-const READ_CAP_BYTES: u64 = 8 * 1024 * 1024;
 
 /// `read_file`'s page size: 200 lines by default, at most 500.
 const DEFAULT_LIMIT: u64 = 200;
@@ -121,15 +118,6 @@ impl HostTools {
             canon,
         })
     }
-}
-
-/// A resolved path: where it lands below the checkout's canonical form, how it
-/// is named in results (relative to `root`), and that canonical form. Every
-/// check compares against `canon`, whichever form the call used.
-struct Resolved {
-    joined: PathBuf,
-    display: String,
-    canon: PathBuf,
 }
 
 fn refuse_host(tool: &str, host: Option<&str>) -> Result<(), String> {
@@ -660,68 +648,6 @@ impl Drop for RemoveFile<'_> {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.0);
     }
-}
-
-/// The bytes of a file a call reads from: inside the checkout once its
-/// symlinks are followed, a regular file (checked before it is opened, so a
-/// FIFO cannot block), and within the read cap.
-fn read_source(path: &Resolved) -> Result<Vec<u8>, String> {
-    let name = &path.display;
-    let cannot = |e: std::io::Error| format!("Error: cannot read {name}: {e}");
-    let real = std::fs::canonicalize(&path.joined).map_err(cannot)?;
-    if !real.starts_with(&path.canon) {
-        return Err(format!("Error: {name} resolves outside the checkout."));
-    }
-    let meta = std::fs::metadata(&real).map_err(cannot)?;
-    if !meta.is_file() {
-        return Err(format!("Error: {name} is not a regular file."));
-    }
-    if meta.len() > READ_CAP_BYTES {
-        return Err(format!(
-            "Error: {name} is over the 8 MiB read cap; use run_terminal_command to inspect it."
-        ));
-    }
-    std::fs::read(&real).map_err(cannot)
-}
-
-/// The text of a file of the checkout that a role could have changed, under
-/// the rules of the role's own `read_file`.
-pub fn read_checkout_file(root: &Path, path: &Path) -> Result<String, String> {
-    let canon = std::fs::canonicalize(root)
-        .map_err(|e| format!("cannot open the checkout {}: {e}", root.display()))?;
-    let bytes = read_source(&Resolved {
-        joined: canon.join(path),
-        canon,
-        display: path.display().to_string(),
-    })
-    .map_err(|e| e.trim_start_matches("Error: ").to_string())?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// Writes a file that must not exist yet. Nothing at `path`, a symlink
-/// included, is opened.
-fn write_new(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?
-        .write_all(content)
-}
-
-/// Replaces a file through a new temp file beside it, keeping its mode. Not
-/// `config::atomic_write`: its temp name can be guessed, and a symlink of
-/// that name in the checkout would be written through.
-fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let mode = std::fs::metadata(path)?.permissions();
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.{}.de_tmp", uuid::Uuid::new_v4()));
-    let done = write_new(&tmp, content)
-        .and_then(|()| std::fs::set_permissions(&tmp, mode))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    done
 }
 
 /// A command's output, masked, then cut to its head and tail when it is long.

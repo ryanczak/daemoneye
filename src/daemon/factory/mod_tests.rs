@@ -405,3 +405,22 @@ async fn a_milestone_name_holds_one_line() {
         "a refusal writes nothing"
     );
 }
+
+#[tokio::test]
+async fn the_daemon_runs_the_role_steps() {
+    let (_guard, _home) = crate::test_home();
+    let state = DaemonState::new_for_test(crate::config::Config::default());
+    let runs = FactoryRuns::for_daemon(Arc::clone(&state.config), Arc::clone(&state.spend));
+    assert_eq!(runs.root(), factory_root());
+    let step = crate::factory::state::StepRef {
+        step: "p01-draft-1".into(),
+        phase: 1,
+        kind: crate::factory::ledger::StepKind::Draft,
+    };
+    let report = runs.runner.run(&RunState::default(), &step, None).await;
+    let OutcomeResult::Park { gate, detail } = report.result else {
+        panic!("expected a park, got {report:?}");
+    };
+    assert_eq!(gate, ParkGate::Blocker);
+    assert!(detail.contains("which repository"), "{detail}");
+}
