@@ -1,7 +1,7 @@
 # Phase 08a: the executor's step and the gates' step, on the host
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-08a-1 to bug-08a-5)
 **Depends on:** 05a, 07e3c
 **Estimated diff:** ~1000 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -100,6 +100,10 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 - [ ] Every test of the Spec exists and passes, and each fails when its rule is taken out.
 - [ ] The live check passes with the installed `rexymcp`.
 - [ ] No test reads or writes the real home, and none starts a real model call.
+- [ ] bug-08a-1 to bug-08a-5: `grep -hoE 'fn (a_cut_off_dispatch_that_cannot_start_is_put_back|a_dispatch_that_cannot_start_leaves_no_key|a_repository_left_by_the_executor_hides_no_change|an_executor_that_makes_no_progress_is_ended|failed_polls_count_only_in_a_row)\b' src/daemon/factory/role_runner/dispatch_tests.rs | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
+- [ ] bug-08a-5: `an_executor_that_changes_a_manifest_waits_for_a_person` fails with the first mutation of the bug doc, and the Update Log pastes that run.
+- [ ] bug-08a-3 and bug-08a-4: § Ending it and § Known limits say what the code does.
+- [ ] The four gates and the live check pass again after the fixes.
 
 ## Out of scope
 
@@ -130,3 +134,20 @@ test result: ok. 5468 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; 
 ```
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5478 filtered out; finished in 1.09s
 ```
+
+### Review verdict — 2026-12-28
+
+- **Verdict:** bounced
+- **Bugs:** bug-08a-1 to bug-08a-4 (major), bug-08a-5 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once (lib `5468 passed; 0 failed; 11 ignored`), and the live check against rexymcp 0.9.1 (`1 passed; 0 failed`). Every test of the Spec exists and passes. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree:** 16. 13 made a named test fail. Three did not: the two of bug-08a-5, and the one in note 1.
+- **Read against rexyMCP's source and found right:** the states of `get_run_status`, the shape of `BackendError`, the `metrics` record (running totals, with the cached tokens apart as DaemonEye prices them), no `REXYMCP_*` variable and no key in the environment. An approved proposal around an infra park goes on to the next dispatch. A dropped connection ends `rexymcp serve` and the gate it was running.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds `.or(usage)` in `drive`, which keeps the last totals when the log cannot be read at a later poll. The code is right.
+  2. A gates try that a crash cut off keeps its `gates-<n>/home`: `fresh_work` removes only the checkout.
+  3. A step's home with a read-only directory in it, such as Go's module cache, stays, with a warning in the log.
+  4. When the step's directory cannot be opened at the end, `end_dispatch` parks without putting the worktree back. The park says that the work was not kept, but not that it is still there.
+  5. A wrong API key or model name is an infra park, as the table says, so it retries itself for ever, in the end once an hour. Phase 09's probes should catch most of these before a run starts.
+- **Calibration:** a step that can be run again has two starts, and a check placed before the undo is a way out that skips it. A spec that says "at every end" wants a test for each end, the ones in the setup included.
