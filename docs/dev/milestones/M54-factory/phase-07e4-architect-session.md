@@ -1,0 +1,123 @@
+# Phase 07e4: the architect's session
+
+**Milestone:** M54 — Factory foundations
+**Status:** todo
+**Depends on:** 07e3c
+**Estimated diff:** ~450 lines, more than half tests
+**Tags:** language=rust, kind=feature, size=s
+
+## Goal
+
+The architect drafts every phase of a milestone. Today each draft starts with an empty memory. This phase lets a step of the architect go on from its earlier steps, also after a daemon restart, and lets a person read what every role step said.
+
+**The skeleton is committed** (`771ad8fb`). The types, the signatures, the file reads and writes and the daemon's wiring are done and compile. What is missing is the content of a few functions, and the tests.
+
+## Behaviour
+
+Each role step keeps `transcript.json` in its step directory. The architect's next step starts with the transcripts of its earlier steps, in order, and then its own brief. Without any transcript it starts from the docs alone, as today.
+
+### 1. The loop keeps the last reply (`src/factory/role_loop.rs`)
+
+Today the reply that ends a step is not in the history. When a result tool call is accepted, the history gets:
+
+- the reply as an assistant message, with its calls up to and including the result call. The calls after it were never run and are left out;
+- when calls before it in the same reply were run, one message with their results.
+
+The result call itself has no result yet: `Transcript::new` gives it one. Nothing else in the loop changes.
+
+### 2. Closing a transcript (`Transcript::new` in `src/factory/session.rs`)
+
+- `closed` is true when `end` is `StepEnd::Architect(_)` or `StepEnd::Review(_)` and the last assistant message ends with a call that has no result.
+- A closed transcript gets that call's result (`tool_call_id` and `tool_name` of the call). It joins the results of the same reply when there are some, and is a new `user` message otherwise. So every call of a closed transcript has exactly one result.
+- The result says what became of the work:
+
+  | Outcome | Text |
+  |---|---|
+  | `Park { detail, .. }` | `This step was not kept: its file changes are undone. <detail>` |
+  | `Proposed { detail, .. }` | `Committed. A person is asked to approve it: <detail>` |
+  | any other | `Accepted.` |
+
+- Every text is masked with `crate::ai::filter::mask_sensitive`: the content of each message, each tool result, and each string value inside a tool call's `arguments`. The arguments stay valid JSON; arguments that do not parse become `{}`.
+
+### 3. What a step starts with (`carried` in `src/factory/session.rs`)
+
+- A transcript that is not `closed`, or that is of another model, is left out.
+- A tool result over 2,000 bytes becomes `[elided: <n> bytes of earlier output; run the call again if you need it]`, the text `compact_history` uses. Share it instead of writing it twice.
+- While what is left is over `cap` bytes (by `role_loop::message_bytes`), the oldest transcript is dropped, always a whole one. When the newest alone is over the cap, nothing is carried.
+- `turn` is `None` on every carried message.
+
+### 4. The brief says so (`architect_brief` in `src/factory/roles.rs`)
+
+With `continues`, § Your task begins with: `The messages above are from your own earlier steps of this milestone. The checkout may have changed since then: read a file again before you rely on it.` Without it the brief is the same as before.
+
+**Known limits.**
+- A Gemini thought signature is not kept in a transcript (`ToolCall` skips it).
+- A transcript that cannot be read is left out, with a warning in the log.
+
+## Scope
+
+You have 1200 turns. This phase needs far fewer. The run is stopped after 100 turns without an edit, so **make the first edit within your first 15 turns**. Read only the files below; widen only when it is absolutely necessary, and say why in the Update Log.
+
+**Files, in the order to change them:**
+
+1. `src/factory/session.rs` (90 lines): `Transcript::new` and `carried`. Start here.
+2. `src/factory/session_tests.rs`: it has one working test and a `user(...)` helper to copy.
+3. `src/factory/role_loop.rs` (490 lines): `run_calls`, `CallsOutcome` and `converse`; the elided text in `compact_history`. Then `role_loop_tests.rs`: `a_valid_result_ends_the_step` shows how a scripted step runs.
+4. `src/factory/roles.rs`: `architect_brief` only. Then `roles_tests.rs`: `the_architect_brief_carries_the_note_and_the_phases` is the pattern.
+5. `src/daemon/factory/role_runner_tests.rs`: `a_draft_is_committed_and_reported` is the pattern. The double's `sent` holds every message of each model call. A fixture's state does not change by itself: after the first draft, push its step id to `fx.state.architect_steps` and its outcome into `fx.state.outcomes`.
+
+**Already done, do not change:** `src/daemon/factory/role_runner.rs`, `src/factory/state.rs`, `src/factory/step_dir.rs`.
+
+**Facts:**
+- `Message`, `ToolCall { id, name, arguments: String, thought_signature }` and `ToolResult { tool_call_id, tool_name, content }` are in `src/ai/types/wire.rs`, exported from `crate::ai`.
+- `src/factory` must not name `crate::daemon`.
+- Production code has no `unwrap`, `expect` or `panic!`. All five files are far below the 800-line cap.
+- The built-in masking rules always work in tests. A value that is masked: `format!("sk-ant-api03-{}", "a1B2".repeat(20))`.
+- A hook removes imports that only tests use from a production file. Put such an import in the test file.
+
+## Spec
+
+1. **Transcripts** — `Transcript::new` and `carried`, with their tests.
+2. **The loop's last reply** — with its tests.
+3. **The brief** — with its test.
+4. **The runner's tests.**
+5. **Evidence** — the mutations, then the four gates.
+
+The tests, by name:
+
+- `session_tests.rs`
+  - `a_finished_step_is_closed_with_its_outcome`: all three texts; with and without results of the same reply; exactly one result for each call
+  - `a_step_without_a_result_is_not_carried`
+  - `a_transcript_holds_no_secret`: in a content, a result and an argument; the arguments still parse
+  - `old_output_is_cut_and_old_steps_are_dropped`
+  - `another_models_steps_are_not_carried`
+- `role_loop_tests.rs`
+  - `a_step_goes_on_from_its_session`: the model is sent the session, then the brief; `report.messages` begins with the brief
+  - `the_reply_that_ends_a_step_is_kept`: with a call before and a call after the result call
+- `roles_tests.rs`
+  - `a_brief_says_that_it_goes_on`
+- `role_runner_tests.rs`
+  - `the_architect_remembers_its_earlier_step`: the second draft is sent the first brief, the first result with `Accepted.`, then its own brief with the sentence of § 4
+  - `a_lost_transcript_starts_from_the_docs`: with the file removed, and with a file that is not JSON; the draft works and its brief has no such sentence
+
+## Acceptance criteria
+
+- [ ] The ten tests above exist and pass. This prints 10:
+  `grep -rhoE 'fn (a_finished_step_is_closed_with_its_outcome|a_step_without_a_result_is_not_carried|a_transcript_holds_no_secret|old_output_is_cut_and_old_steps_are_dropped|another_models_steps_are_not_carried|a_step_goes_on_from_its_session|the_reply_that_ends_a_step_is_kept|a_brief_says_that_it_goes_on|the_architect_remembers_its_earlier_step|a_lost_transcript_starts_from_the_docs)\b' src | sort -u | wc -l`
+- [ ] `grep -rn 'bytes of earlier output' src/factory --include=*.rs | grep -v _tests.rs | wc -l` prints 1.
+- [ ] `git diff --stat 771ad8fb -- src/daemon/factory/role_runner.rs src/factory/state.rs src/factory/step_dir.rs tests Cargo.toml` prints nothing.
+- [ ] Each of these mutations makes a named test fail. Run `cargo test --lib factory::` once for each, restore the file by undoing the edit (not from a backup copy), and paste the `panicked at` line and the `test result:` line of that run:
+  1. `carried` keeps transcripts that are not closed;
+  2. `carried` keeps transcripts of another model;
+  3. the calls after the result call are kept in the last reply;
+  4. the arguments are not masked.
+- [ ] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e4-architect-session.md` prints 1. That entry holds the mutations and the `test result:` line of the full `cargo test`.
+- [ ] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`. The full test run takes about 7 minutes: give it `timeout_secs` 1200 and run it once.
+
+## Out of scope
+
+- The escalation step itself (08b). `architect_steps` already counts it.
+- Summarising old steps with a model.
+- Showing a transcript in the chat or in `top` (10d).
+
+## Update Log
