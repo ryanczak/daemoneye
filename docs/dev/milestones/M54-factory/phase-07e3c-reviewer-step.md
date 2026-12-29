@@ -1,7 +1,7 @@
 # Phase 07e3c: the reviewer's step, and the runner in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07e3c-1 to bug-07e3c-6)
 **Depends on:** 07e3b
 **Estimated diff:** ~900 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -89,6 +89,13 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 - [x] `git diff a85e18ae -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml` prints nothing.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3c-reviewer-step.md` prints 1.
 - [x] All four gates pass.
+- [ ] bug-07e3c-1: `grep -cE 'fn a_review_finds_the_first_dispatch_that_started\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3c-2: `grep -rn 'env::vars()' src --include=*.rs | wc -l` prints 0 (2 at the bounce), and `an_odd_environment_does_not_stop_the_runner` passes.
+- [ ] bug-07e3c-3: `grep -cE 'fn a_locked_checkout_is_removed\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3c-4: `grep -cE 'fn removing_a_checkout_leaves_other_worktrees\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e3c-5: `grep -cE 'fn a_reviewer_that_moves_a_commit_is_parked\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. Or § Ending it names files only, with the reason.
+- [ ] bug-07e3c-6: `a_review_without_a_verdict_leaves_nothing` fails with the mutation of the bug doc, and the Update Log pastes that run.
+- [ ] All four gates pass again after the fixes.
 
 ## Out of scope
 
