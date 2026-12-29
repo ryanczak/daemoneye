@@ -192,7 +192,7 @@
 | 07e3a | kept changes ([phase-07e3a-kept-changes.md](phase-07e3a-kept-changes.md)): approving a contract-doc or dependency park keeps the change and goes on, rejecting has the next step undo it; a person's note survives a park, a crash and the cost cap; the pure facts a brief takes from the run | done |
 | 07e3b | architect step ([phase-07e3b-architect-step.md](phase-07e3b-architect-step.md)): the daemon's role runner for a draft (the agent and its exact model, the brief, the tools, the diff boundary check, the commit, the undo, parks for a person), reconciling after a crash | done |
 | 07e3c | reviewer step ([phase-07e3c-reviewer-step.md](phase-07e3c-reviewer-step.md)): the fresh checkout, the diff since the phase's first dispatch, the review entry in the phase doc and its commit; the role runner installed in the daemon | done |
-| 07e4 | architect session ([phase-07e4-architect-session.md](phase-07e4-architect-session.md)): one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | in-progress |
+| 07e4 | architect session ([phase-07e4-architect-session.md](phase-07e4-architect-session.md)): one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | review |
 | 08a | executor: the per-run rexyMCP connection (host or in-sandbox), status polling, the result mapping | todo |
 | 08b | escalation and takeover: the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | todo |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |

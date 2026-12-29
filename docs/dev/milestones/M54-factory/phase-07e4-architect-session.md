@@ -1,7 +1,7 @@
 # Phase 07e4: the architect's session
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07e4-1 to bug-07e4-3)
+**Status:** review
 **Depends on:** 07e3c
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -35,14 +35,17 @@ The result call itself has no result yet: `Transcript::new` gives it one. Nothin
   |---|---|
   | `Park { detail, .. }` | `This step was not kept: its file changes are undone. <detail>` |
   | `Proposed { detail, .. }` | `Committed. A person is asked to approve it: <detail>` |
+  | `Park` whose changes could not be undone (the detail begins with `NOT_PUT_BACK`), or `Error` | `This step was not kept. <detail>` |
   | any other | `Accepted.` |
+
+- A person can answer after the transcript is written. So when a later step starts, `Transcript::settle` writes this result again from the run's record (`state.outcomes`). An approved change reads `Accepted.`. A `Proposed` that is still there was rejected, and reads `A person rejected this change, and it is undone: <detail>`.
 
 - Every text is masked with `crate::ai::filter::mask_sensitive`: the content of each message, each tool result, and each string value inside a tool call's `arguments`. The arguments stay valid JSON; arguments that do not parse become `{}`.
 
 ### 3. What a step starts with (`carried` in `src/factory/session.rs`)
 
 - A transcript that is not `closed`, or that is of another model, is left out.
-- A tool result over 2,000 bytes becomes `[elided: <n> bytes of earlier output; run the call again if you need it]`, the text `compact_history` uses. Share it instead of writing it twice.
+- A tool result over 2,000 bytes becomes `[elided: <n> bytes of earlier output; run the call again if you need it]`, the text `compact_history` uses. Share it instead of writing it twice. A result of a role's result tool (`RESULT_TOOL_NAMES`) is not cut, here or in `compact_history`: it says what became of a step.
 - While what is left is over `cap` bytes (by `role_loop::message_bytes`), the oldest transcript is dropped, always a whole one. When the newest alone is over the cap, nothing is carried.
 - `turn` is `None` on every carried message.
 
@@ -113,10 +116,10 @@ The tests, by name:
   4. the arguments are not masked.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e4-architect-session.md` prints 1. That entry holds the mutations and the `test result:` line of the full `cargo test`.
 - [x] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`. The full test run takes about 7 minutes: give it `timeout_secs` 1200 and run it once.
-- [ ] bug-07e4-1: `grep -rhoE 'fn (an_outcome_is_never_elided|a_compaction_keeps_earlier_outcomes)\b' src/factory | sort -u | wc -l` prints 2 (0 at the bounce), and both pass.
-- [ ] bug-07e4-2: `grep -cE 'fn a_rejected_change_is_not_called_committed\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e4-3: `grep -cE 'fn a_step_that_is_not_put_back_does_not_say_undone\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] All four gates pass again after the fixes. A fix may change `src/daemon/factory/role_runner.rs`, so the third criterion above no longer applies to that file.
+- [x] bug-07e4-1: `grep -rhoE 'fn (an_outcome_is_never_elided|a_compaction_keeps_earlier_outcomes)\b' src/factory | sort -u | wc -l` prints 2 (0 at the bounce), and both pass.
+- [x] bug-07e4-2: `grep -cE 'fn a_rejected_change_is_not_called_committed\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e4-3: `grep -cE 'fn a_step_that_is_not_put_back_does_not_say_undone\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] All four gates pass again after the fixes. A fix may change `src/daemon/factory/role_runner.rs`, so the third criterion above no longer applies to that file.
 
 ## Out of scope
 
@@ -177,4 +180,38 @@ The gates: `cargo fmt --all -- --check`, `cargo build` and `cargo clippy --all-t
 
 ```text
 test result: ok. 5437 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 379.17s
+```
+
+### Update — 2026-12-29 03:59 (bug-07e4-1 to bug-07e4-3 fixed)
+
+Commit `de0aef35` (assist 2 of 3, by the architect).
+
+- Bug 1: `is_outcome` in `role_loop.rs` keeps the results of the result tools out of both cuts.
+- Bug 2: `earlier_session` settles each transcript with `state.outcomes`. This also covers a transcript that a crash left beside another recorded outcome.
+- Bug 3: a park that begins with `NOT_PUT_BACK` does not say that the changes are undone. An `Error` outcome does not read `Accepted.` either.
+
+§ 2 and § 3 say so now. Each mutation alone, with `cargo test --lib factory::`:
+
+```text
+bug 1: outcomes cut when carried
+thread 'factory::session::tests::an_outcome_is_never_elided' panicked at src/factory/session_tests.rs:269:9:
+test result: FAILED. 262 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 52.11s
+
+bug 1: outcomes elided in a compaction
+thread 'factory::role_loop::tests::a_compaction_keeps_earlier_outcomes' panicked at src/factory/role_loop_tests.rs:794:5:
+test result: FAILED. 262 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 52.16s
+
+bug 2: the run's record is not asked
+thread 'daemon::factory::role_runner::tests::a_rejected_change_is_not_called_committed' panicked at src/daemon/factory/role_runner_tests.rs:1269:17:
+test result: FAILED. 262 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 50.75s
+
+bug 3: every park says undone
+thread 'daemon::factory::role_runner::tests::a_step_that_is_not_put_back_does_not_say_undone' panicked at src/daemon/factory/role_runner_tests.rs:1287:9:
+test result: FAILED. 262 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 51.33s
+```
+
+The four gates pass again. `cargo test` exits 0; the library's line:
+
+```text
+test result: ok. 5442 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 379.42s
 ```
