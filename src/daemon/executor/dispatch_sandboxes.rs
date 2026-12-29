@@ -1263,6 +1263,7 @@ mod tests {
 
     #[test]
     fn save_template_stops_then_saves_and_lists() {
+        let (_guard, _home) = crate::test_home();
         let reg = registry_with(vec![profiled_sandbox_record(
             3,
             Owner::Chat("sess-a".to_string()),
@@ -1589,6 +1590,7 @@ mod tests {
 
     #[test]
     fn a_failed_save_says_the_sandbox_is_stopped() {
+        let (_guard, _home) = crate::test_home();
         let reg = registry_with(vec![profiled_sandbox_record(
             3,
             Owner::Chat("sess-a".to_string()),
@@ -1630,6 +1632,7 @@ mod tests {
 
     #[test]
     fn a_save_whose_tag_is_not_listed_says_so() {
+        let (_guard, _home) = crate::test_home();
         let reg = registry_with(vec![profiled_sandbox_record(
             3,
             Owner::Chat("sess-a".to_string()),
