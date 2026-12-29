@@ -33,7 +33,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 05b2, sandboxed checks ([`phase-05b2-sandboxed-checks.md`](milestones/M54-factory/phase-05b2-sandboxed-checks.md)), architect-written; in-progress (bounced, bug-05b2-1..4).
+**Active phase:** none; next to draft is M54 phase 05b3, the factory's profile.
+M54 phase 05b2 sandboxed checks
+([`phase-05b2-sandboxed-checks.md`](milestones/M54-factory/phase-05b2-sandboxed-checks.md))
+done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
 M54 phase 05b1 the factory's sandbox
 ([`phase-05b1-sandbox-core.md`](milestones/M54-factory/phase-05b1-sandbox-core.md))
 done 2026-12-29, escalated (the executor stalled with no edit, then a takeover; one bounce, fixed by the architect).

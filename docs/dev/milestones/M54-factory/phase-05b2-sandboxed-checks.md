@@ -1,7 +1,7 @@
 # Phase 05b2: Sandboxed checks
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-05b1
 **Estimated diff:** ~700 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -145,3 +145,20 @@ test result: ok. 5549 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; 
 The live check was run again, since the reading of the exit code is stricter: `test result: ok. 1 passed; 0 failed`.
 
 **Known limit:** a create that `sbx` finishes only after the removal was asked for still leaves its sandbox, to the next startup's sweep or a cloud one's `ttl`. Whether `sbx` does that was not measured.
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05b2-1 major, bug-05b2-2 to 4 minor). The architect wrote the phase and fixed the bugs in `450c671c`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once (lib `5549 passed; 0 failed; 11 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **The new tests against `ghost_sandbox.rs` and `sandbox.rs` of `22e29052`:** `102 passed; 3 failed`: the late create, the forged exit code and the repository left in the checkout, so bugs 1 to 3 are seen on the old code and not on the new.
+- **Mutations, in a scratch worktree:** 5, each with a named test red: the four of bug-05b2-4, and a removal after a failed create for every kind of sandbox, which three tests of `ghost_sandbox` refuse. So the other kinds do as before.
+- **Read and found right:** the removal in `finish_create` takes no lock that `ensure_sandbox` holds, so it cannot wait for itself; no memory is recorded yet when a create fails; the profile's secrets are removed before it. `is_factory_sandbox` takes the local and the cloud prefix and no other. A forged exit code cannot turn a failure into a 0: the real code is appended to it or is a second word.
+- **Scope deviations:** none new.
+- **Notes, none blocking:**
+  1. A cloud create that finishes after its removal said `not found` is no longer in the ledger, because `not found` counts as removed. The next startup's cloud sweep then does not look for it, and only its `ttl` ends it. Before the fix the ledger kept the name. The Known limit above says the `ttl`; it does not say that the sweep is lost. Not measured with the real `sbx`.
+  2. The removal runs under the budget gate, so a failed create can hold other local creates for the time of an `sbx rm` and an `sbx stop` more. The create itself holds it far longer.
+  3. The stricter reading makes every command an error if `sbx exec` ever writes a line of its own on stderr after the marker. v0.57.0 does not, by the architect's live check. Look at it at the next sbx upgrade.
+  4. Notes 1 to 5 of the first round stay open.
+- **Calibration:** none
