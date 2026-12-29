@@ -1303,3 +1303,16 @@ async fn a_step_that_is_not_put_back_does_not_say_undone() {
         assert_eq!(kept.contains("could not be put back"), !put_back);
     }
 }
+
+#[tokio::test]
+async fn a_cut_off_draft_that_cannot_start_is_put_back() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture_with(vec![], Err("no such agent".into()), "api_key = \"k\"");
+    let start = serde_json::to_string(&fx.base).expect("json");
+    put(&fx.step_dir("p01-draft-1"), "start.json", &start);
+    fx.commit("src/x.rs", "fn x() {}\n");
+    let report = fx.draft("p01-draft-1").await;
+    assert!(blocker_of(&report).contains("no such agent"), "{report:?}");
+    fx.assert_untouched();
+    assert!(fx.step_dir("p01-draft-1").join("dropped-1.patch").is_file());
+}

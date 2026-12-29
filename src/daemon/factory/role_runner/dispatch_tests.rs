@@ -338,34 +338,71 @@ async fn an_executor_past_the_cost_cap_is_stopped() {
     }
 }
 
+/// Makes `Cargo.toml` a watched manifest of the repository.
+fn watch_manifest(fx: &Fixture) {
+    put(
+        &fx.repo,
+        ".daemoneye/factory.toml",
+        "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+         lint = \"true\"\ntest = \"true\"\n[watch]\nmanifests = [\"Cargo.toml\"]\n",
+    );
+}
+
+/// A commit the executor makes by itself.
+fn commit_in(tree: &Path, name: &str, text: &str) {
+    put(tree, name, text);
+    git(tree, &["add", name]);
+    let who = ["-c", "user.name=x", "-c", "user.email=x@example.invalid"];
+    git(tree, &[&who[..], &["commit", "-q", "-m", "mine"]].concat());
+}
+
 #[tokio::test]
 async fn an_executor_that_changes_a_manifest_waits_for_a_person() {
     let (_guard, _home) = crate::test_home();
-    for status in ["complete", "hard_fail"] {
+    let blocker = json!({"HardFail": {"BackendError": {"message": "connection refused"}}});
+    let ends = [
+        Some(json!({"status": "complete"})),
+        Some(json!({"status": "hard_fail"})),
+        Some(json!({"status": "hard_fail", "briefing": {"current_blocker": blocker}})),
+        // The connection is lost.
+        None,
+    ];
+    for (n, end) in ends.into_iter().enumerate() {
         let fx = drafted_fixture();
-        put(
-            &fx.repo,
-            ".daemoneye/factory.toml",
-            "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
-             lint = \"true\"\ntest = \"true\"\n[watch]\nmanifests = [\"Cargo.toml\"]\n",
-        );
+        watch_manifest(&fx);
         let start = fx.head();
-        fx.executes(json!({"status": status}), |tree| {
-            put(tree, "Cargo.toml", "[package]\n")
+        let worktree = fx.worktree.clone();
+        fx.answers(move |tool, _| {
+            if tool == "execute_phase" {
+                put(&worktree, "Cargo.toml", "[package]\n");
+                return Ok(json!({"run_id": "r-1"}));
+            }
+            let lost = LinkError {
+                message: "the pipe broke".into(),
+                lost: true,
+            };
+            let result = end.clone().ok_or(lost)?;
+            Ok(json!({"state": "done", "result": result}))
         });
         let report = fx.dispatch(STEP).await;
-        match &report.result {
-            OutcomeResult::Proposed {
-                gate: ParkGate::Dependency,
-                start: from,
-                outcome,
+        let OutcomeResult::Proposed {
+            gate: ParkGate::Dependency,
+            start: from,
+            outcome,
+            ..
+        } = &report.result
+        else {
+            panic!("expected a proposal, got {report:?}");
+        };
+        assert_eq!(from, &start);
+        let infra = matches!(
+            **outcome,
+            OutcomeResult::Park {
+                gate: ParkGate::Infra,
                 ..
-            } => {
-                assert_eq!(from, &start);
-                assert!(matches!(**outcome, OutcomeResult::Dispatched { .. }));
             }
-            other => panic!("expected a proposal, got {other:?}"),
-        }
+        );
+        assert_eq!(infra, n >= 2, "{outcome:?}");
     }
 }
 
@@ -750,4 +787,205 @@ async fn a_log_that_was_left_is_set_aside() {
         let log = format!("rexymcp-{n}/sessions/session-1.jsonl");
         assert!(fx.step_dir(STEP).join(log).is_file(), "log {n} is kept");
     }
+}
+
+/// A rerun of a dispatch that cannot start: the daily cap is reached, or there
+/// is no `rexymcp`.
+const STOPS: [&str; 2] = ["cap", "program"];
+
+/// Makes the next dispatch end before its executor starts, and undoes that.
+async fn dispatch_stopped_by(fx: &mut Fixture, stop: &str) -> StepReport {
+    let (config, path) = (
+        Arc::clone(&fx.runner.config),
+        fx.runner.base_env[0].1.clone(),
+    );
+    if stop == "cap" {
+        let mut capped = (*config.current()).clone();
+        capped.budget.max_cost_per_day = 0.5;
+        fx.runner.config = Arc::new(ConfigHandle::new(capped));
+        fx.runner.spend.record_under_lock(1.0, || {});
+    } else {
+        fx.runner.base_env[0].1 = "/nonexistent".into();
+    }
+    let report = fx.dispatch(STEP).await;
+    fx.runner.config = config;
+    fx.runner.base_env[0].1 = path;
+    report
+}
+
+#[tokio::test]
+async fn a_cut_off_dispatch_that_cannot_start_is_put_back() {
+    let (_guard, _home) = crate::test_home();
+    for stop in STOPS {
+        for committed in [true, false] {
+            let mut fx = drafted_fixture();
+            watch_manifest(&fx);
+            let start = fx.head();
+            put(
+                &fx.step_dir(STEP),
+                "start.json",
+                &serde_json::to_string(&start).expect("json"),
+            );
+            if committed {
+                commit_in(&fx.worktree, "Cargo.toml", "[package]\n");
+            } else {
+                put(&fx.worktree, "half.rs", "fn\n");
+            }
+            put(&fx.worktree, LOG, &a_log(1));
+            let report = dispatch_stopped_by(&mut fx, stop).await;
+            assert!(
+                matches!(report.result, OutcomeResult::Park { .. }),
+                "{report:?}"
+            );
+            assert_eq!(fx.head(), start, "{stop} {committed}");
+            assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
+            let dir = fx.step_dir(STEP);
+            assert!(dir.join("dropped-1.patch").is_file());
+            assert!(dir.join("rexymcp-1").is_dir(), "its log is kept");
+        }
+    }
+
+    // One that never began leaves what a person has there.
+    let mut fx = drafted_fixture();
+    put(&fx.worktree, "theirs.rs", "fn\n");
+    dispatch_stopped_by(&mut fx, "program").await;
+    assert!(fx.worktree.join("theirs.rs").is_file());
+}
+
+#[tokio::test]
+async fn a_dispatch_that_cannot_start_leaves_no_key() {
+    let (_guard, _home) = crate::test_home();
+    for stop in STOPS {
+        let mut fx = drafted_fixture();
+        put(&fx.step_dir(STEP), "rexymcp.toml", "api_key = \"k\"\n");
+        dispatch_stopped_by(&mut fx, stop).await;
+        assert!(!fx.step_dir(STEP).join("rexymcp.toml").exists(), "{stop}");
+    }
+    let mut fx = drafted_fixture();
+    let mut config = (*fx.runner.config.current()).clone();
+    config.factory.roles.executor_model = None;
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    put(&fx.repo, "rexymcp.toml", "[executor]\n");
+    put(&fx.step_dir(STEP), "rexymcp.toml", "api_key = \"k\"\n");
+    fx.executes(json!({"status": "complete"}), |_| {});
+    fx.dispatch(STEP).await;
+    assert!(!fx.step_dir(STEP).join("rexymcp.toml").exists());
+    assert!(fx.repo.join("rexymcp.toml").is_file(), "theirs stays");
+}
+
+#[tokio::test]
+async fn a_repository_left_by_the_executor_hides_no_change() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = drafted_fixture();
+    watch_manifest(&fx);
+    let start = fx.head();
+    fx.executes(json!({"status": "complete"}), |tree| {
+        commit_in(tree, "Cargo.toml", "[package]\n");
+        put(tree, "one.rs", "fn one() {}\n");
+        git(tree, &["init", "-q", "sub"]);
+    });
+    let report = fx.dispatch(STEP).await;
+    let why = blocker_of(&report);
+    assert!(why.contains("could not be put back"), "{why}");
+    assert!(why.contains("sub is a git repository"), "{why}");
+    assert!(
+        fx.worktree.join("sub/.git").is_dir(),
+        "nothing of it is lost"
+    );
+
+    // While it is there no step starts, and each says why.
+    fx.state.intents.insert((1, StepKind::Dispatch), 1);
+    let report = fx.dispatch("p01-dispatch-2").await;
+    assert!(blocker_of(&report).contains("sub is a git"), "{report:?}");
+    assert_eq!(fx.executor.called("execute_phase").len(), 1);
+
+    std::fs::remove_dir_all(fx.worktree.join("sub")).expect("remove");
+    std::fs::remove_file(fx.worktree.join("one.rs")).expect("remove");
+    fx.executes(json!({"status": "complete"}), |tree| {
+        assert!(!tree.join("Cargo.toml").exists(), "it is undone");
+        put(tree, "two.rs", "fn two() {}\n");
+    });
+    let report = fx.dispatch("p01-dispatch-3").await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
+    assert_eq!(fx.last_commit(), (vec!["two.rs".to_string()], start));
+    let patch = fx.step_dir("p01-dispatch-3").join("dropped-1.patch");
+    let patch = std::fs::read_to_string(patch).expect("the patch");
+    assert!(patch.contains("Cargo.toml"), "{patch}");
+
+    // It is undone once: what is committed afterwards stays.
+    let head = fx.head();
+    fx.executes(json!({"status": "cancelled"}), |_| {});
+    fx.dispatch("p01-dispatch-4").await;
+    assert_eq!(fx.head(), head);
+}
+
+/// How long a run went on that never ends by itself, and how it ended. Its log
+/// grows in the first `grows` polls.
+async fn a_run_without_end(fx: &Fixture, grows: usize) -> (StepReport, std::time::Duration) {
+    let (worktree, polls) = (fx.worktree.clone(), AtomicUsize::new(0));
+    fx.answers(move |tool, _| {
+        if tool == "execute_phase" {
+            put(&worktree, "half.rs", "fn\n");
+        }
+        if tool == "stop_phase" {
+            return Err(LinkError {
+                message: "too busy".into(),
+                lost: false,
+            });
+        }
+        let n = polls.fetch_add(1, Ordering::SeqCst);
+        if n <= grows {
+            put(&worktree, LOG, &a_log(1).repeat(n + 1));
+        }
+        Ok(json!({"run_id": "r-1", "state": "running"}))
+    });
+    let began = tokio::time::Instant::now();
+    let report = fx.dispatch(STEP).await;
+    (report, began.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_executor_that_makes_no_progress_is_ended() {
+    let (_guard, _home) = crate::test_home();
+    let mut lasted = Vec::new();
+    for grows in [1, 1000] {
+        let fx = drafted_fixture();
+        let limit = std::time::Duration::from_secs(3 * 3600);
+        let run = tokio::time::timeout(limit, a_run_without_end(&fx, grows)).await;
+        let (report, time) = run.expect("it ends");
+        assert_eq!(report.result, dispatched(DispatchStatus::HardFail));
+        assert_eq!(fx.executor.called("stop_phase").len(), 1);
+        assert_eq!(fx.last_commit().0, ["half.rs"]);
+        fx.assert_tidy(STEP);
+        let kept = fx.step_dir(STEP).join("executor.json");
+        let kept = std::fs::read_to_string(kept).expect("the reason");
+        assert!(kept.contains("nothing new in the executor's log"), "{kept}");
+        lasted.push(time.as_secs());
+    }
+    assert!(lasted[0] >= 40 * 60, "{lasted:?}");
+    // A log that grows for a thousand polls, a second apart, puts it off.
+    assert!(lasted[1] >= lasted[0] + 900, "{lasted:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_polls_count_only_in_a_row() {
+    let (_guard, _home) = crate::test_home();
+    let fx = drafted_fixture();
+    let polls = AtomicUsize::new(0);
+    fx.answers(move |tool, _| {
+        if tool == "execute_phase" {
+            return Ok(json!({"run_id": "r-1"}));
+        }
+        // Four fail, one is good, and so on.
+        match polls.fetch_add(1, Ordering::SeqCst) {
+            14 => Ok(json!({"state": "done", "result": {"status": "complete"}})),
+            n if n % 5 == 4 => Ok(json!({"state": "running"})),
+            _ => Err(LinkError {
+                message: "no answer".into(),
+                lost: false,
+            }),
+        }
+    });
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::Complete));
 }

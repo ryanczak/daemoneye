@@ -34,20 +34,21 @@ fn a_poll_says_running_done_or_gone() {
 #[test]
 fn a_run_ends_as_rexymcp_says() {
     use DispatchStatus::*;
-    for (status, over_cap, expected) in [
-        ("complete", false, Complete),
-        ("complete", true, Complete),
-        ("hard_fail", false, HardFail),
-        ("budget_exceeded", false, BudgetExceeded),
-        ("cancelled", false, Cancelled),
-        ("cancelled", true, BudgetExceeded),
+    for (status, stopped, expected) in [
+        ("complete", None, Complete),
+        ("complete", Some(HardFail), Complete),
+        ("hard_fail", None, HardFail),
+        ("budget_exceeded", None, BudgetExceeded),
+        ("cancelled", None, Cancelled),
+        ("cancelled", Some(BudgetExceeded), BudgetExceeded),
+        ("cancelled", Some(HardFail), HardFail),
     ] {
-        let end = run_end(&json!({"status": status}), over_cap);
-        assert_eq!(end, RunEnd::Ended(expected), "{status} {over_cap}");
+        let end = run_end(&json!({"status": status}), stopped);
+        assert_eq!(end, RunEnd::Ended(expected), "{status} {stopped:?}");
     }
     let stall = json!({"status": "hard_fail", "briefing": {"current_blocker":
         {"HardFail": {"NoProgressStall": {"consecutive_read_only": 100}}}}});
-    assert_eq!(run_end(&stall, false), RunEnd::Ended(HardFail));
+    assert_eq!(run_end(&stall, None), RunEnd::Ended(HardFail));
     let endpoint = json!({"status": "hard_fail", "briefing": {"current_blocker":
         {"HardFail": {"BackendError": {"message": "connection refused"}}}}});
     for (result, says) in [
@@ -55,7 +56,7 @@ fn a_run_ends_as_rexymcp_says() {
         (json!({"status": "asleep"}), "asleep"),
         (json!({}), "null"),
     ] {
-        match run_end(&result, false) {
+        match run_end(&result, None) {
             RunEnd::Infra(why) => assert!(why.contains(says), "{why}"),
             other => panic!("{result}: {other:?}"),
         }

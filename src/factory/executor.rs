@@ -46,12 +46,14 @@ pub enum RunEnd {
     Infra(String),
 }
 
-/// The end a `PhaseResult` tells of. `over_cap` says that the driver stopped
-/// the run for its cost, which rexyMCP only knows as a cancel.
-pub fn run_end(result: &Value, over_cap: bool) -> RunEnd {
+/// The end a `PhaseResult` tells of. A run the driver stopped
+/// ended as `stopped` says, which rexyMCP only knows as a cancel.
+pub fn run_end(result: &Value, stopped: Option<DispatchStatus>) -> RunEnd {
     let status = result.get("status").cloned().unwrap_or_default();
     match serde_json::from_value(status.clone()) {
-        Ok(DispatchStatus::Cancelled) if over_cap => RunEnd::Ended(DispatchStatus::BudgetExceeded),
+        Ok(DispatchStatus::Cancelled) => {
+            RunEnd::Ended(stopped.unwrap_or(DispatchStatus::Cancelled))
+        }
         Ok(DispatchStatus::HardFail) => {
             match result.pointer("/briefing/current_blocker/HardFail/BackendError/message") {
                 Some(message) => RunEnd::Infra(format!(

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Place, Ready, RoleRunner, fresh_home, open_dir, put_back};
+use super::{Place, Ready, RoleRunner, fresh_home, not_put_back, open_dir, put_back};
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
@@ -18,7 +18,7 @@ use crate::factory::run_facts::{current_draft, last_gates};
 use crate::factory::state::{RunState, StepRef, step_id};
 use crate::factory::step_dir::{StepDir, start_of};
 use crate::factory::step_git::StepTree;
-use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, step_outcome};
+use crate::factory::step_outcome::{blocked, step_outcome};
 use crate::factory::workspace::{add_checkout, remove_checkout};
 
 /// What a review is about, and where the reviewer works.
@@ -104,7 +104,7 @@ impl Review {
     ) -> OutcomeResult {
         let outcome = match open_dir(place) {
             Ok(dir) => self.outcome(place, &dir, start, end, repo_config),
-            Err(e) => blocked(&format!("{NOT_PUT_BACK}: {e}")),
+            Err(e) => not_put_back(place, start, &e),
         };
         if let Err(e) = remove_checkout(&place.repo, &self.checkout) {
             log::warn!("the reviewer's checkout stays: {e}");

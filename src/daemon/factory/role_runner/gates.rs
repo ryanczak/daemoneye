@@ -74,6 +74,7 @@ fn fresh_work(repo: &Path, dir: &Path) -> PathBuf {
         if let Err(e) = remove_checkout(repo, &work.join("checkout")) {
             log::warn!("cannot remove the checkout in {}: {e}", work.display());
         }
+        let _ = std::fs::remove_dir_all(work.join("home"));
         n += 1;
     }
 }

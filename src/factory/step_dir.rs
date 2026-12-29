@@ -138,6 +138,26 @@ pub fn write_undone(run_dir: &Path, steps: &BTreeSet<String>) -> io::Result<()> 
     write_atomic(run_dir, "undone.json", &bytes)
 }
 
+/// The commit the worktree has to be put back to before any step runs: a step
+/// ended without that, and what it left on the branch was never checked.
+pub fn read_unsettled(run_dir: &Path) -> io::Result<Option<String>> {
+    read_json(&run_dir.join("unsettled.json"))
+}
+
+/// Writes what [`read_unsettled`] reads.
+pub fn write_unsettled(run_dir: &Path, start: &str) -> io::Result<()> {
+    let bytes = serde_json::to_vec(start).map_err(io::Error::other)?;
+    write_atomic(run_dir, "unsettled.json", &bytes)
+}
+
+/// The worktree is put back.
+pub fn clear_unsettled(run_dir: &Path) -> io::Result<()> {
+    match std::fs::remove_file(run_dir.join("unsettled.json")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 fn set_private(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

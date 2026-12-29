@@ -31,7 +31,10 @@ use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_bri
 use crate::factory::run_facts::phase_lines;
 use crate::factory::session::{SESSION_CAP, Transcript, carried};
 use crate::factory::state::{RunState, StepRef};
-use crate::factory::step_dir::{StepDir, StepRecord, read_undone, transcript_of, write_undone};
+use crate::factory::step_dir::{
+    StepDir, StepRecord, clear_unsettled, read_undone, read_unsettled, start_of, transcript_of,
+    write_undone, write_unsettled,
+};
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
@@ -316,6 +319,17 @@ impl RoleRunner {
 #[async_trait]
 impl StepRunner for RoleRunner {
     async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+        if step.kind != StepKind::Escalate
+            && let Ok(place) = self.place(&self.config.current(), state, step)
+            && let Err(outcome) = blocking(move || recover(&place))
+                .await
+                .unwrap_or_else(|e| Err(blocked(&e)))
+        {
+            return StepReport {
+                cost_usd: 0.0,
+                result: outcome,
+            };
+        }
         match step.kind {
             StepKind::Draft => self.step(Role::Architect, state, step, note).await,
             StepKind::Review => self.step(Role::Reviewer, state, step, note).await,
@@ -352,6 +366,44 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| format!("the step's file work did not finish: {e}"))
+}
+
+/// Undoes what an earlier try left, before anything can end this step: a try
+/// of the same step that a crash cut off, or another step that could not put
+/// the worktree back. No later step would know that this work was never
+/// checked. A step that finds neither leaves the worktree as it is.
+fn recover(place: &Place) -> Result<(), OutcomeResult> {
+    dispatch::forget_key(place);
+    let cannot_tell = |e: io::Error| blocked(&format!("cannot tell what an earlier try left: {e}"));
+    let unsettled = read_unsettled(&place.run_dir).map_err(cannot_tell)?;
+    let own = start_of(&place.run_dir, &place.step).map_err(cannot_tell)?;
+    let Some(start) = unsettled.or(own) else {
+        return Ok(());
+    };
+    let put_back = || {
+        let dir = open_dir(place)?;
+        let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
+        if !tree.holds(&start, dispatch::REXY_DIR)? {
+            dispatch::set_log_aside(&place.worktree, &dir)?;
+        }
+        tree.restore(&place.branch, &start)?;
+        clear_unsettled(&place.run_dir).map_err(|e| e.to_string())
+    };
+    put_back().map_err(|e: String| not_put_back(place, &start, &e))
+}
+
+/// The park of a step whose work is still in the worktree or on the branch.
+/// The next step undoes it before it does anything else.
+fn not_put_back(place: &Place, start: &str, why: &str) -> OutcomeResult {
+    if let Err(e) = write_unsettled(&place.run_dir, start) {
+        log::error!(
+            "run {}: cannot keep that its worktree is not put back: {e}",
+            place.run
+        );
+    }
+    blocked(&format!(
+        "{NOT_PUT_BACK}: {why}\nThe next step undoes to {start} before it starts."
+    ))
 }
 
 fn open_dir(place: &Place) -> Result<StepDir, String> {
@@ -415,7 +467,7 @@ pub(crate) fn cost_left(cap: Option<f64>, approvals: u32, spent: f64) -> Option<
 fn end_draft(place: &Place, start: &str, end: &StepEnd, repo_config: &RepoConfig) -> OutcomeResult {
     let dir = match open_dir(place) {
         Ok(dir) => dir,
-        Err(e) => return blocked(&format!("{NOT_PUT_BACK}: {e}")),
+        Err(e) => return not_put_back(place, start, &e),
     };
     let dropped = match commit_draft(place, &dir, start, end, repo_config) {
         Ok(outcome) => return outcome,
@@ -436,7 +488,7 @@ fn put_back(place: &Place, dir: &StepDir, start: &str, dropped: OutcomeResult) -
                 OutcomeResult::Park { detail, .. } => detail.as_str(),
                 _ => "the step was not kept",
             };
-            blocked(&format!("{NOT_PUT_BACK}: {e}\nThe step had ended: {why}"))
+            not_put_back(place, start, &format!("{e}\nThe step had ended: {why}"))
         }
     }
 }

@@ -15,7 +15,10 @@ use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
 use super::review::phase_base;
-use super::{Place, RoleRunner, blocking, cost_left, fresh_home, keep_result, open_dir, put_back};
+use super::{
+    Place, RoleRunner, blocking, cost_left, fresh_home, keep_result, not_put_back, open_dir,
+    put_back,
+};
 use crate::ai::TokenBreakdown;
 use crate::config::{
     Config, ConfigDuration, McpServerEntry, McpServerTransport, ModelEntry, RepoConfig, StdioServer,
@@ -39,7 +42,7 @@ use crate::factory::step_outcome::{blocked, proposed, step_outcome};
 use crate::mcp::{McpCallOutcome, McpConnection};
 
 /// Where rexyMCP keeps its log, in the worktree it works in.
-const REXY_DIR: &str = ".rexymcp";
+pub(super) const REXY_DIR: &str = ".rexymcp";
 /// The executor's name on a cost record.
 const EXECUTOR: &str = "factory-executor";
 /// How long rexyMCP may take to start and to list its tools.
@@ -50,6 +53,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_PAUSE: Duration = Duration::from_secs(1);
 /// The failed polls in a row that end the step.
 const POLL_FAILURES: u32 = 5;
+/// How long a run may go on with nothing new in its log. A gate writes nothing
+/// there while it runs, and rexyMCP gives it no limit: this is longer than the
+/// half hour the driver's own gates get.
+const PROGRESS_WAIT: Duration = Duration::from_secs(40 * 60);
 /// How long a run that was told to stop may take to end.
 const STOP_WAIT: Duration = Duration::from_secs(120);
 /// How much of the end of a session log is read for the token totals.
@@ -118,8 +125,6 @@ struct Ready {
     phase_id: String,
     start: String,
     home: PathBuf,
-    /// The step's own configuration file, which can hold a key.
-    own_config: Option<PathBuf>,
     /// The executor's model, when DaemonEye's config names it.
     model: Option<ModelEntry>,
     server: McpServerEntry,
@@ -153,6 +158,9 @@ impl RoleRunner {
         let ready = match setup.and_then(|ready| ready) {
             Ok(ready) => ready,
             Err(e) => {
+                if let Ok(place) = self.place(&config, state, step) {
+                    forget_key(&place);
+                }
                 return StepReport {
                     cost_usd: 0.0,
                     result: blocked(&e),
@@ -260,12 +268,15 @@ impl RoleRunner {
         let home = fresh_home(dir.path());
         make_executor_home(&home, &self.base_env)
             .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
-        let own_config = dir.path().join("rexymcp.toml");
-        if let Some(text) = &own_text {
-            write_private(&own_config, text)
-                .map_err(|e| format!("cannot write {}: {e}", own_config.display()))?;
-        }
-        let own_config = own_text.map(|_| own_config);
+        let config_file = match &own_text {
+            Some(text) => {
+                let file = own_config(&place);
+                write_private(&file, text)
+                    .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+                file
+            }
+            None => theirs,
+        };
 
         let mut arguments = json!({
             "phase_doc_path": place.worktree.join(&doc),
@@ -284,11 +295,7 @@ impl RoleRunner {
                 args: vec![
                     "serve".into(),
                     "--config".into(),
-                    own_config
-                        .as_ref()
-                        .unwrap_or(&theirs)
-                        .to_string_lossy()
-                        .into_owned(),
+                    config_file.to_string_lossy().into_owned(),
                 ],
                 env: env.into_iter().collect(),
                 env_passthrough: Vec::new(),
@@ -304,7 +311,6 @@ impl RoleRunner {
             phase_id,
             start,
             home,
-            own_config,
             model,
             server,
             tool: if goes_on {
@@ -348,12 +354,18 @@ async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran
         Err(e) => return gone(e.message, usage),
     };
     let mut failures = 0;
-    let mut stopped: Option<Instant> = None;
+    let mut stopped: Option<(Instant, DispatchStatus)> = None;
+    let (mut log_size, mut progress) = (None, Instant::now());
     loop {
         let polled = link.call("get_run_status", object(&run_id)).await;
         let worktree = ready.place.worktree.clone();
-        let read = blocking(move || read_usage(&worktree)).await;
-        usage = read.ok().flatten().or(usage);
+        let read = blocking(move || read_log(&worktree)).await.ok().flatten();
+        if let Some((size, totals)) = read {
+            if log_size != Some(size) {
+                (log_size, progress) = (Some(size), Instant::now());
+            }
+            usage = totals.or(usage);
+        }
         let poll = match polled {
             Ok(answer) => {
                 failures = 0;
@@ -371,7 +383,7 @@ async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran
         match poll {
             Poll::Done(result) => {
                 return Ran {
-                    end: run_end(&result, stopped.is_some()),
+                    end: run_end(&result, stopped.map(|(_, status)| status)),
                     result: Some(result),
                     usage,
                 };
@@ -380,23 +392,54 @@ async fn drive(link: &dyn ExecutorLink, ready: &Ready, left: Option<f64>) -> Ran
             Poll::Running => {}
         }
         match stopped {
-            Some(at) if at.elapsed() >= STOP_WAIT => {
-                // Closing the connection ends it.
+            Some((at, status)) if at.elapsed() >= STOP_WAIT => {
+                // rexyMCP does not look at a stop while a gate runs. Closing
+                // the connection ends both.
                 return Ran {
-                    end: RunEnd::Ended(DispatchStatus::BudgetExceeded),
-                    result: None,
+                    end: RunEnd::Ended(status),
+                    result: Some(json!({
+                        "status": status,
+                        "stopped_by_driver": stop_reason(status),
+                    })),
                     usage,
                 };
             }
-            None if left.is_some_and(|left| price(ready, usage.as_ref()) > left) => {
-                match link.call("stop_phase", object(&run_id)).await {
-                    Ok(_) => stopped = Some(Instant::now()),
-                    Err(e) => log::warn!("the executor over its cost did not stop: {}", e.message),
+            Some(_) => {}
+            None => {
+                let over = left.is_some_and(|left| price(ready, usage.as_ref()) > left);
+                let status = if over {
+                    DispatchStatus::BudgetExceeded
+                } else if progress.elapsed() >= PROGRESS_WAIT {
+                    DispatchStatus::HardFail
+                } else {
+                    tokio::time::sleep(POLL_PAUSE).await;
+                    continue;
+                };
+                log::warn!(
+                    "stopping step {}: {}",
+                    ready.place.step,
+                    stop_reason(status)
+                );
+                // One that cannot be told is ended by the closed connection.
+                stopped = Some((Instant::now(), status));
+                if let Err(e) = link.call("stop_phase", object(&run_id)).await {
+                    log::warn!("the executor was not told to stop: {}", e.message);
                 }
             }
-            _ => {}
         }
         tokio::time::sleep(POLL_PAUSE).await;
+    }
+}
+
+/// Why the driver stopped a run that is to end as `status`.
+fn stop_reason(status: DispatchStatus) -> String {
+    match status {
+        DispatchStatus::BudgetExceeded => "the run passed its cost cap".to_string(),
+        _ => format!(
+            "nothing new in the executor's log for {} minutes: a command, most likely one of \
+             the gates, does not end",
+            PROGRESS_WAIT.as_secs() / 60
+        ),
     }
 }
 
@@ -416,17 +459,13 @@ fn price(ready: &Ready, usage: Option<&TokenBreakdown>) -> f64 {
 /// what cannot be committed is undone.
 fn end_dispatch(ready: &Ready, ran: &Ran) -> OutcomeResult {
     let place = &ready.place;
-    if let Some(config) = &ready.own_config
-        && let Err(e) = std::fs::remove_file(config)
-    {
-        log::warn!("cannot remove {}: {e}", config.display());
-    }
+    forget_key(place);
     if let Err(e) = std::fs::remove_dir_all(&ready.home) {
         log::warn!("cannot remove {}: {e}", ready.home.display());
     }
     let dir = match open_dir(place) {
         Ok(dir) => dir,
-        Err(e) => return blocked(&format!("the executor's work was not kept: {e}")),
+        Err(e) => return not_put_back(place, &ready.start, &e),
     };
     if let Some(result) = &ran.result
         && let Err(e) = dir.write_executor(result)
@@ -464,7 +503,7 @@ fn commit_work(ready: &Ready, dir: &StepDir, end: &RunEnd) -> Result<Vec<String>
 
 /// Moves rexyMCP's directory out of the worktree into the step's, so that its
 /// log is kept and never committed.
-fn set_log_aside(worktree: &Path, dir: &StepDir) -> Result<(), String> {
+pub(super) fn set_log_aside(worktree: &Path, dir: &StepDir) -> Result<(), String> {
     let from = worktree.join(REXY_DIR);
     if from.symlink_metadata().is_err() {
         return Ok(());
@@ -488,9 +527,9 @@ fn set_log_aside(worktree: &Path, dir: &StepDir) -> Result<(), String> {
     ))
 }
 
-/// The run's token totals so far, from the newest session log in the
-/// worktree.
-fn read_usage(worktree: &Path) -> Option<TokenBreakdown> {
+/// The size of the newest session log in the worktree, and the run's token
+/// totals so far.
+fn read_log(worktree: &Path) -> Option<(u64, Option<TokenBreakdown>)> {
     let newest = std::fs::read_dir(worktree.join(REXY_DIR).join("sessions"))
         .ok()?
         .flatten()
@@ -507,7 +546,27 @@ fn read_usage(worktree: &Path) -> Option<TokenBreakdown> {
         .ok()?;
     let mut tail = Vec::new();
     log.take(LOG_TAIL).read_to_end(&mut tail).ok()?;
-    last_usage(&String::from_utf8_lossy(&tail))
+    Some((len, last_usage(&String::from_utf8_lossy(&tail))))
+}
+
+/// Where the executor's own configuration is, which can hold a key.
+fn own_config(place: &Place) -> PathBuf {
+    let steps = place.run_dir.join("steps");
+    steps.join(&place.step).join("rexymcp.toml")
+}
+
+/// Removes the step's configuration file, on whatever way the step ends.
+pub(super) fn forget_key(place: &Place) {
+    let config = own_config(place);
+    match std::fs::remove_file(&config) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            log::error!(
+                "cannot remove {}, which can hold a key: {e}",
+                config.display()
+            );
+        }
+        _ => {}
+    }
 }
 
 /// Writes a file only its owner can read, in place of an earlier one.
