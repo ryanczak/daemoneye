@@ -228,10 +228,13 @@ pub fn answer(
         AnswerKind::Reject => "rejected",
         AnswerKind::Stop => "stopped",
     };
+    let then = match answer_kind {
+        AnswerKind::Stop => "ends".to_string(),
+        _ => format!("is {}", waiting_word(state, run)),
+    };
     Ok(format!(
-        "park {} of run {run} {verb}; the run is {}",
-        open.park,
-        waiting_word(state, run)
+        "park {} of run {run} {verb}; the run {then}",
+        open.park
     ))
 }
 

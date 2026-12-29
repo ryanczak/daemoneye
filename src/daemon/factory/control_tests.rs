@@ -579,7 +579,8 @@ async fn a_projects_name_stands_for_its_unfinished_run() {
     assert!(refused.contains("no run yet"), "{refused}");
 
     let old = parked_in(&fx, "aaaa", &app, ParkGate::Blocker);
-    stop(&fx.state, "app").expect("stopped");
+    let said = stop(&fx.state, "app").expect("stopped");
+    assert!(said.ends_with("the run ends"), "{said}");
     until_finished(&fx, &old).await;
     let run = parked_in(&fx, "bbbb", &app, ParkGate::Blocker);
     let other = parked_in(&fx, "cccc", Path::new("/elsewhere"), ParkGate::Blocker);
@@ -591,6 +592,7 @@ async fn a_projects_name_stands_for_its_unfinished_run() {
     let said = answer(&fx.state, "app", None, AnswerKind::Approve, None).expect("answered");
     assert!(said.contains(run.as_str()), "{said}");
     assert!(fx.state.factory.is_live(run.as_str()));
+    assert!(said.ends_with("the run is running"), "{said}");
     let refused = stop(&fx.state, "nope").expect_err("no such project");
     assert!(refused.contains("no factory run or project"), "{refused}");
     assert!(!fx.state.factory.is_live(other.as_str()));
