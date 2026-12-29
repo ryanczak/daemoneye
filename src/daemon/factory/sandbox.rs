@@ -4,7 +4,7 @@
 //! (an ignored `.env`, a login in `.git/config`) stays on the host. A cloud
 //! sandbox works the same way: its name tells every `sbx` call.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,12 +36,19 @@ printf '\n%s %s\n' "$4" "$?" >&2"#;
 /// in the bundle `$2`.
 const CHECKOUT_SCRIPT: &str = r#"set -e
 trap 'rm -f "$2"' EXIT
-rm -rf "$HOME/$1"
+rm -rf "$HOME/$1" 2>/dev/null || {
+    # A step may leave a directory that nothing can be removed from.
+    chmod -R u+rwX "$HOME/$1"
+    rm -rf "$HOME/$1"
+}
 git clone -q -n -b "$3" "$2" "$HOME/$1"
 git -C "$HOME/$1" checkout -q --detach "$4""#;
 
 /// The most seconds the checkout may take.
 const CHECKOUT_SECS: &str = "600";
+
+/// The most bytes of an error text that are kept, from its end.
+const SAID_BYTES: usize = 2048;
 
 /// How a command in a sandbox ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,13 +118,7 @@ impl FactorySandbox {
         dir: &str,
         work: &Path,
     ) -> Result<(), String> {
-        let file = work.join(format!("{}.bundle", uuid::Uuid::new_v4()));
-        let put = self.put_bundle(repo, branch, commit, dir, &file).await;
-        if let Err(e) = std::fs::remove_file(&file)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            log::warn!("cannot remove {}: {e}", file.display());
-        }
+        let put = self.put_bundle(repo, branch, commit, dir, work).await;
         put.map_err(|e| {
             let said = mask_sensitive(&e);
             format!(
@@ -133,12 +134,15 @@ impl FactorySandbox {
         branch: &str,
         commit: &str,
         dir: &str,
-        file: &Path,
+        work: &Path,
     ) -> Result<(), String> {
-        let (from, of, to) = (repo.to_path_buf(), branch.to_string(), file.to_path_buf());
-        tokio::task::spawn_blocking(move || bundle_branch(&from, &of, &to))
-            .await
-            .map_err(|e| format!("the bundle: {e}"))??;
+        let bundle = HostBundle::new(work);
+        let (from, of) = (repo.to_path_buf(), branch.to_string());
+        // The task owns the file: it goes on when this future is dropped.
+        let made =
+            tokio::task::spawn_blocking(move || bundle.fill(|f| bundle_branch(&from, &of, f)));
+        let bundle = made.await.map_err(|e| format!("the bundle: {e}"))??;
+        let file = &bundle.0;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let inside = format!("{}/{name}", self.vm_tmp);
         let copy = stage_cp_args(&file.to_string_lossy(), &self.name, &inside);
@@ -157,8 +161,13 @@ impl FactorySandbox {
         succeeded(&(self.run)(command_exec_args(&self.name, &argv, &self.exec)).await)
     }
 
-    /// Runs a shell command in `$HOME/<dir>`. An error means the command did
-    /// not run to its end.
+    /// Runs a shell command in `$HOME/<dir>`, with `timeout` rounded up to
+    /// whole seconds. An error means the command did not run to its end.
+    ///
+    /// The marker of the end is in the argv of the command's parent, so a
+    /// command can find it and write it. A second one is an error. A command
+    /// that writes it and then kills its parent is not found out; one that
+    /// wants that can as well change the tests that it runs.
     pub async fn exec(
         &self,
         dir: &str,
@@ -166,20 +175,26 @@ impl FactorySandbox {
         timeout: Duration,
     ) -> Result<SandboxRun, String> {
         let marker = format!("factory-end-{}", uuid::Uuid::new_v4());
+        let timeout = whole_secs(timeout);
         let argv = run_args(&self.name, &self.exec, dir, command, timeout, &marker);
         let start = Instant::now();
         let ran = (self.run)(argv).await;
         let duration = start.elapsed();
-        let ended = ran.stderr.rsplit_once(&format!("\n{marker} "));
+        let end = format!("\n{marker} ");
+        let mut ends = ran.stderr.split(&end);
+        let ended = match (ends.next(), ends.next(), ends.next()) {
+            (Some(said), Some(rest), None) => Some((said, rest)),
+            _ => None,
+        };
         let Some((stderr, code)) = ended.and_then(|(said, rest)| {
             let code = rest.lines().next()?.parse::<i32>().ok()?;
             Some((said, code))
         }) else {
-            let said = succeeded(&ran).err().unwrap_or("no exit code".to_string());
+            let said = succeeded(&ran).err();
             return Err(format!(
                 "the command did not run to its end in the sandbox {}: {}",
                 self.name,
-                mask_sensitive(&said)
+                said.unwrap_or_else(|| "its exit code is not clear".to_string())
             ));
         };
         // 124 and 137 are `timeout`'s words, and a command's own as well.
@@ -204,13 +219,54 @@ impl FactorySandbox {
     }
 }
 
-/// An `sbx` call's exit code of 0, or what it said.
+/// A git bundle on the host under a new name, removed with this value.
+struct HostBundle(PathBuf);
+
+impl HostBundle {
+    fn new(work: &Path) -> Self {
+        HostBundle(work.join(format!("{}.bundle", uuid::Uuid::new_v4())))
+    }
+
+    fn fill(self, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<Self, String> {
+        write(&self.0)?;
+        Ok(self)
+    }
+}
+
+impl Drop for HostBundle {
+    fn drop(&mut self) {
+        // Git writes into the second one, and leaves it when it is killed.
+        for file in [self.0.clone(), self.0.with_extension("bundle.lock")] {
+            if let Err(e) = std::fs::remove_file(&file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("cannot remove {}: {e}", file.display());
+            }
+        }
+    }
+}
+
+/// An `sbx` call's exit code of 0, or the end of what it said, masked. The
+/// text may be the output of a command, and `sbx`'s own line is the last.
 fn succeeded(ran: &VmRun) -> Result<(), String> {
     match (ran.code, ran.stderr.trim()) {
         (Some(0), _) => Ok(()),
         (Some(code), "") => Err(format!("exit code {code}")),
-        (_, said) => Err(said.to_string()),
+        (_, said) => {
+            let said = mask_sensitive(said);
+            let mut from = said.len().saturating_sub(SAID_BYTES);
+            while !said.is_char_boundary(from) {
+                from += 1;
+            }
+            Err(said[from..].to_string())
+        }
     }
+}
+
+/// The limit that the sandbox gets, which counts in whole seconds.
+fn whole_secs(timeout: Duration) -> Duration {
+    let more = u64::from(timeout.subsec_nanos() > 0);
+    Duration::from_secs((timeout.as_secs() + more).max(1))
 }
 
 /// The argv that runs `command` with [`RUN_SCRIPT`].
@@ -222,7 +278,7 @@ fn run_args(
     timeout: Duration,
     marker: &str,
 ) -> Vec<String> {
-    let secs = timeout.as_secs().max(1).to_string();
+    let secs = timeout.as_secs().to_string();
     let script = [
         "bash", "-c", RUN_SCRIPT, "bash", dir, &secs, command, marker,
     ];

@@ -308,6 +308,17 @@ async fn manage_dispatch<C: ToolClient>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_factory_sandbox_in_use_is_not_removed() {
+        let state = SandboxState::default();
+        for name in ["de-factory-u1", "de-chat-u1"] {
+            assert!(!belongs_to_a_run_in_flight(&state, name), "{name}");
+            ghost_sandbox::adopt_created(&state, name);
+        }
+        assert!(belongs_to_a_run_in_flight(&state, "de-factory-u1"));
+        assert!(!belongs_to_a_run_in_flight(&state, "de-chat-u1"));
+    }
     use crate::daemon::executor::ghost_sandbox::test_support::{
         CreatedSet, fake, ok_run, push_ready, run,
     };

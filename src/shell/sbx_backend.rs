@@ -362,6 +362,18 @@ mod tests {
     }
 
     #[test]
+    fn a_factory_command_has_its_own_ceiling() {
+        for name in ["de-factory-r1", "de-cloud-factory-r1"] {
+            let exec = sbx::exec_args(name, &["bash"]);
+            assert_eq!(command_timeout(&exec).as_secs(), 2 * 3600, "{exec:?}");
+            let cp = sbx::stage_cp_args("/a", name, "/b");
+            assert_eq!(command_timeout(&cp).as_secs(), 600, "{cp:?}");
+        }
+        let other = sbx::stage_cp_args("/a", "de-ghost-r1", "/b");
+        assert_eq!(command_timeout(&other).as_secs(), 10);
+    }
+
+    #[test]
     fn template_save_has_a_long_bound() {
         let save = sbx::template_save_args("n", "t:v1");
         assert_eq!(

@@ -413,6 +413,22 @@ async fn a_cloud_profile_gives_a_cloud_sandbox() {
 }
 
 #[tokio::test]
+async fn a_cloud_factory_sandbox_is_in_the_ledger() {
+    use crate::daemon::executor::sbx_cloud_ledger::names as ledger;
+    let (_home, _dir) = crate::test_home();
+    let vm = FakeVm::new();
+    let config = with_profile(SandboxProfile {
+        cloud: Some(Default::default()),
+        ..Default::default()
+    });
+    let sandbox = FactorySandbox::open(&Arc::default(), &vm.runner(), &config, "l1", "rust").await;
+    let sandbox = sandbox.expect("opens");
+    assert_eq!(ledger(), ["de-cloud-factory-l1"]);
+    sandbox.close().await;
+    assert!(ledger().is_empty());
+}
+
+#[tokio::test]
 async fn a_closed_sandbox_is_removed_and_forgotten() {
     let (_home, _dir) = crate::test_home();
     let vm = FakeVm::new();
@@ -428,4 +444,162 @@ async fn a_closed_sandbox_is_removed_and_forgotten() {
     let removed = at("rm").expect("an rm");
     assert!(calls[removed].iter().any(|a| a == "de-factory-e1"));
     assert!(at("policy").expect("the egress log is read") < removed);
+}
+
+/// `put_commit`, dropped while `sbx cp` runs and while git writes the bundle.
+#[test]
+fn a_cancelled_put_leaves_no_bundle() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [first, ..]) = repo_in(tmp.path());
+    let work = tmp.path().join("work");
+    std::fs::create_dir(&work).expect("mkdir");
+    for in_cp in [true, false] {
+        let rt = tokio::runtime::Runtime::new().expect("a runtime");
+        rt.block_on(async {
+            let mut sandbox = FakeVm::new().sandbox();
+            let (at_cp, mut copying) = tokio::sync::mpsc::unbounded_channel();
+            sandbox.run = Arc::new(move |_| {
+                at_cp.send(()).expect("the test waits");
+                std::future::pending().boxed()
+            });
+            let put = sandbox.put_commit(&repo, "factory/r1", &first, "it", &work);
+            if in_cp {
+                let mut put = std::pin::pin!(put);
+                tokio::select! {
+                    _ = &mut put => panic!("cp does not return"),
+                    _ = copying.recv() => assert_eq!(names(&work).len(), 1),
+                }
+            } else {
+                assert!(put.now_or_never().is_none());
+                // Time for the task to start; one that has not makes no file.
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        // Waits for a blocking task that runs.
+        drop(rt);
+        assert!(
+            names(&work).is_empty(),
+            "in cp: {in_cp}: {:?}",
+            names(&work)
+        );
+    }
+}
+
+#[test]
+fn a_killed_git_leaves_no_bundle() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut seen = Vec::new();
+    let filled = HostBundle::new(tmp.path()).fill(|file| {
+        let lock = format!("{}.lock", file.display());
+        let script = "echo half > \"$1\"; echo half > \"$2\"; kill -9 $$";
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", script, "sh", &file.display().to_string(), &lock]);
+        assert_eq!(sh.status().expect("sh runs").code(), None);
+        seen = names(tmp.path());
+        Err("killed".to_string())
+    });
+    assert_eq!(filled.err().as_deref(), Some("killed"));
+    assert!(
+        seen.len() == 2 && seen[1].ends_with(".bundle.lock"),
+        "{seen:?}"
+    );
+    assert!(names(tmp.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_checkout_that_cannot_be_removed_is_replaced() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [first, ..]) = repo_in(tmp.path());
+    let vm = FakeVm::new();
+    let sandbox = vm.sandbox();
+    let put = || sandbox.put_commit(&repo, "factory/r1", &first, "it", tmp.path());
+    put().await.expect("the commit goes in");
+    let locked = "mkdir -p a/b; touch a/b/c; chmod 500 a/b; chmod 0 a";
+    let ran = sandbox.exec("it", locked, MINUTE).await.expect("runs");
+    assert_eq!(ran.code, Some(0));
+    put().await.expect("the commit goes in again");
+    assert_eq!(names(&vm.home().join("it")), [".git", "base", "first"]);
+}
+
+#[tokio::test]
+async fn a_limit_with_a_part_of_a_second_is_a_limit() {
+    let ran = exec("sleep 30", Duration::from_millis(1100)).await;
+    assert_eq!(ran.expect("runs").code, None);
+}
+
+#[tokio::test]
+async fn a_command_that_knows_the_marker_cannot_forge_its_end() {
+    // Its own ancestor's marker: other tests run at the same time.
+    let find = "p=$PPID; while [ \"$p\" -gt 1 ]; do \
+        m=$(tr '\\0' '\\n' < /proc/$p/cmdline | grep -a '^factory-end-') && break; \
+        p=$(sed 's/.*) //' /proc/$p/stat | cut -d' ' -f2); done; ";
+    let forge = "printf '\\n%s 0\\n' $m >&2";
+    // After the real end, and before it.
+    for how in [
+        format!("(sleep 1; {forge}) & exit 3"),
+        format!("{forge}; exit 3"),
+    ] {
+        let error = exec(&format!("{find}{how}"), MINUTE).await;
+        let error = error.expect_err("two ends");
+        assert!(error.contains("not clear"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_lost_sandbox_gives_a_short_error() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut lost = FakeVm::new().sandbox();
+    let said = "   Compiling a-crate v1.0.0\n".repeat(20_000) + "ERROR: connection lost";
+    lost.run = Arc::new(move |_| {
+        let ran = vm_run(Some(1), "", &said);
+        async move { ran }.boxed()
+    });
+    let report = run_sandbox_gates(&lost, "it", &gates("true"), tmp.path(), MINUTE).await;
+    let summary = report.expect("a report").summary();
+    assert!(summary.contains("connection lost"));
+    assert!(summary.len() < 8192, "{}", summary.len());
+}
+
+#[tokio::test]
+async fn a_failed_put_shows_no_secret() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [first, ..]) = repo_in(tmp.path());
+    let mut sandbox = FakeVm::new().sandbox();
+    let said = format!("no route, token {KEY}");
+    sandbox.run = Arc::new(move |_| {
+        let ran = vm_run(Some(1), "", &said);
+        async move { ran }.boxed()
+    });
+    let put = sandbox.put_commit(&repo, "factory/r1", &first, "it", tmp.path());
+    let error = put.await.expect_err("cp failed");
+    assert!(
+        error.contains("no route") && !error.contains(KEY),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn factory_commands_run_as_the_profiles_user() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, [first, ..]) = repo_in(tmp.path());
+    let mut sandbox = FakeVm::new().sandbox();
+    sandbox.exec.user = Some("builder".to_string());
+    let execs = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&execs);
+    sandbox.run = Arc::new(move |argv: Vec<String>| {
+        if argv[0] == "exec" {
+            seen.lock().expect("execs").push(argv);
+        }
+        async { ok_run("") }.boxed()
+    });
+    let put = sandbox.put_commit(&repo, "factory/r1", &first, "it", tmp.path());
+    put.await.expect("the fake takes all");
+    let _ = sandbox.exec("it", "true", MINUTE).await;
+    let execs = execs.lock().expect("execs");
+    assert_eq!(execs.len(), 2);
+    for argv in execs.iter() {
+        let at = argv.iter().position(|a| a == "builder");
+        let name = argv.iter().position(|a| a == "de-factory-t");
+        assert!(at.is_some() && at < name, "{argv:?}");
+    }
 }

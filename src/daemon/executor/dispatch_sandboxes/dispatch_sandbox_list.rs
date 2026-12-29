@@ -285,6 +285,14 @@ mod tests {
     }
 
     #[test]
+    fn a_factory_sandbox_has_its_own_kind() {
+        for name in ["de-factory-r1", "de-cloud-factory-r1"] {
+            assert_eq!(kind_word(name), "factory", "{name}");
+        }
+        assert_eq!(kind_word("de-cloud-r1"), "cloud");
+    }
+
+    #[test]
     fn list_sandboxes_is_core_and_not_gated() {
         let selected = crate::ai::tools::schema::select_tools(&[]);
         assert!(
