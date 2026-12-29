@@ -688,3 +688,47 @@ async fn a_run_goes_from_a_draft_to_the_end_of_the_milestone() {
         ]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_executor_that_does_not_stop_is_left() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = drafted_fixture();
+    let mut config = (*fx.runner.config.current()).clone();
+    config.factory.cost_cap_usd = Some(1.0);
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    let worktree = fx.worktree.clone();
+    fx.answers(move |tool, _| {
+        if tool == "execute_phase" {
+            put(&worktree, "half.rs", "fn\n");
+            put(&worktree, LOG, &a_log(2_000_000));
+        }
+        Ok(json!({"run_id": "r-1", "state": "running"}))
+    });
+    let report = fx.dispatch(STEP).await;
+    assert_eq!(report.result, dispatched(DispatchStatus::BudgetExceeded));
+    assert_eq!(fx.executor.called("stop_phase").len(), 1);
+    assert_eq!(fx.last_commit().0, ["half.rs"]);
+    fx.assert_tidy(STEP);
+}
+
+#[tokio::test]
+async fn the_daily_cap_starts_no_executor() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = drafted_fixture();
+    let mut config = (*fx.runner.config.current()).clone();
+    config.budget.max_cost_per_day = 0.5;
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    fx.runner.spend.record_under_lock(1.0, || {});
+    let report = fx.dispatch(STEP).await;
+    assert!(
+        matches!(
+            &report.result,
+            OutcomeResult::Park {
+                gate: ParkGate::Quota,
+                ..
+            }
+        ),
+        "{report:?}"
+    );
+    assert!(fx.executor.server.lock().expect("server").is_none());
+}

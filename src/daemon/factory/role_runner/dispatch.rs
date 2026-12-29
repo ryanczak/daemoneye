@@ -7,11 +7,12 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 
 use super::review::phase_base;
 use super::{Place, RoleRunner, blocking, cost_left, fresh_home, keep_result, open_dir, put_back};

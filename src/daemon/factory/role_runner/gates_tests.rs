@@ -81,3 +81,19 @@ async fn gates_with_no_clean_worktree_park_for_a_person() {
     let report = fx.runner.run(&fx.state, &step, None).await;
     assert!(blocker_of(&report).contains("not clean"), "{report:?}");
 }
+
+#[tokio::test]
+async fn a_gate_that_cannot_be_started_is_an_infra_park() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = gated_fixture("true");
+    fx.runner.base_env[0].1 = "/nonexistent".into();
+    let step = a_step(STEP, StepKind::Gates);
+    let report = fx.runner.run(&fx.state, &step, None).await;
+    match &report.result {
+        OutcomeResult::Park {
+            gate: ParkGate::Infra,
+            detail,
+        } => assert!(detail.contains("could not be started"), "{detail}"),
+        other => panic!("expected an infra park, got {other:?}"),
+    }
+}
