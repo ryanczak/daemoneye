@@ -41,7 +41,8 @@ fn group(project: &FactoryProject) -> Group {
 /// Every project under what it needs. A heading without a project is left out.
 pub(crate) fn render_overview(projects: &[FactoryProject], now: i64, front: Front) -> String {
     if projects.is_empty() {
-        return "no factory projects — `daemoneye factory init <repo>` makes a repository one\n"
+        return "no factory projects — `daemoneye factory new <directory>` makes one, \
+                `daemoneye factory add <repository>` takes an existing repository\n"
             .to_string();
     }
     let mut out = String::new();

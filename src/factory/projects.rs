@@ -81,6 +81,15 @@ pub fn project_for(
 ) -> Result<Project, String> {
     let real = std::fs::canonicalize(repo)
         .map_err(|e| format!("cannot resolve {}: {e}", repo.display()))?;
+    project_at(projects, &real, name)
+}
+
+/// [`project_for`] of a real path, where nothing needs to be yet.
+pub fn project_at(
+    projects: &[Project],
+    real: &Path,
+    name: Option<&str>,
+) -> Result<Project, String> {
     let path = real
         .to_str()
         .ok_or_else(|| format!("the path {} is not UTF-8", real.display()))?;
@@ -101,7 +110,7 @@ pub fn project_for(
             }
             name.to_string()
         }
-        None => free_name(projects, &real),
+        None => free_name(projects, real),
     };
     Ok(Project {
         name,

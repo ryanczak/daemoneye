@@ -90,40 +90,60 @@ fn a_projects_name_wins_over_a_directory() {
     assert!(request.contains(r#"/shop""#), "{request}");
 }
 
+/// `daemoneye factory` with no daemon, in `home`: whether it went well, and
+/// what it said.
+fn setup(home: &std::path::Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_daemoneye"))
+        .arg("factory")
+        .args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("daemoneye runs");
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    (out.status.success(), said)
+}
+
 #[test]
 fn factory_init_registers_the_project() {
     let home = tempfile::tempdir().expect("home");
+    let identity = "[user]\nname = t\nemail = t@example.invalid\n";
+    std::fs::write(home.path().join(".gitconfig"), identity).expect("write");
     let registry = home.path().join(".daemoneye/var/factory/projects.json");
-    let init = |directory: &str, more: &[&str]| {
-        let repo = home.path().join(directory);
-        std::fs::create_dir_all(repo.join(".git")).expect("mkdir");
-        std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("write");
-        let out = Command::new(env!("CARGO_BIN_EXE_daemoneye"))
-            .args(["factory", "init", directory, "--yes"])
-            .args(more)
-            .current_dir(home.path())
-            .env("HOME", home.path())
-            .output()
-            .expect("daemoneye runs");
-        let wrote = repo.join(".daemoneye/factory.toml").exists();
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        (out.status.success(), wrote, said)
-    };
     let names = || -> Vec<String> {
         let text = std::fs::read_to_string(&registry).expect("the registry");
         let all: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a list");
         let name = |p: &serde_json::Value| p["name"].as_str().map(str::to_string);
         all.iter().filter_map(name).collect()
     };
-    let (done, wrote, said) = init("web", &["--name", "status"]);
-    assert!(!done && !wrote, "{said}");
-    assert!(!registry.exists(), "{said}");
-    let (done, wrote, said) = init("web", &["--name", "shop"]);
-    assert!(done && wrote, "{said}");
+    let web = home.path().join("web");
+    let (done, said) = setup(home.path(), &["new", "web"]);
+    assert!(!done && said.contains("--yes"), "{said}");
+    assert!(said.contains("writes: .daemoneye/factory.toml"), "{said}");
+    let (done, said) = setup(home.path(), &["new", "web", "--name", "status", "--yes"]);
+    assert!(!done, "{said}");
+    assert!(!web.exists() && !registry.exists(), "{said}");
+    let (done, said) = setup(home.path(), &["new", "web", "--name", "shop", "--yes"]);
+    assert!(
+        done && web.join(".daemoneye/factory.toml").exists(),
+        "{said}"
+    );
     assert_eq!(names(), ["shop"]);
-    let (done, wrote, said) = init("api", &["--name", "shop"]);
-    assert!(!done && !wrote, "{said}");
-    let (done, _, said) = init("api", &[]);
-    assert!(done, "{said}");
+
+    let api = home.path().join("api");
+    std::fs::create_dir(&api).expect("mkdir");
+    let init = Command::new("git").arg("init").arg("-q").arg(&api).status();
+    assert!(init.expect("git runs").success());
+    let (done, said) = setup(home.path(), &["add", "api", "--name", "shop", "--yes"]);
+    assert!(!done && !api.join(".daemoneye").exists(), "{said}");
+    // The old name of `add`.
+    let args = ["init", "api", "--preset", "go", "--yes"];
+    let (done, said) = setup(home.path(), &args);
+    assert!(
+        done && api.join(".daemoneye/factory.toml").exists(),
+        "{said}"
+    );
     assert_eq!(names(), ["shop", "api"]);
 }

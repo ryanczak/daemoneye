@@ -201,7 +201,8 @@
 | 08b | escalation and takeover ([phase-08b-escalation-takeover.md](phase-08b-escalation-takeover.md)): the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | done |
 | 09 | keys ([phase-09-keys.md](phase-09-keys.md)): the pre-run probes, `factory check`, the doctor row | done |
 | 10a | projects ([phase-10a-projects.md](phase-10a-projects.md)): the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | done |
-| 10b | project setup: `factory new` and `factory add`, seeding the missing workflow docs, starting a run from a goal (the architect drafts the milestone README, then the scope park) | todo |
+| 10b1 | project setup ([phase-10b1-project-setup.md](phase-10b1-project-setup.md)): `factory new` and `factory add`, seeding the missing workflow docs, one commit of what a run needs | in-progress |
+| 10b2 | a run from a goal: the architect drafts the milestone README, then the scope park | todo |
 | 10c | factory tools: the chat agent's tools to read projects, runs and parks (no approval) and to create, add and start (always asked); no tool answers a park | todo |
 | 10d | visibility: `top`'s factory section, the project and park detail views, the status bar count, the `daemoneye status` line | todo |
 | 11 | docs: README, CLAUDE.md, `docs/architecture.md`, the base prompt | todo |

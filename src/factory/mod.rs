@@ -19,6 +19,7 @@ pub mod role_tools;
 pub mod roles;
 pub mod run_facts;
 pub mod session;
+pub mod setup;
 pub mod state;
 pub mod step_dir;
 pub mod step_git;

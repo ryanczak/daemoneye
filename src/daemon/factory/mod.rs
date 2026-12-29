@@ -300,6 +300,12 @@ fn startable(
     if !readme.is_file() {
         return Err(format!("the milestone has no README: {}", readme.display()));
     }
+    let named = format!("{}/README.md", tidy_path(milestone));
+    if !in_newest_commit(repo, &named)? {
+        return Err(format!(
+            "{named} is not in the newest commit, which is what a run works from: commit it first"
+        ));
+    }
     let canonical = std::fs::canonicalize(repo)
         .map_err(|e| format!("cannot resolve {}: {e}", repo.display()))?;
     let repo_text = canonical.to_string_lossy().into_owned();
@@ -607,6 +613,19 @@ fn git_head(repo: &Path) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn in_newest_commit(repo: &Path, path: &str) -> Result<bool, String> {
+    let out = crate::process::bounded_output_with(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["cat-file", "-e", &format!("HEAD:./{path}")])
+            .env("GIT_TERMINAL_PROMPT", "0"),
+        std::time::Duration::from_secs(30),
+    )
+    .map_err(|e| format!("cannot run git in {}: {e}", repo.display()))?;
+    Ok(out.status.success())
 }
 
 fn home_dir() -> PathBuf {

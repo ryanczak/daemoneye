@@ -1,6 +1,6 @@
 //! Generating `rexymcp.toml` from a resolved repo config, and importing an
 //! existing one. Pure text: nothing here reads or writes a file. 02f's
-//! `daemoneye factory init` and the phase-08 executor step are the callers.
+//! The factory's setup and the phase-08 executor step are the callers.
 
 use crate::config::factory_repo::{RepoConfig, RepoPreset, resolve_factory_repo};
 use crate::config::models::ModelEntry;
@@ -91,7 +91,7 @@ fn preset_text_gates(preset: RepoPreset) -> String {
     }
 }
 
-/// The `factory.toml` text `daemoneye factory init` proposes for a preset:
+/// The `factory.toml` text the factory's setup proposes for a preset:
 /// the preset, the four gate commands, the docs defaults and the project id.
 /// Refuses a preset whose gates must all be imported (`custom`) when the
 /// imports are missing or incomplete.
@@ -101,9 +101,8 @@ pub fn generate_factory_toml(
     project_id: Option<&str>,
 ) -> Result<String, Vec<String>> {
     let [format, build, lint, test] = gate_commands(preset, imported)?;
-    let mut text =
-        String::from("# .daemoneye/factory.toml — written by `daemoneye factory init`.\n");
-    text.push_str("# See `daemoneye factory init --help`.\n\n");
+    let mut text = String::from("# .daemoneye/factory.toml — written by `daemoneye factory`.\n");
+    text.push_str("# What is left out has the preset's value.\n\n");
     text.push_str(&format!("preset = \"{}\"\n", preset.as_str()));
     text.push_str("\n[gates]\n");
     text.push_str(&format!("format = {format:?}\n"));

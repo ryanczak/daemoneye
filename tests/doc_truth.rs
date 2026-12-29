@@ -760,7 +760,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          seeded_assets_name_no_retired_tools for the file-by-file list"
     );
     assert_eq!(
-        scanned, 21,
+        scanned, 24,
         "the asset walk saw a different file count than pinned; if this is a new \
          asset, update the assertion deliberately — do not let a silently-skipped \
          directory change it"
@@ -775,7 +775,7 @@ fn e2e_seeded_asset_tool_hygiene() {
          toolkit_memory_gone={toolkit_memory_gone}"
     );
     assert_eq!(
-        printed, "retired_in_assets=0 asset_files_scanned=21 toolkit_memory_gone=true",
+        printed, "retired_in_assets=0 asset_files_scanned=24 toolkit_memory_gone=true",
         "capture drifted from the pinned line"
     );
 }

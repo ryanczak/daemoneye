@@ -205,7 +205,7 @@ async fn start_refuses_what_it_cannot_run() {
     let good = repo(repos.path(), "good", true);
 
     let err = start(&fx.state, &bare, "milestones/M1").expect_err("no factory.toml");
-    assert!(err.contains("daemoneye factory init"), "{err}");
+    assert!(err.contains("daemoneye factory add"), "{err}");
     let err = start(&fx.state, &good, "milestones/M2").expect_err("no README");
     assert!(err.contains("README"), "{err}");
     let err = start(&fx.state, &good, "milestones/../milestones/M1").expect_err("..");
@@ -558,6 +558,7 @@ async fn a_milestone_goes_by_its_directory_or_its_number() {
             std::fs::create_dir_all(&at).expect("mkdir");
             std::fs::write(at.join("README.md"), "# M\n").expect("readme");
         }
+        commit_all(repo);
     };
     let layout = ["M2-chat", "M20-top", "M3-a", "M3-b"];
     for (n, word, found) in [
@@ -613,6 +614,7 @@ async fn a_milestones_number_ends_at_the_first_dash() {
     let milestones = repo.join("docs/dev/milestones");
     std::fs::create_dir_all(milestones.join("M2-chat-old")).expect("mkdir");
     std::fs::write(milestones.join("M2-chat-old/README.md"), "# M\n").expect("readme");
+    commit_all(&repo);
     // Not a milestone: it has no README.
     std::fs::create_dir(milestones.join("M2-notes")).expect("mkdir");
     let refused = start(&fx.state, &repo, "M2-chat").expect_err("no such milestone");
@@ -622,5 +624,26 @@ async fn a_milestones_number_ends_at_the_first_dash() {
     let ledger = read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
     let facts = fold(&ledger).expect("folds").facts.expect("facts");
     assert_eq!(facts.milestone, "docs/dev/milestones/M2-chat-old");
+    fx.state.factory.stop_all();
+}
+
+fn commit_all(repo: &Path) {
+    test_support::git(repo, &["add", "."]);
+    test_support::git(repo, &["commit", "-q", "-m", "more"]);
+}
+
+#[tokio::test]
+async fn a_milestone_in_no_commit_is_refused() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    std::fs::create_dir_all(repo.join("milestones/M2")).expect("mkdir");
+    std::fs::write(repo.join("milestones/M2/README.md"), "# M2\n").expect("readme");
+    let refused = start(&fx.state, &repo, "milestones/M2").expect_err("no commit has it");
+    assert!(refused.contains("commit it first"), "{refused}");
+    assert!(fx.state.factory.scan().is_empty(), "no run");
+    commit_all(&repo);
+    start(&fx.state, &repo, "milestones/M2").expect("starts");
     fx.state.factory.stop_all();
 }

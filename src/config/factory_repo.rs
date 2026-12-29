@@ -336,7 +336,7 @@ pub fn load_factory_repo(repo: &Path) -> Result<RepoConfig, Vec<String>> {
     let path = repo.join(".daemoneye").join("factory.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| {
         vec![format!(
-            "{}: no factory configuration — run `daemoneye factory init` to make one",
+            "{}: no factory configuration — `daemoneye factory add` makes one",
             path.display()
         )]
     })?;

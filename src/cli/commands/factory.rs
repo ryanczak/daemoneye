@@ -1,40 +1,52 @@
-//! `daemoneye factory init <repo> [--preset <name>] [--yes]` — proposes a
-//! repo's `.daemoneye/factory.toml`, asks before writing, then writes it.
-//! The first `daemoneye factory` subcommand; `start`, `status`, `answer`
-//! and `stop` arrive beside it in phase 06.
+//! `daemoneye factory`: `new` and `add` set a project up here, after asking;
+//! the other subcommands ask the daemon.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use clap::Subcommand;
 
 use super::factory_overview::render_overview;
 use super::factory_run::{Front, answer_word, project_or_repo, render_keys, render_runs};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
-use crate::config::{
-    RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, resolve_factory_repo,
-};
-use crate::factory::projects;
+use crate::factory::setup::{self, Choice, SetupPlan};
 use crate::ipc::{Request, Response};
+use crate::util::escape_controls;
 
 use super::ipc_client::request_once;
+
+/// What `new` and `add` both take.
+#[derive(clap::Args)]
+pub struct SetupArgs {
+    /// The toolchain: rust, go, python, typescript or custom. `add` reads it
+    /// from the repository when omitted; `new` takes rust
+    #[arg(long, value_name = "NAME")]
+    preset: Option<String>,
+    /// The project's name; the directory's when omitted
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Write without asking
+    #[arg(long)]
+    yes: bool,
+}
 
 /// The `daemoneye factory` subcommands.
 #[derive(Subcommand)]
 pub enum FactoryCommands {
-    /// Propose and write `<repo>/.daemoneye/factory.toml`.
-    Init {
-        /// The repository to initialise: a directory holding `.git`
+    /// Make a new project: a git repository with everything a run needs.
+    New {
+        /// The directory to make, or an empty one
+        directory: String,
+        #[command(flatten)]
+        setup: SetupArgs,
+    },
+    /// Make an existing git repository a project: adds what a run needs and is
+    /// missing, and overwrites nothing.
+    #[command(alias = "init")]
+    Add {
+        /// The repository: a directory holding `.git`
         repo: String,
-        /// The toolchain preset, one of rust, go, python, typescript,
-        /// custom; detected from the repo's marker file when omitted
-        #[arg(long, value_name = "NAME")]
-        preset: Option<String>,
-        /// The project's name; the directory's when omitted
-        #[arg(long, value_name = "NAME")]
-        name: Option<String>,
-        /// Write without asking
-        #[arg(long)]
-        yes: bool,
+        #[command(flatten)]
+        setup: SetupArgs,
     },
     /// Start a factory run for `<milestone>` in `<project>`.
     Start {
@@ -80,18 +92,15 @@ pub enum FactoryCommands {
     },
 }
 
-/// A refusal: the message the caller prints before a non-zero exit.
-pub(crate) type Refusal = Vec<String>;
-
 /// `daemoneye factory <cmd>` — dispatch.
 pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
     match cmd {
-        FactoryCommands::Init {
-            repo,
-            preset,
-            name,
-            yes,
-        } => run_init(&repo, preset.as_deref(), name.as_deref(), yes),
+        FactoryCommands::New { directory, setup } => {
+            run_setup(setup::plan_new, Path::new(&directory), &setup)
+        }
+        FactoryCommands::Add { repo, setup } => {
+            run_setup(setup::plan_add, Path::new(&repo), &setup)
+        }
         FactoryCommands::Start { repo, milestone } => run_start(&repo, &milestone).await,
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
@@ -239,179 +248,34 @@ async fn run_stop(run: &str) -> anyhow::Result<()> {
     .await
 }
 
-/// `daemoneye factory init <repo> [--preset <name>] [--name <name>] [--yes]`.
-fn run_init(repo: &str, preset: Option<&str>, name: Option<&str>, yes: bool) -> anyhow::Result<()> {
+/// `daemoneye factory new` and `add`: the plan, the question, the work.
+fn run_setup(
+    plan: impl Fn(&Path, &Path, Choice) -> Result<SetupPlan, String>,
+    place: &Path,
+    args: &SetupArgs,
+) -> anyhow::Result<()> {
+    let refused = |e: String| anyhow::anyhow!("factory setup refused: {}", escape_controls(&e));
     let root = crate::factory::factory_root();
-    let project = projects::load(&root)
-        .and_then(|known| projects::project_for(&known, Path::new(repo), name))
-        .map_err(|e| anyhow::anyhow!("factory init refused: {e}"))?;
-    let new_project_id = uuid::Uuid::new_v4().to_string();
-    let plan = match plan_init(Path::new(repo), preset, &new_project_id) {
-        Ok(plan) => plan,
-        Err(refusal) => {
-            for line in refusal {
-                eprintln!("{line}");
-            }
-            anyhow::bail!("factory init refused");
-        }
+    let choice = Choice {
+        name: args.name.as_deref(),
+        preset: args.preset.as_deref(),
     };
-    print!("{}", plan.render());
-    println!("Project name: {}", project.name);
-    if !yes {
+    let plan = plan(&root, place, choice).map_err(refused)?;
+    print!("{}", escape_controls(&plan.render()));
+    if !args.yes && !plan.is_complete() {
         if !stdin_is_terminal() {
-            eprintln!(
-                "refusing to write off a terminal without --yes; pass --yes to skip the question"
-            );
-            anyhow::bail!("factory init refused");
+            anyhow::bail!("nothing written: off a terminal, --yes is needed");
         }
-        if !confirm(&format!("Write {}? [y/N]", plan.path.display())) {
+        if !confirm("Go ahead? [y/N]") {
             println!("Nothing written.");
             return Ok(());
         }
     }
-    match commit_init(&plan) {
-        Ok(()) => println!("Wrote {}", plan.path.display()),
-        Err(refusal) => {
-            for line in refusal {
-                eprintln!("{line}");
-            }
-            anyhow::bail!("factory init refused");
-        }
-    }
-    let project = projects::register(&root, Path::new(repo), name)
-        .map_err(|e| anyhow::anyhow!("the project is not registered: {e}"))?;
-    println!("Registered the project {}", project.name);
+    let project = setup::carry_out(&root, &plan)
+        .map_err(|e| anyhow::anyhow!("factory setup failed: {}", escape_controls(&e)))?;
+    println!(
+        "The project {} is ready: `daemoneye factory start {} <milestone>` starts a run",
+        project.name, project.name
+    );
     Ok(())
 }
-
-/// The plan `factory init` proposes: the target path, the file text and the
-/// missing workflow docs, rendered for the approval prompt.
-#[derive(Debug)]
-pub(crate) struct InitPlan {
-    /// The file `commit_init` writes.
-    pub path: PathBuf,
-    /// The proposed `factory.toml` text.
-    pub text: String,
-    /// The workflow docs the resolved docs root is missing; a later step
-    /// seeds them, `init` does not create them.
-    pub missing_docs: Vec<String>,
-}
-
-impl InitPlan {
-    /// The prompt text: the target path, the proposed file and the
-    /// missing-docs note.
-    pub fn render(&self) -> String {
-        let mut out = String::new();
-        out.push_str(&format!("target: {}\n", self.path.display()));
-        out.push_str(&self.text);
-        if self.missing_docs.is_empty() {
-            out.push_str("workflow docs: all present\n");
-        } else {
-            out.push_str(
-                "workflow docs missing (a later step seeds them; init does not create them):\n",
-            );
-            for doc in &self.missing_docs {
-                out.push_str(&format!("  {doc}\n"));
-            }
-        }
-        out
-    }
-}
-
-/// Steps 1 to 7: validate the repo, refuse an overwrite, import any
-/// `rexymcp.toml`, pick the preset, generate the text, resolve it and name
-/// the missing workflow docs. No prompt, no write.
-pub(crate) fn plan_init(
-    repo: &Path,
-    preset: Option<&str>,
-    new_project_id: &str,
-) -> Result<InitPlan, Refusal> {
-    if !repo.join(".git").exists() {
-        return Err(vec![format!("{}: not a git repository", repo.display())]);
-    }
-    let target = repo.join(".daemoneye").join("factory.toml");
-    if target.exists() {
-        return Err(vec![format!(
-            "{} already exists — refusing to overwrite it",
-            target.display()
-        )]);
-    }
-    let imported = import_steps(repo)?;
-    let chosen = choose_preset(repo, preset)?;
-    let project_id = imported
-        .as_ref()
-        .and_then(|i| i.project_id.clone())
-        .unwrap_or_else(|| new_project_id.to_string());
-    let commands = imported.as_ref().and_then(|i| i.commands.clone());
-    let text = generate_factory_toml(chosen, commands.as_ref(), Some(&project_id))?;
-    let resolved = resolve_factory_repo(&text).map_err(|msgs| {
-        let mut out = vec!["the proposed factory.toml does not resolve:".to_string()];
-        out.extend(msgs);
-        out
-    })?;
-    let missing_docs = missing_workflow_docs(repo, &resolved.docs_root);
-    Ok(InitPlan {
-        path: target,
-        text,
-        missing_docs,
-    })
-}
-
-/// Step 3: the `rexymcp.toml` import, when the repo has one. A parse error
-/// refuses.
-fn import_steps(repo: &Path) -> Result<Option<crate::config::RexymcpImport>, Refusal> {
-    let path = repo.join("rexymcp.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Ok(None);
-    };
-    import_rexymcp_toml(&text).map(Some)
-}
-
-/// Step 4: the preset — explicit `--preset` wins, else detection; either
-/// may refuse.
-fn choose_preset(repo: &Path, preset: Option<&str>) -> Result<RepoPreset, Refusal> {
-    match preset {
-        Some(name) => match name {
-            "rust" => Ok(RepoPreset::Rust),
-            "go" => Ok(RepoPreset::Go),
-            "python" => Ok(RepoPreset::Python),
-            "typescript" => Ok(RepoPreset::TypeScript),
-            "custom" => Ok(RepoPreset::Custom),
-            other => Err(vec![format!(
-                "unknown preset `{other}` — one of rust, go, python, typescript, custom"
-            )]),
-        },
-        None => detect_preset(repo).ok_or_else(|| {
-            vec![format!(
-                "{}: no toolchain detected — one of Cargo.toml, go.mod, \
-                 pyproject.toml, package.json is needed, or pass --preset",
-                repo.display()
-            )]
-        }),
-    }
-}
-
-/// Step 7's note: the workflow docs missing under the resolved docs root.
-fn missing_workflow_docs(repo: &Path, docs_root: &str) -> Vec<String> {
-    let root = repo.join(docs_root);
-    ["STANDARDS.md", "WORKFLOW.md", "NEXT.md", "milestones"]
-        .iter()
-        .filter(|name| !root.join(name).exists())
-        .map(|name| root.join(name).to_string_lossy().into_owned())
-        .collect()
-}
-
-/// Step 9: create `<repo>/.daemoneye/` and write the file atomically.
-pub(crate) fn commit_init(plan: &InitPlan) -> Result<(), Refusal> {
-    let dir = plan
-        .path
-        .parent()
-        .ok_or_else(|| vec![format!("{} has no parent directory", plan.path.display())])?;
-    std::fs::create_dir_all(dir).map_err(|e| vec![format!("{}: {e}", dir.display())])?;
-    crate::config::atomic_write(&plan.path, &plan.text)
-        .map_err(|e| vec![format!("{}: {e}", plan.path.display())])
-}
-
-#[cfg(test)]
-#[path = "factory_tests.rs"]
-mod tests;

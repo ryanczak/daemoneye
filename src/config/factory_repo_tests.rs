@@ -235,7 +235,7 @@ fn a_missing_factory_toml_says_how_to_make_one() {
         "the refusal names the path: {found:?}"
     );
     assert!(
-        joined.contains("daemoneye factory init"),
+        joined.contains("daemoneye factory add"),
         "the refusal says how to make one: {found:?}"
     );
 

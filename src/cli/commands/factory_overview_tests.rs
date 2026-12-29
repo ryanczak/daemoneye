@@ -85,5 +85,8 @@ fn the_chat_is_told_the_chats_command() {
 #[test]
 fn no_project_says_how_to_make_one() {
     let text = render_overview(&[], NOW, Front::Cli);
-    assert!(text.contains("factory init"), "{text}");
+    assert!(
+        text.contains("factory new") && text.contains("factory add"),
+        "{text}"
+    );
 }
