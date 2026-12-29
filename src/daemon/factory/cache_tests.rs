@@ -169,6 +169,9 @@ fn emptying_follows_no_link_that_appears_meanwhile() {
         }
         stop.store(true, relaxed);
     });
-    assert_eq!(mode(), 0o500, "a directory outside the cache was changed");
+    let after = mode();
+    // Or the temporary directory cannot be removed.
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(after, 0o500, "a directory outside the cache was changed");
     assert!(other.join("kept").exists());
 }
