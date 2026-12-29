@@ -10,7 +10,8 @@ use crate::ai::filter::{mask_json_value, mask_sensitive};
 use crate::ai::types::ToolCall;
 use crate::ai::{Message, ToolResult};
 use crate::factory::ledger::OutcomeResult;
-use crate::factory::role_loop::{StepEnd, elided_text, message_bytes};
+use crate::factory::role_loop::{StepEnd, elided_text, is_outcome, message_bytes};
+use crate::factory::step_outcome::NOT_PUT_BACK;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
@@ -49,6 +50,10 @@ fn closing_call(messages: &[Message]) -> Option<ToolCall> {
 /// What the transcript says became of the step's work.
 fn outcome_text(outcome: &OutcomeResult) -> String {
     match outcome {
+        OutcomeResult::Park { detail, .. } if detail.starts_with(NOT_PUT_BACK) => {
+            format!("This step was not kept. {detail}")
+        }
+        OutcomeResult::Error { detail } => format!("This step was not kept. {detail}"),
         OutcomeResult::Park { detail, .. } => {
             format!("This step was not kept: its file changes are undone. {detail}")
         }
@@ -118,6 +123,29 @@ impl Transcript {
             messages,
         }
     }
+
+    /// Says of the step what `outcome`, the run's own record, says when a later
+    /// step starts. A person can have answered since the step ended: an approved
+    /// change has its own outcome by then, and one still `Proposed` was
+    /// rejected and is undone.
+    pub fn settle(&mut self, outcome: &OutcomeResult) {
+        if !self.closed {
+            return;
+        }
+        let text = match outcome {
+            OutcomeResult::Proposed { detail, .. } => {
+                format!("A person rejected this change, and it is undone: {detail}")
+            }
+            _ => outcome_text(outcome),
+        };
+        let results = self
+            .messages
+            .last_mut()
+            .and_then(|m| m.tool_results.as_mut());
+        if let Some(result) = results.and_then(|r| r.last_mut()) {
+            result.content = mask_sensitive(&text);
+        }
+    }
 }
 
 /// The messages a new step of `model` starts with, from the transcripts of the
@@ -142,10 +170,11 @@ pub fn carried(earlier: Vec<Transcript>, model: &str, cap: usize) -> Vec<Message
 }
 
 /// A message as a later step sees it: of no turn, and without long output.
+/// What became of a step is not output, and stays.
 fn shortened(mut m: Message) -> Message {
     m.turn = None;
     for r in m.tool_results.iter_mut().flatten() {
-        if r.content.len() > RESULT_CAP {
+        if r.content.len() > RESULT_CAP && !is_outcome(r) {
             r.content = elided_text(r.content.len());
         }
     }

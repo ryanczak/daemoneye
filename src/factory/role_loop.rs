@@ -9,7 +9,9 @@ use async_trait::async_trait;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::ai::retry_class::{FailureKind, provider_failure};
-use crate::ai::{AiClient, AiEvent, CallKind, Message, PendingCall, ToolResult, ToolSelection};
+use crate::ai::{
+    AiClient, AiEvent, CallKind, Message, PendingCall, RESULT_TOOL_NAMES, ToolResult, ToolSelection,
+};
 use crate::config::{Config, ModelEntry};
 use crate::cost::spend::{SpendLedger, SpendPath};
 use crate::cost::{CostAttribution, CostCall, emit_cost};
@@ -487,14 +489,20 @@ fn history_bytes(history: &[Message]) -> usize {
     history.iter().map(message_bytes).sum()
 }
 
+/// Whether `r` answers a role's result tool. It says what became of a step's
+/// work, so it is never cut.
+pub(crate) fn is_outcome(r: &ToolResult) -> bool {
+    RESULT_TOOL_NAMES.contains(&r.tool_name.as_str())
+}
+
 /// What stands in for a tool result of `bytes` bytes that was cut.
 pub(crate) fn elided_text(bytes: usize) -> String {
     format!("[elided: {bytes} bytes of earlier output; run the call again if you need it]")
 }
 
 /// Elide the oldest tool result while the history is over `cap`. The brief
-/// (message 0) and the last two messages are never touched, and an elided
-/// result is not elided again. When nothing more can be elided, the history
+/// (message 0), the last two messages and what became of an earlier step are
+/// never touched, and an elided result is not elided again. When nothing more can be elided, the history
 /// is left as it is.
 pub(crate) fn compact_history(history: &mut [Message], cap: usize) {
     while history_bytes(history) > cap {
@@ -509,7 +517,7 @@ pub(crate) fn compact_history(history: &mut [Message], cap: usize) {
             };
             let Some(r) = results
                 .iter_mut()
-                .find(|r| !r.content.starts_with("[elided:"))
+                .find(|r| !r.content.starts_with("[elided:") && !is_outcome(r))
             else {
                 continue;
             };

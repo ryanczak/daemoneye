@@ -32,7 +32,7 @@ use crate::factory::session::{SESSION_CAP, Transcript, carried};
 use crate::factory::state::{RunState, StepRef};
 use crate::factory::step_dir::{StepDir, StepRecord, read_undone, transcript_of, write_undone};
 use crate::factory::step_git::StepTree;
-use crate::factory::step_outcome::{blocked, proposed, step_outcome};
+use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 
@@ -409,7 +409,7 @@ pub(crate) fn cost_left(cap: Option<f64>, approvals: u32, spent: f64) -> Option<
 fn end_draft(place: &Place, start: &str, end: &StepEnd, repo_config: &RepoConfig) -> OutcomeResult {
     let dir = match open_dir(place) {
         Ok(dir) => dir,
-        Err(e) => return blocked(&e),
+        Err(e) => return blocked(&format!("{NOT_PUT_BACK}: {e}")),
     };
     let dropped = match commit_draft(place, &dir, start, end, repo_config) {
         Ok(outcome) => return outcome,
@@ -430,9 +430,7 @@ fn put_back(place: &Place, dir: &StepDir, start: &str, dropped: OutcomeResult) -
                 OutcomeResult::Park { detail, .. } => detail.as_str(),
                 _ => "the step was not kept",
             };
-            blocked(&format!(
-                "the worktree could not be put back: {e}\nThe step had ended: {why}"
-            ))
+            blocked(&format!("{NOT_PUT_BACK}: {e}\nThe step had ended: {why}"))
         }
     }
 }
@@ -486,10 +484,13 @@ fn earlier_session(state: &RunState, run_dir: &Path, model: &str) -> Vec<Message
         .architect_steps
         .iter()
         .filter_map(|step| {
-            transcript_of(run_dir, step).unwrap_or_else(|e| {
+            let read = transcript_of(run_dir, step).unwrap_or_else(|e| {
                 log::warn!("the architect goes on without step {step}: {e}");
                 None
-            })
+            });
+            let mut transcript = read?;
+            transcript.settle(state.outcomes.get(step)?);
+            Some(transcript)
         })
         .collect();
     carried(earlier, model, SESSION_CAP)

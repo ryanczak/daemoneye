@@ -40,6 +40,9 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
     }
 }
 
+/// How a park begins whose step left its changes in the worktree.
+pub const NOT_PUT_BACK: &str = "the worktree could not be put back";
+
 /// A park for a person, on something the driver itself ran into.
 pub fn blocked(detail: &str) -> OutcomeResult {
     park(ParkGate::Blocker, detail)

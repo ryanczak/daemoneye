@@ -19,11 +19,19 @@ fn user(text: &str) -> Message {
     message("user", text)
 }
 
-/// A reply with a call for each id; the call's name is `tool-<id>`.
+/// The tool the call `id` is of: `z` is the call that ends a step.
+fn tool(id: &str) -> String {
+    match id {
+        "z" => "submit_phase_doc".to_string(),
+        _ => format!("tool-{id}"),
+    }
+}
+
+/// A reply with a call for each id.
 fn reply(ids: &[&str], arguments: &str) -> Message {
     let call = |id: &&str| ToolCall {
         id: id.to_string(),
-        name: format!("tool-{id}"),
+        name: tool(id),
         arguments: arguments.to_string(),
         thought_signature: None,
     };
@@ -36,7 +44,7 @@ fn reply(ids: &[&str], arguments: &str) -> Message {
 fn result(id: &str, content: &str) -> Message {
     let result = ToolResult {
         tool_call_id: id.to_string(),
-        tool_name: format!("tool-{id}"),
+        tool_name: tool(id),
         content: content.to_string(),
     };
     Message {
@@ -131,7 +139,7 @@ fn a_finished_step_is_closed_with_its_outcome() {
         assert_eq!(joined.messages.len(), 3);
         assert_eq!(results_of(&joined.messages), [("a", "ran"), ("z", text)]);
         let results = joined.messages[2].tool_results.as_ref().expect("results");
-        assert_eq!(results[1].tool_name, "tool-z");
+        assert_eq!(results[1].tool_name, "submit_phase_doc");
     }
 }
 
@@ -238,4 +246,44 @@ fn a_transcript_reads_back() {
     assert_eq!(read.model, "m");
     assert!(!read.closed, "the step ended without a result");
     assert_eq!(read.messages[0].content, "the brief");
+}
+
+#[test]
+fn an_outcome_is_never_elided() {
+    let detail = "d".repeat(RESULT_CAP);
+    let park = OutcomeResult::Park {
+        gate: ParkGate::Blocker,
+        detail: detail.clone(),
+    };
+    let proposed = OutcomeResult::Proposed {
+        gate: ParkGate::ContractDoc,
+        detail: detail.clone(),
+        start: "abc".into(),
+        outcome: Box::new(drafted()),
+    };
+    for (outcome, begins) in [(park, "This step was not kept"), (proposed, "Committed.")] {
+        let step = finished(vec![user("the brief"), reply(&["z"], "{}")], &outcome);
+        let kept = carried(vec![step], "m", SESSION_CAP);
+        let results = results_of(&kept);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].1.starts_with(begins), "{}", results[0].1);
+        assert!(results[0].1.ends_with(&detail));
+    }
+}
+
+#[test]
+fn a_failed_step_is_not_called_accepted() {
+    let failed = OutcomeResult::Error {
+        detail: "it broke".into(),
+    };
+    let mut step = a_step("one", "ran");
+    step.settle(&failed);
+    let last = results_of(&step.messages).pop().expect("a result");
+    assert_eq!(last, ("z", "This step was not kept. it broke"));
+
+    // A step that no result closed is left as it is.
+    let messages = vec![user("the brief"), reply(&["a"], "{}"), result("a", "ran")];
+    let mut open = Transcript::new("m", &StepEnd::NoResult, messages, &failed);
+    open.settle(&failed);
+    assert_eq!(results_of(&open.messages), [("a", "ran")]);
 }

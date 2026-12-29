@@ -759,3 +759,39 @@ async fn the_reply_that_ends_a_step_is_kept() {
     assert_eq!(report.messages.len(), 2, "no empty message of results");
     assert_eq!(names(&report.messages[1]), ["submit_review"]);
 }
+
+#[test]
+fn a_compaction_keeps_earlier_outcomes() {
+    let text = |role: &str, content: &str| Message {
+        role: role.to_string(),
+        content: content.to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    };
+    let result = |tool: &str, content: &str| ToolResult {
+        tool_call_id: format!("call-{tool}"),
+        tool_name: tool.to_string(),
+        content: content.to_string(),
+    };
+    let outcome = "This step was not kept: its file changes are undone. blocked";
+    let mut history = vec![
+        text("user", "an earlier brief"),
+        results_message(&[
+            result("submit_phase_doc", outcome),
+            result("read_file", &"x".repeat(400)),
+        ]),
+        text("user", "the brief"),
+        results_message(&[result("read_file", &"y".repeat(400))]),
+        text("assistant", "on it"),
+        text("user", "go on"),
+    ];
+    compact_history(&mut history, 200);
+    let kept = |i: usize, n: usize| -> &str {
+        let results = history[i].tool_results.as_ref().unwrap();
+        &results[n].content
+    };
+    assert_eq!(kept(1, 0), outcome);
+    assert!(kept(1, 1).starts_with("[elided: 400 bytes"));
+    assert!(kept(3, 0).starts_with("[elided: 400 bytes"));
+}

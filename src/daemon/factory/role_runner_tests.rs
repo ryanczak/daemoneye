@@ -1218,3 +1218,73 @@ async fn a_lost_transcript_starts_from_the_docs() {
         assert_eq!(sent[2][0].content, brief);
     }
 }
+
+/// What a message says became of the first draft.
+fn first_outcome(messages: &[Message]) -> String {
+    let mut results = messages
+        .iter()
+        .flat_map(|m| m.tool_results.iter().flatten());
+    let first = results.find(|r| r.tool_name == "submit_phase_doc");
+    first.expect("the first draft's result").content.clone()
+}
+
+#[tokio::test]
+async fn a_rejected_change_is_not_called_committed() {
+    let (_guard, _home) = crate::test_home();
+    let more = format!("echo more >> {DOC}");
+    for approved in [false, true] {
+        let mut fx = fixture(vec![
+            vec![write_doc(DOC), command("mkdir src && echo x > src/x.rs")],
+            vec![submit_doc()],
+            vec![write_doc(DOC), command(&more)],
+            vec![submit_doc()],
+            vec![command(&more)],
+            vec![submit_doc()],
+        ]);
+        let first = fx.draft("p01-draft-1").await.result;
+        assert!(matches!(first, OutcomeResult::Proposed { .. }), "{first:?}");
+        fx.state.architect_steps.push("p01-draft-1".into());
+        if approved {
+            let kept = the_draft();
+            fx.state.outcomes.insert("p01-draft-1".into(), kept);
+        } else {
+            fx.state.outcomes.insert("p01-draft-1".into(), first);
+            fx.state.undo_to = Some(fx.base.clone());
+        }
+        let second = fx.draft("p01-draft-2").await.result;
+        assert_eq!(second, the_draft());
+        assert_eq!(fx.worktree.join("src/x.rs").exists(), approved);
+        fx.state.architect_steps.push("p01-draft-2".into());
+        fx.state.outcomes.insert("p01-draft-2".into(), second);
+        fx.state.undo_to = None;
+        assert_eq!(fx.draft("p01-draft-3").await.result, the_draft());
+
+        let sent = fx.script.sent.lock().expect("sent");
+        for call in [2, 4] {
+            let said = first_outcome(&sent[call]);
+            if approved {
+                assert_eq!(said, "Accepted.");
+            } else {
+                let begins = "A person rejected this change, and it is undone: ";
+                assert!(said.starts_with(begins), "{said}");
+                assert!(said.contains("src/x.rs"), "{said}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_step_that_is_not_put_back_does_not_say_undone() {
+    let (_guard, _home) = crate::test_home();
+    for (cmd, put_back) in [
+        ("git init -q docs/inner", false),
+        ("git checkout -q -b mine", true),
+    ] {
+        let fx = fixture(vec![vec![write_doc(DOC), command(cmd)], vec![submit_doc()]]);
+        blocker_of(&fx.draft("p01-draft-1").await);
+        let kept = fx.step_dir("p01-draft-1").join("transcript.json");
+        let kept = std::fs::read_to_string(kept).expect("the transcript");
+        assert_eq!(kept.contains("its file changes are undone"), put_back);
+        assert_eq!(kept.contains("could not be put back"), !put_back);
+    }
+}
