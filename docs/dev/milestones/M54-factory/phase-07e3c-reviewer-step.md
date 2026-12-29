@@ -1,7 +1,7 @@
 # Phase 07e3c: the reviewer's step, and the runner in the daemon
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-07e3c-1 to bug-07e3c-6)
+**Status:** review
 **Depends on:** 07e3b
 **Estimated diff:** ~900 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -20,7 +20,7 @@ As for a draft, any failure parks on `Blocker` before the model is called.
 
 1. The repo config from the person's repository, and the agent of `config.factory.roles.reviewer` with its exact model, as in 07e3b.
 2. From the record: `current_draft` (the phase doc) and `last_gates`. Without either there is nothing to review.
-3. The diff's base: the commit in `start.json` of the phase's first dispatch step, `p<NN>-dispatch-1`. 08a must write it. So a second round shows the whole phase, not only the last fix.
+3. The diff's base: the commit in `start.json` of the phase's first dispatch step that has one. 08a must write it. A dispatch that parked before it began has none and is passed over; one that cannot be read parks. So a second round shows the whole phase, not only the last fix. The brief names the base.
 4. `begin` on the run worktree gives the commit under review.
 5. The brief: the phase doc, the commit, the diff and the gate results. The doc and the diff are masked, and the gates' summary already is. No transcript.
    - The diff comes from the driver's own git directory. No attribute, diff program or setting that a role wrote can hide a change in it.
@@ -34,6 +34,7 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 ### Ending it
 
 - The run worktree is put back at the commit, whatever the end was. The reviewer has no business there.
+- A commit counts as a change also when no file differs, and so does a moved branch or `HEAD`.
 - **`Reviewed`, and the reviewer changed something** (a tracked file or a commit in its checkout, or anything in the run worktree): a `Blocker` park naming it. The review is not kept.
 - **`Reviewed`:** the driver appends `review_log_entry`, masked, to the phase doc in the run worktree and commits it as `docs: review phase <id>: approved` or `bounced`. The outcome carries that commit. When it cannot be written, the step parks on `Blocker` with the verdict and the reason, and the worktree is restored.
 - **Any other end** is `step_outcome`'s, with nothing committed.
@@ -45,7 +46,7 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 
 ### The driver's other git calls
 
-`src/factory/workspace.rs` and `src/factory/gates.rs` run git with the daemon's whole environment and with the repository's hooks, which a role can write. Both go through `git_cmd` from now on: no hook runs, and no secret of the daemon's is in the environment. The gates and the review make their checkout with one function. `diffcheck::changed_paths`, which nothing uses, is removed.
+`src/factory/workspace.rs` and `src/factory/gates.rs` run git with the daemon's whole environment and with the repository's hooks, which a role can write. Both go through `git_cmd` from now on: no hook runs, and no secret of the daemon's is in the environment. The gates and the review make their checkout with one function, and remove it with one: also when a killed git left it locked, and without a prune, which would forget a person's own worktrees that are away. `diffcheck::changed_paths`, which nothing uses, is removed.
 
 ### The daemon
 
@@ -89,12 +90,12 @@ As for a draft, with the reviewer's tools, the checkout as the root and no docs 
 - [x] `git diff a85e18ae -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt Cargo.toml` prints nothing.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e3c-reviewer-step.md` prints 1.
 - [x] All four gates pass.
-- [ ] bug-07e3c-1: `grep -cE 'fn a_review_finds_the_first_dispatch_that_started\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3c-2: `grep -rn 'env::vars()' src --include=*.rs | wc -l` prints 0 (2 at the bounce), and `an_odd_environment_does_not_stop_the_runner` passes.
-- [ ] bug-07e3c-3: `grep -cE 'fn a_locked_checkout_is_removed\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3c-4: `grep -cE 'fn removing_a_checkout_leaves_other_worktrees\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
-- [ ] bug-07e3c-5: `grep -cE 'fn a_reviewer_that_moves_a_commit_is_parked\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. Or § Ending it names files only, with the reason.
-- [ ] bug-07e3c-6: `a_review_without_a_verdict_leaves_nothing` fails with the mutation of the bug doc, and the Update Log pastes that run.
+- [x] bug-07e3c-1: `grep -cE 'fn a_review_finds_the_first_dispatch_that_started\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3c-2: `grep -rn 'env::vars()' src --include=*.rs | wc -l` prints 0 (2 at the bounce), and `an_odd_environment_does_not_stop_the_runner` passes.
+- [x] bug-07e3c-3: `grep -cE 'fn a_locked_checkout_is_removed\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3c-4: `grep -cE 'fn removing_a_checkout_leaves_other_worktrees\b' src/factory/workspace_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [x] bug-07e3c-5: `grep -cE 'fn a_reviewer_that_moves_a_commit_is_parked\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes. Or § Ending it names files only, with the reason.
+- [x] bug-07e3c-6: `a_review_without_a_verdict_leaves_nothing` fails with the mutation of the bug doc, and the Update Log pastes that run.
 - [ ] All four gates pass again after the fixes.
 
 ## Out of scope
@@ -153,4 +154,62 @@ removed.
 
 ```
 test result: ok. 5420 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 354.66s
+```
+
+### Update — 2026-12-28 (the six bugs fixed)
+
+Fixed by the architect in `58551abe`.
+
+1. `phase_base` takes the first dispatch of the phase that kept a start.
+2. `text_env` leaves out a variable that is not UTF-8. The gates' runner had the same call.
+3. `remove_checkout` forces git to forget the entry also when it is locked.
+4. No `git worktree prune` is left. `remove_worktree` removes the one entry.
+5. `StepTree::stands_at` compares the branch, the commit's id and the files, for the run's worktree and for the checkout.
+6. `a_review_without_a_verdict_leaves_nothing` also changes the run's worktree.
+
+From the notes: the brief now names the diff's base. `src/factory/step_git/look.rs` is new and holds what only reads a worktree.
+
+**Mutations**, each run with `cargo test --lib factory::` (246 tests):
+
+```
+1 the base only from the first dispatch
+thread 'daemon::factory::role_runner::tests::a_review_finds_the_first_dispatch_that_started' (3607917) panicked at src/daemon/factory/role_runner_tests.rs:1113:5:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 41.19s
+
+3 a locked entry not forced
+thread 'factory::workspace::tests::a_locked_checkout_is_removed' (3662288) panicked at src/factory/workspace_tests.rs:195:43:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 42.55s
+
+3b the entry left when the directory is gone
+thread 'daemon::factory::role_runner::tests::a_review_that_was_cut_off_runs_again' (3665664) panicked at src/daemon/factory/role_runner_tests.rs:1097:5:
+thread 'daemon::factory::role_runner::tests::a_review_without_a_verdict_leaves_nothing' (3665665) panicked at src/daemon/factory/role_runner_tests.rs:867:9:
+test result: FAILED. 244 passed; 2 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 41.10s
+
+4 a prune after a removal
+thread 'factory::workspace::tests::removing_a_checkout_leaves_other_worktrees' (3720155) panicked at src/factory/workspace_tests.rs:231:5:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 42.38s
+
+5 the commit of the worktree not compared
+thread 'daemon::factory::role_runner::tests::a_reviewer_that_moves_a_commit_is_parked' (3723840) panicked at src/daemon/factory/role_runner_tests.rs:317:18:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 38.78s
+
+5b the run worktree not looked at
+thread 'daemon::factory::role_runner::tests::a_reviewer_that_moves_a_commit_is_parked' (3751780) panicked at src/daemon/factory/role_runner_tests.rs:317:18:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 41.64s
+
+5c the checkout's commit not looked at
+thread 'daemon::factory::role_runner::tests::a_reviewer_that_moves_a_commit_is_parked' (3780524) panicked at src/daemon/factory/role_runner_tests.rs:317:18:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 39.32s
+
+6 the run worktree put back only after a finished review
+thread 'daemon::factory::role_runner::tests::a_review_without_a_verdict_leaves_nothing' (3808427) panicked at src/daemon/factory/role_runner_tests.rs:859:9:
+test result: FAILED. 245 passed; 1 failed; 0 ignored; 0 measured; 5189 filtered out; finished in 42.13s
+```
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0.
+`cargo test` exits 0:
+
+```
+test result: ok. 5425 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 360.64s
 ```

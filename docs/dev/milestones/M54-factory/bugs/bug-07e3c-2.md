@@ -1,7 +1,7 @@
 # Bug 2 on phase-07e3c: the daemon panics at start when its environment holds a value that is not UTF-8
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -28,5 +28,5 @@ The daemon starts. A variable that is not UTF-8 is left out of what a step's com
 
 ## Definition of done
 
-- [ ] `grep -rn 'env::vars()' src --include=*.rs | wc -l` prints 0 (2 at the bounce).
-- [ ] `an_odd_environment_does_not_stop_the_runner` passes. It gives the function that reads the environment a value that is not UTF-8, without changing the environment of the test process, which other tests share.
+- [x] `grep -rn 'env::vars()' src --include=*.rs | wc -l` prints 0 (2 at the bounce).
+- [x] `an_odd_environment_does_not_stop_the_runner` passes. It gives the function that reads the environment a value that is not UTF-8, without changing the environment of the test process, which other tests share.

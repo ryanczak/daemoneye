@@ -1,7 +1,7 @@
 # Bug 4 on phase-07e3c: a review makes git forget the person's worktree on a disk that is not mounted
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -22,5 +22,5 @@ The driver removes the entry of its own checkout and no other.
 
 ## Definition of done
 
-- [ ] `removing_a_checkout_leaves_other_worktrees` in `src/factory/workspace_tests.rs` passes: a second worktree whose directory is away keeps its entry through `add_checkout` and `remove_checkout`. It fails on `99c3d250`.
-- [ ] A checkout whose directory is already gone is still forgotten, so a later one can be made at its path.
+- [x] `removing_a_checkout_leaves_other_worktrees` in `src/factory/workspace_tests.rs` passes: a second worktree whose directory is away keeps its entry through `add_checkout` and `remove_checkout`. It fails on `99c3d250`.
+- [x] A checkout whose directory is already gone is still forgotten, so a later one can be made at its path.

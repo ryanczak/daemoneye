@@ -1,7 +1,7 @@
 # Bug 3 on phase-07e3c: a crash while the checkout is being made blocks the rerun of the review
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -34,5 +34,5 @@ The fallback takes "the directory is gone" for "git has forgotten it".
 
 ## Definition of done
 
-- [ ] `a_locked_checkout_is_removed` in `src/factory/workspace_tests.rs` passes: with a locked worktree at the path, once with its directory and once without, `remove_checkout` succeeds, `git worktree list` no longer names it, and `add_checkout` works at the same path. It fails on `99c3d250`.
-- [ ] A worktree of the person's own that is locked stays.
+- [x] `a_locked_checkout_is_removed` in `src/factory/workspace_tests.rs` passes: with a locked worktree at the path, once with its directory and once without, `remove_checkout` succeeds, `git worktree list` no longer names it, and `add_checkout` works at the same path. It fails on `99c3d250`.
+- [x] A worktree of the person's own that is locked stays.

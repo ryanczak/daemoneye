@@ -1,7 +1,7 @@
 # Bug 6 on phase-07e3c: no test holds that the run worktree is put back after a review without a verdict
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -24,4 +24,4 @@ The code is right today. `a_review_without_a_verdict_leaves_nothing` misses it b
 
 ## Definition of done
 
-- [ ] `a_review_without_a_verdict_leaves_nothing` also changes a file of the run worktree, and fails with the change above. The Update Log pastes that run.
+- [x] `a_review_without_a_verdict_leaves_nothing` also changes a file of the run worktree, and fails with the change above. The Update Log pastes that run.

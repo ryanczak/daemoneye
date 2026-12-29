@@ -1,7 +1,7 @@
 # Bug 1 on phase-07e3c: a phase whose first dispatch did not start can never be reviewed
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -38,6 +38,6 @@ The phase doc names `p<NN>-dispatch-1` and says 08a must write its start. A step
 
 ## Definition of done
 
-- [ ] `a_review_finds_the_first_dispatch_that_started` in `src/daemon/factory/role_runner_tests.rs` passes: with a start only in `p01-dispatch-2`, the review runs and its diff begins there. It fails on `99c3d250`.
-- [ ] `a_review_sees_the_whole_diff_and_no_secret` still passes.
-- [ ] § Setting up a review, item 3, says which dispatch is meant.
+- [x] `a_review_finds_the_first_dispatch_that_started` in `src/daemon/factory/role_runner_tests.rs` passes: with a start only in `p01-dispatch-2`, the review runs and its diff begins there. It fails on `99c3d250`.
+- [x] `a_review_sees_the_whole_diff_and_no_secret` still passes.
+- [x] § Setting up a review, item 3, says which dispatch is meant.

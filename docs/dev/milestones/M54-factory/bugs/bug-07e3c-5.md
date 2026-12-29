@@ -1,7 +1,7 @@
 # Bug 5 on phase-07e3c: a commit of the reviewer that changes no file is not noticed
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (58551abe, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -28,4 +28,4 @@ A commit is compared by its tree and never by its id.
 
 ## Definition of done
 
-- [ ] `a_reviewer_that_moves_a_commit_is_parked` in `src/daemon/factory/role_runner_tests.rs` passes for the first four cases above, and it fails on `99c3d250`; or § Ending it is changed to name files only, with the reason.
+- [x] `a_reviewer_that_moves_a_commit_is_parked` in `src/daemon/factory/role_runner_tests.rs` passes for the first four cases above, and it fails on `99c3d250`; or § Ending it is changed to name files only, with the reason.
