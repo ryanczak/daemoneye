@@ -439,7 +439,7 @@ pub static TABLE: [Row; 24] = [
         aliases: &[],
         args: "[action] [args]",
         group: Group::Runs,
-        summary: "factory: status, answer a park, stop, start, check",
+        summary: "factory: status, answer, stop, start, check",
         see: Some("/runs"),
         forms: &[
             ("/factory [run]", "the factory runs, or one run's summary"),
