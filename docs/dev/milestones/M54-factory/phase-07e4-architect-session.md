@@ -1,7 +1,7 @@
 # Phase 07e4: the architect's session
 
 **Milestone:** M54 — Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-07e4-1 to bug-07e4-3)
 **Depends on:** 07e3c
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -113,6 +113,10 @@ The tests, by name:
   4. the arguments are not masked.
 - [x] `grep -c '^### Update .*(end-to-end verification)' docs/dev/milestones/M54-factory/phase-07e4-architect-session.md` prints 1. That entry holds the mutations and the `test result:` line of the full `cargo test`.
 - [x] The four gates pass: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`. The full test run takes about 7 minutes: give it `timeout_secs` 1200 and run it once.
+- [ ] bug-07e4-1: `grep -rhoE 'fn (an_outcome_is_never_elided|a_compaction_keeps_earlier_outcomes)\b' src/factory | sort -u | wc -l` prints 2 (0 at the bounce), and both pass.
+- [ ] bug-07e4-2: `grep -cE 'fn a_rejected_change_is_not_called_committed\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] bug-07e4-3: `grep -cE 'fn a_step_that_is_not_put_back_does_not_say_undone\b' src/daemon/factory/role_runner_tests.rs` prints 1 (0 at the bounce), and it passes.
+- [ ] All four gates pass again after the fixes. A fix may change `src/daemon/factory/role_runner.rs`, so the third criterion above no longer applies to that file.
 
 ## Out of scope
 
