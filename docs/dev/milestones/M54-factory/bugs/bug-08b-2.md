@@ -1,7 +1,7 @@
 # Bug 2 on phase-08b: no test holds the protected paths of a takeover's edits, or the masking of the phase doc and the entries
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (c97c6f8c, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -22,6 +22,6 @@ The code is right in all three places, but each rule can be taken out and every 
 
 ## Definition of done
 
-- [ ] `a_takeover_cannot_edit_a_protected_path` in `src/daemon/factory/role_runner/escalate_tests.rs` passes, and fails with the first mutation.
-- [ ] `a_secret_stays_out_of_the_brief_and_the_entry` in the same file passes, covers an escalation's entry and a takeover's, and fails with the second and with the third mutation.
-- [ ] The Update Log pastes the three red runs.
+- [x] `a_takeover_cannot_edit_a_protected_path` in `src/daemon/factory/role_runner/escalate_tests.rs` passes, and fails with the first mutation.
+- [x] `a_secret_stays_out_of_the_brief_and_the_entry` in the same file passes, covers an escalation's entry and a takeover's, and fails with the second and with the third mutation.
+- [x] The Update Log pastes the three red runs.

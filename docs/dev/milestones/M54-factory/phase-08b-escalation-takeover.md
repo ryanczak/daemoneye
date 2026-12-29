@@ -1,7 +1,7 @@
 # Phase 08b: Escalation and takeover
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-08b-1, bug-08b-2)
+**Status:** review
 **Depends on:** phase-08a
 **Written by:** the architect, directly (PE, 2026-12-28)
 
@@ -75,12 +75,12 @@ When a phase comes back, the architect decides what to do with it: refine the ph
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Every test of the Spec exists and passes, and each fails when its rule is taken out.
+- [x] Every test of the Spec exists and passes, and each fails when its rule is taken out.
 - [x] No step of a run is answered by `UnavailableRunner` any more.
 - [x] No test reads or writes the real home, and none starts a real model call.
-- [ ] bug-08b-1 and bug-08b-2: `grep -hoE 'fn (a_new_failure_after_a_takeover_is_told|a_takeover_cannot_edit_a_protected_path|a_secret_stays_out_of_the_brief_and_the_entry)\b' src/daemon/factory/role_runner/escalate_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass.
-- [ ] bug-08b-2: the Update Log pastes the red run of each of its three mutations.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-08b-1 and bug-08b-2: `grep -hoE 'fn (a_new_failure_after_a_takeover_is_told|a_takeover_cannot_edit_a_protected_path|a_secret_stays_out_of_the_brief_and_the_entry)\b' src/daemon/factory/role_runner/escalate_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass.
+- [x] bug-08b-2: the Update Log pastes the red run of each of its three mutations.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -141,3 +141,45 @@ No file under the real `~/.daemoneye` was written.
   5. The agent's prompt says `blocked` for a new dependency; the takeover's section allows a manifest change that waits for a person. The driver accepts both.
   6. A run that rexyMCP cancelled by itself has the status `cancelled` and no `stopped_by_driver`, so the brief does not say why it ended.
 - **Calibration:** a rule that asks "since the newest X" wants a test in which X happens twice.
+
+### Update — 2026-12-29 (bug-08b-1 and bug-08b-2 fixed, written by the architect)
+
+**Commit:** c97c6f8c.
+
+**bug-08b-1:** The state now keeps the order in which the steps ended (`finished_steps`). A takeover hides the executor's words only when it was finished after that dispatch (`taken_over_since`). `last_gates` gives nothing when an executor's run or a takeover ended after the gates. The executor's guidance had the same fault: after a failed run it quoted the gates of the attempt before. The same change puts that right, and the test looks at both.
+
+**bug-08b-2:** The two tests are there. Of the notes, 1 (the cut has a test), 4 (both briefs list the gate commands) and 5 (the prompts agree on a new dependency) are done.
+
+**Changed fixtures:** two tests that build a state by hand (`role_runner_tests.rs`, `dispatch_tests.rs`) also say that the gates ended, and `an_escalation_is_told_what_happened` says so of the takeover.
+
+**Red runs,** each with one rule taken out of c97c6f8c. For bug-08b-1, with the old check (any takeover of the phase), then with the old gates kept:
+
+```
+test daemon::factory::role_runner::tests::escalation::a_new_failure_after_a_takeover_is_told ... FAILED
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 5495 filtered out; finished in 33.88s
+
+test factory::run_facts::tests::gates_from_before_the_newest_work_say_nothing_of_it ... FAILED
+test daemon::factory::role_runner::tests::escalation::a_new_failure_after_a_takeover_is_told ... FAILED
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 5501 filtered out; finished in 4.60s
+```
+
+For bug-08b-2: the protected paths of the edit scope, the masking of the phase doc, the masking of the entry:
+
+```
+test daemon::factory::role_runner::tests::escalation::a_takeover_cannot_edit_a_protected_path ... FAILED
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 5495 filtered out; finished in 33.78s
+
+test daemon::factory::role_runner::tests::escalation::a_secret_stays_out_of_the_brief_and_the_entry ... FAILED
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 5495 filtered out; finished in 33.85s
+
+test daemon::factory::role_runner::tests::escalation::a_secret_stays_out_of_the_brief_and_the_entry ... FAILED
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 5495 filtered out; finished in 33.73s
+```
+
+**Gates:** format, build and lint exit 0. Test:
+
+```
+test result: ok. 5496 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 503.32s
+```
+
+No file under the real `~/.daemoneye` was written.

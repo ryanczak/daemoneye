@@ -1,7 +1,7 @@
 # Bug 1 on phase-08b: after a takeover, the architect is never told again why the executor failed
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (c97c6f8c, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -40,5 +40,5 @@ The check asks whether a takeover was ever finished in the phase, not whether on
 
 ## Definition of done
 
-- [ ] `a_new_failure_after_a_takeover_is_told` in `src/daemon/factory/role_runner/escalate_tests.rs` passes. It goes through the steps above and finds the second briefing in the brief of `p01-escalate-3`. It fails on `609ac6dd`.
-- [ ] `an_escalation_is_told_what_happened` still passes.
+- [x] `a_new_failure_after_a_takeover_is_told` in `src/daemon/factory/role_runner/escalate_tests.rs` passes. It goes through the steps above and finds the second briefing in the brief of `p01-escalate-3`. It fails on `609ac6dd`.
+- [x] `an_escalation_is_told_what_happened` still passes.

@@ -194,7 +194,7 @@
 | 07e3c | reviewer step ([phase-07e3c-reviewer-step.md](phase-07e3c-reviewer-step.md)): the fresh checkout, the diff since the phase's first dispatch, the review entry in the phase doc and its commit; the role runner installed in the daemon | done |
 | 07e4 | architect session ([phase-07e4-architect-session.md](phase-07e4-architect-session.md)): one conversation kept across a milestone's drafts, reviews and escalations, surviving a restart, with the docs alone as the fallback | done |
 | 08a | executor step ([phase-08a-executor-step.md](phase-08a-executor-step.md)): the dispatch step over rexyMCP on the host (its config, status polling, the cost cap, the result mapping, one commit for its work) and the gates' step | done |
-| 08b | escalation and takeover ([phase-08b-escalation-takeover.md](phase-08b-escalation-takeover.md)): the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | in-progress |
+| 08b | escalation and takeover ([phase-08b-escalation-takeover.md](phase-08b-escalation-takeover.md)): the architect's choice after a bounce or a failed run (refine and send back, take over, or park), the takeover step with code-editing tools, its prompt and its diff rule | review |
 | 09 | keys: the pre-run probes, `factory check`, the doctor row | todo |
 | 10a | projects: the project registry, project names in the factory commands, the current step and its start time in the run summary, the grouped overview in `/factory` and `factory status` | todo |
 | 10b | project setup: `factory new` and `factory add`, seeding the missing workflow docs, starting a run from a goal (the architect drafts the milestone README, then the scope park) | todo |
