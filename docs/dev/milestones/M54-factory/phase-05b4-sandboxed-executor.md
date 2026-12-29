@@ -1,7 +1,7 @@
 # Phase 05b4: The executor in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-05b4-1 to 4)
+**Status:** review
 **Depends on:** phase-05b3
 **Estimated diff:** ~1100 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -26,7 +26,7 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 3. **The model.** The profile's network gets one more rule, for the host and port of the executor's `base_url`. A model on this host's loopback is reached under the sandbox's name for the host. A profile with `network = "none"` parks for a person.
 4. **Out.** After the run its processes are ended. The files of the checkout, without what git ignores and without rexyMCP's log, come out as one commit in a bundle. Its own commits, index and branch do not count.
 5. **Nothing that comes out is trusted.** Only plain files are taken. Git checks each object, and a git repository inside the work is refused. The files go into the run's worktree, and from there the step ends as on the host: one commit, the diff checks, the log kept in the step's directory.
-6. **Work that does not come out** is an infra park, which tries again by itself. Work that cannot be kept is undone and parks for a person, as on the host.
+6. **Work that does not come out** since its sandbox is gone or does not answer is an infra park, which tries again by itself. Work that git or the size limit refuses, or that cannot be kept, parks for a person, as on the host.
 7. **One sandbox for the run**, from phase to phase, removed when the drive ends (decision 14). It counts against `[factory.sandboxes] local` and the memory budget.
 8. **An executor's sandbox that no step works in gives way** to a step that would otherwise wait: the run's own first, then another run's. Without this a run whose machine has room for one sandbox would wait for itself for ever. Nothing is lost: its work is on the branch and its builds are in its cache.
 9. **Its build cache** is its own (`…/executor`), apart from the one of the checks, so it cannot prepare a build result that the checks then use.
@@ -51,9 +51,9 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 - [x] The live check passes: the installed `rexymcp` runs a phase twice in one real sandbox against a scripted model (`the_real_rexymcp_runs_a_phase_in_a_sandbox`), and the host's still passes.
 - [x] Mutations, each red: an executor that rests does not give way; one that is busy does; the pack does not end what still runs; a link that comes out is taken; the git objects are not checked; a repository in the work is not refused; the executor gets the cache of the checks; the model's rule is left out.
 - [x] No test calls the real `sbx` unless `DAEMONEYE_SBX_LIVE=1` is set.
-- [ ] bug-05b4-1 to 4: `grep -rhoE 'fn (a_link_in_the_work_leads_no_write_outside|a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing|work_that_git_cannot_add_waits_for_a_person|its_own_executor_gives_way_before_anothers|a_sandboxed_executor_is_held_to_its_limits)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
-- [ ] The Update Log pastes the red run that each bug file asks for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-05b4-1 to 4: `grep -rhoE 'fn (a_link_in_the_work_leads_no_write_outside|a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing|work_that_git_cannot_add_waits_for_a_person|its_own_executor_gives_way_before_anothers|a_sandboxed_executor_is_held_to_its_limits)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
+- [x] The Update Log pastes the red run that each bug file asks for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -101,3 +101,69 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
   5. `/tmp/<tag>.*` stays in the sandbox after each pack, and `executor.log` in the step's directory after a take that fails.
   6. The log of this phase gives its red runs and the live run as prose, where `STANDARDS.md` § 1 asks for captured output.
 - **Calibration:** none
+
+### Update — 2026-12-29 (architect, bugs 1 to 4)
+
+- **Bug 1:** the log goes into the step's directory by itself, before the work is in the worktree. After that nothing is written through a path of the worktree, and a `.rexymcp` that a bundle has is removed, not followed.
+- **Bug 2:** a place whose sandbox is being removed is marked, and is taken until that is done. Its run waits for it (`release` too), so nobody removes a place that is not theirs. Also `a_release_waits_for_a_sandbox_that_gives_way`.
+- **Bug 3:** the pack ends with an exit code of its own when the work is the cause. Measured on sbx v0.57.0: `sbx exec` gives a command's 0, 3 and 124 back as they are, and 125 for a sandbox that is gone. A checkout that the executor removed is now a person's too. `work_that_does_not_come_out_is_an_infra_park` therefore removes the whole sandbox.
+- **Bug 4:** the two tests, which also hold the cost cap in a sandbox.
+- From the review's notes: `localhost.` and `::ffff:127.0.0.1` are this host; a kept sandbox is replaced when its profile changed in any way (`a_changed_profile_is_another_sandbox`); the pack's files are removed from the sandbox; `executor.log` no longer stays behind.
+
+The red runs on the code of `189ede5e`:
+
+```
+---- daemon::factory::pool::tests::a_release_waits_for_a_sandbox_that_gives_way stdout ----
+
+thread 'daemon::factory::pool::tests::a_release_waits_for_a_sandbox_that_gives_way' (1917270) panicked at src/daemon/factory/pool_tests.rs:683:9:
+assertion failed: !fx.fake.sandboxes().contains(&old.name().to_string())
+
+---- daemon::factory::pool::tests::a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing stdout ----
+
+thread 'daemon::factory::pool::tests::a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing' (1917271) panicked at src/daemon/factory/pool_tests.rs:655:13:
+assertion failed: !fx.fake.sandboxes().contains(&old.name().to_string())
+
+---- daemon::factory::role_runner::tests::executor::a_link_in_the_work_leads_no_write_outside stdout ----
+
+thread 'daemon::factory::role_runner::tests::executor::a_link_in_the_work_leads_no_write_outside' (1917481) panicked at src/daemon/factory/role_runner/dispatch_tests.rs:1233:5:
+written outside through [".rexymcp/sessions/session.jsonl", ".rexymcp/sessions", ".rexymcp"]
+
+---- daemon::factory::role_runner::tests::executor::work_that_git_cannot_add_waits_for_a_person stdout ----
+
+thread 'daemon::factory::role_runner::tests::executor::work_that_git_cannot_add_waits_for_a_person' (1917521) panicked at src/daemon/factory/role_runner/dispatch_tests.rs:1272:5:
+[
+    "inner/: Park { gate: Infra, detail: \"the executor's work did not come out of its sandbox: error: 'inner/' does not have a commit checked out\\nerror: unable to index file 'inner/'\\nfatal: adding files failed\" }",
+    "closed: Park { gate: Infra, detail: \"the executor's work did not come out of its sandbox: error: open(\\\"closed\\\"): Permission denied\\nerror: unable to index file 'closed'\\nfatal: adding files failed\" }",
+    "too large: Park { gate: Infra, detail: \"the executor's work did not come out of its sandbox: the work is too large to bring back\" }",
+]
+```
+
+`its_own_executor_gives_way_before_anothers` and `a_sandboxed_executor_is_held_to_its_limits` pass there, since those two rules had no test but were kept. With the changes of the bug file:
+
+```
+own always false:
+test daemon::factory::pool::tests::its_own_executor_gives_way_before_anothers ... FAILED
+test result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 5575 filtered out
+size of the log always 0:
+test daemon::factory::role_runner::tests::executor::a_sandboxed_executor_is_held_to_its_limits ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5598 filtered out
+token totals not read:
+test daemon::factory::role_runner::tests::executor::a_sandboxed_executor_is_held_to_its_limits ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5598 filtered out
+```
+
+**Known limits** beside those above: a process in the sandbox that clears its environment outlives the pack; the size limit counts packed bytes; when git refuses the work, no patch of it is kept, and it stays in the sandbox only until the next dispatch.
+
+**Verification** at `776678b9`: `cargo fmt --all --check`, `cargo build` and clippy are clean; `cargo test --no-fail-fast` exits 0:
+
+```
+test result: ok. 5587 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 571.92s
+```
+
+### Update — 2026-12-29 (end-to-end verification, again)
+
+```
+$ DAEMONEYE_SBX_LIVE=1 cargo test --lib -- --ignored --nocapture --test-threads=1 the_real_rexymcp_runs_a_phase
+both dispatches in 48.48427512s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5597 filtered out; finished in 50.44s
+```
