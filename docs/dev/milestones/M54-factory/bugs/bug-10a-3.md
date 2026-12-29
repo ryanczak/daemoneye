@@ -1,7 +1,7 @@
 # Bug 3 on phase-10a: four of the phase's rules have no test
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (f7bc1557, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -25,8 +25,8 @@ A rule of the phase doc has a test that fails without it (`STANDARDS.md` § 3 an
 
 ## Definition of done
 
-- [ ] `factory_init_registers_the_project` in `tests/factory_cli.rs` passes: the real binary with a temporary home registers the repository under `--name`, and under its directory's name without it; a refused name writes neither `factory.toml` nor the registry. It fails with change 1.
-- [ ] `a_name_reaches_only_its_own_projects_run` passes: with an older unfinished run of another project, an answer and a stop by name reach the named project's run, and the other's ledger does not change. It fails with change 2.
-- [ ] `the_time_shown_is_the_newest_steps` passes: after a second step begins, the time is the second's. It fails with change 3.
-- [ ] `a_projects_name_wins_over_a_directory` passes: with a directory of the project's name in the current directory, the name stays a name and `./name` is the path. It fails with change 4.
-- [ ] The four red runs are in the Update Log.
+- [x] `factory_init_registers_the_project` in `tests/factory_cli.rs` passes: the real binary with a temporary home registers the repository under `--name`, and under its directory's name without it; a refused name writes neither `factory.toml` nor the registry. It fails with change 1.
+- [x] `a_name_reaches_only_its_own_projects_run` passes: with an older unfinished run of another project, an answer and a stop by name reach the named project's run, and the other's ledger does not change. It fails with change 2.
+- [x] `the_time_shown_is_the_newest_steps` passes: after a second step begins, the time is the second's. It fails with change 3.
+- [x] `a_projects_name_wins_over_a_directory` passes: with a directory of the project's name in the current directory, the name stays a name and `./name` is the path. It fails with change 4.
+- [x] The four red runs are in the Update Log.

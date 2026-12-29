@@ -1,7 +1,7 @@
 # Bug 1 on phase-10a: a milestone word starts a run on a milestone it does not name
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (f7bc1557, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -30,4 +30,4 @@ The match is a prefix match (`starts_with("{word}-")`), where the rule compares 
 
 ## Definition of done
 
-- [ ] `a_milestones_number_ends_at_the_first_dash` in `src/daemon/factory/mod_tests.rs` passes: with `M2-chat-old` as the only match, `M2-chat` is refused and leaves no run, and `M2` starts on `M2-chat-old`. It fails on the code of `5588ff96`, and the red run is in the Update Log.
+- [x] `a_milestones_number_ends_at_the_first_dash` in `src/daemon/factory/mod_tests.rs` passes: with `M2-chat-old` as the only match, `M2-chat` is refused and leaves no run, and `M2` starts on `M2-chat-old`. It fails on the code of `5588ff96`, and the red run is in the Update Log.

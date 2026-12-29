@@ -1,7 +1,7 @@
 # Bug 2 on phase-10a: a refusal prints a repository's directory names raw to the terminal
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (f7bc1557, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -27,4 +27,4 @@ Before this phase a refusal of a start had the person's own words and paths in i
 
 ## Definition of done
 
-- [ ] `a_refusal_shows_no_control_characters` passes: a refusal that names a milestone directory with an ESC in its name has no control character in what is printed. It goes through the function that production prints with, or through the daemon's answer if the escape is put there; both the command line and the chat are covered by where the escape stands. It fails on the code of `5588ff96`, and the red run is in the Update Log.
+- [x] `a_refusal_shows_no_control_characters` passes: a refusal that names a milestone directory with an ESC in its name has no control character in what is printed. It goes through the function that production prints with, or through the daemon's answer if the escape is put there; both the command line and the chat are covered by where the escape stands. It fails on the code of `5588ff96`, and the red run is in the Update Log.

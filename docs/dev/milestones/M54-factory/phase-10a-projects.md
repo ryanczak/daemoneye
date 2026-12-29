@@ -1,7 +1,7 @@
 # Phase 10a: Projects
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10a-1 to 3)
+**Status:** review
 **Depends on:** phase-09
 **Estimated diff:** ~1000 lines, half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -48,11 +48,11 @@ A person works with a project by its name, and one view shows every project by w
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Each behaviour above has a test that fails without it (not yet: bug-10a-3).
+- [x] Each behaviour above has a test that fails without it.
 - [x] End to end with the built binary, a temporary home and a provider double: init, start by name, overview, answer by name.
-- [ ] bug-10a-1 to 3: `grep -rhoE 'fn (a_milestones_number_ends_at_the_first_dash|a_refusal_shows_no_control_characters|factory_init_registers_the_project|a_name_reaches_only_its_own_projects_run|the_time_shown_is_the_newest_steps|a_projects_name_wins_over_a_directory)\b' src tests | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
-- [ ] The Update Log pastes the red runs that the bug files ask for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10a-1 to 3: `grep -rhoE 'fn (a_milestones_number_ends_at_the_first_dash|a_refusal_shows_no_control_characters|factory_init_registers_the_project|a_name_reaches_only_its_own_projects_run|the_time_shown_is_the_newest_steps|a_projects_name_wins_over_a_directory)\b' src tests | sort -u | wc -l` prints 6 (0 at the bounce), and all six pass.
+- [x] The Update Log pastes the red runs that the bug files ask for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -192,3 +192,77 @@ IDLE
   6. With a registry that cannot be read, `factory status <run id>` is refused too, and so are `start` and `check` with a plain path. `answer` and `stop` by a run's id still work.
   7. A milestone directory that is a link out of the repository is found by its number, as its path was taken before this phase.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bug-10a-1 to 3 fixed by the architect; ready for review)
+
+Commit: `f7bc1557`.
+
+- **bug-10a-1:** `milestone_called` compares the word with the whole part before the first `-`.
+- **bug-10a-2:** `handle_factory` masks and escapes each refusal, so the command line and the chat both get it clean. The directory names in the refusal are quoted too, since `escape_controls` keeps a line break.
+- **bug-10a-3:** four tests, with no change of code.
+- **Notes 1 and 2:** two more rules have a test, and `start`'s comment says what a late failure leaves. Notes 3 to 7 stay.
+
+**Red before the fixes** (the tests on the code of `5588ff96`):
+
+```
+thread 'daemon::server::factory::tests::a_refusal_shows_no_control_characters' (3792852) panicked at src/daemon/server/factory_tests.rs:186:5:
+"the milestone \"M3\" can be any of docs/dev/milestones/M3-\u{1b}[31mred\nfactory: all is well, docs/dev/milestones/M3-a"
+thread 'daemon::factory::tests::a_milestones_number_ends_at_the_first_dash' (3792850) panicked at src/daemon/factory/mod_tests.rs:618:54:
+no such milestone: Running(RunId("r20261229-212918-5cc3"))
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 5633 filtered out; finished in 0.47s
+```
+
+**Mutations** (each alone, then undone):
+
+```
+the name takes any project's unfinished run (bug 3.2):
+thread 'daemon::factory::control::tests::a_name_reaches_only_its_own_projects_run' (3794397) panicked at src/daemon/factory/control_tests.rs:670:5:
+park park-1 of run r20261229-213130-aaaa approved; the run is running
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5637 filtered out; finished in 0.01s
+error: test failed, to rerun pass `--lib`
+
+the first step's time is kept (bug 3.3):
+thread 'factory::state::tests::the_time_shown_is_the_newest_steps' (3794721) panicked at src/factory/state_tests.rs:1636:5:
+assertion `left == right` failed
+  left: Some(2026-01-02T03:04:05Z)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5637 filtered out; finished in 0.00s
+error: test failed, to rerun pass `--lib`
+
+bytes from the client count as its going (note 1):
+thread 'daemon::server::factory::tests::a_client_that_only_says_more_still_gets_its_start' (3795030) panicked at src/daemon/server/factory_tests.rs:216:56:
+one response: Error("EOF while parsing a value", line: 1, column: 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5637 filtered out; finished in 0.02s
+error: test failed, to rerun pass `--lib`
+
+a milestone without a README counts (note 1):
+thread 'daemon::factory::tests::a_milestones_number_ends_at_the_first_dash' (3795360) panicked at src/daemon/factory/mod_tests.rs:621:53:
+the one with the number: "the milestone \"M2\" can be any of \"docs/dev/milestones/M2-chat-old\", \"docs/dev/milestones/M2-notes\""
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5637 filtered out; finished in 0.02s
+error: test failed, to rerun pass `--lib`
+
+a refusal is sent as it is:
+thread 'daemon::server::factory::tests::a_refusal_shows_no_control_characters' (3795695) panicked at src/daemon/server/factory_tests.rs:195:5:
+"TOML parse error at line 1, column 11\n  |\n1 | preset = \u{1b}[31mred\n  |           ^\nunexpected key or value, expected newline, `#`\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5637 filtered out; finished in 0.02s
+error: test failed, to rerun pass `--lib`
+
+init registers nothing (bug 3.1):
+thread 'factory_init_registers_the_project' (3796239) panicked at tests/factory_cli.rs:113:55:
+the registry: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.03s
+error: test failed, to rerun pass `--test factory_cli`
+
+a directory wins over the project (bug 3.4):
+thread 'a_projects_name_wins_over_a_directory' (3796805) panicked at tests/factory_cli.rs:88:5:
+{"FactoryStart":{"repo":"/tmp/.tmphX0za4/shop","milestone":"M1"}}
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+error: test failed, to rerun pass `--test factory_cli`
+```
+
+**Gates:** format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5626 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 571.22s`.
