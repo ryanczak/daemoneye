@@ -1,0 +1,236 @@
+//! A phase that came back, in the architect's hands: the step that decides
+//! what to do with it, and the takeover. The driver writes what the architect
+//! says into the phase doc and commits it with the work.
+
+use std::path::{Path, PathBuf};
+
+use super::{About, Place, Ready, RoleRunner, earlier_session, fresh_home};
+use super::{not_put_back, open_dir, put_back};
+use crate::ai::filter::{mask_json_value, mask_sensitive};
+use crate::config::{Config, RepoConfig};
+use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
+use crate::factory::diffcheck;
+use crate::factory::escalation::{
+    EscalationResult, PhaseInHand, TakeoverResult, escalation_brief, escalation_log_entry,
+    takeover_brief, takeover_log_entry,
+};
+use crate::factory::gates::make_step_home;
+use crate::factory::ledger::{OutcomeResult, StepKind};
+use crate::factory::role_loop::StepEnd;
+use crate::factory::roles::Task;
+use crate::factory::run_facts::{current_draft, last_gates};
+use crate::factory::state::{RunState, StepRef, assists_with, step_id};
+use crate::factory::step_dir::{StepDir, executor_of};
+use crate::factory::step_git::StepTree;
+use crate::factory::step_outcome::{blocked, proposed, step_outcome, with_work_kept};
+
+use super::review::phase_base;
+
+/// The most bytes of the executor's own words a brief carries.
+const EXECUTOR_CAP: usize = 20_000;
+
+/// The phase the architect has in hand.
+pub(super) struct PhaseWork {
+    phase_id: String,
+    doc: PathBuf,
+    /// The architect's model, for the entry in the phase doc.
+    model: String,
+    kind: StepKind,
+}
+
+/// What a step leaves: its entry for the phase doc, its commit's message and
+/// its outcome.
+struct Leaves {
+    entry: Option<String>,
+    message: String,
+    outcome: OutcomeResult,
+}
+
+impl RoleRunner {
+    /// All an escalation or a takeover needs before its model is called. An
+    /// error says what a person has to put right.
+    pub(super) fn set_up_phase_work(
+        &self,
+        config: &Config,
+        state: &RunState,
+        step: &StepRef,
+        task: Task,
+    ) -> Result<Ready, String> {
+        let place = self.place(config, state, step)?;
+        let repo_config =
+            crate::config::load_factory_repo(&place.repo).map_err(|e| e.join("; "))?;
+        let (agent, model) = self.agent(config, &config.factory.roles.architect)?;
+        let (phase_id, doc) =
+            current_draft(state).ok_or("the run's record has no phase doc for this phase")?;
+        let base = phase_base(state, step.phase, &place.run_dir)?
+            .ok_or("none of the phase's dispatches kept a start commit")?;
+
+        let dir = open_dir(&place)?;
+        let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
+        let start = tree.begin(&place.branch)?;
+        let doc_path = PathBuf::from(&doc);
+        check_plain_file(&place.worktree, &doc_path).map_err(|e| format!("the phase doc: {e}"))?;
+        let session = earlier_session(state, &place.run_dir, &model.model);
+        let phase = PhaseInHand {
+            phase_id: phase_id.clone(),
+            doc,
+            text: mask_sensitive(&read_checkout_file(&place.worktree, &doc_path)?),
+            changed: tree.changed_files(&base)?,
+            base,
+            executor: executor_words(state, step.phase, &place.run_dir),
+            gates: last_gates(state),
+            continues: !session.is_empty(),
+        };
+        let brief = match task {
+            Task::Takeover => takeover_brief(
+                &phase,
+                &[
+                    ("format", &repo_config.format),
+                    ("build", &repo_config.build),
+                    ("lint", &repo_config.lint),
+                    ("test", &repo_config.test),
+                ],
+            ),
+            _ => {
+                let most = u32::try_from(config.factory.max_assists).unwrap_or(u32::MAX);
+                escalation_brief(&phase, assists_with(state, step), most)
+            }
+        };
+        dir.write_brief(&brief)
+            .map_err(|e| format!("cannot keep the brief: {e}"))?;
+
+        let home = fresh_home(dir.path());
+        make_step_home(&home, &self.base_env)
+            .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
+        Ok(Ready {
+            root: place.worktree.clone(),
+            about: About::Phase(PhaseWork {
+                phase_id,
+                doc: doc_path,
+                model: model.model.clone(),
+                kind: step.kind,
+            }),
+            place,
+            repo_config,
+            agent,
+            model,
+            start,
+            session,
+            brief,
+            home,
+        })
+    }
+}
+
+/// What the executor said of its newest run in the phase, when that run failed
+/// and nothing was done since. Without it the brief says less.
+pub(super) fn executor_words(state: &RunState, phase: u32, run_dir: &Path) -> Option<String> {
+    let tried = |kind| state.intents.get(&(phase, kind)).copied().unwrap_or(0);
+    let taken_over = (1..=tried(StepKind::Takeover)).any(|n| {
+        let step = step_id(phase, StepKind::Takeover, n);
+        state.outcomes.get(&step) == Some(&OutcomeResult::TakenOver)
+    });
+    if taken_over {
+        return None;
+    }
+    let mut said = (1..=tried(StepKind::Dispatch)).rev().find_map(|n| {
+        executor_of(run_dir, &step_id(phase, StepKind::Dispatch, n)).unwrap_or_else(|e| {
+            log::warn!("the architect goes on without the executor's words: {e}");
+            None
+        })
+    })?;
+    if said["status"] == "complete" {
+        return None;
+    }
+    // The rest of a result is long, and is about its telemetry.
+    if let Some(fields) = said.as_object_mut() {
+        fields.retain(|name, _| ["status", "briefing", "stopped_by_driver"].contains(&&**name));
+    }
+    mask_json_value(&mut said);
+    let mut text = serde_json::to_string_pretty(&said).ok()?;
+    if text.len() > EXECUTOR_CAP {
+        let cut = (0..=EXECUTOR_CAP).rev().find(|n| text.is_char_boundary(*n));
+        text.truncate(cut.unwrap_or(0));
+        text.push_str("\n[cut]");
+    }
+    Some(text)
+}
+
+impl PhaseWork {
+    /// The outcome of a step that ended as `end`. What stays of its work is on
+    /// the branch afterwards, and the rest is in a patch.
+    pub(super) fn end(
+        &self,
+        place: &Place,
+        start: &str,
+        end: &StepEnd,
+        repo_config: &RepoConfig,
+    ) -> OutcomeResult {
+        let dir = match open_dir(place) {
+            Ok(dir) => dir,
+            Err(e) => return not_put_back(place, start, &e),
+        };
+        let dropped = match self.leaves(end) {
+            None => step_outcome(end, None),
+            Some(leaves) => match self.commit(place, &dir, start, leaves, repo_config) {
+                Ok(outcome) => return outcome,
+                Err(e) => blocked(&format!("the step's work cannot be kept: {e}")),
+            },
+        };
+        put_back(place, &dir, start, dropped)
+    }
+
+    /// `None` for an escalation without a decision, of which nothing stays. A
+    /// takeover's work stays however it ended: the next try goes on from it.
+    fn leaves(&self, end: &StepEnd) -> Option<Leaves> {
+        let today = chrono::Local::now().date_naive();
+        let (id, outcome) = (&self.phase_id, step_outcome(end, None));
+        let (entry, message) = match end {
+            StepEnd::Escalation(decision) => {
+                let word = match decision {
+                    EscalationResult::Refine { .. } => "refine",
+                    _ => "take over",
+                };
+                let entry = escalation_log_entry(decision, today, &self.model)?;
+                (Some(entry), format!("docs: escalate phase {id}: {word}"))
+            }
+            StepEnd::Takeover(TakeoverResult::Done { summary }) => (
+                Some(takeover_log_entry(summary, today, &self.model)),
+                format!("feat: phase {id}"),
+            ),
+            _ if self.kind == StepKind::Takeover => (None, format!("wip: phase {id}")),
+            _ => return None,
+        };
+        Some(Leaves {
+            entry,
+            message,
+            outcome,
+        })
+    }
+
+    fn commit(
+        &self,
+        place: &Place,
+        dir: &StepDir,
+        start: &str,
+        leaves: Leaves,
+        repo_config: &RepoConfig,
+    ) -> Result<OutcomeResult, String> {
+        if let Some(entry) = &leaves.entry {
+            append_checkout_file(&place.worktree, &self.doc, &mask_sensitive(entry))
+                .map_err(|e| format!("the phase doc: {e}"))?;
+        }
+        let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
+        tree.commit(&place.branch, start, &leaves.message)?;
+        let changed = tree.changed_files(start)?;
+        let outcome = if changed.is_empty() {
+            leaves.outcome
+        } else {
+            with_work_kept(leaves.outcome)
+        };
+        Ok(match diffcheck::check(self.kind, &changed, repo_config) {
+            None => outcome,
+            Some((gate, detail)) => proposed(outcome, gate, &detail, start),
+        })
+    }
+}

@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crate::factory::roles::Role;
+use crate::factory::roles::Task;
 use crate::ipc::tool_policy::ToolPolicy;
 
 #[cfg(test)]
@@ -21,18 +21,18 @@ const FACTORY_RULES: &str = include_str!("../../assets/prompts/factory.md");
 const ARCHITECT_TOOLS: &[&str] = &["read_file", "edit_file", "run_terminal_command"];
 const REVIEWER_TOOLS: &[&str] = &["read_file", "run_terminal_command"];
 
-fn base_tool_names(role: Role) -> &'static [&'static str] {
-    match role {
-        Role::Architect => ARCHITECT_TOOLS,
-        Role::Reviewer => REVIEWER_TOOLS,
+fn base_tool_names(task: Task) -> &'static [&'static str] {
+    match task {
+        Task::Draft | Task::Escalate | Task::Takeover => ARCHITECT_TOOLS,
+        Task::Review => REVIEWER_TOOLS,
     }
 }
 
 /// The tool names a step of `role` renders: the role's list, minus any tool
 /// the agent's policy does not permit. A policy only narrows; a tool the
 /// role never has is not added back by naming it in `allow`.
-pub fn role_tool_names(role: Role, policy: Option<&ToolPolicy>) -> Vec<String> {
-    base_tool_names(role)
+pub fn role_tool_names(task: Task, policy: Option<&ToolPolicy>) -> Vec<String> {
+    base_tool_names(task)
         .iter()
         .filter(|name| policy.is_none_or(|p| p.permits(name)))
         .map(|name| name.to_string())
@@ -42,13 +42,15 @@ pub fn role_tool_names(role: Role, policy: Option<&ToolPolicy>) -> Vec<String> {
 /// Where one step runs, and what bounds it. The caller fills it from the
 /// resolved repo config and the step's budget.
 pub struct RolePlace {
-    pub role: Role,
+    pub task: Task,
     /// The checkout's path, absolute.
     pub root: PathBuf,
     /// The repo config's `docs.root`.
     pub docs_root: String,
     /// The repo config's `watch.protected`; the architect alone is told them.
     pub protected: Vec<String>,
+    /// The repo config's `watch.manifests`; a takeover alone is told them.
+    pub manifests: Vec<String>,
     /// The step's turn budget, from `[factory] max_step_turns`.
     pub max_turns: usize,
 }
@@ -68,29 +70,56 @@ pub fn role_system_prompt(agent_prompt: &str, place: &RolePlace) -> String {
     parts.join("\n\n")
 }
 
+const ESCALATE_WORK: &str = "A phase you designed came back, and you decide what is done with it. \
+You write no product code in this step.\n\n\
+Look at the work before you judge it: read the diff, run the gate that failed, and read the \
+review when there is one. Then choose:\n\n\
+- `refine` is the first choice while the executor can still do the phase. Change the phase doc \
+so that the same failure cannot happen again: pin the missing case, name the file and the \
+function, give an example, or drop what is not needed. Say in `reason` exactly what is left to \
+do. A second try at an unchanged doc fails in the same way.\n\
+- `take_over` when the same kind of failure came back after a refinement, or when what is left \
+is beyond the executor. You then finish the phase yourself, in the next step.\n\
+- `blocked` when only a person can decide: a new dependency, a protected path, or a conflict \
+between the phase and the architecture.";
+
+const TAKEOVER_WORK: &str = "You finish a phase that its executor could not. In this step you \
+write product code, tests and docs, in the whole checkout. Keep to the phase doc: do what it \
+asks and nothing else. You do not judge your own work; a reviewer does.";
+
 fn step_section(place: &RolePlace) -> String {
-    let (role_name, work) = match place.role {
-        Role::Architect => (
-            "factory-architect",
+    let role_name = place.task.agent_name();
+    let work = match place.task {
+        Task::Draft => {
             "You design the next phase of the milestone and write its phase doc; \
-             you write no product code.",
-        ),
-        Role::Reviewer => (
-            "factory-reviewer",
-            "You review a commit you did not write. This step changes no file.",
-        ),
+             you write no product code."
+        }
+        Task::Escalate => ESCALATE_WORK,
+        Task::Takeover => TAKEOVER_WORK,
+        Task::Review => "You review a commit you did not write. This step changes no file.",
     };
     let mut section = format!(
         "## This step\n\nYou are the {role_name} of this step. {work}\n\n\
          - The checkout is at `{}`; paths are relative to it, or absolute inside it.\n\
          - The docs root is `{}`.\n\
-         - The step has at most {} turns.\n",
+         - The step has at most {} turns, and ends with `{}`.\n",
         place.root.display(),
         place.docs_root,
         place.max_turns,
+        place.task.result_tool(),
     );
-    if place.role == Role::Architect {
-        section.push_str("- `edit_file` writes only under the docs root.\n");
+    if place.task != Task::Review {
+        section.push_str(match place.task {
+            Task::Takeover => "- `edit_file` writes anywhere in the checkout.\n",
+            _ => "- `edit_file` writes only under the docs root.\n",
+        });
+        if place.task == Task::Takeover && !place.manifests.is_empty() {
+            section.push_str(&format!(
+                "- A change to a dependency manifest ({}) waits for a person when the step ends. \
+                 Do without one when you can.\n",
+                place.manifests.join(", ")
+            ));
+        }
         if place.protected.is_empty() {
             section.push_str("- Protected paths: none.\n");
         } else {

@@ -7,8 +7,8 @@ use crate::config::RepoConfig;
 use crate::factory::ledger::{ParkGate, StepKind};
 
 /// The first rule that matches decides: a reviewer step touching anything, an
-/// architect step (draft or escalate) leaving the docs, a protected path, a
-/// dependency manifest. `None` when nothing is crossed.
+/// architect step that writes no code (draft or escalate) leaving the docs, a
+/// protected path, a dependency manifest. `None` when nothing is crossed.
 pub fn check(step: StepKind, paths: &[String], config: &RepoConfig) -> Option<(ParkGate, String)> {
     if matches!(step, StepKind::Review) && !paths.is_empty() {
         return Some((

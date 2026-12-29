@@ -15,8 +15,11 @@ use crate::ai::{
 use crate::config::{Config, ModelEntry};
 use crate::cost::spend::{SpendLedger, SpendPath};
 use crate::cost::{CostAttribution, CostCall, emit_cost};
+use crate::factory::escalation::{
+    EscalationResult, TakeoverResult, parse_escalation_result, parse_takeover_result,
+};
 use crate::factory::roles::{
-    ArchitectResult, ReviewerResult, Role, parse_architect_result, parse_review_result,
+    ArchitectResult, ReviewerResult, Task, parse_architect_result, parse_review_result,
     result_tools,
 };
 
@@ -37,7 +40,7 @@ pub trait RoleTools: Send + Sync {
 
 /// One role step's fixed inputs.
 pub struct RoleStep {
-    pub role: Role,
+    pub task: Task,
     pub system_prompt: String,
     /// What the role's earlier steps said, which this one goes on from.
     pub session: Vec<Message>,
@@ -65,6 +68,8 @@ pub struct RoleCost<'a> {
 #[derive(Debug)]
 pub enum StepEnd {
     Architect(ArchitectResult),
+    Escalation(EscalationResult),
+    Takeover(TakeoverResult),
     Review(ReviewerResult),
     /// The result tool refused twice.
     InvalidResult(String),
@@ -130,10 +135,7 @@ async fn converse(
     history: &mut Vec<Message>,
     report: &mut StepReport,
 ) -> StepEnd {
-    let result_tool = match step.role {
-        Role::Architect => "submit_phase_doc",
-        Role::Reviewer => "submit_review",
-    };
+    let result_tool = step.task.result_tool();
     let mut call_free = 0usize;
     let mut result_errors = 0usize;
 
@@ -201,7 +203,7 @@ async fn call_model(
     let (tx, mut rx) = unbounded_channel();
     let selection = ToolSelection {
         loaded: vec![],
-        dynamic: result_tools(step.role),
+        dynamic: result_tools(step.task),
         only: Some(step.tools.clone()),
     };
     if let Err(e) = client
@@ -251,7 +253,7 @@ fn finish_turn(
                     model_entry: cost.model_entry,
                     usage: &usage,
                     attribution: &CostAttribution {
-                        agent_name: agent_name(step.role),
+                        agent_name: step.task.agent_name().to_string(),
                         is_ghost: false,
                         parent_job_id: None,
                     },
@@ -291,13 +293,6 @@ fn finish_turn(
         ));
     }
     Ok(Reply { content, calls })
-}
-
-fn agent_name(role: Role) -> String {
-    match role {
-        Role::Architect => "factory-architect".to_string(),
-        Role::Reviewer => "factory-reviewer".to_string(),
-    }
 }
 
 /// `run_terminal_command` collected from an `AiEvent::ToolCall`: a foreground
@@ -377,11 +372,13 @@ async fn run_calls(
                 CallKind::Mcp { arguments, .. } => arguments.clone(),
                 _ => serde_json::Value::Null,
             };
-            let parsed = match step.role {
-                Role::Architect => {
+            let parsed = match step.task {
+                Task::Draft => {
                     parse_architect_result(&arguments, &step.milestone_dir).map(StepEnd::Architect)
                 }
-                Role::Reviewer => parse_review_result(&arguments).map(StepEnd::Review),
+                Task::Escalate => parse_escalation_result(&arguments).map(StepEnd::Escalation),
+                Task::Takeover => parse_takeover_result(&arguments).map(StepEnd::Takeover),
+                Task::Review => parse_review_result(&arguments).map(StepEnd::Review),
             };
             match parsed {
                 Ok(end) => {

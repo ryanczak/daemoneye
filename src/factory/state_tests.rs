@@ -165,7 +165,7 @@ fn an_intent_without_an_outcome_is_reconciled() {
 }
 
 #[test]
-fn a_bounce_spends_an_assist_and_redispatches() {
+fn a_bounce_goes_to_the_architect() {
     let records = vec![
         run_started(),
         intent("p01-draft-1", 1, StepKind::Draft),
@@ -179,10 +179,10 @@ fn a_bounce_spends_an_assist_and_redispatches() {
     ];
     let state = fold(&records).expect("fold");
     let action = next_action(&state, &limits());
-    assert_step(&action, "p01-dispatch-2", StepKind::Dispatch);
+    assert_step(&action, "p01-escalate-1", StepKind::Escalate);
 
     let mut records = records;
-    records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
+    records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
     let state = fold(&records).expect("fold");
     assert_eq!(state.assists, 1);
 }
@@ -227,8 +227,8 @@ fn assists_past_the_budget_park_the_run() {
         Action::Park { gate, resume, .. } => {
             assert_eq!(gate, ParkGate::Budget);
             match resume.as_ref() {
-                Action::Step { kind, .. } => assert_eq!(kind, &StepKind::Dispatch),
-                other => panic!("resume is a dispatch, got {other:?}"),
+                Action::Step { kind, .. } => assert_eq!(kind, &StepKind::Escalate),
+                other => panic!("resume is an escalation, got {other:?}"),
             }
         }
         other => panic!("expected Park(budget), got {other:?}"),
@@ -539,7 +539,7 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
         } => {
             assert_eq!(gate, ParkGate::Budget);
             assert_eq!(budget, Some(BudgetKind::CostCap));
-            assert_step(&resume, "p01-dispatch-3", StepKind::Dispatch);
+            assert_step(&resume, "p01-escalate-1", StepKind::Escalate);
         }
         other => panic!("expected Park(budget), got {other:?}"),
     }
@@ -1468,4 +1468,153 @@ fn the_architects_steps_are_kept_in_order() {
     }
     let steps = ["p01-draft-1", "p01-escalate-1", "p01-draft-2"];
     assert_eq!(state.architect_steps, steps);
+}
+
+/// An outcome that carries nothing.
+fn ended(step: &str, result: OutcomeResult) -> LedgerRecord {
+    LedgerRecord::StepOutcome {
+        ts: ts(),
+        step: step.into(),
+        cost_usd: 0.0,
+        result,
+    }
+}
+
+/// Phase 1 up to its first dispatch, which ended as `status`.
+fn first_dispatch(status: DispatchStatus) -> Vec<LedgerRecord> {
+    vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "01"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        dispatched("p01-dispatch-1", status),
+    ]
+}
+
+/// The next action after `records`, and the assists spent by then.
+fn after(records: &[LedgerRecord]) -> (Action, u32) {
+    let state = fold(records).expect("fold");
+    (next_action(&state, &limits()), state.assists)
+}
+
+#[test]
+fn a_failed_executor_goes_to_the_architect() {
+    for status in [DispatchStatus::HardFail, DispatchStatus::BudgetExceeded] {
+        let mut records = first_dispatch(status);
+        assert_step(&after(&records).0, "p01-escalate-1", StepKind::Escalate);
+        // Its assists have a limit too.
+        let none_left = Limits {
+            max_assists: 0,
+            cost_cap_usd: None,
+        };
+        let state = fold(&records).expect("fold");
+        match next_action(&state, &none_left) {
+            Action::Park { resume, budget, .. } => {
+                assert_eq!(budget, Some(BudgetKind::Assists));
+                assert_step(&resume, "p01-escalate-1", StepKind::Escalate);
+            }
+            other => panic!("expected a park, got {other:?}"),
+        }
+        records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
+        assert_eq!(after(&records).1, 1);
+    }
+}
+
+#[test]
+fn gates_go_back_to_the_executor_once() {
+    let mut records = first_dispatch(DispatchStatus::Complete);
+    records.push(intent("p01-gates-1", 1, StepKind::Gates));
+    records.push(gates("p01-gates-1", false));
+    assert_step(&after(&records).0, "p01-dispatch-2", StepKind::Dispatch);
+    records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
+    records.push(dispatched("p01-dispatch-2", DispatchStatus::Complete));
+    records.push(intent("p01-gates-2", 1, StepKind::Gates));
+    records.push(gates("p01-gates-2", false));
+    let (next, assists) = after(&records);
+    assert_step(&next, "p01-escalate-1", StepKind::Escalate);
+    assert_eq!(assists, 1);
+
+    // The next phase begins anew.
+    records.push(intent("p02-draft-1", 2, StepKind::Draft));
+    records.push(drafted("p02-draft-1", "02"));
+    records.push(intent("p02-dispatch-1", 2, StepKind::Dispatch));
+    records.push(dispatched("p02-dispatch-1", DispatchStatus::Complete));
+    records.push(intent("p02-gates-1", 2, StepKind::Gates));
+    records.push(gates("p02-gates-1", false));
+    assert_step(&after(&records).0, "p02-dispatch-2", StepKind::Dispatch);
+}
+
+#[test]
+fn an_escalation_counts_one_assist() {
+    // Refined: the dispatch is not counted again.
+    let mut records = first_dispatch(DispatchStatus::HardFail);
+    records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
+    let decided = records.len();
+    records.push(ended("p01-escalate-1", OutcomeResult::Refined));
+    assert_step(&after(&records).0, "p01-dispatch-2", StepKind::Dispatch);
+    records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
+    assert_eq!(after(&records).1, 1);
+    // Once the architect had the phase, failed gates go to it.
+    records.push(dispatched("p01-dispatch-2", DispatchStatus::Complete));
+    records.push(intent("p01-gates-1", 1, StepKind::Gates));
+    records.push(gates("p01-gates-1", false));
+    assert_step(&after(&records).0, "p01-escalate-2", StepKind::Escalate);
+
+    // Taken over: neither the takeover nor its gates count.
+    records.truncate(decided);
+    records.push(ended("p01-escalate-1", OutcomeResult::TakeoverChosen));
+    assert_step(&after(&records).0, "p01-takeover-1", StepKind::Takeover);
+    records.push(intent("p01-takeover-1", 1, StepKind::Takeover));
+    records.push(ended("p01-takeover-1", OutcomeResult::TakenOver));
+    let (next, assists) = after(&records);
+    assert_step(&next, "p01-gates-1", StepKind::Gates);
+    assert_eq!(assists, 1);
+    records.push(intent("p01-gates-1", 1, StepKind::Gates));
+    records.push(gates("p01-gates-1", false));
+    assert_step(&after(&records).0, "p01-escalate-2", StepKind::Escalate);
+    let state = fold(&records).expect("fold");
+    assert_eq!(
+        state.architect_steps.last().map(String::as_str),
+        Some("p01-takeover-1")
+    );
+
+    // One that runs again after a park is the same assist.
+    records.truncate(decided);
+    let gate = ParkGate::Infra;
+    let detail = "down".to_string();
+    records.push(ended(
+        "p01-escalate-1",
+        OutcomeResult::Park { gate, detail },
+    ));
+    let Action::Park { resume, .. } = after(&records).0 else {
+        panic!("expected a park");
+    };
+    assert_step(&resume, "p01-escalate-2", StepKind::Escalate);
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: "k".into(),
+        gate,
+        detail: "down".into(),
+        resume: *resume,
+        budget: None,
+    });
+    records.push(LedgerRecord::Resumed {
+        ts: ts(),
+        park: "k".into(),
+    });
+    records.push(intent("p01-escalate-2", 1, StepKind::Escalate));
+    assert_eq!(after(&records).1, 1);
+}
+
+#[test]
+fn a_step_that_runs_again_counts_its_assist_once() {
+    let mut records = first_dispatch(DispatchStatus::HardFail);
+    let step = StepRef {
+        step: "p01-escalate-1".into(),
+        phase: 1,
+        kind: StepKind::Escalate,
+    };
+    assert_eq!(assists_with(&fold(&records).expect("fold"), &step), 1);
+    records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
+    assert_eq!(assists_with(&fold(&records).expect("fold"), &step), 1);
 }

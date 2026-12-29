@@ -38,7 +38,12 @@ pub struct ToolSelection {
 /// The result tools the factory's roles submit through, one per role. A call
 /// to one of these reaches the caller as a `CallKind::Mcp` pending call even
 /// though no backend renders them — the role loop dispatches the call itself.
-pub const RESULT_TOOL_NAMES: &[&str] = &["submit_phase_doc", "submit_review"];
+pub const RESULT_TOOL_NAMES: &[&str] = &[
+    "submit_phase_doc",
+    "submit_escalation",
+    "submit_takeover",
+    "submit_review",
+];
 
 impl ToolSelection {
     /// Is this dynamic tool rendered on this request?

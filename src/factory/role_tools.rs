@@ -1,5 +1,5 @@
-//! The host tool runner for a factory role step: a confined `read_file`, a
-//! docs-only `edit_file`, and `run_terminal_command` in the checkout with a
+//! The host tool runner for a factory role step: a confined `read_file`, an
+//! `edit_file` held to a scope, and `run_terminal_command` in the checkout with a
 //! throwaway `HOME`. Everything the step's tools touch lives under `root`;
 //! every refusal and failure comes back as `Error:` text, never a panic.
 
@@ -17,9 +17,9 @@ use crate::factory::checkout_file::{Resolved, read_source, replace_file, write_n
 use crate::factory::gates::gate_env;
 use crate::factory::role_loop::RoleTools;
 
-/// The docs a docs-editing step may change: the repo config's `docs.root` and
-/// `watch.protected`, both repo-relative.
-pub struct DocsScope {
+/// What a step may edit: files under `root`, but for the protected ones. Both
+/// are repo-relative, and `.` is the whole checkout.
+pub struct EditScope {
     pub root: String,
     pub protected: Vec<String>,
 }
@@ -31,7 +31,7 @@ pub struct DocsScope {
 pub struct HostTools {
     root: PathBuf,
     home: PathBuf,
-    docs: Option<DocsScope>,
+    scope: Option<EditScope>,
     base_env: Vec<(String, String)>,
 }
 
@@ -68,13 +68,13 @@ impl HostTools {
     pub fn new(
         root: PathBuf,
         home: PathBuf,
-        docs: Option<DocsScope>,
+        scope: Option<EditScope>,
         base_env: Vec<(String, String)>,
     ) -> Self {
         HostTools {
             root,
             home,
-            docs,
+            scope,
             base_env,
         }
     }
@@ -253,25 +253,25 @@ impl HostTools {
         if *sudo == Some(true) {
             return "Error: edit_file cannot use sudo in this step.".to_string();
         }
-        let Some(docs) = self.docs.as_ref() else {
+        let Some(scope) = self.scope.as_ref() else {
             return "Error: this step changes no file, so edit_file is refused.".to_string();
         };
         match operation.as_str() {
-            "create" => self.op_create(raw, content.as_deref(), docs),
-            "delete" => self.op_delete(raw, docs),
-            "copy" => self.op_copy(raw, dest_raw.as_deref(), docs),
-            "edit" => self.op_edit(raw, old_string.as_deref(), new_string.as_deref(), docs),
+            "create" => self.op_create(raw, content.as_deref(), scope),
+            "delete" => self.op_delete(raw, scope),
+            "copy" => self.op_copy(raw, dest_raw.as_deref(), scope),
+            "edit" => self.op_edit(raw, old_string.as_deref(), new_string.as_deref(), scope),
             other => format!(
                 "Error: unknown operation \"{other}\": edit_file supports create, edit, delete and copy."
             ),
         }
     }
 
-    /// The write-side gate: the path must be under `docs.root` by whole
+    /// The write-side gate: the path must be under the scope's root by whole
     /// components, outside `protected`, never through `.git` or `.daemoneye`,
     /// and no component of it below `root` (the last one included) may be a
     /// symlink. Checked before anything is touched.
-    fn check_write(&self, docs: &DocsScope, path: &Resolved) -> Result<(), String> {
+    fn check_write(&self, scope: &EditScope, path: &Resolved) -> Result<(), String> {
         let Resolved {
             joined,
             display,
@@ -283,13 +283,13 @@ impl HostTools {
                 "Error: {display} goes through .git or .daemoneye; those are never edited."
             ));
         }
-        if !joined.starts_with(canon.join(&docs.root)) {
+        if !joined.starts_with(canon.join(&scope.root)) {
             return Err(format!(
                 "Error: {display} is outside the docs root ({}); this step edits only files under it.",
-                docs.root
+                scope.root
             ));
         }
-        if docs
+        if scope
             .protected
             .iter()
             .any(|p| joined.starts_with(canon.join(p)))
@@ -319,13 +319,13 @@ impl HostTools {
         raw: &str,
         old_string: Option<&str>,
         new_string: Option<&str>,
-        docs: &DocsScope,
+        scope: &EditScope,
     ) -> String {
         let resolved = match self.resolve(raw) {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, &resolved) {
+        if let Err(e) = self.check_write(scope, &resolved) {
             return e;
         }
         let Some(old) = old_string.filter(|s| !s.is_empty()) else {
@@ -361,7 +361,7 @@ impl HostTools {
         }
     }
 
-    fn op_create(&self, raw: &str, content: Option<&str>, docs: &DocsScope) -> String {
+    fn op_create(&self, raw: &str, content: Option<&str>, scope: &EditScope) -> String {
         let Some(content) = content else {
             return "Error: create needs content.".to_string();
         };
@@ -369,7 +369,7 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, &resolved) {
+        if let Err(e) = self.check_write(scope, &resolved) {
             return e;
         }
         if resolved.joined.exists() {
@@ -392,12 +392,12 @@ impl HostTools {
         }
     }
 
-    fn op_delete(&self, raw: &str, docs: &DocsScope) -> String {
+    fn op_delete(&self, raw: &str, scope: &EditScope) -> String {
         let resolved = match self.resolve(raw) {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, &resolved) {
+        if let Err(e) = self.check_write(scope, &resolved) {
             return e;
         }
         match std::fs::symlink_metadata(&resolved.joined) {
@@ -416,7 +416,7 @@ impl HostTools {
         }
     }
 
-    fn op_copy(&self, raw: &str, dest_raw: Option<&str>, docs: &DocsScope) -> String {
+    fn op_copy(&self, raw: &str, dest_raw: Option<&str>, scope: &EditScope) -> String {
         let Some(dest_raw) = dest_raw else {
             return "Error: copy needs dest_path.".to_string();
         };
@@ -432,7 +432,7 @@ impl HostTools {
             Ok(r) => r,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_write(docs, &dest) {
+        if let Err(e) = self.check_write(scope, &dest) {
             return e;
         }
         if dest.joined.exists() {

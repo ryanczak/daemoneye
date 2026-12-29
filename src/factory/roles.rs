@@ -5,6 +5,7 @@
 use serde::Deserialize;
 
 use crate::ai::DynamicTool;
+use crate::factory::escalation;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
 
 #[cfg(test)]
@@ -14,11 +15,34 @@ mod tests;
 /// The cap on the diff shown to the reviewer, in bytes.
 pub const REVIEW_DIFF_CAP: usize = 200_000;
 
-/// The roles that are DaemonEye agents.
+/// What one step asks of a DaemonEye agent. The first three are the
+/// architect's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    Architect,
-    Reviewer,
+pub enum Task {
+    Draft,
+    Escalate,
+    Takeover,
+    Review,
+}
+
+impl Task {
+    /// The agent the step's cost is recorded under.
+    pub fn agent_name(self) -> &'static str {
+        match self {
+            Task::Draft | Task::Escalate | Task::Takeover => "factory-architect",
+            Task::Review => "factory-reviewer",
+        }
+    }
+
+    /// The tool that ends the step.
+    pub fn result_tool(self) -> &'static str {
+        match self {
+            Task::Draft => "submit_phase_doc",
+            Task::Escalate => "submit_escalation",
+            Task::Takeover => "submit_takeover",
+            Task::Review => "submit_review",
+        }
+    }
 }
 
 /// The result the architect submits, ending its step.
@@ -110,11 +134,12 @@ impl std::fmt::Display for Severity {
     }
 }
 
-/// The tools one role renders.
-pub fn result_tools(role: Role) -> Vec<DynamicTool> {
-    let (name, description, schema) = match role {
-        Role::Architect => (
-            "submit_phase_doc",
+/// The tools one task renders.
+pub fn result_tools(task: Task) -> Vec<DynamicTool> {
+    let (description, schema) = match task {
+        Task::Escalate => escalation::escalation_schema(),
+        Task::Takeover => escalation::takeover_schema(),
+        Task::Draft => (
             "Submit the outcome of this step: the phase doc you drafted, \
              that the milestone is complete, or that you are blocked. \
              This call ends the step; a refused result comes back as this \
@@ -144,8 +169,7 @@ pub fn result_tools(role: Role) -> Vec<DynamicTool> {
                 }
             }),
         ),
-        Role::Reviewer => (
-            "submit_review",
+        Task::Review => (
             "Submit the review verdict for this step. This call ends the \
              step; a refused result comes back as this tool's error and can \
              be corrected once.",
@@ -195,7 +219,7 @@ pub fn result_tools(role: Role) -> Vec<DynamicTool> {
         ),
     };
     vec![DynamicTool {
-        name: name.to_string(),
+        name: task.result_tool().to_string(),
         description: description.to_string(),
         input_schema: schema,
         group: "factory".to_string(),
@@ -461,7 +485,7 @@ pub fn review_outcome(result: &ReviewerResult, commit: Option<String>) -> Outcom
 }
 
 /// Remove control characters, keeping `\n`.
-fn strip_controls(text: &str) -> String {
+pub(super) fn strip_controls(text: &str) -> String {
     text.chars()
         .filter(|&c| c == '\n' || !c.is_control())
         .collect()
@@ -527,7 +551,7 @@ fn quote_close(n: usize) -> String {
 /// Quote `text` in a block whose number cannot close itself: the smallest
 /// number from 1 up for which neither the opening nor the closing line
 /// occurs in the text. The same input gives the same block.
-fn quote_block(text: &str) -> String {
+pub(super) fn quote_block(text: &str) -> String {
     let mut n = 1usize;
     loop {
         let open = quote_open(n);

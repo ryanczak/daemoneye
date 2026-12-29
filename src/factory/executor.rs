@@ -68,11 +68,17 @@ pub fn run_end(result: &Value, stopped: Option<DispatchStatus>) -> RunEnd {
     }
 }
 
-/// What the executor is told when a phase comes back to it. `last_gates` is
-/// the phase's newest gate run: a review follows only gates that passed, so
-/// when they did, the review is why the phase is back. The summary is quoted,
-/// so no line of it reads as a task of the phase.
-pub fn guidance(last_gates: Option<(bool, String)>) -> String {
+/// What the executor is told when a phase comes back to it: from the architect
+/// when `sent_back`, else from the driver, for gates that failed. `last_gates`
+/// is the phase's newest gate run. Its summary is quoted, so no line of it
+/// reads as a task of the phase.
+pub fn guidance(last_gates: Option<(bool, String)>, sent_back: bool) -> String {
+    let decided = if sent_back {
+        "The architect looked at the last attempt and sent the phase back to you. Its entry at the \
+         end of the phase doc's Update Log says what is left to do. Do that first.\n\n"
+    } else {
+        ""
+    };
     let why = match last_gates {
         Some((false, summary)) => {
             let quoted: Vec<String> = summary.lines().map(|l| format!("> {l}")).collect();
@@ -82,13 +88,13 @@ pub fn guidance(last_gates: Option<(bool, String)>) -> String {
             )
         }
         Some((true, _)) => "The gates passed on the last attempt and it was then reviewed. The \
-             review is the last entry of the phase doc's Update Log. When it was bounced, fix \
-             each of its findings."
+             review is an entry of the phase doc's Update Log. When it was bounced, fix each of \
+             its findings."
             .to_string(),
         None => "An earlier attempt ended before its work was checked.".to_string(),
     };
     format!(
-        "{why}\n\nWhat is kept of the earlier attempts is committed on this branch. The phase doc \
+        "{decided}{why}\n\nWhat is kept of the earlier attempts is committed on this branch. The phase doc \
          may have changed since, so go by it as it is now."
     )
 }

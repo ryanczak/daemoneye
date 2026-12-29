@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::ai::{CallKind, FileCall, PendingCall};
 use crate::factory::role_loop::RoleTools;
-use crate::factory::role_tools::{DocsScope, HostTools};
+use crate::factory::role_tools::{EditScope, HostTools};
 
 const KEY: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -26,7 +26,7 @@ struct Fixture {
     home: std::path::PathBuf,
 }
 
-fn fixture_with_docs(docs: Option<DocsScope>) -> Fixture {
+fn fixture_with_docs(scope: Option<EditScope>) -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("checkout");
     std::fs::create_dir(&root).expect("mkdir checkout");
@@ -37,7 +37,7 @@ fn fixture_with_docs(docs: Option<DocsScope>) -> Fixture {
     std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("main.rs");
     let home = dir.path().join("home");
     std::fs::create_dir(&home).expect("mkdir home");
-    let tools = HostTools::new(root.clone(), home.clone(), docs, path_env());
+    let tools = HostTools::new(root.clone(), home.clone(), scope, path_env());
     Fixture {
         _dir: dir,
         tools,
@@ -47,7 +47,7 @@ fn fixture_with_docs(docs: Option<DocsScope>) -> Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_with_docs(Some(DocsScope {
+    fixture_with_docs(Some(EditScope {
         root: "docs/dev".to_string(),
         protected: vec!["docs/dev/STANDARDS.md".to_string()],
     }))
@@ -401,7 +401,7 @@ async fn a_command_runs_in_the_checkout_with_a_throwaway_home() {
     let tools = HostTools::new(
         f.root.clone(),
         f.home.clone(),
-        Some(DocsScope {
+        Some(EditScope {
             root: "docs/dev".to_string(),
             protected: vec![],
         }),
@@ -676,7 +676,7 @@ async fn edit_file_takes_a_symlinked_checkout() {
         ]
     };
     for root in [&link, &real] {
-        let docs = DocsScope {
+        let docs = EditScope {
             root: "docs/dev".to_string(),
             protected: vec!["docs/dev/STANDARDS.md".to_string()],
         };

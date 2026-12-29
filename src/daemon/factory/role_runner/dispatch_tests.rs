@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 
 use super::*;
 use crate::config::{McpServerEntry, McpServerTransport, StdioServer};
-use crate::factory::ledger::DispatchStatus;
+use crate::factory::driver::{DriveControl, DriveEnd, drive};
+use crate::factory::ledger::{DispatchStatus, LedgerRecord, append};
 
 const STEP: &str = "p01-dispatch-1";
 const LOG: &str = ".rexymcp/sessions/session-1.jsonl";
@@ -39,7 +40,7 @@ impl FakeExecutor {
         Box::pin(async move { starts.then_some(link).ok_or_else(|| "it is broken".into()) })
     }
 
-    fn called(&self, tool: &str) -> Vec<Value> {
+    pub(super) fn called(&self, tool: &str) -> Vec<Value> {
         let calls = self.calls.lock().expect("calls");
         let of_it = calls.iter().filter(|(name, _)| name == tool);
         of_it.map(|(_, arguments)| arguments.clone()).collect()
@@ -93,7 +94,7 @@ fn a_log(input: u32) -> String {
 }
 
 /// A run whose first phase is drafted.
-fn drafted_fixture() -> Fixture {
+pub(super) fn drafted_fixture() -> Fixture {
     let mut fx = fixture(vec![]);
     fx.commit(DOC, "# Phase 1\nThe plan.\n");
     fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
@@ -103,7 +104,7 @@ fn drafted_fixture() -> Fixture {
 impl Fixture {
     /// The executor does `work` in the worktree when it is started, and then
     /// says that the run ended with `result`.
-    fn executes(&self, result: Value, work: impl Fn(&Path) + Send + Sync + 'static) {
+    pub(super) fn executes(&self, result: Value, work: impl Fn(&Path) + Send + Sync + 'static) {
         let worktree = self.worktree.clone();
         self.answers(move |tool, _| match tool {
             "execute_phase" | "continue_phase" => {
@@ -115,20 +116,20 @@ impl Fixture {
         });
     }
 
-    fn answers(
+    pub(super) fn answers(
         &self,
         answers: impl Fn(&str, &Value) -> Result<Value, LinkError> + Send + Sync + 'static,
     ) {
         *self.executor.answers.lock().expect("answers") = Some(Arc::new(answers));
     }
 
-    async fn dispatch(&self, step: &str) -> StepReport {
+    pub(super) async fn dispatch(&self, step: &str) -> StepReport {
         self.runner
             .run(&self.state, &a_step(step, StepKind::Dispatch), None)
             .await
     }
 
-    fn subject(&self) -> String {
+    pub(super) fn subject(&self) -> String {
         git(&self.repo, &["log", "-1", "--format=%s %an", BRANCH])
     }
 
@@ -339,7 +340,7 @@ async fn an_executor_past_the_cost_cap_is_stopped() {
 }
 
 /// Makes `Cargo.toml` a watched manifest of the repository.
-fn watch_manifest(fx: &Fixture) {
+pub(super) fn watch_manifest(fx: &Fixture) {
     put(
         &fx.repo,
         ".daemoneye/factory.toml",
@@ -349,7 +350,7 @@ fn watch_manifest(fx: &Fixture) {
 }
 
 /// A commit the executor makes by itself.
-fn commit_in(tree: &Path, name: &str, text: &str) {
+pub(super) fn commit_in(tree: &Path, name: &str, text: &str) {
     put(tree, name, text);
     git(tree, &["add", name]);
     let who = ["-c", "user.name=x", "-c", "user.email=x@example.invalid"];
@@ -635,10 +636,44 @@ async fn the_real_rexymcp_runs_a_phase() {
 
 /// The whole loop on the host: a draft, an executor whose first try the
 /// gates refuse, its second try, a review, and the end of the milestone.
+impl Fixture {
+    /// Drives the run from its first step until it parks. Gives the steps that
+    /// ended, the ledger, and how the drive ended.
+    pub(super) async fn whole_run(
+        &self,
+    ) -> (Vec<String>, Vec<LedgerRecord>, Result<DriveEnd, String>) {
+        let run = RunId::parse(RUN).expect("the run id");
+        let ledger = crate::factory::ledger_path(&self.dir.path().join("factory"), &run);
+        let facts = self.state.facts.clone().expect("the facts");
+        let first = LedgerRecord::RunStarted {
+            ts: chrono::Utc::now(),
+            run: facts.run,
+            repo: facts.repo,
+            milestone: facts.milestone,
+            branch: facts.branch,
+            base_sha: facts.base_sha,
+        };
+        append(&ledger, &first).expect("the ledger");
+        let limits = crate::factory::state::Limits {
+            max_assists: 3,
+            cost_cap_usd: None,
+        };
+        let ctl = DriveControl::new(chrono::Utc::now);
+        let end = drive(&ledger, &limits, &self.runner, &ctl).await;
+        let records = crate::factory::read_ledger(&ledger).expect("the ledger");
+        let steps = records
+            .iter()
+            .filter_map(|r| match r {
+                LedgerRecord::StepOutcome { step, .. } => Some(step.clone()),
+                _ => None,
+            })
+            .collect();
+        (steps, records, end)
+    }
+}
+
 #[tokio::test]
 async fn a_run_goes_from_a_draft_to_the_end_of_the_milestone() {
-    use crate::factory::driver::{DriveControl, DriveEnd, drive};
-    use crate::factory::ledger::{LedgerRecord, append};
     let (_guard, _home) = crate::test_home();
     let done = submit(json!({"outcome": "milestone_complete"}));
     let fx = fixture(vec![
@@ -655,32 +690,7 @@ async fn a_run_goes_from_a_draft_to_the_end_of_the_milestone() {
         let name = ["one.rs", "two.rs"][tries.fetch_add(1, Ordering::SeqCst)];
         put(tree, name, "fn f() {}\n");
     });
-    let run = RunId::parse(RUN).expect("the run id");
-    let ledger = crate::factory::ledger_path(&fx.dir.path().join("factory"), &run);
-    let facts = fx.state.facts.clone().expect("the facts");
-    let first = LedgerRecord::RunStarted {
-        ts: chrono::Utc::now(),
-        run: facts.run,
-        repo: facts.repo,
-        milestone: facts.milestone,
-        branch: facts.branch,
-        base_sha: facts.base_sha,
-    };
-    append(&ledger, &first).expect("the ledger");
-    let limits = crate::factory::state::Limits {
-        max_assists: 3,
-        cost_cap_usd: None,
-    };
-    let ctl = DriveControl::new(chrono::Utc::now);
-    let end = drive(&ledger, &limits, &fx.runner, &ctl).await;
-    let records = crate::factory::read_ledger(&ledger).expect("the ledger");
-    let steps: Vec<&str> = records
-        .iter()
-        .filter_map(|r| match r {
-            LedgerRecord::StepOutcome { step, .. } => Some(step.as_str()),
-            _ => None,
-        })
-        .collect();
+    let (steps, records, end) = fx.whole_run().await;
     assert_eq!(
         steps,
         [

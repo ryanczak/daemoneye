@@ -83,7 +83,20 @@ pub enum StepKind {
     Dispatch,
     Gates,
     Review,
+    /// The architect decides what to do with a phase that came back.
     Escalate,
+    /// The architect finishes the phase itself.
+    Takeover,
+}
+
+impl StepKind {
+    /// Whether the architect does it, in its one session.
+    pub fn is_architects(self) -> bool {
+        matches!(
+            self,
+            StepKind::Draft | StepKind::Escalate | StepKind::Takeover
+        )
+    }
 }
 
 /// How a dispatched step ended.
@@ -155,7 +168,12 @@ pub enum OutcomeResult {
         verdict: ReviewVerdict,
         commit: Option<String>,
     },
+    /// An escalation sends the phase back to the executor.
     Refined,
+    /// An escalation decided on a takeover, which is the next step.
+    TakeoverChosen,
+    /// The architect finished the phase itself.
+    TakenOver,
     Park {
         gate: ParkGate,
         detail: String,

@@ -11,7 +11,7 @@ use crate::ai::types::ToolCall;
 use crate::ai::{Message, ToolResult};
 use crate::factory::ledger::OutcomeResult;
 use crate::factory::role_loop::{StepEnd, elided_text, is_outcome, message_bytes};
-use crate::factory::step_outcome::NOT_PUT_BACK;
+use crate::factory::step_outcome::{NOT_PUT_BACK, WORK_KEPT};
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
@@ -52,6 +52,9 @@ fn outcome_text(outcome: &OutcomeResult) -> String {
     match outcome {
         OutcomeResult::Park { detail, .. } if detail.starts_with(NOT_PUT_BACK) => {
             format!("This step was not kept. {detail}")
+        }
+        OutcomeResult::Park { detail, .. } if detail.starts_with(WORK_KEPT) => {
+            format!("This step did not finish. {detail}")
         }
         OutcomeResult::Error { detail } => format!("This step was not kept. {detail}"),
         OutcomeResult::Park { detail, .. } => {
@@ -109,7 +112,10 @@ impl Transcript {
         outcome: &OutcomeResult,
     ) -> Transcript {
         let call = match end {
-            StepEnd::Architect(_) | StepEnd::Review(_) => closing_call(&messages),
+            StepEnd::Architect(_)
+            | StepEnd::Escalation(_)
+            | StepEnd::Takeover(_)
+            | StepEnd::Review(_) => closing_call(&messages),
             _ => None,
         };
         let closed = call.is_some();

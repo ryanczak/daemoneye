@@ -3,6 +3,7 @@
 //! so nothing sensitive and nothing unbounded reaches the ledger.
 
 use crate::ai::filter::mask_sensitive;
+use crate::factory::escalation::{EscalationResult, TakeoverResult};
 use crate::factory::ledger::{OutcomeResult, ParkGate};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::{ArchitectResult, ReviewerResult, architect_outcome, review_outcome};
@@ -19,6 +20,13 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
         }
         StepEnd::Review(ReviewerResult::Blocked { blocker }) => park(ParkGate::Blocker, blocker),
         StepEnd::Architect(result) => architect_outcome(result),
+        StepEnd::Escalation(EscalationResult::Refine { .. }) => OutcomeResult::Refined,
+        StepEnd::Escalation(EscalationResult::TakeOver { .. }) => OutcomeResult::TakeoverChosen,
+        StepEnd::Takeover(TakeoverResult::Done { .. }) => OutcomeResult::TakenOver,
+        StepEnd::Escalation(EscalationResult::Blocked { blocker })
+        | StepEnd::Takeover(TakeoverResult::Blocked { blocker }) => {
+            park(ParkGate::Blocker, blocker)
+        }
         StepEnd::Review(result) => review_outcome(result, commit),
         StepEnd::InvalidResult(detail) => park(ParkGate::Blocker, detail),
         StepEnd::NoResult => park(
@@ -42,6 +50,17 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
 
 /// How a park begins whose step left its changes in the worktree.
 pub const NOT_PUT_BACK: &str = "the worktree could not be put back";
+
+/// How a park begins whose step did not finish but left its work on the branch.
+pub const WORK_KEPT: &str = "the work so far is committed";
+
+/// `outcome`, a park, saying that the step's work is on the branch.
+pub fn with_work_kept(outcome: OutcomeResult) -> OutcomeResult {
+    match outcome {
+        OutcomeResult::Park { gate, detail } => park(gate, format!("{WORK_KEPT}: {detail}")),
+        other => other,
+    }
+}
 
 /// A park for a person, on something the driver itself ran into.
 pub fn blocked(detail: &str) -> OutcomeResult {

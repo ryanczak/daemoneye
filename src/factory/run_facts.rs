@@ -68,6 +68,12 @@ pub fn last_gates(state: &RunState) -> Option<(bool, String)> {
         })
 }
 
+/// Whether the architect's newest step sent the phase back to the executor.
+pub fn sent_back(state: &RunState) -> bool {
+    let newest = state.architect_steps.last();
+    newest.and_then(|step| state.outcomes.get(step)) == Some(&OutcomeResult::Refined)
+}
+
 /// Every outcome with its phase, by phase and then by the step's number, so
 /// that of one kind of step the latest comes last. An id that is not
 /// `p<phase>-<kind>-<n>` is left out.

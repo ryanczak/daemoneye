@@ -18,6 +18,8 @@ const BRANCH: &str = "factory/r20260102-030405-ab12";
 const MILESTONE: &str = "docs/dev/milestones/M1";
 const DOC: &str = "docs/dev/milestones/M1/phase-01.md";
 
+#[path = "role_runner/escalate_tests.rs"]
+mod escalation;
 #[path = "role_runner/dispatch_tests.rs"]
 mod executor;
 #[path = "role_runner/gates_tests.rs"]
@@ -618,16 +620,6 @@ fn an_agent_can_only_lower_the_turns() {
         };
         assert_eq!(max_turns(&config, &agent), turns, "{own:?}");
     }
-}
-
-#[tokio::test]
-async fn an_escalation_still_waits_for_its_runner() {
-    let fx = fixture(vec![]);
-    let step = a_step("p01-escalate-1", StepKind::Escalate);
-    let ours = fx.runner.run(&fx.state, &step, None).await;
-    let theirs = UnavailableRunner.run(&fx.state, &step, None).await;
-    assert_eq!(ours.result, theirs.result);
-    assert_eq!(fx.calls(), 0);
 }
 
 #[tokio::test]

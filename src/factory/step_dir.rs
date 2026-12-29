@@ -121,6 +121,12 @@ pub fn start_of(run_dir: &Path, step: &str) -> io::Result<Option<String>> {
     read_json(&run_dir.join("steps").join(step).join("start.json"))
 }
 
+/// What the executor said of its run in another step, or `None` when it said
+/// nothing.
+pub fn executor_of(run_dir: &Path, step: &str) -> io::Result<Option<serde_json::Value>> {
+    read_json(&run_dir.join("steps").join(step).join("executor.json"))
+}
+
 /// The conversation of another step of the run, or `None` when it kept none.
 pub fn transcript_of(run_dir: &Path, step: &str) -> io::Result<Option<Transcript>> {
     read_json(&run_dir.join("steps").join(step).join("transcript.json"))

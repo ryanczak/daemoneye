@@ -34,7 +34,7 @@ use crate::factory::executor::{
 use crate::factory::gates::{gate_env, make_executor_home};
 use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
 use crate::factory::role_loop::StepEnd;
-use crate::factory::run_facts::{current_draft, last_gates};
+use crate::factory::run_facts::{current_draft, last_gates, sent_back};
 use crate::factory::state::{RunState, StepRef};
 use crate::factory::step_dir::StepDir;
 use crate::factory::step_git::StepTree;
@@ -286,7 +286,7 @@ impl RoleRunner {
         // from where the phase began.
         let goes_on = base.is_some_and(|base| base != start);
         if goes_on {
-            arguments["guidance"] = guidance(last_gates(state)).into();
+            arguments["guidance"] = guidance(last_gates(state), sent_back(state)).into();
         }
         let env = gate_env(&self.base_env, &home, &place.worktree, &[]);
         let server = McpServerEntry {

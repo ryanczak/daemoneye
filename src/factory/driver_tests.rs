@@ -89,6 +89,7 @@ fn step_kind_name(kind: StepKind) -> &'static str {
         StepKind::Gates => "gates",
         StepKind::Review => "review",
         StepKind::Escalate => "escalate",
+        StepKind::Takeover => "takeover",
     }
 }
 

@@ -1,7 +1,7 @@
 //! The runner of the role steps. The architect agent drafts in the run's
 //! worktree, and what it leaves is committed, proposed to a person, or
-//! undone. The reviewer's part is in `review`, the executor's in `dispatch`
-//! and the gates' in `gates`. A step's outcome is kept in its directory, so a
+//! undone. A phase that came back is in `escalate`, the reviewer's part in
+//! `review`, the executor's in `dispatch` and the gates' in `gates`. A step's outcome is kept in its directory, so a
 //! step that ended before a crash is not run again.
 //!
 //! What stops a step before its model is called repeats until a person acts,
@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::runner::UnavailableRunner;
 use crate::agents::AgentConfig;
 use crate::ai::filter::mask_sensitive;
 use crate::ai::{AiClient, Message};
@@ -26,8 +25,8 @@ use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, StepKind};
 use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
-use crate::factory::role_tools::{DocsScope, HostTools};
-use crate::factory::roles::{ArchitectBrief, ArchitectResult, Role, architect_brief};
+use crate::factory::role_tools::{EditScope, HostTools};
+use crate::factory::roles::{ArchitectBrief, ArchitectResult, Task, architect_brief};
 use crate::factory::run_facts::phase_lines;
 use crate::factory::session::{SESSION_CAP, Transcript, carried};
 use crate::factory::state::{RunState, StepRef};
@@ -41,6 +40,7 @@ use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 
 mod dispatch;
+mod escalate;
 mod gates;
 mod review;
 
@@ -55,7 +55,7 @@ pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
 /// Makes the client that talks to a model.
 pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
 
-/// Runs every step but an escalation, which still waits for its runner.
+/// Runs every step of a factory run on the host.
 #[derive(Clone)]
 pub struct RoleRunner {
     /// Where the runs' directories are.
@@ -83,12 +83,19 @@ struct Place {
     milestone: String,
 }
 
+/// What a step works on, for its end.
+enum About {
+    Draft,
+    /// A phase that came back, in the architect's hands.
+    Phase(escalate::PhaseWork),
+    Review(review::Review),
+}
+
 /// A step that can start: the worktree is at `start` and the brief is kept.
 struct Ready {
     /// Where the role works.
     root: PathBuf,
-    /// What a reviewer's step is about.
-    review: Option<review::Review>,
+    about: About,
     place: Place,
     repo_config: RepoConfig,
     agent: AgentConfig,
@@ -133,7 +140,7 @@ impl RoleRunner {
 
     async fn step(
         &self,
-        role: Role,
+        task: Task,
         state: &RunState,
         step: &StepRef,
         note: Option<&str>,
@@ -143,9 +150,12 @@ impl RoleRunner {
             let (runner, config) = (self.clone(), Arc::clone(&config));
             let (state, step) = (state.clone(), step.clone());
             let note = note.map(str::to_string);
-            blocking(move || match role {
-                Role::Architect => runner.set_up_draft(&config, &state, &step, note),
-                Role::Reviewer => runner.set_up_review(&config, &state, &step),
+            blocking(move || match task {
+                Task::Draft => runner.set_up_draft(&config, &state, &step, note),
+                Task::Escalate | Task::Takeover => {
+                    runner.set_up_phase_work(&config, &state, &step, task)
+                }
+                Task::Review => runner.set_up_review(&config, &state, &step),
             })
             .await
         };
@@ -161,20 +171,21 @@ impl RoleRunner {
 
         let max_turns = max_turns(&config, &ready.agent);
         let role_step = RoleStep {
-            role,
+            task,
             system_prompt: role_system_prompt(
                 &ready.agent.prompt,
                 &RolePlace {
-                    role,
+                    task,
                     root: ready.root.clone(),
                     docs_root: ready.repo_config.docs_root.clone(),
                     protected: ready.repo_config.protected.clone(),
+                    manifests: ready.repo_config.manifests.clone(),
                     max_turns,
                 },
             ),
             session: ready.session,
             brief: ready.brief,
-            tools: role_tool_names(role, ready.agent.tools.as_ref()),
+            tools: role_tool_names(task, ready.agent.tools.as_ref()),
             max_turns,
             cost_left_usd: cost_left(
                 config.factory.cost_cap_usd,
@@ -186,8 +197,11 @@ impl RoleRunner {
         let tools = HostTools::new(
             ready.root.clone(),
             ready.home.clone(),
-            (role == Role::Architect).then(|| DocsScope {
-                root: ready.repo_config.docs_root.clone(),
+            (task != Task::Review).then(|| EditScope {
+                root: match task {
+                    Task::Takeover => ".".to_string(),
+                    _ => ready.repo_config.docs_root.clone(),
+                },
                 protected: ready.repo_config.protected.clone(),
             }),
             self.base_env.clone(),
@@ -203,12 +217,13 @@ impl RoleRunner {
 
         let cost_usd = ended.cost_usd;
         let (place, repo_config) = (ready.place, ready.repo_config);
-        let (start, home, review) = (ready.start, ready.home, ready.review);
+        let (start, home, about) = (ready.start, ready.home, ready.about);
         let model = ready.model.model;
         let finished = blocking(move || {
-            let outcome = match &review {
-                None => end_draft(&place, &start, &ended.end, &repo_config),
-                Some(review) => review.end(&place, &start, &ended.end, &repo_config),
+            let outcome = match &about {
+                About::Draft => end_draft(&place, &start, &ended.end, &repo_config),
+                About::Phase(work) => work.end(&place, &start, &ended.end, &repo_config),
+                About::Review(review) => review.end(&place, &start, &ended.end, &repo_config),
             };
             let transcript = Transcript::new(&model, &ended.end, ended.messages, &outcome);
             keep_transcript(&place, &transcript);
@@ -265,7 +280,7 @@ impl RoleRunner {
             .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
         Ok(Ready {
             root: place.worktree.clone(),
-            review: None,
+            about: About::Draft,
             place,
             repo_config,
             agent,
@@ -319,8 +334,7 @@ impl RoleRunner {
 #[async_trait]
 impl StepRunner for RoleRunner {
     async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
-        if step.kind != StepKind::Escalate
-            && let Ok(place) = self.place(&self.config.current(), state, step)
+        if let Ok(place) = self.place(&self.config.current(), state, step)
             && let Err(outcome) = blocking(move || recover(&place))
                 .await
                 .unwrap_or_else(|e| Err(blocked(&e)))
@@ -331,11 +345,12 @@ impl StepRunner for RoleRunner {
             };
         }
         match step.kind {
-            StepKind::Draft => self.step(Role::Architect, state, step, note).await,
-            StepKind::Review => self.step(Role::Reviewer, state, step, note).await,
+            StepKind::Draft => self.step(Task::Draft, state, step, note).await,
+            StepKind::Review => self.step(Task::Review, state, step, note).await,
             StepKind::Dispatch => self.dispatch(state, step).await,
             StepKind::Gates => self.gates(state, step).await,
-            StepKind::Escalate => UnavailableRunner.run(state, step, note).await,
+            StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
+            StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
         }
     }
 

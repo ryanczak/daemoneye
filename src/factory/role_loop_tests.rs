@@ -164,7 +164,7 @@ fn read_file_call(path: &str) -> AiEvent {
 fn step() -> RoleStep {
     RoleStep {
         session: Vec::new(),
-        role: Role::Reviewer,
+        task: Task::Review,
         system_prompt: "review".to_string(),
         brief: "the brief".to_string(),
         tools: vec!["read_file".to_string(), "run_terminal_command".to_string()],

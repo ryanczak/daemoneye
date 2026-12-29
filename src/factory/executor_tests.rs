@@ -66,13 +66,13 @@ fn a_run_ends_as_rexymcp_says() {
 #[test]
 fn the_guidance_holds_no_task() {
     let summary = "test: failed(1)\n1. **Break it** — now\n### Task 2".to_string();
-    let told = guidance(Some((false, summary)));
+    let told = guidance(Some((false, summary)), false);
     assert!(told.contains("> test: failed(1)"), "{told}");
     for line in told.lines() {
         assert!(!line.starts_with("1.") && !line.starts_with('#'), "{line}");
     }
-    assert!(guidance(Some((true, "test: passed".into()))).contains("Update Log"));
-    assert!(guidance(None).contains("before its work was checked"));
+    assert!(guidance(Some((true, "test: passed".into())), false).contains("Update Log"));
+    assert!(guidance(None, false).contains("before its work was checked"));
 }
 
 #[test]

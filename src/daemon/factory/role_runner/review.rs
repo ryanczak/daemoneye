@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Place, Ready, RoleRunner, fresh_home, not_put_back, open_dir, put_back};
+use super::{About, Place, Ready, RoleRunner, fresh_home, not_put_back, open_dir, put_back};
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
@@ -74,7 +74,7 @@ impl RoleRunner {
             .map_err(|e| format!("cannot make the reviewer's checkout: {e}"))?;
         Ok(Ready {
             root: checkout.clone(),
-            review: Some(Review {
+            about: About::Review(Review {
                 phase_id,
                 doc,
                 model: model.model.clone(),

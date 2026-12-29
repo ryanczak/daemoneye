@@ -2,14 +2,15 @@ use std::path::PathBuf;
 
 use crate::agents::AgentConfig;
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
-use crate::factory::roles::Role;
+use crate::factory::roles::Task;
 use crate::ipc::tool_policy::ToolPolicy;
 
-fn place(role: Role, root: &str, protected: &[&str]) -> RolePlace {
+fn place(task: Task, root: &str, protected: &[&str]) -> RolePlace {
     RolePlace {
-        role,
+        task,
         root: PathBuf::from(root),
         docs_root: "docs/dev".to_string(),
+        manifests: vec!["Cargo.toml".into()],
         protected: protected.iter().map(|p| p.to_string()).collect(),
         max_turns: 24,
     }
@@ -18,7 +19,7 @@ fn place(role: Role, root: &str, protected: &[&str]) -> RolePlace {
 #[test]
 fn each_role_gets_its_tools() {
     assert_eq!(
-        role_tool_names(Role::Architect, None),
+        role_tool_names(Task::Draft, None),
         [
             "read_file".to_string(),
             "edit_file".to_string(),
@@ -26,7 +27,7 @@ fn each_role_gets_its_tools() {
         ]
     );
     assert_eq!(
-        role_tool_names(Role::Reviewer, None),
+        role_tool_names(Task::Review, None),
         ["read_file".to_string(), "run_terminal_command".to_string()]
     );
 }
@@ -38,7 +39,7 @@ fn a_policy_only_narrows_the_tools() {
         deny: Some(vec!["run_terminal_command".to_string()]),
     };
     assert_eq!(
-        role_tool_names(Role::Reviewer, Some(&deny)),
+        role_tool_names(Task::Review, Some(&deny)),
         ["read_file".to_string()]
     );
 
@@ -47,7 +48,7 @@ fn a_policy_only_narrows_the_tools() {
         deny: None,
     };
     assert_eq!(
-        role_tool_names(Role::Reviewer, Some(&allow)),
+        role_tool_names(Task::Review, Some(&allow)),
         ["read_file".to_string()]
     );
 }
@@ -55,7 +56,7 @@ fn a_policy_only_narrows_the_tools() {
 #[test]
 fn the_system_prompt_has_its_three_parts_in_order() {
     let agent = "You write the docs.\n";
-    let prompt = role_system_prompt(agent, &place(Role::Architect, "/repo", &[]));
+    let prompt = role_system_prompt(agent, &place(Task::Draft, "/repo", &[]));
     let rules = include_str!("../../assets/prompts/factory.md");
 
     let agent_end = prompt
@@ -68,7 +69,7 @@ fn the_system_prompt_has_its_three_parts_in_order() {
     assert!(agent_end < rules_start.expect("factory.md's first line is in it"));
     assert!(rules_start.expect("rules before the step section") < step_start);
 
-    let from_empty = role_system_prompt("  \n", &place(Role::Architect, "/repo", &[]));
+    let from_empty = role_system_prompt("  \n", &place(Task::Draft, "/repo", &[]));
     assert!(
         from_empty.starts_with(rules.lines().next().expect("factory.md has a line")),
         "an empty agent prompt leaves no leading blank line"
@@ -76,7 +77,7 @@ fn the_system_prompt_has_its_three_parts_in_order() {
 
     assert_eq!(
         prompt,
-        role_system_prompt(agent, &place(Role::Architect, "/repo", &[]))
+        role_system_prompt(agent, &place(Task::Draft, "/repo", &[]))
     );
 }
 
@@ -84,7 +85,7 @@ fn the_system_prompt_has_its_three_parts_in_order() {
 fn the_step_section_names_the_place() {
     let root = "/tmp/checkouts/M54-factory";
     let protected = ["docs/dev/STANDARDS.md", "docs/dev/WORKFLOW.md"];
-    let architect = role_system_prompt("a", &place(Role::Architect, root, &protected));
+    let architect = role_system_prompt("a", &place(Task::Draft, root, &protected));
     let section = architect
         .split_once("## This step")
         .expect("the step section is in it")
@@ -105,7 +106,7 @@ fn the_step_section_names_the_place() {
         );
     }
 
-    let reviewer = role_system_prompt("r", &place(Role::Reviewer, root, &protected));
+    let reviewer = role_system_prompt("r", &place(Task::Review, root, &protected));
     let section = reviewer
         .split_once("## This step")
         .expect("the step section is in it")
@@ -128,12 +129,12 @@ fn the_seeded_factory_agents_match_their_roles() {
     let reviewer: AgentConfig =
         toml::from_str(reviewer_text).expect("the factory-reviewer config parses");
 
-    for (cfg, role, text, other) in [
-        (&architect, Role::Architect, architect_text, "submit_review"),
-        (&reviewer, Role::Reviewer, reviewer_text, "submit_phase_doc"),
+    for (cfg, task, text, other) in [
+        (&architect, Task::Draft, architect_text, "submit_review"),
+        (&reviewer, Task::Review, reviewer_text, "submit_phase_doc"),
     ] {
-        let full = role_tool_names(role, None);
-        let got = role_tool_names(role, cfg.tools.as_ref());
+        let full = role_tool_names(task, None);
+        let got = role_tool_names(task, cfg.tools.as_ref());
         assert_eq!(got, full, "{} gets its whole tool list", cfg.name);
         if let Some(policy) = &cfg.tools
             && let Some(allow) = &policy.allow
@@ -141,19 +142,11 @@ fn the_seeded_factory_agents_match_their_roles() {
             for name in allow {
                 assert!(
                     full.iter().any(|t| t == name),
-                    "{name} is in {}'s allow but is not one of {role:?}'s tools",
+                    "{name} is in {}'s allow but is not one of {task:?}'s tools",
                     cfg.name
                 );
             }
         }
-        assert!(
-            cfg.prompt.contains(match role {
-                Role::Architect => "submit_phase_doc",
-                Role::Reviewer => "submit_review",
-            }),
-            "{}'s prompt names its own result tool",
-            cfg.name
-        );
         assert!(
             !cfg.prompt.contains(other),
             "{}'s prompt does not name the other role's result tool",
@@ -180,30 +173,79 @@ fn the_seeded_factory_agents_match_their_roles() {
 
 #[test]
 fn one_blank_line_separates_the_parts() {
-    for role in [Role::Architect, Role::Reviewer] {
-        let prompt = role_system_prompt("The agent.\n", &place(role, "/repo", &["a.md"]));
-        assert!(!prompt.contains("\n\n\n"), "{role:?}: two blank lines");
+    for task in [Task::Draft, Task::Escalate, Task::Takeover, Task::Review] {
+        let prompt = role_system_prompt("The agent.\n", &place(task, "/repo", &["a.md"]));
+        assert!(!prompt.contains("\n\n\n"), "{task:?}: two blank lines");
         assert!(
             prompt.contains("\n\n## This step"),
-            "{role:?}: no blank line"
+            "{task:?}: no blank line"
         );
     }
 }
 
 #[test]
 fn each_seeded_factory_agent_lists_its_tools() {
-    for (role, text) in [
+    for (task, text) in [
         (
-            Role::Architect,
+            Task::Draft,
             include_str!("../../assets/agents/factory-architect/config.toml"),
         ),
         (
-            Role::Reviewer,
+            Task::Review,
             include_str!("../../assets/agents/factory-reviewer/config.toml"),
         ),
     ] {
         let agent: AgentConfig = toml::from_str(text).expect("the agent parses");
         let allow = agent.tools.and_then(|policy| policy.allow);
-        assert_eq!(allow, Some(role_tool_names(role, None)), "{}", agent.name);
+        assert_eq!(allow, Some(role_tool_names(task, None)), "{}", agent.name);
+    }
+}
+
+/// The architect's one agent prompt serves three tasks, so it forbids none of
+/// them, and the last section says which one the step is.
+#[test]
+fn each_architect_step_is_told_its_own_rule() {
+    let agent: AgentConfig = toml::from_str(include_str!(
+        "../../assets/agents/factory-architect/config.toml"
+    ))
+    .expect("the agent parses");
+    assert!(!agent.prompt.contains("no product code"));
+    assert!(!agent.prompt.contains("submit_"));
+    let docs_only = "`edit_file` writes only under the docs root.";
+    let anywhere = "`edit_file` writes anywhere in the checkout.";
+    let manifest = "a dependency manifest (Cargo.toml) waits for a person";
+    for (task, tool, has, hasnt) in [
+        (
+            Task::Draft,
+            "submit_phase_doc",
+            vec![docs_only, "no product code"],
+            vec![anywhere, manifest],
+        ),
+        (
+            Task::Escalate,
+            "submit_escalation",
+            vec![docs_only, "no product code", "`take_over`"],
+            vec![anywhere, manifest],
+        ),
+        (
+            Task::Takeover,
+            "submit_takeover",
+            vec![anywhere, manifest, "you write product code"],
+            vec![docs_only, "no product code"],
+        ),
+    ] {
+        let prompt = role_system_prompt(&agent.prompt, &place(task, "/repo", &["a.md"]));
+        assert!(prompt.contains(&format!("ends with `{tool}`")), "{task:?}");
+        assert!(prompt.contains("submit `blocked` naming it"), "{task:?}");
+        assert_eq!(
+            role_tool_names(task, None),
+            role_tool_names(Task::Draft, None)
+        );
+        for part in has {
+            assert!(prompt.contains(part), "{task:?}: {part}");
+        }
+        for part in hasnt {
+            assert!(!prompt.contains(part), "{task:?}: {part}");
+        }
     }
 }

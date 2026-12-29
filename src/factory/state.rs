@@ -229,11 +229,10 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 state.phase = *phase;
                 state.assists = 0;
             }
-            if kind == &StepKind::Dispatch
-                && state
-                    .last_result
-                    .as_ref()
-                    .is_some_and(|(_, r)| is_assist_trigger(r))
+            if state
+                .last_result
+                .as_ref()
+                .is_some_and(|(_, r)| is_assist(*kind, r))
             {
                 state.assists += 1;
             }
@@ -272,7 +271,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             state.open_step = None;
             state.total_cost += cost_usd;
             state.outcomes.insert(step.clone(), result.clone());
-            if matches!(open.kind, StepKind::Draft | StepKind::Escalate) {
+            if open.kind.is_architects() {
                 state.architect_steps.push(step.clone());
             }
             state.last_result = Some((open, result.clone()));
@@ -398,16 +397,56 @@ fn keep_proposed(state: &mut RunState, gate: ParkGate) {
     *result = kept;
 }
 
-fn is_assist_trigger(result: &OutcomeResult) -> bool {
-    matches!(
-        result,
-        OutcomeResult::Gates { passed: false, .. }
-            | OutcomeResult::Reviewed {
-                verdict: ReviewVerdict::Bounced,
-                ..
-            }
-            | OutcomeResult::Refined
-    )
+/// The assists the phase has spent, `step` included. A step gets the state from
+/// before its intent, or from after it when it runs again.
+pub fn assists_with(state: &RunState, step: &StepRef) -> u32 {
+    let result = state.last_result.as_ref().map(|(_, result)| result);
+    let counted = state.open_step.as_ref() == Some(step);
+    let spends = !counted && result.is_some_and(|result| is_assist(step.kind, result));
+    state.assists + u32::from(spends)
+}
+
+/// Whether a step of `kind` right after `result` spends an assist: it answers a
+/// failure. What an escalation leads to is counted with the escalation.
+fn is_assist(kind: StepKind, result: &OutcomeResult) -> bool {
+    match result {
+        OutcomeResult::Gates { passed: false, .. } => {
+            matches!(kind, StepKind::Dispatch | StepKind::Escalate)
+        }
+        OutcomeResult::Dispatched {
+            status: DispatchStatus::HardFail | DispatchStatus::BudgetExceeded,
+        }
+        | OutcomeResult::Reviewed {
+            verdict: ReviewVerdict::Bounced,
+            ..
+        } => kind == StepKind::Escalate,
+        _ => false,
+    }
+}
+
+/// Who a phase goes back to when its gates failed: the first time to the
+/// executor, with what they said. After that, or once the architect had the
+/// phase in hand, the architect decides.
+fn after_failed_gates(state: &RunState) -> StepKind {
+    let count = |kind| {
+        let tried = state.intents.get(&(state.phase, kind)).copied();
+        tried.unwrap_or(0)
+    };
+    let failed = (1..=count(StepKind::Gates))
+        .filter(|n| {
+            matches!(
+                state
+                    .outcomes
+                    .get(&step_id(state.phase, StepKind::Gates, *n)),
+                Some(OutcomeResult::Gates { passed: false, .. })
+            )
+        })
+        .count();
+    if failed <= 1 && count(StepKind::Escalate) == 0 {
+        StepKind::Dispatch
+    } else {
+        StepKind::Escalate
+    }
 }
 
 /// The next action for a run whose way is clear. Deterministic: the same
@@ -493,7 +532,7 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
             } => step_action(state, phase, StepKind::Gates, None),
             OutcomeResult::Dispatched {
                 status: DispatchStatus::HardFail | DispatchStatus::BudgetExceeded,
-            } => step_action(state, phase, StepKind::Escalate, None),
+            } => assist(state, limits, StepKind::Escalate),
             OutcomeResult::Dispatched {
                 status: DispatchStatus::Cancelled,
             } => Action::Park {
@@ -505,7 +544,9 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
             OutcomeResult::Gates { passed: true, .. } => {
                 step_action(state, phase, StepKind::Review, None)
             }
-            OutcomeResult::Gates { passed: false, .. } => assist_dispatch(state, limits),
+            OutcomeResult::Gates { passed: false, .. } => {
+                assist(state, limits, after_failed_gates(state))
+            }
             OutcomeResult::Reviewed {
                 verdict: ReviewVerdict::Approved,
                 ..
@@ -513,8 +554,10 @@ fn next_step_action(state: &RunState, limits: &Limits) -> Action {
             OutcomeResult::Reviewed {
                 verdict: ReviewVerdict::Bounced,
                 ..
-            } => assist_dispatch(state, limits),
-            OutcomeResult::Refined => assist_dispatch(state, limits),
+            } => assist(state, limits, StepKind::Escalate),
+            OutcomeResult::Refined => step_action(state, phase, StepKind::Dispatch, None),
+            OutcomeResult::TakeoverChosen => step_action(state, phase, StepKind::Takeover, None),
+            OutcomeResult::TakenOver => step_action(state, phase, StepKind::Gates, None),
             OutcomeResult::Proposed {
                 gate,
                 detail,
@@ -547,11 +590,11 @@ fn park_and_retry(state: &RunState, last: &StepRef, gate: ParkGate, detail: &str
     }
 }
 
-/// An assist, then dispatch: past the assist budget the run parks, resuming
-/// the dispatch; otherwise the dispatch is returned and the fold counts the
-/// assist when its intent lands.
-fn assist_dispatch(state: &RunState, limits: &Limits) -> Action {
-    let dispatch = step_action(state, state.phase, StepKind::Dispatch, None);
+/// The step of `kind` that answers a failure. Past the assist budget the run
+/// parks and resumes with it; the fold counts the assist when its intent
+/// lands.
+fn assist(state: &RunState, limits: &Limits, kind: StepKind) -> Action {
+    let step = step_action(state, state.phase, kind, None);
     if state.assists >= limits.max_assists {
         Action::Park {
             gate: ParkGate::Budget,
@@ -559,11 +602,11 @@ fn assist_dispatch(state: &RunState, limits: &Limits) -> Action {
                 "phase {} has spent {} assists of max {}",
                 state.phase, state.assists, limits.max_assists
             ),
-            resume: Box::new(dispatch),
+            resume: Box::new(step),
             budget: Some(BudgetKind::Assists),
         }
     } else {
-        dispatch
+        step
     }
 }
 
@@ -593,6 +636,7 @@ fn kind_name(kind: StepKind) -> &'static str {
         StepKind::Gates => "gates",
         StepKind::Review => "review",
         StepKind::Escalate => "escalate",
+        StepKind::Takeover => "takeover",
     }
 }
 

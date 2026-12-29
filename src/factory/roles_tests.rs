@@ -3,7 +3,7 @@
 use crate::factory::ledger::{ParkGate, ReviewVerdict};
 use crate::factory::roles::{
     ArchitectBrief, ArchitectResult, Finding, PhaseLine, REVIEW_DIFF_CAP, ReviewResult,
-    ReviewerBrief, Role, Severity, architect_brief, architect_outcome, parse_architect_result,
+    ReviewerBrief, Severity, Task, architect_brief, architect_outcome, parse_architect_result,
     parse_review_result, result_tools, review_log_entry, review_outcome, reviewer_brief,
 };
 
@@ -26,7 +26,7 @@ fn review(severity: &str, verdict: &str) -> serde_json::Value {
 
 #[test]
 fn result_tools_give_each_role_its_own_submit_tool() {
-    let architect = result_tools(Role::Architect);
+    let architect = result_tools(Task::Draft);
     assert_eq!(architect.len(), 1, "the architect gets one tool");
     assert_eq!(
         architect[0].name, "submit_phase_doc",
@@ -45,7 +45,7 @@ fn result_tools_give_each_role_its_own_submit_tool() {
         "no unknown fields"
     );
 
-    let reviewer = result_tools(Role::Reviewer);
+    let reviewer = result_tools(Task::Review);
     assert_eq!(reviewer.len(), 1, "the reviewer gets one tool");
     assert_eq!(reviewer[0].name, "submit_review", "the reviewer's tool");
     assert!(reviewer[0].always, "the reviewer's tool always renders");
@@ -387,7 +387,7 @@ fn a_brief_says_that_it_goes_on() {
 /// tools: a call to either reaches the caller as an MCP-shaped call.
 #[test]
 fn result_tool_names_match_the_roles() {
-    let mut from_roles: Vec<String> = [Role::Architect, Role::Reviewer]
+    let mut from_roles: Vec<String> = [Task::Draft, Task::Escalate, Task::Takeover, Task::Review]
         .iter()
         .flat_map(|r| result_tools(*r))
         .map(|t| t.name)
