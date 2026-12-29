@@ -104,7 +104,9 @@ async fn a_call_that_does_not_end_well_is_a_failure() {
 #[tokio::test]
 async fn an_error_does_not_show_the_key() {
     let (_guard, _home) = crate::test_home();
-    let quoted = "bad key plain-word-key, and sk-ant-REDACTED";
+    let one_like_a_key = format!("sk-ant-api03-{}", "aB3".repeat(31));
+    let quoted = format!("bad key plain-word-key, and {one_like_a_key}");
+    let quoted: &'static str = Box::leak(quoted.into_boxed_str());
     let mut fx = keys_fixture(Does::Refuses(quoted), Does::Answers);
     reconfigure(&mut fx, |config| {
         let entry = config.models.get_mut("opus").expect("the model");
@@ -113,7 +115,7 @@ async fn an_error_does_not_show_the_key() {
     let error = errors(&fx).await[0].clone().expect("refused");
     assert!(error.contains("bad key"), "{error}");
     assert!(!error.contains("plain-word-key"), "{error}");
-    assert!(!error.contains("sk-ant-api03"), "{error}");
+    assert!(!error.contains(&one_like_a_key), "{error}");
 }
 
 #[tokio::test]
