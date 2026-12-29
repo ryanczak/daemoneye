@@ -1,7 +1,7 @@
 # Bug 5 on phase-08a: no test holds the boundary check of an infra end, or the count of failed polls
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (07d099ac, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -27,6 +27,6 @@ Both tests take the straight case of their rule and not the one that tells it fr
 
 ## Definition of done
 
-- [ ] `an_executor_that_changes_a_manifest_waits_for_a_person` also covers an endpoint that died and a connection that was lost, and fails with the first mutation.
-- [ ] `failed_polls_count_only_in_a_row` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes, and fails with the second mutation.
-- [ ] The Update Log pastes both red runs.
+- [x] `an_executor_that_changes_a_manifest_waits_for_a_person` also covers an endpoint that died and a connection that was lost, and fails with the first mutation.
+- [x] `failed_polls_count_only_in_a_row` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes, and fails with the second mutation.
+- [x] The Update Log pastes both red runs.

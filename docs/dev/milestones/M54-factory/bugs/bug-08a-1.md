@@ -1,7 +1,7 @@
 # Bug 1 on phase-08a: a cut-off dispatch whose rerun cannot start gets its commits past the boundary check
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (07d099ac, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -40,5 +40,5 @@ A rerun of a cut-off step can end before the worktree is put back, and nothing l
 
 ## Definition of done
 
-- [ ] `a_cut_off_dispatch_that_cannot_start_is_put_back` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes. After a crash with a committed manifest, and after one with an uncommitted file, a rerun that the daily cap stops and one that finds no `rexymcp` each leave the branch at the start, a clean worktree and a patch. It fails on `3aca8a4f`.
-- [ ] `a_dispatch_that_cannot_start_parks_for_a_person` and `a_dispatch_that_was_cut_off_runs_again` still pass.
+- [x] `a_cut_off_dispatch_that_cannot_start_is_put_back` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes. After a crash with a committed manifest, and after one with an uncommitted file, a rerun that the daily cap stops and one that finds no `rexymcp` each leave the branch at the start, a clean worktree and a patch. It fails on `3aca8a4f`.
+- [x] `a_dispatch_that_cannot_start_parks_for_a_person` and `a_dispatch_that_was_cut_off_runs_again` still pass.

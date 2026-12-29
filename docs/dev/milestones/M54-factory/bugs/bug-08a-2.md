@@ -1,7 +1,7 @@
 # Bug 2 on phase-08a: the API key stays on disk when a cut-off dispatch cannot start again
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (07d099ac, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -30,5 +30,5 @@ The removal hangs on a dispatch that got through its setup, and on that setup ha
 
 ## Definition of done
 
-- [ ] `a_dispatch_that_cannot_start_leaves_no_key` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes: with a `rexymcp.toml` left in the step's directory, a rerun stopped by the daily cap, one that finds no `rexymcp`, and one without `executor_model` each leave no such file. It fails on `3aca8a4f`.
-- [ ] The repository's own `rexymcp.toml` is still left where it is.
+- [x] `a_dispatch_that_cannot_start_leaves_no_key` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes: with a `rexymcp.toml` left in the step's directory, a rerun stopped by the daily cap, one that finds no `rexymcp`, and one without `executor_model` each leave no such file. It fails on `3aca8a4f`.
+- [x] The repository's own `rexymcp.toml` is still left where it is.

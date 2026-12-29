@@ -1,7 +1,7 @@
 # Bug 4 on phase-08a: an executor whose gate hangs is polled for ever, and nothing stops it
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (07d099ac, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -39,6 +39,6 @@ The loop has a limit for failed polls and for a run that was told to stop, and n
 
 ## Definition of done
 
-- [ ] `an_executor_that_makes_no_progress_is_ended` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes, on paused time: a run that says `running` for ever, with no cost cap and a log that does not grow, ends, with its work committed and the connection closed. On `3aca8a4f` it does not end, so give it a limit of its own.
-- [ ] The same test, or one beside it, holds that a run whose log goes on growing is not ended.
-- [ ] § Known limits is right about `rexymcp stop`.
+- [x] `an_executor_that_makes_no_progress_is_ended` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes, on paused time: a run that says `running` for ever, with no cost cap and a log that does not grow, ends, with its work committed and the connection closed. On `3aca8a4f` it does not end, so give it a limit of its own.
+- [x] The same test, or one beside it, holds that a run whose log goes on growing is not ended.
+- [x] § Known limits is right about `rexymcp stop`.

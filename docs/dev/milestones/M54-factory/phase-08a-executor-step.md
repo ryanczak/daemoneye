@@ -1,7 +1,7 @@
 # Phase 08a: the executor's step and the gates' step, on the host
 
 **Milestone:** M54 — Factory foundations
-**Status:** in-progress (bounced: bug-08a-1 to bug-08a-5)
+**Status:** review (bounced: bug-08a-1 to bug-08a-5)
 **Depends on:** 05a, 07e3c
 **Estimated diff:** ~1000 lines, about two thirds tests
 **Tags:** language=rust, kind=feature, size=m
@@ -45,12 +45,15 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 | `complete` | `Dispatched(Complete)` |
 | `hard_fail` | `Dispatched(HardFail)`, but an `Infra` park when the blocker is the model's endpoint (`BackendError`) |
 | `budget_exceeded` | `Dispatched(BudgetExceeded)` |
-| `cancelled` | `Dispatched(Cancelled)`; `BudgetExceeded` when the driver stopped it for its cost |
+| `cancelled` | `Dispatched(Cancelled)`; `BudgetExceeded` when the driver stopped it for its cost, `HardFail` when it made no progress |
 | the run failed or is unknown, or the connection broke | an `Infra` park |
 
 - **What the executor left is always kept**, whatever the end was: one commit on the step's start, `feat: phase <id>` when it was complete and `wip: phase <id>` otherwise. The next dispatch goes on from it, and 08b's architect can see it.
 - The boundary check applies to every end. A changed manifest or protected path makes the outcome a proposal for a person.
-- Work that cannot be committed (a branch switched, a repository inside the worktree) is undone, with a patch, and the step parks on `Blocker`.
+- Work that cannot be committed because the executor switched the branch is undone, with a patch, and the step parks on `Blocker`.
+- A repository inside the worktree can be neither committed nor put in a patch, so nothing is undone and nothing of it is lost. The step parks on `Blocker`, and the run keeps in `unsettled.json` which commit it has to go back to. Every later step undoes to that commit first, with a patch, and parks again while the repository is there. So nothing that was not checked stays on the branch.
+- Before anything can end a step (the daily cap, a missing `rexymcp`, a config it cannot read), a step that an earlier try had begun is put back to its start, with a patch, and the earlier try's key file is removed. This holds for every kind of step. A step that never began leaves the worktree as it is.
+- A run with nothing new in its session log for 40 minutes is stopped, and ends as `Dispatched(HardFail)`. When it does not end within two minutes of the stop, the connection is closed, which ends rexyMCP and its commands. `executor.json` then says why.
 - rexyMCP's `.rexymcp/` directory is moved from the worktree into the step's directory before the commit, so the log is kept and never committed. A repository that has `.rexymcp` in git is refused at the setup.
 - rexyMCP's whole result is kept as `executor.json` in the step's directory, for 08b.
 
@@ -61,7 +64,8 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 - Each try has its own `<step dir>/gates-<n>`, so a crash neither blocks the next try nor loses the logs. The checkout a crash left is removed.
 
 **Known limits.**
-- A person's stop waits for a dispatch or a gate to end, as for every step. `rexymcp stop --repo <worktree>` ends the executor at once, and the run then parks.
+- A person's stop waits for a dispatch or a gate to end, as for every step. `rexymcp stop --repo <worktree>` ends the executor between two turns or while the model answers, and the run then parks. It does not end a gate that rexyMCP is running: the 40 minutes without progress do.
+- A single command or gate of the executor's that takes longer than 40 minutes is taken for one that hangs.
 - A daemon restart ends the executor. The step runs again from its start, with the earlier work in a patch, and the cost of the cut-off run is not counted.
 - The executor can write its own session log, so the token totals are only as honest as it is. rexyMCP's turn budget holds either way.
 - Without `executor_model` there is no price, and the step costs nothing on the record.
@@ -96,14 +100,14 @@ As for the other steps, any failure here parks on `Blocker`: it repeats until a 
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] Every test of the Spec exists and passes, and each fails when its rule is taken out.
-- [ ] The live check passes with the installed `rexymcp`.
-- [ ] No test reads or writes the real home, and none starts a real model call.
-- [ ] bug-08a-1 to bug-08a-5: `grep -hoE 'fn (a_cut_off_dispatch_that_cannot_start_is_put_back|a_dispatch_that_cannot_start_leaves_no_key|a_repository_left_by_the_executor_hides_no_change|an_executor_that_makes_no_progress_is_ended|failed_polls_count_only_in_a_row)\b' src/daemon/factory/role_runner/dispatch_tests.rs | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
-- [ ] bug-08a-5: `an_executor_that_changes_a_manifest_waits_for_a_person` fails with the first mutation of the bug doc, and the Update Log pastes that run.
-- [ ] bug-08a-3 and bug-08a-4: § Ending it and § Known limits say what the code does.
-- [ ] The four gates and the live check pass again after the fixes.
+- [x] The four gates pass.
+- [x] Every test of the Spec exists and passes, and each fails when its rule is taken out.
+- [x] The live check passes with the installed `rexymcp`.
+- [x] No test reads or writes the real home, and none starts a real model call.
+- [x] bug-08a-1 to bug-08a-5: `grep -hoE 'fn (a_cut_off_dispatch_that_cannot_start_is_put_back|a_dispatch_that_cannot_start_leaves_no_key|a_repository_left_by_the_executor_hides_no_change|an_executor_that_makes_no_progress_is_ended|failed_polls_count_only_in_a_row)\b' src/daemon/factory/role_runner/dispatch_tests.rs | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
+- [x] bug-08a-5: `an_executor_that_changes_a_manifest_waits_for_a_person` fails with the first mutation of the bug doc, and the Update Log pastes that run.
+- [x] bug-08a-3 and bug-08a-4: § Ending it and § Known limits say what the code does.
+- [x] The four gates and the live check pass again after the fixes.
 
 ## Out of scope
 
@@ -151,3 +155,51 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5478 filtered out; f
   4. When the step's directory cannot be opened at the end, `end_dispatch` parks without putting the worktree back. The park says that the work was not kept, but not that it is still there.
   5. A wrong API key or model name is an infra park, as the table says, so it retries itself for ever, in the end once an hour. Phase 09's probes should catch most of these before a run starts.
 - **Calibration:** a step that can be run again has two starts, and a check placed before the undo is a way out that skips it. A spec that says "at every end" wants a test for each end, the ones in the setup included.
+
+### Update — 2026-12-28 (bug-08a-1..5 fixed by the architect, assist 1)
+
+**Commit:** 07d099ac.
+
+- **Bugs 1 to 3:** `recover` runs before every step of a role. It removes a key file an earlier try left and puts the worktree back, to the step's own start or to the one in `unsettled.json`. This covers the draft, the review and the gates too.
+- **Bug 4:** the poll loop watches the size of the session log. A failed `stop_phase` is no longer tried for ever: the two minutes begin with the first try.
+- **Bug 5:** both rules have a test.
+- **Minor note 2:** a cut-off gates try no longer leaves its `gates-<n>/home`.
+
+**The new tests on the code of 3aca8a4f** (red):
+
+```
+test daemon::factory::role_runner::tests::a_cut_off_draft_that_cannot_start_is_put_back ... FAILED
+test daemon::factory::role_runner::tests::executor::a_cut_off_dispatch_that_cannot_start_is_put_back ... FAILED
+test daemon::factory::role_runner::tests::executor::a_dispatch_that_cannot_start_leaves_no_key ... FAILED
+test daemon::factory::role_runner::tests::executor::a_repository_left_by_the_executor_hides_no_change ... FAILED
+test daemon::factory::role_runner::tests::executor::an_executor_that_makes_no_progress_is_ended ... FAILED
+test result: FAILED. 53 passed; 5 failed; 1 ignored; 0 measured; 5426 filtered out; finished in 65.99s
+error: test failed, to rerun pass `--lib`
+```
+
+**The two mutations of bug 5** (red):
+
+```
+infra end not checked:
+test daemon::factory::role_runner::tests::executor::an_executor_that_changes_a_manifest_waits_for_a_person ... FAILED
+test result: FAILED. 29 passed; 1 failed; 1 ignored; 0 measured; 5454 filtered out; finished in 26.97s
+failed polls not in a row:
+test daemon::factory::role_runner::tests::executor::failed_polls_count_only_in_a_row ... FAILED
+test result: FAILED. 29 passed; 1 failed; 1 ignored; 0 measured; 5454 filtered out; finished in 27.27s
+```
+
+Five more rules taken out one at a time each made a test fail: the log as the sign of progress, the mark in `unsettled.json`, its removal, the key file, the log set aside.
+
+**Gates:** format, build and lint exit 0. Test:
+
+```
+test result: ok. 5474 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 442.51s
+```
+
+**Live check (end-to-end verification):**
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5484 filtered out; finished in 1.10s
+```
+
+The end of a hung gate was tested with a scripted executor only, not with the real rexymcp.

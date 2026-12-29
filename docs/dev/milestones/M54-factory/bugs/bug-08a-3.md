@@ -1,7 +1,7 @@
 # Bug 3 on phase-08a: a repository left in the worktree undoes nothing, and what the executor committed is never checked
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (07d099ac, takeover)
 **Filed:** 2026-12-28
 
 ## What's wrong
@@ -38,5 +38,5 @@ The changed manifest is on the branch without a proposal. The park says nothing 
 
 ## Definition of done
 
-- [ ] `a_repository_left_by_the_executor_hides_no_change` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes: after the case above, with `sub` and `one.rs` removed by hand, the next dispatch does not end as a plain `Dispatched` with the manifest on the branch. It fails on `3aca8a4f`.
-- [ ] § Ending it agrees with the code for both of its examples.
+- [x] `a_repository_left_by_the_executor_hides_no_change` in `src/daemon/factory/role_runner/dispatch_tests.rs` passes: after the case above, with `sub` and `one.rs` removed by hand, the next dispatch does not end as a plain `Dispatched` with the manifest on the branch. It fails on `3aca8a4f`.
+- [x] § Ending it agrees with the code for both of its examples.
