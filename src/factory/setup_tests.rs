@@ -194,6 +194,11 @@ fn a_rexymcp_toml_is_imported() {
     assert_eq!(gates, ["f", "b", "l", "t"]);
     let id = config.project_id.expect("an id");
     assert_eq!(id, "11111111-1111-1111-1111-111111111111");
+
+    let broken = place.repo("broken");
+    std::fs::write(broken.join("rexymcp.toml"), "[commands\n").expect("write");
+    place.add(&broken).expect_err("it does not parse");
+    assert!(!broken.join(".daemoneye").exists());
 }
 
 #[test]
@@ -284,4 +289,163 @@ fn a_file_that_came_after_the_plan_is_kept() {
     let failed = carry_out(&place.root(), &plan).expect_err("it is there");
     assert!(failed.contains("WORKFLOW.md"), "{failed}");
     assert_eq!(std::fs::read_to_string(&doc).expect("read"), "ours\n");
+    let left = git(&repo, &["status", "--porcelain", "-uall"]);
+    assert_eq!(left, "?? docs/dev/WORKFLOW.md\n", "the rest is taken back");
+    assert!(!repo.join(".daemoneye").exists());
+    let known = projects::load(&place.root()).expect("loads");
+    assert!(known.is_empty(), "{known:?}");
+}
+
+/// Puts `rule` in the person's own ignore file.
+fn ignore_everywhere(place: &Place, rule: &str) {
+    let file = place.real().join("ignored-everywhere");
+    std::fs::write(&file, rule).expect("write");
+    let path = file.to_str().expect("UTF-8");
+    git(
+        &place.real(),
+        &["config", "--global", "core.excludesFile", path],
+    );
+}
+
+#[test]
+fn a_new_project_that_git_ignores_is_refused_before_writing() {
+    let place = Place::new();
+    let shop = place.real().join("shop");
+    let before = plan_new(&place.root(), &shop, Choice::default()).expect("a plan");
+    ignore_everywhere(&place, "docs/\n");
+    let planned = plan_new(&place.root(), &shop, Choice::default()).map(|_| ());
+    let late = carry_out(&place.root(), &before).map(|_| ());
+    for refused in [planned, late] {
+        let refused = refused.expect_err("ignored");
+        assert!(refused.contains("git ignores docs/dev/"), "{refused}");
+    }
+    assert!(!shop.exists() && !place.root().exists(), "nothing written");
+}
+
+#[test]
+fn a_repository_on_no_branch_or_in_a_merge_is_left_alone() {
+    let place = Place::new();
+    // Two branches that change one line, so that joining them stops.
+    let forked = |name: &str| {
+        let repo = place.repo(name);
+        git(&repo, &["checkout", "-q", "-b", "side"]);
+        std::fs::write(repo.join("Cargo.toml"), "# side\n").expect("write");
+        git(&repo, &["commit", "-q", "-a", "-m", "side"]);
+        git(&repo, &["checkout", "-q", "-b", "trunk", "HEAD~1"]);
+        std::fs::write(repo.join("Cargo.toml"), "# trunk\n").expect("write");
+        git(&repo, &["commit", "-q", "-a", "-m", "trunk"]);
+        repo
+    };
+    let stops: [(&str, &[&str], &str); 6] = [
+        ("detached", &["checkout", "-q", "--detach"], "no branch"),
+        ("rebase", &["rebase", "side"], "no branch"),
+        ("merge", &["merge", "side"], "merge"),
+        ("squash", &["merge", "--squash", "side"], "conflicts"),
+        ("pick", &["cherry-pick", "side"], "cherry-pick"),
+        ("revert", &["revert", "--no-edit", "HEAD~1"], "revert"),
+    ];
+    for (name, args, reason) in stops {
+        let repo = forked(name);
+        let on_branch = plan_add(&place.root(), &repo, Choice::default()).expect("a plan");
+        let out = bounded(base_git(&repo).args(args)).expect("git runs");
+        assert_eq!(out.status.success(), name == "detached", "{name}");
+        let state = || {
+            let status = git(&repo, &["status", "--porcelain"]);
+            (status, git(&repo, &["rev-parse", "HEAD"]))
+        };
+        let before = state();
+        let planned = plan_add(&place.root(), &repo, Choice::default());
+        // It may also begin while the person is asked.
+        let late = carry_out(&place.root(), &on_branch).map(|_| on_branch);
+        for refused in [planned, late] {
+            let refused = refused.expect_err(name);
+            assert!(refused.contains(reason), "{name}: {refused}");
+        }
+        assert_eq!(state(), before, "{name}");
+        assert!(!place.root().exists(), "{name}: registered");
+    }
+}
+
+#[test]
+fn the_advice_after_a_broken_off_setup_works() {
+    let place = Place::new();
+    let shop = place.real().join("my shop");
+    let go = |name| Choice {
+        name: Some(name),
+        preset: Some("go"),
+    };
+    let plan = plan_new(&place.root(), &shop, go("shop")).expect("a plan");
+    let other = place.repo("other");
+    projects::register(&place.root(), &other, Some("shop")).expect("taken meanwhile");
+    let failed = carry_out(&place.root(), &plan).expect_err("the name is taken");
+    assert!(failed.contains("Nothing is left"), "{failed}");
+    assert!(!failed.contains("factory add"), "{failed}");
+    assert!(!shop.exists(), "nothing is left");
+
+    // When only the commit fails, the files stay.
+    let nobody = "[user]\nuseConfigOnly = true\n";
+    std::fs::write(place.real().join(".gitconfig"), nobody).expect("write");
+    let plan = plan_new(&place.root(), &shop, go("store")).expect("another name");
+    let failed = carry_out(&place.root(), &plan).expect_err("no identity");
+    let advice = format!("`daemoneye factory add '{}'`", shop.display());
+    assert!(failed.contains(&advice), "{failed}");
+    git(&shop, &["config", "user.name", "t"]);
+    git(&shop, &["config", "user.email", "t@example.invalid"]);
+    assert_eq!(place.add(&shop).expect("the rest").name, "store");
+    assert_eq!(in_commit(&shop).len(), 6);
+    let config = load_factory_repo(&shop).expect("loads");
+    assert_eq!(config.preset, RepoPreset::Go);
+}
+
+#[test]
+fn a_link_in_a_files_place_is_kept() {
+    let place = Place::new();
+    let repo = place.repo("app");
+    std::fs::create_dir_all(repo.join("docs/dev")).expect("mkdir");
+    let link = repo.join("docs/dev/NEXT.md");
+    std::os::unix::fs::symlink("nowhere", &link).expect("link");
+    let plan = plan_add(&place.root(), &repo, Choice::default()).expect("a plan");
+    assert!(
+        plan.files
+            .iter()
+            .all(|(path, _)| path != "docs/dev/NEXT.md")
+    );
+    carry_out(&place.root(), &plan).expect("set up");
+    let to = std::fs::read_link(&link).expect("still a link");
+    assert_eq!(to, Path::new("nowhere"));
+}
+
+#[test]
+fn a_preset_given_wins_over_the_toolchain_found() {
+    let place = Place::new();
+    let repo = place.repo("app");
+    let choice = Choice {
+        preset: Some("python"),
+        name: None,
+    };
+    let plan = plan_add(&place.root(), &repo, choice).expect("a plan");
+    carry_out(&place.root(), &plan).expect("set up");
+    let config = load_factory_repo(&repo).expect("loads");
+    assert_eq!(config.preset, RepoPreset::Python);
+}
+
+#[test]
+fn a_new_project_ignores_its_build_output() {
+    let place = Place::new();
+    for (preset, output) in [
+        ("rust", "target/debug/app"),
+        ("go", "bin/app"),
+        ("python", ".venv/bin/python"),
+        ("typescript", "node_modules/a/index.js"),
+    ] {
+        let repo = place.real().join(preset);
+        let choice = Choice {
+            preset: Some(preset),
+            name: None,
+        };
+        let plan = plan_new(&place.root(), &repo, choice).expect("a plan");
+        carry_out(&place.root(), &plan).expect("set up");
+        let found = ignored(&repo, &[output.to_string()]).expect("git runs");
+        assert_eq!(found.as_deref(), Some(output));
+    }
 }

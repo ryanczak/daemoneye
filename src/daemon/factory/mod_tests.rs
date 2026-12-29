@@ -647,3 +647,17 @@ async fn a_milestone_in_no_commit_is_refused() {
     start(&fx.state, &repo, "milestones/M2").expect("starts");
     fx.state.factory.stop_all();
 }
+
+#[tokio::test]
+async fn a_milestone_that_is_only_staged_is_refused() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    std::fs::create_dir_all(repo.join("milestones/M2")).expect("mkdir");
+    std::fs::write(repo.join("milestones/M2/README.md"), "# M2\n").expect("readme");
+    test_support::git(&repo, &["add", "."]);
+    let refused = start(&fx.state, &repo, "milestones/M2").expect_err("only staged");
+    assert!(refused.contains("commit it first"), "{refused}");
+    assert!(fx.state.factory.scan().is_empty(), "no run");
+}

@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::git_cmd::{base_git, bounded, nul_names, run};
+use super::git_cmd::{base_git, bounded, nul_names, remove, run};
 use super::projects::{self, Project};
 use super::roles::tidy_path;
 use crate::config::{
@@ -98,12 +98,16 @@ pub fn plan_new(root: &Path, directory: &Path, choice: Choice) -> Result<SetupPl
         (".gitignore".to_string(), ignored.to_string()),
     ];
     files.extend(docs(&docs_root(&text)?));
+    let commit: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+    let scratch = Scratch::new()?;
+    run(base_git(&scratch.0).args(["init", "-q"]), &["init"])?;
+    can_commit(&scratch.0, &repo, &commit)?;
     Ok(SetupPlan {
         repo,
         name: project.name,
         new: true,
-        commit: files.iter().map(|(path, _)| path.clone()).collect(),
         files,
+        commit,
     })
 }
 
@@ -156,12 +160,7 @@ pub fn plan_add(root: &Path, repo: &Path, choice: Choice) -> Result<SetupPlan, S
         .into_iter()
         .filter(|path| !committed.contains(path))
         .collect();
-    if let Some(path) = ignored(&repo, &commit)? {
-        return Err(format!(
-            "git ignores {path} in {}, and a run needs it committed: change the ignore rule",
-            repo.display()
-        ));
-    }
+    can_commit(&repo, &repo, &commit)?;
     Ok(SetupPlan {
         repo,
         name: project.name,
@@ -171,42 +170,104 @@ pub fn plan_add(root: &Path, repo: &Path, choice: Choice) -> Result<SetupPlan, S
     })
 }
 
-/// Carries the plan out and registers the project. What fails half way can be
-/// finished with `factory add`, which does what is left.
+/// Carries the plan out and registers the project. When a file cannot be
+/// written or the project cannot be registered, what was made is taken back.
+/// When only the commit fails, `factory add` does the rest.
 pub fn carry_out(root: &Path, plan: &SetupPlan) -> Result<Project, String> {
+    let mut made = Vec::new();
+    let project = write_files(root, plan, &mut made).map_err(|e| match take_back(&made) {
+        Ok(()) => format!("{e}\nNothing is left of the setup"),
+        Err(left) => format!("{e}\nThe setup could not be taken back: {left}"),
+    })?;
+    commit(plan).map_err(|e| {
+        format!(
+            "{e}\nThe files are written and not committed. When that is solved, \
+             `daemoneye factory add {}` does the rest",
+            quoted(&plan.repo)
+        )
+    })?;
+    Ok(project)
+}
+
+/// Everything before the commit. What is made goes into `made`.
+fn write_files(root: &Path, plan: &SetupPlan, made: &mut Vec<PathBuf>) -> Result<Project, String> {
     if plan.new {
         // The directory may have been filled while the person was asked.
         new_place(&plan.repo)?;
-        std::fs::create_dir_all(&plan.repo)
-            .map_err(|e| format!("cannot make {}: {e}", plan.repo.display()))?;
-    }
-    finish(root, plan).map_err(|e| {
-        format!(
-            "{e}\nThe setup is not complete: `daemoneye factory add {}` does the rest",
-            plan.repo.display()
-        )
-    })
-}
-
-fn finish(root: &Path, plan: &SetupPlan) -> Result<Project, String> {
-    if plan.new {
+        make_directory(&plan.repo, made)?;
+        made.push(plan.repo.join(".git"));
         run(base_git(&plan.repo).args(["init", "-q"]), &["init"])?;
     }
-    let project = projects::register(root, &plan.repo, Some(&plan.name))?;
+    can_commit(&plan.repo, &plan.repo, &plan.commit)?;
     for (path, text) in &plan.files {
         plain_way(&plan.repo, path)?;
-        write_new(&plan.repo.join(path), text)?;
+        write_new(&plan.repo.join(path), text, made)?;
     }
-    if !plan.commit.is_empty() {
-        let git = |args: &[&str]| {
-            let mut cmd = base_git(&plan.repo);
-            cmd.env("GIT_LITERAL_PATHSPECS", "1").args(args);
-            run(cmd.arg("--").args(&plan.commit), args)
+    projects::register(root, &plan.repo, Some(&plan.name))
+}
+
+fn commit(plan: &SetupPlan) -> Result<(), String> {
+    if plan.commit.is_empty() {
+        return Ok(());
+    }
+    let git = |args: &[&str]| {
+        let mut cmd = base_git(&plan.repo);
+        cmd.env("GIT_LITERAL_PATHSPECS", "1").args(args);
+        run(cmd.arg("--").args(&plan.commit), args)
+    };
+    git(&["add"])?;
+    git(&["commit", "-q", "-m", MESSAGE, "--only"])?;
+    Ok(())
+}
+
+/// Removes what a setup made, the newest first. A directory that holds
+/// something else by now stays; only the repository's own goes with all in it.
+fn take_back(made: &[PathBuf]) -> Result<(), String> {
+    for path in made.iter().rev() {
+        let is_directory = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+        let removed = match is_directory && !path.ends_with(".git") {
+            true => std::fs::remove_dir(path),
+            false => remove(path),
         };
-        git(&["add"])?;
-        git(&["commit", "-q", "-m", MESSAGE, "--only"])?;
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::DirectoryNotEmpty => {
+                return Err(format!("cannot remove {}: {e}", path.display()));
+            }
+            _ => {}
+        }
     }
-    Ok(project)
+    Ok(())
+}
+
+/// A path as a person can paste it into a shell.
+fn quoted(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,@%".contains(c);
+    match text.chars().all(plain) {
+        true => text,
+        false => format!("'{}'", text.replace('\'', r"'\''")),
+    }
+}
+
+/// A repository for questions about one that is not there yet, removed when it
+/// is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        let name = format!("daemoneye-setup-{}", uuid::Uuid::new_v4());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).map_err(|e| format!("cannot make {}: {e}", path.display()))?;
+        Ok(Scratch(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(e) = remove(&self.0) {
+            log::warn!("cannot remove {}: {e}", self.0.display());
+        }
+    }
 }
 
 /// The real path of a new repository's directory: not there, or empty.
@@ -346,6 +407,43 @@ fn committed(repo: &Path, paths: &[String]) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Refuses what would keep `paths` from being committed on a branch. Git is
+/// asked in `at`, on behalf of `repo`.
+fn can_commit(at: &Path, repo: &Path, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let shown = repo.display();
+    let holds = |args: &[&str]| -> Result<bool, String> {
+        Ok(bounded(base_git(at).args(args))?.status.success())
+    };
+    if !holds(&["symbolic-ref", "-q", "HEAD"])? {
+        return Err(format!(
+            "{shown} has no branch checked out, so the setup would be committed on none: \
+             check a branch out, or finish the rebase that is open"
+        ));
+    }
+    for (head, what) in [
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        if holds(&["rev-parse", "-q", "--verify", head])? {
+            return Err(format!("a {what} is open in {shown}: finish or abort it"));
+        }
+    }
+    let unmerged = ["ls-files", "--unmerged"];
+    if !run(base_git(at).args(unmerged), &unmerged)?.is_empty() {
+        return Err(format!("{shown} has unresolved conflicts: resolve them"));
+    }
+    match ignored(at, paths)? {
+        Some(path) => Err(format!(
+            "git ignores {path} in {shown}, and a run needs it committed: change the ignore rule"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The first of `paths` that git ignores.
 fn ignored(repo: &Path, paths: &[String]) -> Result<Option<String>, String> {
     for path in paths {
@@ -357,16 +455,25 @@ fn ignored(repo: &Path, paths: &[String]) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-/// Writes a file that must not be there yet. A half-written one is removed, so
-/// that it does not pass for a kept one.
-fn write_new(path: &Path, text: &str) -> Result<(), String> {
+/// Makes a directory and those above it that are missing.
+fn make_directory(path: &Path, made: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut missing: Vec<&Path> = path.ancestors().take_while(|p| !p.exists()).collect();
+    missing.reverse();
+    for directory in missing {
+        std::fs::create_dir(directory)
+            .map_err(|e| format!("cannot make {}: {e}", directory.display()))?;
+        made.push(directory.to_path_buf());
+    }
+    Ok(())
+}
+
+/// Writes a file that must not be there yet.
+fn write_new(path: &Path, text: &str, made: &mut Vec<PathBuf>) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(failed)?;
+        make_directory(parent, made)?;
     }
     let mut file = std::fs::File::create_new(path).map_err(failed)?;
-    file.write_all(text.as_bytes()).map_err(|e| {
-        let _ = std::fs::remove_file(path);
-        failed(e)
-    })
+    made.push(path.to_path_buf());
+    file.write_all(text.as_bytes()).map_err(failed)
 }
