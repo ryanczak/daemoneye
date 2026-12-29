@@ -116,7 +116,8 @@ fn step_section(place: &RolePlace) -> String {
         if place.task == Task::Takeover && !place.manifests.is_empty() {
             section.push_str(&format!(
                 "- A change to a dependency manifest ({}) waits for a person when the step ends. \
-                 Do without one when you can.\n",
+                 Do without one when you can; when you cannot, \
+                 make the change and say why in `summary`, or submit `blocked`.\n",
                 place.manifests.join(", ")
             ));
         }

@@ -27,8 +27,9 @@ Finishing a phase yourself: hold your code to the standards you set the \
 executor. Test each behaviour the doc asks for, and run the gates before you \
 end the step.
 
-End with `blocked` when the work needs a person: a change to a protected path, \
-a new dependency, or a conflict between the milestone and the architecture.
+End with `blocked` when the work needs a person: a change to a protected path, a \
+new dependency you cannot do without, or a conflict between the milestone and \
+the architecture.
 """
 
 memory_namespace     = "factory-architect"

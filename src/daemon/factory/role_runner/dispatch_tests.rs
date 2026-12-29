@@ -276,6 +276,7 @@ async fn a_second_dispatch_is_told_why() {
             summary: "test: failed(1)".into(),
         };
         fx.state.outcomes.insert(format!("p01-gates-{n}"), gates);
+        fx.state.finished_steps.push(format!("p01-gates-{n}"));
         let report = fx.dispatch(&format!("p01-dispatch-{n}")).await;
         assert_eq!(report.result, dispatched(DispatchStatus::Complete));
         let told = fx.executor.called("continue_phase").pop().expect("a call");

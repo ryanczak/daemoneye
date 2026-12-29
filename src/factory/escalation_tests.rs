@@ -93,7 +93,7 @@ fn a_phase() -> PhaseInHand {
 
 #[test]
 fn a_brief_says_what_happened() {
-    let brief = escalation_brief(&a_phase(), 2, 3);
+    let brief = escalation_brief(&a_phase(), &[("test", "cargo test")], 2, 3);
     for part in [
         "<<<QUOTED 1\nThe plan.\nQUOTED 1>>>",
         "git diff abc",
@@ -101,6 +101,7 @@ fn a_brief_says_what_happened() {
         "<<<QUOTED 1\nit stalled\nQUOTED 1>>>",
         "(by the driver): failed\n\n<<<QUOTED 1\ntest: failed\nQUOTED 1>>>",
         "assist 2 of 3",
+        "- test: `cargo test`",
         "`submit_escalation`",
     ] {
         assert!(brief.contains(part), "{part}: {brief}");

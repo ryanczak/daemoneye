@@ -156,6 +156,7 @@ async fn an_escalation_is_told_what_happened() {
     fx.state
         .outcomes
         .insert(TAKEOVER.into(), OutcomeResult::TakenOver);
+    fx.state.finished_steps.push(TAKEOVER.into());
     let words = |fx: &Fixture| {
         let run_dir = fx.dir.path().join("factory").join(RUN);
         escalate::executor_words(&fx.state, 1, &run_dir)
@@ -163,7 +164,17 @@ async fn an_escalation_is_told_what_happened() {
     assert_eq!(words(&fx), None);
     fx.state.outcomes.remove(TAKEOVER);
     assert!(words(&fx).is_some());
-    // So are those of a run that ended well.
+    // A long story is cut.
+    let long = json!({"status": "hard_fail", "briefing": "é".repeat(30_000)});
+    let step = fx.step_dir("p01-dispatch-1");
+    put(&step, "executor.json", &long.to_string());
+    let said = words(&fx).expect("the words");
+    assert!(
+        said.len() <= 20_010 && said.ends_with("[cut]"),
+        "{}",
+        said.len()
+    );
+    // The words of a run that ended well are no failure.
     put(
         &fx.step_dir("p01-dispatch-1"),
         "executor.json",
@@ -437,4 +448,124 @@ async fn a_run_goes_through_a_takeover_to_the_end() {
     assert!(records.iter().any(|r| matches!(r,
         crate::factory::LedgerRecord::StepOutcome { result: OutcomeResult::Dispatched { status }, .. }
             if *status == taken)));
+}
+
+/// Work that a takeover finished does not hide a failure that came after it.
+#[tokio::test]
+async fn a_new_failure_after_a_takeover_is_told() {
+    let (_guard, _home) = crate::test_home();
+    let refine = || decide(json!({"decision": "refine", "reason": "Pinned it."}));
+    let fx = fixture(vec![
+        vec![write_doc(DOC)],
+        vec![submit_doc()],
+        vec![decide(
+            json!({"decision": "take_over", "reason": "Too hard."}),
+        )],
+        vec![take_over(
+            json!({"outcome": "done", "summary": "All of it."}),
+        )],
+        vec![refine()],
+        vec![refine()],
+    ]);
+    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+                 lint = \"true\"\ntest = \"cat two.rs\"\n";
+    put(&fx.repo, ".daemoneye/factory.toml", gates);
+    let (worktree, tries) = (fx.worktree.clone(), AtomicUsize::new(0));
+    fx.answers(move |tool, _| {
+        if tool != "get_run_status" {
+            put(&worktree, "one.rs", &format!("{tool}\n"));
+            return Ok(json!({"run_id": "r-1"}));
+        }
+        let n = tries.fetch_add(1, Ordering::SeqCst);
+        let status = if n < 2 { "hard_fail" } else { "complete" };
+        let result = json!({"status": status, "briefing": format!("FAILURE-{n}")});
+        Ok(json!({"state": "done", "result": result}))
+    });
+    let (steps, records, end) = fx.whole_run().await;
+    assert_eq!(
+        steps,
+        [
+            "p01-draft-1",
+            "p01-dispatch-1",
+            "p01-escalate-1",
+            "p01-takeover-1",
+            "p01-gates-1",
+            "p01-escalate-2",
+            "p01-dispatch-2",
+            "p01-escalate-3",
+            "p01-dispatch-3",
+            "p01-gates-2"
+        ],
+        "{records:?}"
+    );
+    let budget = matches!(
+        &end,
+        Ok(DriveEnd::Parked {
+            gate: ParkGate::Budget,
+            ..
+        })
+    );
+    assert!(budget, "{end:?}");
+
+    // Each brief has the newest thing that happened, and nothing older.
+    let failed_gate = "test: failed(1)";
+    for (step, has, hasnt) in [
+        ("p01-escalate-1", "FAILURE-0", failed_gate),
+        ("p01-escalate-2", failed_gate, "FAILURE-"),
+        ("p01-escalate-3", "FAILURE-1", failed_gate),
+    ] {
+        let brief = fx.brief(step);
+        assert!(brief.contains(has), "{step}, {has}: {brief}");
+        assert!(!brief.contains(hasnt), "{step}, {hasnt}: {brief}");
+    }
+    // So has what the executor is told.
+    let told = fx.executor.called("continue_phase");
+    let gates_told: Vec<bool> = told
+        .iter()
+        .map(|t| t["guidance"].as_str().expect("text").contains(failed_gate))
+        .collect();
+    assert_eq!(gates_told, [true, false]);
+}
+
+#[tokio::test]
+async fn a_takeover_cannot_edit_a_protected_path() {
+    let (_guard, _home) = crate::test_home();
+    let done = take_over(json!({"outcome": "done", "summary": "Without it."}));
+    let edits = vec![write_doc("docs/dev/WORKFLOW.md"), write_doc("src/code.rs")];
+    let fx = failed_fixture(vec![edits, vec![done]]).await;
+    assert_eq!(
+        fx.takes_over(TAKEOVER).await.result,
+        OutcomeResult::TakenOver
+    );
+    assert_eq!(fx.last_commit().0, [DOC, "src/code.rs"]);
+    let sent = fx.script.sent.lock().expect("sent").last().cloned();
+    let sent = serde_json::to_string(&sent).expect("json");
+    assert!(sent.contains("WORKFLOW.md is protected"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_secret_stays_out_of_the_brief_and_the_entry() {
+    let (_guard, _home) = crate::test_home();
+    let key = "sk-ant-api03-zyxwvutsrqponmlkjihgfedcba9876543210";
+    let said = format!("Seen: {key}");
+    let refine = decide(json!({"decision": "refine", "reason": said}));
+    let done = take_over(json!({"outcome": "done", "summary": said}));
+    let fx = failed_fixture(vec![vec![refine], vec![done]]).await;
+    commit_in(&fx.worktree, DOC, &format!("The plan. {said}\n"));
+
+    assert_eq!(fx.escalate().await.result, OutcomeResult::Refined);
+    assert_eq!(
+        fx.takes_over(TAKEOVER).await.result,
+        OutcomeResult::TakenOver
+    );
+    for step in [ESCALATE, TAKEOVER] {
+        let brief = fx.brief(step);
+        assert!(brief.contains("The plan. Seen: "), "{brief}");
+        assert!(!brief.contains(key), "{step}: {brief}");
+    }
+    let doc = fx.doc();
+    let (plan, entries) = doc.split_once("### Escalation — ").expect("the entry");
+    assert!(plan.contains(key), "the person's own text stays");
+    assert_eq!(entries.matches("Seen: ").count(), 2, "{entries}");
+    assert!(!entries.contains(key), "{entries}");
 }

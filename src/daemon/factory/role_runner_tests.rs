@@ -850,6 +850,7 @@ fn reviewed_fixture(replies: Vec<Vec<AiEvent>>) -> (Fixture, String) {
     };
     fx.state.outcomes.insert("p01-draft-1".into(), the_draft());
     fx.state.outcomes.insert("p01-gates-1".into(), gates);
+    fx.state.finished_steps.push("p01-gates-1".into());
     fx.state.intents.insert((1, StepKind::Dispatch), 2);
     let head = fx.head();
     (fx, head)

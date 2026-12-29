@@ -55,17 +55,31 @@ pub fn current_draft(state: &RunState) -> Option<(String, String)> {
         })
 }
 
-/// Whether the current phase's latest gates passed, and their summary.
+/// Whether the current phase's latest gates passed, and their summary. `None`
+/// when they are older than the work: an executor's run or a takeover that
+/// ended after them.
 pub fn last_gates(state: &RunState) -> Option<(bool, String)> {
-    in_order(state)
-        .into_iter()
-        .rev()
-        .find_map(|(phase, outcome)| match outcome {
-            OutcomeResult::Gates { passed, summary } if phase == state.phase => {
-                Some((*passed, summary.clone()))
+    for step in state.finished_steps.iter().rev() {
+        if step_numbers(step).is_none_or(|(phase, _)| phase != state.phase) {
+            return None;
+        }
+        match state.outcomes.get(step) {
+            Some(OutcomeResult::Gates { passed, summary }) => {
+                return Some((*passed, summary.clone()));
             }
-            _ => None,
-        })
+            Some(OutcomeResult::Dispatched { .. } | OutcomeResult::TakenOver) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a takeover was finished after `step` ended.
+pub fn taken_over_since(state: &RunState, step: &str) -> bool {
+    let later = state.finished_steps.iter().rev();
+    later
+        .take_while(|done| *done != step)
+        .any(|done| state.outcomes.get(done) == Some(&OutcomeResult::TakenOver))
 }
 
 /// Whether the architect's newest step sent the phase back to the executor.

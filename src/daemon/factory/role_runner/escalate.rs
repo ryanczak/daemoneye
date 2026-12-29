@@ -18,7 +18,7 @@ use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{OutcomeResult, StepKind};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::Task;
-use crate::factory::run_facts::{current_draft, last_gates};
+use crate::factory::run_facts::{current_draft, last_gates, taken_over_since};
 use crate::factory::state::{RunState, StepRef, assists_with, step_id};
 use crate::factory::step_dir::{StepDir, executor_of};
 use crate::factory::step_git::StepTree;
@@ -81,19 +81,17 @@ impl RoleRunner {
             gates: last_gates(state),
             continues: !session.is_empty(),
         };
+        let gates = [
+            ("format", repo_config.format.as_str()),
+            ("build", &repo_config.build),
+            ("lint", &repo_config.lint),
+            ("test", &repo_config.test),
+        ];
         let brief = match task {
-            Task::Takeover => takeover_brief(
-                &phase,
-                &[
-                    ("format", &repo_config.format),
-                    ("build", &repo_config.build),
-                    ("lint", &repo_config.lint),
-                    ("test", &repo_config.test),
-                ],
-            ),
+            Task::Takeover => takeover_brief(&phase, &gates),
             _ => {
                 let most = u32::try_from(config.factory.max_assists).unwrap_or(u32::MAX);
-                escalation_brief(&phase, assists_with(state, step), most)
+                escalation_brief(&phase, &gates, assists_with(state, step), most)
             }
         };
         dir.write_brief(&brief)
@@ -123,23 +121,18 @@ impl RoleRunner {
 }
 
 /// What the executor said of its newest run in the phase, when that run failed
-/// and nothing was done since. Without it the brief says less.
+/// and no takeover was finished since. Without it the brief says less.
 pub(super) fn executor_words(state: &RunState, phase: u32, run_dir: &Path) -> Option<String> {
-    let tried = |kind| state.intents.get(&(phase, kind)).copied().unwrap_or(0);
-    let taken_over = (1..=tried(StepKind::Takeover)).any(|n| {
-        let step = step_id(phase, StepKind::Takeover, n);
-        state.outcomes.get(&step) == Some(&OutcomeResult::TakenOver)
-    });
-    if taken_over {
-        return None;
-    }
-    let mut said = (1..=tried(StepKind::Dispatch)).rev().find_map(|n| {
-        executor_of(run_dir, &step_id(phase, StepKind::Dispatch, n)).unwrap_or_else(|e| {
+    let tried = state.intents.get(&(phase, StepKind::Dispatch)).copied();
+    let (step, mut said) = (1..=tried.unwrap_or(0)).rev().find_map(|n| {
+        let step = step_id(phase, StepKind::Dispatch, n);
+        let said = executor_of(run_dir, &step).unwrap_or_else(|e| {
             log::warn!("the architect goes on without the executor's words: {e}");
             None
-        })
+        })?;
+        Some((step, said))
     })?;
-    if said["status"] == "complete" {
+    if said["status"] == "complete" || taken_over_since(state, &step) {
         return None;
     }
     // The rest of a result is long, and is about its telemetry.

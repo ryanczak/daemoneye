@@ -206,7 +206,7 @@ pub struct PhaseInHand {
     pub changed: Vec<String>,
     /// The executor's own words on a run that failed.
     pub executor: Option<String>,
-    /// The phase's newest gate run: whether it passed, and its summary.
+    /// The gate run of the work as it is now: whether it passed, and its summary.
     pub gates: Option<(bool, String)>,
     /// The step goes on from the architect's earlier steps.
     pub continues: bool,
@@ -259,15 +259,26 @@ impl PhaseInHand {
     }
 }
 
+fn gate_lines(gates: &[(&str, &str)]) -> String {
+    let line = |(name, command): &(&str, &str)| format!("- {name}: `{command}`\n");
+    gates.iter().map(line).collect()
+}
+
 /// The brief of the step that decides. `assists` counts this one.
-pub fn escalation_brief(phase: &PhaseInHand, assists: u32, max_assists: u32) -> String {
+pub fn escalation_brief(
+    phase: &PhaseInHand,
+    gates: &[(&str, &str)],
+    assists: u32,
+    max_assists: u32,
+) -> String {
     format!(
         "{}Phase {} came back: its executor failed, its gates failed, or the reviewer bounced it. \
          A review is an entry of the phase doc's Update Log. Find out why, and decide what is done \
          with it. This is assist {assists} of {max_assists} for the phase; after the last one a \
-         person is asked. End the step with `submit_escalation`.\n",
+         person is asked.\n\nThe driver's gates are:\n\n{}\nEnd the step with `submit_escalation`.\n",
         phase.sections(),
         phase.phase_id,
+        gate_lines(gates),
     )
 }
 
@@ -281,9 +292,7 @@ pub fn takeover_brief(phase: &PhaseInHand, gates: &[(&str, &str)]) -> String {
          checkout, and a reviewer judges the commit:\n\n",
         phase.phase_id
     ));
-    for (name, command) in gates {
-        out.push_str(&format!("- {name}: `{command}`\n"));
-    }
+    out.push_str(&gate_lines(gates));
     out.push_str("\nRun them yourself first. End the step with `submit_takeover`.\n");
     out
 }

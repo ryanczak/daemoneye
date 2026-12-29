@@ -171,3 +171,51 @@ fn the_last_gates_are_the_newest() {
     run.draft("p02-draft-1", "02");
     assert_eq!(last_gates(&run.state()), None, "those were phase 1's");
 }
+
+#[test]
+fn gates_from_before_the_newest_work_say_nothing_of_it() {
+    use crate::factory::ledger::DispatchStatus;
+    let failed = OutcomeResult::Dispatched {
+        status: DispatchStatus::HardFail,
+    };
+    for (step, kind, work) in [
+        ("p01-dispatch-2", StepKind::Dispatch, failed),
+        (
+            "p01-takeover-1",
+            StepKind::Takeover,
+            OutcomeResult::TakenOver,
+        ),
+    ] {
+        let mut run = Run::new();
+        run.draft("p01-draft-1", "01");
+        run.gates("p01-gates-1", false, "old");
+        // A step that did no work leaves them standing.
+        let (gate, detail) = (ParkGate::Infra, "down".to_string());
+        run.step(
+            "p01-escalate-1",
+            StepKind::Escalate,
+            OutcomeResult::Park { gate, detail },
+        );
+        assert_eq!(last_gates(&run.state()), Some((false, "old".into())));
+        run.step(step, kind, work);
+        assert_eq!(last_gates(&run.state()), None, "{step}");
+        run.gates("p01-gates-2", false, "new");
+        assert_eq!(last_gates(&run.state()), Some((false, "new".into())));
+    }
+}
+
+#[test]
+fn a_takeover_counts_only_after_the_step() {
+    let mut run = Run::new();
+    run.draft("p01-draft-1", "01");
+    run.step(
+        "p01-takeover-1",
+        StepKind::Takeover,
+        OutcomeResult::TakenOver,
+    );
+    run.gates("p01-gates-1", false, "x");
+    let state = run.state();
+    assert!(taken_over_since(&state, "p01-draft-1"));
+    assert!(!taken_over_since(&state, "p01-takeover-1"));
+    assert!(!taken_over_since(&state, "p01-gates-1"));
+}
