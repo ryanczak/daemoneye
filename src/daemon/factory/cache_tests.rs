@@ -93,6 +93,8 @@ fn a_cache_over_its_limit_is_emptied_and_nothing_else() {
     let other = tmp.path().join("other");
     std::fs::create_dir(&other).expect("mkdir");
     std::fs::write(other.join("kept"), vec![1; 300_000]).expect("write");
+    let mode = |mode| std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(&other, mode(0o750)).expect("chmod");
     let cache = cache(tmp.path(), 200_000);
     let deep = cache.dir.join("a/b");
     std::fs::create_dir_all(&deep).expect("mkdir");
@@ -109,4 +111,6 @@ fn a_cache_over_its_limit_is_emptied_and_nothing_else() {
     let left = std::fs::read_dir(&cache.dir).expect("the cache").count();
     assert_eq!(left, 0);
     assert!(other.join("kept").exists(), "a link is not followed");
+    let after = other.metadata().expect("other").mode() & 0o777;
+    assert_eq!(after, 0o750, "nor are its target's permissions changed");
 }
