@@ -1120,6 +1120,11 @@ async fn a_sandboxed_executors_work_is_one_commit_too() {
     }
     assert_eq!(fx.executor.process().args[..2], ["exec", "-i"]);
 
+    let calls = fake.calls.lock().expect("calls").clone();
+    let words = || calls.iter().flatten();
+    assert!(words().any(|word| word.ends_with("/executor:/cache")));
+    assert!(!words().any(|word| word.ends_with("/checks:/cache")));
+
     // The next one goes on in the same sandbox, from the branch as it is now.
     fx.state.intents.insert((1, StepKind::Dispatch), 1);
     let before = fake.sandboxes();
