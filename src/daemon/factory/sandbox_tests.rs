@@ -523,8 +523,10 @@ async fn a_checkout_that_cannot_be_removed_is_replaced() {
 
 #[tokio::test]
 async fn a_limit_with_a_part_of_a_second_is_a_limit() {
-    let ran = exec("sleep 30", Duration::from_millis(1100)).await;
-    assert_eq!(ran.expect("runs").code, None);
+    let limit = Duration::from_millis(1100);
+    let ran = exec("sleep 30", limit).await.expect("runs");
+    assert_eq!(ran.code, None);
+    assert!(ran.duration >= limit, "it is shortened: {:?}", ran.duration);
 }
 
 #[tokio::test]
@@ -576,6 +578,11 @@ async fn a_failed_put_shows_no_secret() {
         error.contains("no route") && !error.contains(KEY),
         "{error}"
     );
+    // Git names the branch that it does not find.
+    let put = sandbox.put_commit(&repo, KEY, &first, "it", tmp.path());
+    let error = put.await.expect_err("no such branch");
+    assert!(error.contains("git bundle"), "{error}");
+    assert!(!error.contains(KEY), "{error}");
 }
 
 #[tokio::test]
