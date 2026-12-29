@@ -1,7 +1,7 @@
 # Phase 09: Keys proven before a run
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-09-1 to 3)
 **Depends on:** phase-05b4
 **Estimated diff:** ~700 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -39,10 +39,13 @@ A run with a bad key, a model that does not exist or an executor that cannot be 
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] A start with a role that fails writes no ledger and no worktree, and names the role.
-- [ ] Mutations, each red: a failed probe does not refuse the start; a stream that breaks off counts as proven; an error text is not masked; the person's OpenAI key goes to a `rexymcp.toml` endpoint; the call has no time limit; doctor's row fails instead of warns.
-- [ ] No test calls a real provider.
+- [x] The four gates pass.
+- [x] A start with a role that fails writes no ledger and no worktree, and names the role.
+- [x] Mutations, each red: a failed probe does not refuse the start; a stream that breaks off counts as proven; an error text is not masked; the person's OpenAI key goes to a `rexymcp.toml` endpoint; the call has no time limit; doctor's row fails instead of warns.
+- [x] No test calls a real provider.
+- [ ] bug-09-1 to 3: `grep -rhoE 'fn (a_rexymcp_toml_that_is_no_plain_file_is_refused|an_executor_without_a_key_is_named|a_start_request_with_a_bad_key_starts_nothing|each_role_is_tried_with_its_own_model)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
+- [ ] The Update Log pastes the red runs that the bug files ask for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -185,3 +188,23 @@ OK   factory: architect opus, reviewer openai, executor glm
 Each call had the one tool `submit_phase_doc`, and the key was in no log.
 
 **Known limits:** two roles with one model make two calls; the executor is tried from the daemon host, also when it will run in a sandbox; `REXYMCP_*` variables are not considered; a key only in the daemon's environment looks missing to doctor.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-09-1 and -2 (major), -3 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `94850ad1`, each run once (lib `5598 passed; 0 failed; 12 ignored`, every other binary ok, hygiene and layering too, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree:** 11 that the log does not list. Eight at once changed no result: bug-09-3. Of three more at once, the key check of `agent_model` left out and the repository's model put before the configured one made tests fail; `roles_present` without its look at `rexymcp` did not show a failure of its own.
+- **End to end, the built binary with a temporary home and a provider double on loopback:** `factory check` exits with 1 when a role fails and with 0 when none does; a repository's own model with no key got `Bearer local` while the daemon had an `OPENAI_API_KEY`; no key was in the daemon's log or in a file of its home other than `config.toml`.
+- **Read and found right:** a failed probe returns before anything is written; a call that is cut off at 120 s is dropped with its client; an error loses the key and is masked before it is in a frame, and `rexymcp.toml`'s text is in no error; an executor model of a provider that rexyMCP cannot speak to is refused when the configuration loads; doctor's row makes no call and has no FAIL; the glyph row moved without a change, and the `DoctorInputs` fields now taken from the default have the same values.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. A `factory start` whose client is ended during the check still starts the run once the check is done (tried: the client was killed after 2 s, the run was there after 9 s). Before this phase the wait was too short to matter; now it can be 120 s.
+  2. The chat waits for the check's whole time and takes no input.
+  3. A reload during the check: the roles are proven with the old configuration and the run starts with the new one. Each step takes the configuration of its own time anyway.
+  4. Two starts for one repository at the same instant both start. This is older than the phase: at `1d2a148b` it happened in four tries of four. `startable` and the ledger's first record are not under one lock.
+  5. A daemon that ends during the check makes the command say "daemon not running — start it", since every connection error reads so.
+  6. A key shorter than 8 characters is not taken out of an error text.
+  7. `README.md` and `CLAUDE.md` list doctor's rows without `factory`.
+- **Calibration:** none
