@@ -1,7 +1,7 @@
 # Phase 10b1: Project setup
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10b1-1 to 4)
 **Depends on:** phase-10a
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -38,8 +38,11 @@ Phase 10b was split: 10b2 starts a run from a goal.
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Each behaviour above has a test that fails without it.
+- [ ] Each behaviour above has a test that fails without it (not yet: bug-10b1-4).
 - [x] End to end with the built binary and a temporary home: `new`, `add`, and a start in the new project that gets as far as the architect's step.
+- [ ] bug-10b1-1 to 4: `grep -rhoE 'fn (a_new_project_that_git_ignores_is_refused_before_writing|a_repository_on_no_branch_or_in_a_merge_is_left_alone|the_advice_after_a_broken_off_setup_works|a_link_in_a_files_place_is_kept|a_milestone_that_is_only_staged_is_refused|a_preset_given_wins_over_the_toolchain_found|a_new_project_ignores_its_build_output)\b' src tests | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
+- [ ] The Update Log pastes the red runs that the bug files ask for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -159,3 +162,22 @@ NEEDS YOU
 ```
 
 **Known limits:** a new Rust project has no `Cargo.toml`, so its first phase makes one, and that parks as a dependency change; a tracked file with changes is not committed, and the run sees its committed text; the commit goes on whatever branch is checked out; the gates are not tried at setup.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-10b1-1 and -2 (major), bug-10b1-3 and -4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `fab4c647`, each run once (lib `5629 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree, each alone:** 13 that the log does not list. Five made a named test fail: the chosen name dropped, a placeholder beside existing milestones, writing off a terminal without `--yes`, no `init` alias, registering after the files are written. Eight did not: four are bug-10b1-4, four are note 1.
+- **End to end, the built binary with a temporary home:** `new` and `add` in a linked worktree, a submodule, a bare repository (refused), a repository inside another, paths with a space, a leading dash and an ESC (shown escaped), a detached HEAD, an open merge, a stopped rebase, a sparse checkout, a repository with a filter of its own, and a name taken at the prompt. No daemon was started, so the start in a new project rests on the log's transcript and the unit test. No `sbx` call was made.
+- **Read and found right:** the person's staged and changed files stay out of the commit; hooks and signing are off; a file that comes after the plan is not written over; the registry is read before anything is made; the seeded phase doc's `## Spec` and `**Status:** todo` are what rexyMCP reads, and the seeded texts agree with the factory's prompts and name no toolchain.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that the plan is escaped before it is printed, that the way to a file is looked at again when it is written, that paths are taken literally by git, or that a broken `rexymcp.toml` is refused.
+  2. A tracked file that the person deleted counts as missing: `add` writes the seeded text in its place and does not commit it, since the newest commit has the old one. A deleted `factory.toml` comes back with a new project id.
+  3. In a sparse checkout without `docs/`, `add` writes the files and then fails at `git add`, with git's own advice.
+  4. The path in the advice after a failure is not quoted, so one with a space cannot be copied as it stands.
+  5. A milestone below a committed link in the repository is refused as not in the newest commit, though it is: git does not follow the link.
+  6. The seeded `WORKFLOW.md` does not say who changes a phase's `**Status:**` or its row in the README.
+- **Calibration:** none
