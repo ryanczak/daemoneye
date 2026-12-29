@@ -8,6 +8,7 @@ use futures_util::FutureExt;
 
 use crate::daemon::executor::ghost_sandbox::test_support::{ok_run, run as vm_run};
 use crate::shell::{SbxRunner, VmRun};
+use crate::util::UnpoisonExt;
 
 /// Every argv the fake was given, and the directory of its sandboxes.
 pub(crate) struct FakeSbx {
@@ -53,7 +54,7 @@ impl FakeSbx {
     pub(crate) fn runner(&self) -> SbxRunner {
         let (dir, calls) = (self.dir.path().to_path_buf(), Arc::clone(&self.calls));
         Arc::new(move |argv: Vec<String>| {
-            calls.lock().expect("calls").push(argv.clone());
+            calls.lock().unwrap_or_log().push(argv.clone());
             let dir = dir.clone();
             async move {
                 let ran = tokio::task::spawn_blocking(move || answer(&argv, &dir));
