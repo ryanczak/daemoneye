@@ -76,15 +76,19 @@ fn fixture(config: Config) -> Fixture {
 }
 
 impl Fixture {
-    async fn take(&self, run: &str, commit: usize) -> Result<Arc<FactorySandbox>, NoSandbox> {
-        let wanted = Wanted {
+    fn wanted<'a>(&'a self, run: &'a str, commit: usize) -> Wanted<'a> {
+        Wanted {
             run,
             repo: &self.repo,
             branch: "b",
             commit: &self.commits[commit],
             profile: None,
             work: self.dir.path(),
-        };
+        }
+    }
+
+    async fn take(&self, run: &str, commit: usize) -> Result<Arc<FactorySandbox>, NoSandbox> {
+        let wanted = self.wanted(run, commit);
         self.checks.checkout(&self.config, &wanted).await
     }
 
@@ -173,8 +177,14 @@ async fn a_step_waits_for_memory() {
     let fx = fixture(config);
     record_created(&fx.checks.state, "de-chat-a", 8 * GIB);
     assert!(fx.waits("r1").await);
-    let calls = fx.fake.calls.lock().expect("calls").len();
-    assert_eq!(calls, 0, "it waits before it asks sbx for anything");
+    // It has no place meanwhile, so it does not try over and over.
+    let current = fx.config.current();
+    let profiles = Profiles::of(&current, None).expect("profiles");
+    let place = || {
+        fx.checks
+            .take_place(&current, &profiles, &fx.wanted("r1", 0))
+    };
+    assert_eq!(place(), None);
     // Freed without a word to the factory.
     forget_record(&fx.checks.state, "de-chat-a");
     fx.take("r1", 0).await.expect("there is room");
