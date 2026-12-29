@@ -3,40 +3,132 @@
 //! cannot do with an `Err(String)` naming what failed, and writes nothing
 //! on a refusal.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{FactoryRuns, notices, publish, resume_eligible};
 use crate::daemon::state::DaemonState;
 use crate::factory::ledger::{AnswerKind, FinishReason, LedgerRecord, append, ledger_path};
-use crate::factory::state::RunState;
-use crate::ipc::FactoryRunSummary;
+use crate::factory::projects::{self, Project};
+use crate::factory::state::{RunState, auto_resume_delay};
+use crate::factory::{RunId, StepKind};
+use crate::ipc::{FactoryProject, FactoryRunSummary};
 
 /// One summary per run whose ledger reads and folds (the registry's scan),
-/// newest first. With `Some(run)`, only that run; an unknown run is
-/// refused.
+/// newest first. With `Some(word)`, only the run of that id or the runs of
+/// the project of that name; a word that is neither is refused.
 pub fn status(
     state: &Arc<DaemonState>,
-    run: Option<&str>,
+    word: Option<&str>,
 ) -> Result<Vec<FactoryRunSummary>, String> {
     let factory = &state.factory;
+    let projects = projects::load(factory.ledger_root())?;
     let mut scanned = factory.scan();
-    scanned.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()).reverse());
+    scanned.reverse();
+    let is_run = word.is_some_and(|w| scanned.iter().any(|(id, _)| id.as_str() == w));
+    let repo = match word {
+        Some(word) if !is_run => {
+            let project = projects::find(&projects, word).ok_or_else(|| unknown(word))?;
+            Some(project.repo.as_str())
+        }
+        _ => None,
+    };
     let summaries: Vec<FactoryRunSummary> = scanned
         .iter()
-        .filter(|(id, _)| run.is_none_or(|r| r == id.as_str()))
-        .map(|(id, folded)| summary(factory, id, folded))
+        .filter(|(id, _)| !is_run || word == Some(id.as_str()))
+        .filter(|(_, folded)| repo.is_none_or(|repo| repo_of(folded) == repo))
+        .map(|(id, folded)| summary(factory, &projects, id, folded))
         .collect();
-    if let Some(name) = run
-        && summaries.is_empty()
-    {
-        return Err(format!("no factory run {name:?} exists"));
+    match word {
+        Some(word) if summaries.is_empty() => Err(format!("the project {word} has no run yet")),
+        _ => Ok(summaries),
     }
-    Ok(summaries)
+}
+
+/// Every project by name, each with its unfinished run or else its newest.
+/// A repository that is not registered goes by its newest run's id, which
+/// does for a name.
+pub fn overview(state: &Arc<DaemonState>) -> Result<Vec<FactoryProject>, String> {
+    let factory = &state.factory;
+    let mut projects = projects::load(factory.ledger_root())?;
+    let mut scanned = factory.scan();
+    scanned.reverse();
+    for (run, folded) in &scanned {
+        let repo = repo_of(folded);
+        if !repo.is_empty() && projects::of_repo(&projects, repo).is_none() {
+            projects.push(Project {
+                name: run.as_str().to_string(),
+                repo: repo.to_string(),
+                added: folded.started.unwrap_or_default(),
+            });
+        }
+    }
+    projects.sort_by(|a, b| a.name.cmp(&b.name));
+    let shown = projects.iter().map(|project| {
+        let own = || scanned.iter().filter(|(_, s)| repo_of(s) == project.repo);
+        let run = own().find(|(_, s)| !s.finished).or_else(|| own().next());
+        FactoryProject {
+            name: project.name.clone(),
+            repo: project.repo.clone(),
+            present: Path::new(&project.repo).is_dir(),
+            run: run.map(|(id, folded)| summary(factory, &projects, id, folded)),
+        }
+    });
+    Ok(shown.collect())
+}
+
+fn repo_of(folded: &RunState) -> &str {
+    folded.facts.as_ref().map_or("", |f| f.repo.as_str())
+}
+
+fn unknown(word: &str) -> String {
+    format!("no factory run or project {word:?} exists")
+}
+
+/// The run a person means by `word`: a run's id, or the project whose
+/// unfinished run it is.
+fn run_called(state: &Arc<DaemonState>, word: &str) -> Result<String, String> {
+    let factory = &state.factory;
+    let root = factory.ledger_root();
+    if RunId::parse(word).is_ok_and(|id| ledger_path(root, &id).is_file()) {
+        return Ok(word.to_string());
+    }
+    let projects = projects::load(root)?;
+    let project = projects::find(&projects, word).ok_or_else(|| unknown(word))?;
+    let open = |(_, s): &(RunId, RunState)| !s.finished && repo_of(s) == project.repo;
+    let found = factory.scan().into_iter().find(open);
+    found
+        .map(|(id, _)| id.as_str().to_string())
+        .ok_or_else(|| format!("the project {} has no unfinished run", project.name))
+}
+
+/// The repository a person means by `word`: a project's name or an absolute
+/// path. A relative path would be the daemon's.
+pub fn repo_called(state: &Arc<DaemonState>, word: &str) -> Result<PathBuf, String> {
+    if Path::new(word).is_absolute() {
+        return Ok(PathBuf::from(word));
+    }
+    let projects = projects::load(state.factory.ledger_root())?;
+    projects::find(&projects, word)
+        .map(|p| PathBuf::from(&p.repo))
+        .ok_or_else(|| format!("{word:?} is neither a factory project nor an absolute path"))
+}
+
+fn step_word(kind: StepKind) -> &'static str {
+    match kind {
+        StepKind::Draft => "draft",
+        StepKind::Dispatch => "dispatch",
+        StepKind::Gates => "gates",
+        StepKind::Review => "review",
+        StepKind::Escalate => "escalate",
+        StepKind::Takeover => "takeover",
+    }
 }
 
 fn summary(
     factory: &FactoryRuns,
-    run: &crate::factory::RunId,
+    projects: &[Project],
+    run: &RunId,
     folded: &RunState,
 ) -> FactoryRunSummary {
     let facts = folded.facts.as_ref();
@@ -58,6 +150,13 @@ fn summary(
             (Some(p.park.clone()), gate, Some(p.detail.clone()))
         }
     };
+    let open_step = folded.open_step.as_ref();
+    let since = match &folded.open_park {
+        Some(park) => Some(park.since),
+        None => open_step.and(folded.step_started),
+    };
+    let retry_at = auto_resume_delay(folded)
+        .and_then(|delay| Some(since?.timestamp() + i64::try_from(delay.as_secs()).ok()?));
     FactoryRunSummary {
         run: run.as_str().to_string(),
         repo: facts.map_or_else(String::new, |f| f.repo.clone()),
@@ -71,6 +170,11 @@ fn summary(
         park,
         park_gate,
         park_detail,
+        project: projects::of_repo(projects, repo_of(folded))
+            .map_or_else(String::new, |p| p.name.clone()),
+        step: open_step.map(|s| step_word(s.kind).to_string()),
+        since: since.map(|at| at.timestamp()),
+        retry_at,
     }
 }
 
@@ -84,6 +188,8 @@ pub fn answer(
     note: Option<String>,
 ) -> Result<String, String> {
     let factory = &state.factory;
+    let run = run_called(state, run)?;
+    let run = run.as_str();
     let records = ledger_records(factory, run)?;
     let folded = crate::factory::state::fold(&records)?;
     if factory.is_live(run) {
@@ -105,7 +211,7 @@ pub fn answer(
     if note.as_ref().is_some_and(|n| n.chars().count() > 2000) {
         return Err("the note is over 2000 characters".to_string());
     }
-    let id = crate::factory::RunId::parse(run)?;
+    let id = RunId::parse(run)?;
     append(
         &ledger_path(factory.ledger_root(), &id),
         &LedgerRecord::Answered {
@@ -134,6 +240,8 @@ pub fn answer(
 /// stop finishes the run, so a restart never resumes it.
 pub fn stop(state: &Arc<DaemonState>, run: &str) -> Result<String, String> {
     let factory = &state.factory;
+    let run = run_called(state, run)?;
+    let run = run.as_str();
     let records = ledger_records(factory, run)?;
     let folded = crate::factory::state::fold(&records)?;
     if folded.finished {
@@ -153,7 +261,7 @@ pub fn stop(state: &Arc<DaemonState>, run: &str) -> Result<String, String> {
     // A queued run: under the live lock, recheck it is not live, then write
     // the finish. The lock also keeps a concurrent resume from driving the
     // run between the recheck and the write.
-    let id = crate::factory::RunId::parse(run)?;
+    let id = RunId::parse(run)?;
     let path = ledger_path(factory.ledger_root(), &id);
     let wrote = {
         let live = factory.live_lock();
@@ -194,7 +302,7 @@ fn waiting_word(state: &Arc<DaemonState>, run: &str) -> &'static str {
 
 /// The run's ledger records, refused when the run is unknown.
 fn ledger_records(factory: &FactoryRuns, run: &str) -> Result<Vec<LedgerRecord>, String> {
-    let id = crate::factory::RunId::parse(run)?;
+    let id = RunId::parse(run)?;
     crate::factory::read_ledger(&ledger_path(factory.ledger_root(), &id))
         .map_err(|e| format!("no factory run {run:?} exists ({e})"))
 }

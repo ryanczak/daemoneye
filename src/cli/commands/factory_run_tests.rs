@@ -6,7 +6,7 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
-use super::{answer_word, render_keys, render_runs, resolve_repo};
+use super::{Front, answer_word, render_keys, render_runs, resolve_repo};
 use crate::ipc::{FactoryKeyProbe, FactoryRunSummary};
 
 fn run(state_word: &str) -> FactoryRunSummary {
@@ -23,6 +23,7 @@ fn run(state_word: &str) -> FactoryRunSummary {
         park: None,
         park_gate: None,
         park_detail: None,
+        ..FactoryRunSummary::default()
     }
 }
 
@@ -32,7 +33,7 @@ fn render_runs_names_the_park_and_how_to_answer() {
     parked.park = Some("gate-1".to_string());
     parked.park_gate = Some("blocker".to_string());
     parked.park_detail = Some("first line\nsecond line".to_string());
-    let out = render_runs(&[parked]);
+    let out = render_runs(&[parked], Front::Cli);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 4, "one parked run, four lines: {out}");
     assert_eq!(
@@ -54,7 +55,7 @@ fn render_runs_names_the_park_and_how_to_answer() {
         "the answer line tells how to answer: {out}"
     );
 
-    let finished = render_runs(&[run("finished")]);
+    let finished = render_runs(&[run("finished")], Front::Cli);
     assert_eq!(
         finished.lines().count(),
         2,
@@ -73,7 +74,7 @@ fn render_runs_names_the_park_and_how_to_answer() {
         "the cost shows two decimals: {finished}"
     );
 
-    assert_eq!(render_runs(&[]), "no factory runs\n");
+    assert_eq!(render_runs(&[], Front::Cli), "no factory runs\n");
 }
 
 #[test]
@@ -85,7 +86,7 @@ fn render_runs_masks_and_escapes_outside_text() {
         "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 then \x1b[31mred\nsecond line"
             .to_string(),
     );
-    let out = render_runs(&[parked]);
+    let out = render_runs(&[parked], Front::Cli);
     assert!(
         !out.contains("sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456"),
         "the key is masked: {out}"

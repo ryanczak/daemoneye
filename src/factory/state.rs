@@ -127,6 +127,10 @@ pub struct RunState {
     /// The note the newest step was started with. The step gets it again when
     /// it runs again, after a park as after a crash.
     pub step_note: Option<String>,
+    /// When the run started.
+    pub started: Option<chrono::DateTime<Utc>>,
+    /// When the newest step began.
+    pub step_started: Option<chrono::DateTime<Utc>>,
 }
 
 impl Default for RunState {
@@ -153,6 +157,8 @@ impl Default for RunState {
             architect_steps: Vec::new(),
             undo_to: None,
             step_note: None,
+            started: None,
+            step_started: None,
         }
     }
 }
@@ -194,6 +200,44 @@ fn take_open_park(state: &mut RunState, park: &str) -> Result<OpenPark, String> 
     Ok(open)
 }
 
+fn step_begins(
+    state: &mut RunState,
+    step: &str,
+    phase: u32,
+    kind: StepKind,
+    ts: chrono::DateTime<Utc>,
+) -> Result<(), String> {
+    if let Some(open) = &state.open_step {
+        return Err(format!(
+            "intent for step {step} while step {} is open",
+            open.step
+        ));
+    }
+    if phase > state.phase {
+        state.phase = phase;
+        state.assists = 0;
+    }
+    if state
+        .last_result
+        .as_ref()
+        .is_some_and(|(_, r)| is_assist(kind, r))
+    {
+        state.assists += 1;
+    }
+    *state.intents.entry((phase, kind)).or_insert(0) += 1;
+    state.open_step = Some(StepRef {
+        step: step.to_string(),
+        phase,
+        kind,
+    });
+    state.step_started = Some(ts);
+    state.step_note = starting_note(state);
+    state.resumed = None;
+    state.pending_note = None;
+    state.reject_pending = false;
+    Ok(())
+}
+
 fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
     if state.finished {
         return Err("record after run_finished".to_string());
@@ -205,11 +249,13 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             milestone,
             branch,
             base_sha,
+            ts,
             ..
         } => {
             if state.facts.is_some() {
                 return Err("second run_started".to_string());
             }
+            state.started = Some(*ts);
             state.facts = Some(RunFacts {
                 run: run.clone(),
                 repo: repo.clone(),
@@ -220,35 +266,12 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             state.phase = 1;
         }
         LedgerRecord::StepIntent {
-            step, phase, kind, ..
+            step,
+            phase,
+            kind,
+            ts,
         } => {
-            if let Some(open) = &state.open_step {
-                return Err(format!(
-                    "intent for step {step} while step {} is open",
-                    open.step
-                ));
-            }
-            if *phase > state.phase {
-                state.phase = *phase;
-                state.assists = 0;
-            }
-            if state
-                .last_result
-                .as_ref()
-                .is_some_and(|(_, r)| is_assist(*kind, r))
-            {
-                state.assists += 1;
-            }
-            *state.intents.entry((*phase, *kind)).or_insert(0) += 1;
-            state.open_step = Some(StepRef {
-                step: step.clone(),
-                phase: *phase,
-                kind: *kind,
-            });
-            state.step_note = starting_note(state);
-            state.resumed = None;
-            state.pending_note = None;
-            state.reject_pending = false;
+            step_begins(state, step, *phase, *kind, *ts)?;
         }
         LedgerRecord::StepOutcome {
             step,

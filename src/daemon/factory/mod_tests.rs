@@ -527,3 +527,79 @@ async fn a_stop_ends_a_steps_wait_and_the_drives_end_releases() {
     let expected = ["driven", "stopped", "released"].map(|word| (run.clone(), word));
     assert_eq!(*told, expected);
 }
+
+#[tokio::test]
+async fn a_start_registers_the_project_and_its_notices_name_it() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(ParkingRunner::default()));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "Shop", true);
+    let run = run_of(&start(&fx.state, &repo, "milestones/M1").expect("starts"));
+    let projects = projects::load(fx.state.factory.root()).expect("loads");
+    assert_eq!(projects[0].name, "shop");
+    let seen = || fx.seen.lock().expect("seen").clone();
+    wait_until("the park", || seen().len() == 2).await;
+    for (notice, title) in seen().iter().zip(["started on", "parked (infra)"]) {
+        let begins = format!("[Factory] shop {title}");
+        assert!(notice.title.starts_with(&begins), "{}", notice.title);
+        assert_eq!(notice.labels["project"], "shop");
+        assert_eq!(notice.labels["run"], run.as_str());
+    }
+}
+
+#[tokio::test]
+async fn a_milestone_goes_by_its_directory_or_its_number() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(9, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let milestones = |repo: &Path, names: &[&str]| {
+        for name in names {
+            let at = repo.join("docs/dev/milestones").join(name);
+            std::fs::create_dir_all(&at).expect("mkdir");
+            std::fs::write(at.join("README.md"), "# M\n").expect("readme");
+        }
+    };
+    let layout = ["M2-chat", "M20-top", "M3-a", "M3-b"];
+    for (n, word, found) in [
+        (1, "M2-chat", "docs/dev/milestones/M2-chat"),
+        (2, "M2", "docs/dev/milestones/M2-chat"),
+        (3, "docs/dev/milestones/M3-a/", "docs/dev/milestones/M3-a"),
+    ] {
+        let repo = repo(repos.path(), &format!("app{n}"), true);
+        milestones(&repo, &layout);
+        let run = run_of(&start(&fx.state, &repo, word).expect(word));
+        let ledger = read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
+        let facts = fold(&ledger).expect("folds").facts.expect("facts");
+        assert_eq!(facts.milestone, found);
+    }
+    let repo = repo(repos.path(), "app4", true);
+    milestones(&repo, &layout);
+    let refused = start(&fx.state, &repo, "M3").expect_err("two");
+    assert!(
+        refused.contains("M3-a") && refused.contains("M3-b"),
+        "{refused}"
+    );
+    let refused = start(&fx.state, &repo, "M").expect_err("no part of a name");
+    assert!(refused.contains("no README"), "{refused}");
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn two_starts_at_one_instant_make_one_run() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(2, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let held = fx.state.factory.starting.lock().expect("starting");
+        scope.spawn(|| tx.send(start(&fx.state, &repo, "milestones/M1")));
+        let waited = rx.recv_timeout(Duration::from_millis(300));
+        assert!(waited.is_err(), "the second start waits: {waited:?}");
+        start_alone(&fx.state, &repo, "milestones/M1").expect("the first");
+        drop(held);
+        let second = rx.recv_timeout(Duration::from_secs(10)).expect("an end");
+        assert!(second.expect_err("refused").contains("unfinished run"));
+    });
+    fx.state.factory.stop_all();
+}

@@ -12,6 +12,7 @@ mod git_cmd;
 pub mod ignore_rules;
 pub mod ledger;
 pub mod placement;
+pub mod projects;
 pub mod role_loop;
 pub mod role_prompt;
 pub mod role_tools;

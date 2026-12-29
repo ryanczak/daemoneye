@@ -20,6 +20,9 @@ pub const CLIENT_APPROVAL_TIMEOUT: Duration =
 mod types;
 pub use types::*;
 
+mod factory;
+pub use factory::*;
+
 #[path = "ipc_bounded.rs"]
 mod bounded;
 pub use bounded::*;
@@ -255,8 +258,12 @@ pub enum Request {
         #[serde(default)]
         repo: Option<String>,
     },
-    /// Where the factory runs stand (M54 06b). With `run`, only that run;
-    /// an unknown run is refused. Answered with `Response::FactoryRuns`.
+    /// Every factory project with the run that says where it stands (M54
+    /// 10a). Answered with `Response::FactoryProjects`.
+    FactoryProjects,
+    /// Where the factory runs stand (M54 06b). With `run`, only that run, or
+    /// the runs of the project of that name; an unknown one is refused.
+    /// Answered with `Response::FactoryRuns`.
     FactoryStatus {
         #[serde(default)]
         run: Option<String>,
@@ -550,6 +557,9 @@ pub enum Response {
     /// Whether each factory role's model answers (response to
     /// `Request::FactoryCheck`, M54 09).
     FactoryKeys { probes: Vec<FactoryKeyProbe> },
+    /// The factory's projects by name (response to
+    /// `Request::FactoryProjects`, M54 10a).
+    FactoryProjects { projects: Vec<FactoryProject> },
     /// A factory control completed (response to `Request::FactoryAnswer`
     /// and `Request::FactoryStop`, M54 06b): one sentence naming what
     /// happened.

@@ -2,23 +2,26 @@
 //! request through the same pieces `daemoneye factory` uses.
 
 use super::*;
+use crate::cli::commands::factory_overview::render_overview;
+use crate::cli::commands::factory_run::{Front, project_or_repo};
 
 /// What a `/factory …` line asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FactoryAction {
-    /// A bare `/factory`, or `/factory <run>`: the runs, or one run.
+    /// A bare `/factory`, or `/factory <project>`: every project, or the runs
+    /// of one. A run's id does as well.
     Status(Option<String>),
-    /// `/factory answer <run> <word> [note words…]`.
+    /// `/factory answer <project> <word> [note words…]`.
     Answer {
         run: String,
         word: String,
         note: Option<String>,
     },
-    /// `/factory stop <run>`.
+    /// `/factory stop <project>`.
     Stop(String),
-    /// `/factory check [repo]`.
+    /// `/factory check [project]`.
     Check(Option<String>),
-    /// `/factory start <repo> <milestone>`.
+    /// `/factory start <project> <milestone>`.
     Start { repo: String, milestone: String },
 }
 
@@ -66,7 +69,7 @@ pub(crate) fn factory_action(rest: &str) -> Option<FactoryAction> {
             })
         }
         run => match tail.is_empty() {
-            // One word is a run id; anything longer that is not a known
+            // One word is a project or a run; anything longer that is not a known
             // subcommand is a usage error.
             true => Some(FactoryAction::Status(Some(run.to_string()))),
             false => None,
@@ -87,6 +90,7 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
         }
     };
     let request = match action {
+        FactoryAction::Status(None) => Request::FactoryProjects,
         FactoryAction::Status(run) => Request::FactoryStatus { run },
         FactoryAction::Answer { run, word, note } => {
             match crate::cli::commands::factory_run::answer_word(&word) {
@@ -104,14 +108,14 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
         }
         FactoryAction::Stop(run) => Request::FactoryStop { run },
         FactoryAction::Check(None) => Request::FactoryCheck { repo: None },
-        FactoryAction::Check(Some(repo)) => match absolute(&repo) {
+        FactoryAction::Check(Some(repo)) => match project_or_repo(&repo) {
             Ok(repo) => Request::FactoryCheck { repo: Some(repo) },
             Err(e) => {
                 note(ctx.renderer, &format!("✗ {e}"));
                 return;
             }
         },
-        FactoryAction::Start { repo, milestone } => match absolute(&repo) {
+        FactoryAction::Start { repo, milestone } => match project_or_repo(&repo) {
             Ok(repo) => Request::FactoryStart { repo, milestone },
             Err(e) => {
                 note(ctx.renderer, &format!("✗ {e}"));
@@ -127,7 +131,13 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
     }
     match request_once(request).await {
         Ok(Response::FactoryRuns { runs }) => {
-            let body = crate::cli::commands::factory_run::render_runs(&runs);
+            let body = crate::cli::commands::factory_run::render_runs(&runs, Front::Chat);
+            let body: Vec<String> = body.lines().map(str::to_string).collect();
+            let _ = ctx.renderer.commit_panel("factory", &body, false);
+        }
+        Ok(Response::FactoryProjects { projects }) => {
+            let now = chrono::Utc::now().timestamp();
+            let body = render_overview(&projects, now, Front::Chat);
             let body: Vec<String> = body.lines().map(str::to_string).collect();
             let _ = ctx.renderer.commit_panel("factory", &body, false);
         }
@@ -139,13 +149,6 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
         Ok(reply) => note(ctx.renderer, &factory_reply_line(reply)),
         Err(e) => note(ctx.renderer, &format!("✗ {e}")),
     }
-}
-
-/// The repository a person named, as the daemon needs it.
-fn absolute(repo: &str) -> Result<String, String> {
-    let cwd = std::env::current_dir().map_err(|e| format!("the current directory: {e}"))?;
-    let path = crate::cli::commands::factory_run::resolve_repo(&cwd, repo)?;
-    Ok(path.to_string_lossy().into_owned())
 }
 
 /// The note line for a `/factory` reply other than the runs panel: what

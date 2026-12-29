@@ -761,7 +761,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/runs` | Recent runs (chat turns and ghost runs) with their state |
 | `/run <id>` | The last records of one run's turn log |
 | `/stop <id>` | Ask a running run to stop (it ends at its next turn boundary) |
-| `/factory [action] [args]` | The factory runs (`/factory [run]`), or one run's summary; answer a parked run's open gate (`/factory answer <run> <word> [note]`, word `approve`/`reject`/`stop`); stop a factory run (`/factory stop <run>`); start one (`/factory start <repo> <milestone>`); try each role's model with a small call, as a start does (`/factory check [repo]`) |
+| `/factory [action] [args]` | Every factory project by what it needs, or one project's runs (`/factory [project]`); answer what a project waits for (`/factory answer <project> <word> [note]`, word `approve`/`reject`/`stop`); stop its run (`/factory stop <project>`); start one (`/factory start <project> <milestone>`); try each role's model with a small call, as a start does (`/factory check [project]`). A run's id works for a project's name, and a path to a repository for `start` and `check` |
 
 At a tool-approval prompt, typing a message instead of `Y`/`A`/`N` redirects the agent. Up/Down navigate the input; at the top or bottom edge they recall history.
 

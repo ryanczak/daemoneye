@@ -442,18 +442,18 @@ pub static TABLE: [Row; 24] = [
         summary: "factory: status, answer, stop, start, check",
         see: Some("/runs"),
         forms: &[
-            ("/factory [run]", "the factory runs, or one run's summary"),
+            ("/factory [project]", "every project, or one project's runs"),
             (
-                "/factory answer <run> <word> [note]",
-                "answer a parked run's open gate",
+                "/factory answer <project> <word> [note]",
+                "answer what a project waits for",
             ),
-            ("/factory stop <run>", "stop a factory run"),
+            ("/factory stop <project>", "stop a project's run"),
             (
-                "/factory start <repo> <milestone>",
-                "start a factory run in a repo",
+                "/factory start <project> <milestone>",
+                "start a run; a path to a repository does too",
             ),
             (
-                "/factory check [repo]",
+                "/factory check [project]",
                 "try each role's model with a small call",
             ),
         ],

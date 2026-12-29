@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
-use super::factory_run::{answer_word, render_keys, render_runs, resolve_repo};
+use super::factory_overview::render_overview;
+use super::factory_run::{Front, answer_word, project_or_repo, render_keys, render_runs};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
 use crate::config::{
     RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, resolve_factory_repo,
 };
+use crate::factory::projects;
 use crate::ipc::{Request, Response};
 
 use super::ipc_client::request_once;
@@ -27,32 +29,39 @@ pub enum FactoryCommands {
         /// custom; detected from the repo's marker file when omitted
         #[arg(long, value_name = "NAME")]
         preset: Option<String>,
+        /// The project's name; the directory's when omitted
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// Write without asking
         #[arg(long)]
         yes: bool,
     },
-    /// Start a factory run for `<milestone>` in `<repo>`.
+    /// Start a factory run for `<milestone>` in `<project>`.
     Start {
-        /// The repository to run in: an absolute path, or one relative to
-        /// the current directory
+        /// The project's name, or the path to a repository
+        #[arg(value_name = "PROJECT")]
         repo: String,
-        /// The milestone to drive, e.g. `milestones/M2-chat`
+        /// The milestone to drive, e.g. `M2`, `M2-chat` or its path in the
+        /// repository
         milestone: String,
     },
     /// Try each role's model with one small call, as a start does.
     Check {
-        /// The repository whose `rexymcp.toml` names the executor's model,
+        /// The project or repository whose `rexymcp.toml` names the executor's model,
         /// when `[factory.roles] executor_model` does not
+        #[arg(value_name = "PROJECT")]
         repo: Option<String>,
     },
-    /// Show where the factory runs stand; with `run`, only that run.
+    /// Show every project by what it needs; with a name, that project's runs.
     Status {
-        /// Only this run's summary
+        /// A project's name or a run's id
+        #[arg(value_name = "PROJECT")]
         run: Option<String>,
     },
     /// Answer a parked run's open gate.
     Answer {
-        /// The parked run's id
+        /// The project's name or the parked run's id
+        #[arg(value_name = "PROJECT")]
         run: String,
         /// `approve`, `reject` or `stop`
         answer: String,
@@ -65,7 +74,8 @@ pub enum FactoryCommands {
     },
     /// Stop a factory run.
     Stop {
-        /// The run's id
+        /// The project's name or the run's id
+        #[arg(value_name = "PROJECT")]
         run: String,
     },
 }
@@ -76,7 +86,12 @@ pub(crate) type Refusal = Vec<String>;
 /// `daemoneye factory <cmd>` — dispatch.
 pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
     match cmd {
-        FactoryCommands::Init { repo, preset, yes } => run_init(&repo, preset.as_deref(), yes),
+        FactoryCommands::Init {
+            repo,
+            preset,
+            name,
+            yes,
+        } => run_init(&repo, preset.as_deref(), name.as_deref(), yes),
         FactoryCommands::Start { repo, milestone } => run_start(&repo, &milestone).await,
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
@@ -122,9 +137,7 @@ where
 
 /// `daemoneye factory start <repo> <milestone>`.
 async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("cwd: {e}"))?;
-    let repo = resolve_repo(&cwd, repo).map_err(|m| anyhow::anyhow!("{m}"))?;
-    let repo = repo.to_string_lossy().into_owned();
+    let repo = project_or_repo(repo).map_err(|m| anyhow::anyhow!("{m}"))?;
     factory_request(
         "start",
         Request::FactoryStart {
@@ -144,13 +157,10 @@ async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
 
 /// `daemoneye factory check [repo]`. It exits with 1 when a role fails.
 async fn run_check(repo: Option<&str>) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("cwd: {e}"))?;
-    let repo = repo.map(|repo| resolve_repo(&cwd, repo)).transpose();
+    let repo = repo.map(project_or_repo).transpose();
     let repo = repo.map_err(|m| anyhow::anyhow!("{m}"))?;
     let mut failed = false;
-    let request = Request::FactoryCheck {
-        repo: repo.map(|repo| repo.to_string_lossy().into_owned()),
-    };
+    let request = Request::FactoryCheck { repo };
     factory_request("check", request, |response| match response {
         Response::FactoryKeys { probes } => {
             failed = probes.iter().any(|p| p.error.is_some());
@@ -167,13 +177,23 @@ async fn run_check(repo: Option<&str>) -> anyhow::Result<()> {
 
 /// `daemoneye factory status [run]`.
 async fn run_status(run: Option<&str>) -> anyhow::Result<()> {
+    if run.is_none() {
+        let now = chrono::Utc::now().timestamp();
+        return factory_request("status", Request::FactoryProjects, |response| {
+            let Response::FactoryProjects { projects } = response else {
+                return None;
+            };
+            Some(render_overview(&projects, now, Front::Cli))
+        })
+        .await;
+    }
     factory_request(
         "status",
         Request::FactoryStatus {
             run: run.map(str::to_string),
         },
         |response| match response {
-            Response::FactoryRuns { runs } => Some(render_runs(&runs)),
+            Response::FactoryRuns { runs } => Some(render_runs(&runs, Front::Cli)),
             _ => None,
         },
     )
@@ -219,8 +239,12 @@ async fn run_stop(run: &str) -> anyhow::Result<()> {
     .await
 }
 
-/// `daemoneye factory init <repo> [--preset <name>] [--yes]`.
-fn run_init(repo: &str, preset: Option<&str>, yes: bool) -> anyhow::Result<()> {
+/// `daemoneye factory init <repo> [--preset <name>] [--name <name>] [--yes]`.
+fn run_init(repo: &str, preset: Option<&str>, name: Option<&str>, yes: bool) -> anyhow::Result<()> {
+    let root = crate::factory::factory_root();
+    let project = projects::load(&root)
+        .and_then(|known| projects::project_for(&known, Path::new(repo), name))
+        .map_err(|e| anyhow::anyhow!("factory init refused: {e}"))?;
     let new_project_id = uuid::Uuid::new_v4().to_string();
     let plan = match plan_init(Path::new(repo), preset, &new_project_id) {
         Ok(plan) => plan,
@@ -232,6 +256,7 @@ fn run_init(repo: &str, preset: Option<&str>, yes: bool) -> anyhow::Result<()> {
         }
     };
     print!("{}", plan.render());
+    println!("Project name: {}", project.name);
     if !yes {
         if !stdin_is_terminal() {
             eprintln!(
@@ -253,6 +278,9 @@ fn run_init(repo: &str, preset: Option<&str>, yes: bool) -> anyhow::Result<()> {
             anyhow::bail!("factory init refused");
         }
     }
+    let project = projects::register(&root, Path::new(repo), name)
+        .map_err(|e| anyhow::anyhow!("the project is not registered: {e}"))?;
+    println!("Registered the project {}", project.name);
     Ok(())
 }
 

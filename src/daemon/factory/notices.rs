@@ -74,6 +74,16 @@ pub fn error_notice(run: &str, error: &str) -> Notice {
     .label("run", run)
 }
 
+/// The notice as a person reads it: the project's name where the run id was.
+/// The labels keep the run.
+pub fn for_project(mut notice: Notice, project: &str) -> Notice {
+    let run = format!("[Factory] {} ", notice.source_id);
+    if let Some(rest) = notice.title.strip_prefix(&run) {
+        notice.title = format!("[Factory] {project} {rest}");
+    }
+    notice.label("project", project)
+}
+
 fn gate_name(gate: ParkGate) -> &'static str {
     match gate {
         ParkGate::Boundary => "boundary",

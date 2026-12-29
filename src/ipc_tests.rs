@@ -1691,6 +1691,10 @@ fn factory_requests_round_trip() {
             park: Some("park-1".to_string()),
             park_gate: Some("blocker".to_string()),
             park_detail: Some("waiting".to_string()),
+            project: "app".to_string(),
+            step: Some("review".to_string()),
+            since: Some(5),
+            retry_at: Some(65),
         }],
     };
     match roundtrip_resp(&runs) {

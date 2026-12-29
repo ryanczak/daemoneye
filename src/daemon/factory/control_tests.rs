@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::{answer, status, stop};
+use super::{AnswerKind, answer, status, stop};
 use crate::config::Config;
 use crate::daemon::DaemonState;
 use crate::daemon::factory::{Notice, StartOutcome, resume_eligible, start};
@@ -546,4 +546,105 @@ async fn a_stop_finishes_a_parked_or_queued_run() {
 
     let err = stop(&fx.state, parked_run.as_str()).expect_err("second stop");
     assert!(err.contains("already finished"), "{err}");
+}
+
+/// A run of `repo` that is parked at `gate`.
+fn parked_in(fx: &Fixture, suffix: &str, repo: &Path, gate: ParkGate) -> RunId {
+    let run = RunId::new(ts(), suffix);
+    let mut first = started(&run);
+    if let LedgerRecord::RunStarted { repo: at, .. } = &mut first {
+        *at = repo.to_string_lossy().into_owned();
+    }
+    write_ledger(&fx.root, &run, &[first, parked("park-1", gate, "why")]);
+    run
+}
+
+/// A stopped run writes its end in a task of its own.
+async fn until_finished(fx: &Fixture, run: &RunId) {
+    let word = || status(&fx.state, Some(run.as_str())).expect("status")[0].clone();
+    wait_until("the end", || word().state_word == "finished").await;
+}
+
+#[tokio::test]
+async fn a_projects_name_stands_for_its_unfinished_run() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let app = repos.path().canonicalize().expect("real").join("app");
+    std::fs::create_dir(&app).expect("mkdir");
+    crate::factory::projects::register(&fx.root, &app, None).expect("registered");
+    let refused = answer(&fx.state, "app", None, AnswerKind::Approve, None);
+    assert!(refused.expect_err("no run").contains("no unfinished run"));
+    let refused = status(&fx.state, Some("app")).expect_err("no run");
+    assert!(refused.contains("no run yet"), "{refused}");
+
+    let old = parked_in(&fx, "aaaa", &app, ParkGate::Blocker);
+    stop(&fx.state, "app").expect("stopped");
+    until_finished(&fx, &old).await;
+    let run = parked_in(&fx, "bbbb", &app, ParkGate::Blocker);
+    let other = parked_in(&fx, "cccc", Path::new("/elsewhere"), ParkGate::Blocker);
+    let runs = status(&fx.state, Some("APP")).expect("the project's runs");
+    let ids: Vec<_> = runs.iter().map(|r| r.run.as_str()).collect();
+    assert_eq!(ids, [run.as_str(), old.as_str()]);
+    assert!(runs.iter().all(|r| r.project == "app"));
+
+    let said = answer(&fx.state, "app", None, AnswerKind::Approve, None).expect("answered");
+    assert!(said.contains(run.as_str()), "{said}");
+    assert!(fx.state.factory.is_live(run.as_str()));
+    let refused = stop(&fx.state, "nope").expect_err("no such project");
+    assert!(refused.contains("no factory run or project"), "{refused}");
+    assert!(!fx.state.factory.is_live(other.as_str()));
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn the_overview_has_every_project_and_the_run_that_counts() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let real = repos.path().canonicalize().expect("real");
+    for name in ["app", "bare", "web"] {
+        std::fs::create_dir(real.join(name)).expect("mkdir");
+        crate::factory::projects::register(&fx.root, &real.join(name), None).expect("registered");
+    }
+    let waits = parked_in(&fx, "aaaa", &real.join("app"), ParkGate::Quota);
+    let person = parked_in(&fx, "bbbb", &real.join("web"), ParkGate::Blocker);
+    // Newer, and finished: the unfinished one still counts.
+    let done = parked_in(&fx, "cccc", &real.join("app"), ParkGate::Blocker);
+    stop(&fx.state, done.as_str()).expect("stopped");
+    until_finished(&fx, &done).await;
+    let stray = parked_in(&fx, "dddd", Path::new("/no/such/place"), ParkGate::Blocker);
+    std::fs::remove_dir(real.join("bare")).expect("rmdir");
+
+    let shown = super::overview(&fx.state).expect("the overview");
+    let names: Vec<_> = shown.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["app", "bare", stray.as_str(), "web"]);
+    let there: Vec<_> = shown.iter().map(|p| p.present).collect();
+    assert_eq!(there, [true, false, false, true]);
+    let run = |i: usize| shown[i].run.clone();
+    assert_eq!(run(1), None);
+    let quota = run(0).expect("a run");
+    assert_eq!(quota.run, waits.as_str());
+    let since = quota.since.expect("since when");
+    assert_eq!(quota.retry_at, Some(since + 60));
+    let blocked = run(3).expect("a run");
+    assert_eq!(
+        (blocked.run.as_str(), blocked.retry_at),
+        (person.as_str(), None)
+    );
+}
+
+#[tokio::test]
+async fn a_run_at_work_says_which_step_and_since_when() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let run = RunId::new(ts(), "aaaa");
+    write_ledger(&fx.root, &run, &[started(&run)]);
+    let before = ts().timestamp();
+    resume_eligible(&fx.state);
+    let step = || status(&fx.state, Some(run.as_str())).expect("status")[0].clone();
+    wait_until("the step", || step().step.is_some()).await;
+    assert_eq!(step().step.as_deref(), Some("draft"));
+    assert!((before..=ts().timestamp()).contains(&step().since.expect("since when")));
+    fx.state.factory.stop_all();
 }

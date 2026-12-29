@@ -27,6 +27,7 @@ use crate::daemon::executor::ghost_sandbox::SandboxState;
 use crate::daemon::state::DaemonState;
 use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive, start_run_at};
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
+use crate::factory::projects;
 use crate::factory::roles::tidy_path;
 use crate::factory::state::{Limits, RunState, auto_resume_delay, fold};
 use crate::factory::workspace::{create_run_worktree, remove_worktree, run_worktree_path};
@@ -55,6 +56,9 @@ pub struct FactoryRuns {
     root: PathBuf,
     runner: Arc<dyn StepRunner + Send + Sync>,
     live: Mutex<BTreeMap<String, LiveRun>>,
+    /// Held from a start's last check to its record, so a repository never
+    /// gets two runs.
+    starting: Mutex<()>,
     /// Set by [`FactoryRuns::stop_all`]: the daemon is shutting down, so no
     /// run starts or resumes in this process again.
     shutting_down: AtomicBool,
@@ -85,6 +89,7 @@ impl FactoryRuns {
             root,
             runner,
             live: Mutex::new(BTreeMap::new()),
+            starting: Mutex::new(()),
             shutting_down: AtomicBool::new(false),
         }
     }
@@ -104,6 +109,17 @@ impl FactoryRuns {
     /// Tries each role's model. See [`StepRunner::probe`].
     pub async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
         self.runner.probe(repo).await
+    }
+
+    /// The name of a run's project.
+    fn project_of(&self, run: &str) -> Option<String> {
+        let run = RunId::parse(run).ok()?;
+        let records = read_ledger(&ledger_path(&self.root, &run)).ok()?;
+        let LedgerRecord::RunStarted { repo, .. } = records.first()? else {
+            return None;
+        };
+        let projects = projects::load(&self.root).ok()?;
+        projects::of_repo(&projects, repo).map(|p| p.name.clone())
     }
 
     /// Whether a run id is live.
@@ -216,9 +232,49 @@ pub async fn start_proven(
     start(state, repo, milestone)
 }
 
-/// The repository's real path, when a run for `milestone` can start in it.
-fn startable(state: &Arc<DaemonState>, repo: &Path, milestone: &str) -> Result<PathBuf, String> {
-    crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
+/// The milestone a person calls `word`: its path in the repository, its
+/// directory's name, or that name's part before the first `-`.
+fn milestone_called(repo: &Path, docs_root: &str, word: &str) -> Result<String, String> {
+    let has_readme = |path: &str| repo.join(path).join("README.md").is_file();
+    if has_readme(word) || word.is_empty() || word.contains('/') {
+        return Ok(word.to_string());
+    }
+    let all = format!("{docs_root}/milestones");
+    let whole = format!("{all}/{word}");
+    if has_readme(&whole) {
+        return Ok(whole);
+    }
+    let begins = format!("{word}-");
+    let mut found: Vec<String> = std::fs::read_dir(repo.join(&all))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(&begins))
+        .map(|name| format!("{all}/{name}"))
+        .filter(|path| has_readme(path))
+        .collect();
+    found.sort();
+    match found.as_slice() {
+        [] => Ok(word.to_string()),
+        [one] => Ok(one.clone()),
+        many => Err(format!(
+            "the milestone {word:?} can be any of {}",
+            many.join(", ")
+        )),
+    }
+}
+
+/// The repository's real path and the milestone's path in it, when a run for
+/// `milestone` can start there.
+fn startable(
+    state: &Arc<DaemonState>,
+    repo: &Path,
+    milestone: &str,
+) -> Result<(PathBuf, String), String> {
+    let layout = crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
+    let named = milestone_called(repo, &layout.docs_root, milestone)?;
+    let milestone = named.as_str();
     let relative = Path::new(milestone);
     if relative.is_absolute()
         || relative
@@ -257,20 +313,32 @@ fn startable(state: &Arc<DaemonState>, repo: &Path, milestone: &str) -> Result<P
             run.as_str()
         ));
     }
-    Ok(canonical)
+    Ok((canonical, tidy_path(milestone)))
 }
 
-/// Starts a run for `milestone` in `repo`. Each refusal writes nothing.
+/// Starts a run for `milestone` in `repo`, which becomes a project if it is
+/// none. Each refusal writes nothing.
 pub fn start(
     state: &Arc<DaemonState>,
     repo: &Path,
     milestone: &str,
 ) -> Result<StartOutcome, String> {
-    let canonical = startable(state, repo, milestone)?;
+    let _starting = state.factory.starting.lock().unwrap_or_log();
+    start_alone(state, repo, milestone)
+}
+
+/// [`start`], by the holder of the `starting` lock.
+fn start_alone(
+    state: &Arc<DaemonState>,
+    repo: &Path,
+    milestone: &str,
+) -> Result<StartOutcome, String> {
+    let (canonical, milestone) = startable(state, repo, milestone)?;
     let repo_text = canonical.to_string_lossy().into_owned();
     let config = state.config.current();
     let runs = &state.factory;
     let base = git_head(&canonical)?;
+    projects::register(&runs.root, &canonical, None)?;
     let now = chrono::Utc::now();
     let suffix = uuid::Uuid::new_v4().simple().to_string()[..4].to_string();
     let run = RunId::new(now, &suffix);
@@ -280,7 +348,7 @@ pub fn start(
     create_run_worktree(&canonical, &worktree, &branch, &base)?;
     let facts = RunFacts {
         repo: repo_text,
-        milestone: tidy_path(milestone),
+        milestone,
         branch,
         base_sha: base,
     };
@@ -419,8 +487,13 @@ fn spawn(state: &Arc<DaemonState>, run: RunId) {
     );
 }
 
-/// Publishes a notice; callers hold no registry lock.
+/// Publishes a run's notice under its project's name; callers hold no
+/// registry lock.
 fn publish(state: &DaemonState, notice: Notice) {
+    let notice = match state.factory.project_of(&notice.source_id) {
+        Some(project) => notices::for_project(notice, &project),
+        None => notice,
+    };
     state.bus.publish(notice);
 }
 

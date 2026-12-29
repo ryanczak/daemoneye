@@ -8,6 +8,7 @@ use crate::daemon::factory::test_support::repo;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::state::{RunState, StepRef};
 use crate::ipc::FactoryKeyProbe;
+use std::path::Path;
 
 /// Its reviewer's model refuses. It keeps the repositories it was asked about.
 #[derive(Default)]
@@ -49,7 +50,10 @@ fn fixture() -> Fixture {
 
 async fn ask(state: &Arc<DaemonState>, request: Request) -> Response {
     let mut sent = Vec::new();
-    let done = handle_factory(&mut sent, state, &request).await;
+    // The client's own side, open to the end.
+    let (_client, daemons) = tokio::io::duplex(64);
+    let mut rx = tokio::io::BufReader::new(daemons);
+    let done = handle_factory(&mut rx, &mut sent, state, &request).await;
     done.expect("answered");
     serde_json::from_slice(&sent).expect("one response")
 }
@@ -86,4 +90,73 @@ async fn a_check_request_is_about_the_repository_it_names() {
     assert!(matches!(ask(&fx.state, relative).await, Response::Error(_)));
     let asked = fx.runner.0.lock().expect("asked").clone();
     assert_eq!(asked, [Some("/some/app".into()), None]);
+}
+
+/// Its models take their time to answer, and are fine.
+struct SlowKey;
+
+#[async_trait::async_trait]
+impl StepRunner for SlowKey {
+    async fn run(&self, _: &RunState, _: &StepRef, _: Option<&str>) -> StepReport {
+        std::future::pending().await
+    }
+
+    async fn probe(&self, _: Option<&Path>) -> Vec<FactoryKeyProbe> {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Vec::new()
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_has_gone_starts_nothing() {
+    let (_guard, _home) = crate::test_home();
+    for stays in [false, true] {
+        let mut fx = fixture();
+        let factory = &mut Arc::get_mut(&mut fx.state).expect("the only one").factory;
+        factory.replace(fx.dir.path().join("factory"), Arc::new(SlowKey));
+        let repo = repo(fx.dir.path(), "app", true);
+        let start = Request::FactoryStart {
+            repo: repo.to_string_lossy().into_owned(),
+            milestone: "milestones/M1".into(),
+        };
+        let (client, daemons) = tokio::io::duplex(64);
+        let client = stays.then_some(client);
+        let mut rx = tokio::io::BufReader::new(daemons);
+        let mut sent = Vec::new();
+        let done = handle_factory(&mut rx, &mut sent, &fx.state, &start).await;
+        done.expect("no error");
+        assert_eq!(!sent.is_empty(), stays, "an answer for one who hears it");
+        assert_eq!(fx.dir.path().join("factory").exists(), stays);
+        fx.state.factory.stop_all();
+        drop(client);
+    }
+}
+
+#[tokio::test]
+async fn a_request_takes_a_projects_name_for_its_path() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture();
+    let app = repo(fx.dir.path(), "app", true)
+        .canonicalize()
+        .expect("real");
+    let root = fx.dir.path().join("factory");
+    crate::factory::projects::register(&root, &app, None).expect("registered");
+    let start = Request::FactoryStart {
+        repo: "app".into(),
+        milestone: "M1".into(),
+    };
+    let refused = ask(&fx.state, start).await;
+    assert!(
+        matches!(refused, Response::Error(e) if e.contains("milestones/M1") || e.contains("README"))
+    );
+    let check = Request::FactoryCheck {
+        repo: Some("app".into()),
+    };
+    assert!(matches!(
+        ask(&fx.state, check).await,
+        Response::FactoryKeys { .. }
+    ));
+    assert_eq!(*fx.runner.0.lock().expect("asked"), [Some(app)]);
+    let all = ask(&fx.state, Request::FactoryProjects).await;
+    assert!(matches!(all, Response::FactoryProjects { projects } if projects[0].name == "app"));
 }

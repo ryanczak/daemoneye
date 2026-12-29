@@ -184,10 +184,11 @@ where
         }
         Request::FactoryStart { .. }
         | Request::FactoryCheck { .. }
+        | Request::FactoryProjects
         | Request::FactoryStatus { .. }
         | Request::FactoryAnswer { .. }
         | Request::FactoryStop { .. } => {
-            crate::daemon::server::factory::handle_factory(tx, state, request).await?;
+            crate::daemon::server::factory::handle_factory(rx, tx, state, request).await?;
         }
         Request::ContainerStatus => handle_container_status(tx, config).await?,
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,

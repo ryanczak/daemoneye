@@ -6,15 +6,35 @@ use std::path::{Path, PathBuf};
 
 use crate::ipc::{FactoryKeyProbe, FactoryRunSummary};
 
+/// Where the text is shown, and so which commands it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Front {
+    Cli,
+    Chat,
+}
+
+/// How a person answers the open park of `name`.
+pub(crate) fn answer_hint(front: Front, name: &str) -> String {
+    match front {
+        Front::Cli => {
+            format!("daemoneye factory answer {name} approve|reject|stop [--note <text>]")
+        }
+        Front::Chat => format!("/factory answer {name} approve|reject|stop [note]"),
+    }
+}
+
 /// The runs, one block per run, in the order given (the daemon sends newest
 /// first). Every piece of outside text goes through `mask_sensitive` then
 /// `escape_controls`.
-pub(crate) fn render_runs(runs: &[FactoryRunSummary]) -> String {
+pub(crate) fn render_runs(runs: &[FactoryRunSummary], front: Front) -> String {
     if runs.is_empty() {
         return "no factory runs\n".to_string();
     }
     let mut out = String::new();
     for r in runs {
+        if !r.project.is_empty() {
+            out.push_str(&format!("{}  ", safe(&r.project)));
+        }
         out.push_str(&format!(
             "{}  {}  {}  phase {}",
             r.run,
@@ -40,10 +60,11 @@ pub(crate) fn render_runs(runs: &[FactoryRunSummary]) -> String {
                 "  park {park} ({gate}): {}\n",
                 safe(detail.lines().next().unwrap_or_default())
             ));
-            out.push_str(&format!(
-                "  answer: daemoneye factory answer {r} approve|reject|stop [--note <text>]\n",
-                r = r.run
-            ));
+            let name = match r.project.as_str() {
+                "" => r.run.clone(),
+                project => safe(project),
+            };
+            out.push_str(&format!("  answer: {}\n", answer_hint(front, &name)));
         }
     }
     out
@@ -65,8 +86,22 @@ pub(crate) fn render_keys(probes: &[FactoryKeyProbe]) -> String {
 }
 
 /// Outside text a model may have written: masked, then escape-stripped.
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     crate::util::escape_controls(&crate::ai::mask_sensitive(text))
+}
+
+/// The repository a person named, as the daemon takes it: a project's name as
+/// it is, else the path. `./name` is always the path.
+pub(crate) fn project_or_repo(arg: &str) -> Result<String, String> {
+    let root = crate::factory::factory_root();
+    let projects = crate::factory::projects::load(&root)?;
+    if crate::factory::projects::find(&projects, arg).is_some() {
+        return Ok(arg.to_string());
+    }
+    let cwd = std::env::current_dir().map_err(|e| format!("the current directory: {e}"))?;
+    let path =
+        resolve_repo(&cwd, arg).map_err(|e| format!("no project is called {arg}, and {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// `repo` resolved against `cwd` and canonicalised; a missing path is
