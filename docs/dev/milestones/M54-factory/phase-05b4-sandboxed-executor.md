@@ -1,7 +1,7 @@
 # Phase 05b4: The executor in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-05b4-1 to 4)
 **Depends on:** phase-05b3
 **Estimated diff:** ~1100 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -47,10 +47,13 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
+- [x] The four gates pass.
 - [x] The live check passes: the installed `rexymcp` runs a phase twice in one real sandbox against a scripted model (`the_real_rexymcp_runs_a_phase_in_a_sandbox`), and the host's still passes.
 - [x] Mutations, each red: an executor that rests does not give way; one that is busy does; the pack does not end what still runs; a link that comes out is taken; the git objects are not checked; a repository in the work is not refused; the executor gets the cache of the checks; the model's rule is left out.
 - [x] No test calls the real `sbx` unless `DAEMONEYE_SBX_LIVE=1` is set.
+- [ ] bug-05b4-1 to 4: `grep -rhoE 'fn (a_link_in_the_work_leads_no_write_outside|a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing|work_that_git_cannot_add_waits_for_a_person|its_own_executor_gives_way_before_anothers|a_sandboxed_executor_is_held_to_its_limits)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass.
+- [ ] The Update Log pastes the red run that each bug file asks for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -80,3 +83,21 @@ With `[sandbox] enabled`, rexyMCP and all it runs work in a local sandbox. Neith
 ### Update — 2026-12-29 (end-to-end verification)
 
 `DAEMONEYE_SBX_LIVE=1 cargo test --lib -- --ignored the_real_rexymcp_runs_a_phase` with sbx v0.57.0 and rexymcp 0.9.1: both tests pass. In the sandbox one, the installed `rexymcp` worked in `/home/agent/work`, reached a scripted model on this host's loopback, and its file, its phase doc entry and its token totals came back as one commit; the second dispatch reused the sandbox. Both together took 47.4 s. No sandbox was left. It billed nothing.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-05b4-1 (blocker), -2 and -3 (major), -4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `189ede5e`, each run once (lib `5580 passed; 0 failed; 12 ignored`, every other binary ok, hygiene too, in one `--no-fail-fast` run). So the suite has now run after the move of the two argv builders. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree:** 9. Seven made a named test fail: the check of the git objects (`read-tree` then refuses with another message, as the log says), the end of what still runs, the plain-file check, the cache of the checks, a repository in the work, an executor in use that gives way, and the model's rule. Two did not: bug-05b4-4. Not run again: an executor that rests and does not give way.
+- **Read and found right:** the host's way of a dispatch is the same as before; a set-up that fails, a profile with no network and an executor that does not start leave no key file and no home; the take keeps its refs in the step's own git directory and the person's repository gets objects only; a take that fails half way is put back by `restore`; places are taken under one lock and nothing is awaited under it.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. `config_for_sandbox` does not know `localhost.` (with a dot) or `::ffff:127.0.0.1` as this host. A password in a url goes on as it is, and the error text quotes the whole url; the park masks it.
+  2. `kept_executor` compares the profile's name, not what is in it. After a reload that takes a host from the profile, the executor keeps its old network rules until the drive ends. The comment says "as a new one would be".
+  3. The size limit counts packed bytes, so a bundle under 1 GiB can unpack to far more in the worktree, and the size of what `sbx cp` brings is only looked at once it is on the disk.
+  4. A process that clears its environment is not ended by the pack.
+  5. `/tmp/<tag>.*` stays in the sandbox after each pack, and `executor.log` in the step's directory after a take that fails.
+  6. The log of this phase gives its red runs and the live run as prose, where `STANDARDS.md` § 1 asks for captured output.
+- **Calibration:** none
