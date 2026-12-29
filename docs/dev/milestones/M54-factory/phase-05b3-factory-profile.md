@@ -1,7 +1,7 @@
 # Phase 05b3: The factory's profile
 
 **Milestone:** M54 Factory foundations
-**Status:** review (bounced: bug-05b3-1 to 4)
+**Status:** done
 **Depends on:** phase-05b2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -189,3 +189,21 @@ cold: open in 40.828340717s
 warm: open in 34.878812555s
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 98.57s
 ```
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05b3-1 to 3 major, bug-05b3-4 minor). The architect wrote the phase and fixed the bugs in `3ec45b16`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `ad1b1d35`, each run once (lib `5565 passed; 0 failed; 11 ignored`, every other binary ok, in one `--no-fail-fast` run). So the suite has now run after the last change of a test. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **Mutations, in a scratch worktree:** 9, each with a named test red: `O_NOFOLLOW`, the wait for the sweep, the profile put in by `open`, the memory check's lookup, the opening of a shut directory, a size that cannot be told taken as 0, the gates' cache, a built-in factory profile in the general lookup, and the configuration warning. The same 63 tests pass on the code as it is.
+- **The test that races:** 8 of 8 runs green on the code as it is, 15 of 15 red without `O_NOFOLLOW`. When green it always takes its 3 s.
+- **Tried on the new `cache.rs`:** a tree whose path is about 8,000 bytes long, with a shut directory, a pipe and a link to `/etc` in it, is measured and emptied, so note 6 of the first review is settled for all but the depth. A tree of 200 directories is measured and removed with a stack of 512 KiB.
+- **Read and found right:** the wait in `checkout` is the one `ensure_sandbox` made before, only earlier, and a wait that runs out gives the place back; `open` creates from the same profile that the memory check read; nothing but a factory's sandbox can get the built-in profile.
+- **Scope deviations:** none new.
+- **Notes, none blocking:**
+  1. `emptying_follows_no_link_that_appears_meanwhile` leaves a directory in `/tmp` each time it passes: `other` keeps mode 0500 with a file in it, so the `TempDir` cannot remove it and says nothing. Seen after the full run (`/tmp/.tmpDJMeTH/other`), and three more from before it. Giving `other` its mode back at the end of the test would do.
+  2. The measuring holds two descriptors for each level, not one: about 400 at the deepest, for a moment. Two repositories with such caches at once come near a limit of 1024 for the daemon. Real build trees are far from it.
+  3. One commit whose tests make a directory deeper than 200 takes the cache from its repository until a person deletes it by hand. The Known limits say so; only the log tells the person.
+  4. Notes 1, 4 and 7 of the first round stay open; 2 is fixed, and 3 and 5 are now Known limits.
+- **Calibration:** none
