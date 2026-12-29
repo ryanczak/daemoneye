@@ -1,7 +1,7 @@
 # Phase 09: Keys proven before a run
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-05b4
 **Estimated diff:** ~700 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -284,3 +284,21 @@ error: test failed, to rerun pass `--lib`
 **Gates:** format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5604 passed; 0 failed; 12 ignored`.
 
 **Left as they are:** a start whose client is gone still starts, and two starts at the same instant (notes 1 and 4) go to 10a, which changes how runs are started.
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-09-1 and -2 major, -3 minor). The architect wrote the phase and fixed the bugs in `daa1f853`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `0d83c684`, each run once (lib `5604 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, and its `config.toml` is unchanged.
+- **End to end, the built binary with a temporary home and a provider double on loopback:** with a `rexymcp.toml` that is a FIFO, a sparse file of 700 MB or a link to `/dev/zero`, `factory check` ends in about 0.3 s with a reason, and the daemon's peak memory stays under 62 MB; a start is refused for the FIFO. An `openai` executor model with no key is named by doctor (WARN), the check and a start, and is not called; a `lmstudio` one is tried. A reviewer whose key is refused starts nothing and leaves no ledger and no worktree, and the quoted key is masked. The repository's own model got `Bearer local` while the daemon had an `OPENAI_API_KEY`.
+- **Mutations, in a scratch worktree, several at once:** 9. Three made a named test fail: the advice for a model kept in the refusal, a relative path accepted, and the executor's model under another name. Six did not: note 1.
+- **Read and found right:** the sandboxed dispatch gets the same text as before for a plain file, and a refusal there parks the step before anything starts; a dispatch whose executor has no key parks as a blocker before the worktree is touched; the role's own `read_file` keeps its advice.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that the sandboxed dispatch reads `rexymcp.toml` with the checked read, that the probe's read is on a blocking thread, that a missing `rexymcp.toml` gets the advice on `executor_model`, or changes 5, 7 and 8 of bug-09-3 (optional there).
+  2. An `openai` executor model for an endpoint that asks for no key is now refused at the check and at a dispatch, also in a run that began before this change. It needs any non-empty `api_key`, or the provider `lmstudio`. The text says only that there is no key.
+  3. A `rexymcp.toml` that links out of the repository is refused by the check, while a dispatch on the host still takes it. The check is the stricter one.
+  4. `load_factory_repo` reads `.daemoneye/factory.toml` with a plain read, so a FIFO or an endless link there has the trouble of bug-09-1 at a start. That code is older than the phase.
+  5. Notes 1 to 6 of the first review stand; the log leaves 1 and 4 to 10a.
+- **Calibration:** none
