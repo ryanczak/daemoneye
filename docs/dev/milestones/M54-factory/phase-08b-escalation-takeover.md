@@ -1,7 +1,7 @@
 # Phase 08b: Escalation and takeover
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-08b-1, bug-08b-2)
 **Depends on:** phase-08a
 **Written by:** the architect, directly (PE, 2026-12-28)
 
@@ -75,9 +75,12 @@ When a phase comes back, the architect decides what to do with it: refine the ph
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Every test of the Spec exists and passes, and each fails when its rule is taken out.
+- [ ] Every test of the Spec exists and passes, and each fails when its rule is taken out.
 - [x] No step of a run is answered by `UnavailableRunner` any more.
 - [x] No test reads or writes the real home, and none starts a real model call.
+- [ ] bug-08b-1 and bug-08b-2: `grep -hoE 'fn (a_new_failure_after_a_takeover_is_told|a_takeover_cannot_edit_a_protected_path|a_secret_stays_out_of_the_brief_and_the_entry)\b' src/daemon/factory/role_runner/escalate_tests.rs | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass.
+- [ ] bug-08b-2: the Update Log pastes the red run of each of its three mutations.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -120,3 +123,21 @@ test result: ok. 5491 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; 
 ```
 
 No file under the real `~/.daemoneye` was written.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-08b-1 (major), bug-08b-2 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once (lib `5491 passed; 0 failed; 11 ignored`). Every test of the Spec exists and passes. The daemon's registry runs every step through `RoleRunner`. No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree:** 14. 10 made a named test fail. Four did not: the three of bug-08b-2, and the one in note 1.
+- **Read and found right:** the table of the state machine, the assists over a crash and a park, the boundary check at each end, the undo with its patch, the review's diff after a takeover, and the task seeder's view of an entry. Two more runs over the whole loop: a rejected takeover is undone to its start, its session step says so, and the redraft, dispatch, gates and review follow; a takeover that did not finish keeps its work when the person rejects the park.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds `EXECUTOR_CAP`, the cut of the executor's words at 20,000 bytes. The code is right.
+  2. After a rejected park of an unfinished takeover, the redraft can submit `milestone_complete`. The run then parks on `Boundary` with work on the branch that no gate or review saw, and the park does not say so. A failed dispatch had the same way out before this phase.
+  3. A command can change the checkout's `.daemoneye/factory.toml` in a takeover, and the diff check lets it through. The gates' commands come from the person's repository, so the run is not affected, but the change is on the branch. The same holds for the executor.
+  4. The escalation's section says to run the gate that failed, but only the takeover's brief has the gate commands.
+  5. The agent's prompt says `blocked` for a new dependency; the takeover's section allows a manifest change that waits for a person. The driver accepts both.
+  6. A run that rexyMCP cancelled by itself has the status `cancelled` and no `stopped_by_driver`, so the brief does not say why it ended.
+- **Calibration:** a rule that asks "since the newest X" wants a test in which X happens twice.
