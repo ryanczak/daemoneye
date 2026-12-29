@@ -1,7 +1,7 @@
 # Phase 05b1: The factory's sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review (bounced: bug-05b1-1..5)
+**Status:** done
 **Depends on:** phase-08b
 **Estimated diff:** ~400 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -182,3 +182,19 @@ These are mutations of the fixed code, not runs of the new tests against `f5d071
 **Gates:** fmt, build and clippy clean; `cargo test` at `b6456da0`: `test result: ok. 5522 passed; 0 failed; 11 ignored` for the library, every other binary ok. After it only two tests changed: clippy clean, and the 70 sandbox tests pass. The live check passed again on the fixed code: `test result: ok. 1 passed; 0 failed`.
 
 **Seen once, not explained:** during the mutation runs a test process wrote `~/.daemoneye/var/run/shells/s3.lock` in the real home. The only test of the group that takes that lock is `a_live_host_is_not_stamped` (M50), which has a test home. It did not come back in 120 runs of the group with a throwaway `HOME`, nor in the full run. The file was removed.
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05b1-1 major, bug-05b1-2 to 5 minor). The architect took the phase over after the executor's stall and fixed the bugs in `b6456da0` and `2fccb092`. This second review filed none.
+- **Executor:** GLM-5.3-Flash stalled with no edit; the code is Claude Code's (direct)
+- **Verified at review:** the four gates, each run once (lib `5522 passed; 0 failed; 11 ignored`, every other binary ok). No test wrote to the real `~/.daemoneye`, and its `config.toml` is unchanged. The live check was not run again; its result is the architect's.
+- **The first round's probes, on the fixed code:** a call dropped during `cp`, and a real git killed at a shortened limit while it bundled 300 MB: nothing left in `work`. `sleep 30` with 1.9 s: `code` `None` after 2.0 s. The forged end: an error. A long error of multi-byte text with a key at its end: about 2,100 bytes, no key.
+- **The new tests against `sandbox.rs` of `f5d0711f`:** `15 passed; 5 failed`: the cancelled put, the part of a second, the forged end, the short error and the locked checkout. The test of a killed git calls `HostBundle`, so it cannot be built there.
+- **Mutations, in a scratch worktree:** 8. Five made a named test fail. Three did not; see note 1.
+- **Scope deviations:** none new.
+- **Notes, none blocking:**
+  1. No test holds the least limit of one second (`timeout 0` would mean no limit), the search for a character boundary in the cut of an error (a panic without it), or the KILL after the TERM. The code is right in all three.
+  2. **The cause of `s3.lock`:** `save_template_stops_then_saves_and_lists`, `a_failed_save_says_the_sandbox_is_stopped` and `a_save_whose_tag_is_not_listed_says_so` in `src/daemon/executor/dispatch_sandboxes.rs` take no test home. `stamp_shells_ended_by_stop` (line 311) asks `host_is_alive`, and `InstanceLock::acquire` makes the lock file that it looks at. Each of the three, run alone with a `HOME` that has `.daemoneye/var/run/shells`, leaves `s3.lock` there. With a `HOME` that has no such directory nothing is made, which is why the runs with a throwaway `HOME` did not show it. In a full run another test's home is mostly set at that moment. It is from M50 (`03dc0890`), not from this phase; `crate::test_home()` at the start of each closes it.
+  3. Notes 3, 4 and 5 of the first round stay open for 05b2.
+- **Calibration:** none
