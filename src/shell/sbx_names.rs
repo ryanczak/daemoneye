@@ -11,6 +11,10 @@ pub enum SandboxKind {
     Fit,
     Shell,
     Run,
+    /// A factory step's, on this host.
+    Factory,
+    /// A factory step's, in the cloud.
+    CloudFactory,
 }
 
 const GHOST_PREFIX: &str = "de-ghost-";
@@ -19,6 +23,9 @@ const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
 const FIT_PREFIX: &str = "de-fit-";
 const SHELL_PREFIX: &str = "de-shell-";
 const RUN_PREFIX: &str = "de-run-";
+const FACTORY_PREFIX: &str = "de-factory-";
+/// Below `de-cloud-`, so every cloud rule holds for it.
+const CLOUD_FACTORY_PREFIX: &str = "de-cloud-factory-";
 /// sbx rejects names longer than 63 characters.
 const MAX_NAME_LEN: usize = 63;
 
@@ -34,6 +41,8 @@ pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
         SandboxKind::Fit => FIT_PREFIX,
         SandboxKind::Shell => SHELL_PREFIX,
         SandboxKind::Run => RUN_PREFIX,
+        SandboxKind::Factory => FACTORY_PREFIX,
+        SandboxKind::CloudFactory => CLOUD_FACTORY_PREFIX,
     };
     let mut sanitized = String::with_capacity(id.len());
     for c in id.chars() {
@@ -62,6 +71,7 @@ pub fn is_daemon_sandbox(name: &str) -> bool {
         || name.starts_with(FIT_PREFIX)
         || name.starts_with(SHELL_PREFIX)
         || name.starts_with(RUN_PREFIX)
+        || name.starts_with(FACTORY_PREFIX)
 }
 
 /// The kept sandbox's name for a profile: `de-shell-keep-<profile>`. The
@@ -100,6 +110,12 @@ pub fn is_chat_sandbox(name: &str) -> bool {
 /// `de-runx` (no dash), `de-shell-x` and any embedded `de-run-`.
 pub fn is_run_sandbox(name: &str) -> bool {
     name.starts_with(RUN_PREFIX)
+}
+
+/// True only for a factory step's sandbox, local (`de-factory-*`) or cloud
+/// (`de-cloud-factory-*`).
+pub fn is_factory_sandbox(name: &str) -> bool {
+    name.starts_with(FACTORY_PREFIX) || name.starts_with(CLOUD_FACTORY_PREFIX)
 }
 
 /// True only for `de-shell-keep-*` names — the long-lived sandbox of a
@@ -165,6 +181,24 @@ mod tests {
             !is_run_sandbox("de-shell-0123456789ab"),
             "de-shell-* is not a run sandbox"
         );
+    }
+
+    #[test]
+    fn factory_names_are_daemon_names() {
+        let local = sandbox_name(SandboxKind::Factory, "r1");
+        let cloud = sandbox_name(SandboxKind::CloudFactory, "r1");
+        assert_eq!(local, "de-factory-r1");
+        assert_eq!(cloud, "de-cloud-factory-r1");
+        for name in [&local, &cloud] {
+            assert!(
+                is_daemon_sandbox(name) && is_factory_sandbox(name),
+                "{name}"
+            );
+        }
+        assert!(is_cloud_sandbox(&cloud) && !is_cloud_sandbox(&local));
+        for other in ["de-factoryx", "de-cloud-x", "x-de-factory-y"] {
+            assert!(!is_factory_sandbox(other), "{other}");
+        }
     }
 
     #[test]

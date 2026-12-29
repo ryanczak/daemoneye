@@ -50,7 +50,7 @@ fn ended_clause(shells: &[String]) -> String {
 }
 
 /// True for a name `SandboxState`'s created set holds that belongs to a run
-/// in flight (`de-ghost-`, `de-cloud-`, `de-run-`, `de-fit-`): the run
+/// in flight (`de-ghost-`, `de-cloud-`, `de-run-`, `de-factory-`, `de-fit-`): the run
 /// tears its own sandbox down when it ends. A chat or shell sandbox in the
 /// set is the caller's to stop or remove.
 fn belongs_to_a_run_in_flight(sandboxes: &SandboxState, name: &str) -> bool {
@@ -58,6 +58,7 @@ fn belongs_to_a_run_in_flight(sandboxes: &SandboxState, name: &str) -> bool {
         && (name.starts_with("de-ghost-")
             || sbx::is_cloud_sandbox(name)
             || sbx::is_run_sandbox(name)
+            || sbx::is_factory_sandbox(name)
             || sbx::is_fit_sandbox(name))
 }
 

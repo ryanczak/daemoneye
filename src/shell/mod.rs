@@ -65,8 +65,8 @@ pub use registry::{
 };
 pub use registry::{reap_and_sweep, sweep_orphaned};
 pub use sbx_backend::{
-    RUN_SANDBOX_MAX_SECS, SbxBackend, SbxRunner, SbxStdinRunner, TRIAL_RUN_SECS, VmRun,
-    real_runner, real_stdin_runner,
+    FACTORY_EXEC_SECS, RUN_SANDBOX_MAX_SECS, SbxBackend, SbxRunner, SbxStdinRunner, TRIAL_RUN_SECS,
+    VmRun, real_runner, real_stdin_runner,
 };
 pub use screen::ShellScreen;
 pub use session::{

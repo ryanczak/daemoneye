@@ -124,6 +124,24 @@ pub fn run_gates(
     report
 }
 
+/// The names and commands of a gate run, in order: the setup commands, then
+/// the four gates.
+pub fn gate_steps(config: &RepoConfig) -> Vec<(String, String)> {
+    let setup = config.setup.iter().enumerate();
+    let mut steps: Vec<(String, String)> = setup
+        .map(|(i, c)| (format!("setup-{}", i + 1), c.clone()))
+        .collect();
+    for (name, command) in [
+        ("format", &config.format),
+        ("build", &config.build),
+        ("lint", &config.lint),
+        ("test", &config.test),
+    ] {
+        steps.push((name.to_string(), command.clone()));
+    }
+    steps
+}
+
 fn run_all(
     config: &RepoConfig,
     checkout: &Path,
@@ -131,21 +149,10 @@ fn run_all(
     logs: &Path,
     opts: &GateOptions,
 ) -> Result<GateReport, String> {
-    let mut steps: Vec<(String, String)> = config
-        .setup
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (format!("setup-{}", i + 1), c.clone()))
-        .collect();
-    steps.push(("format".to_string(), config.format.clone()));
-    steps.push(("build".to_string(), config.build.clone()));
-    steps.push(("lint".to_string(), config.lint.clone()));
-    steps.push(("test".to_string(), config.test.clone()));
-
     let env = gate_env(&opts.base_env, home, checkout, &opts.extra_env);
     let mut gates = Vec::new();
     let mut passed = true;
-    for (index, (name, command)) in steps.iter().enumerate() {
+    for (index, (name, command)) in gate_steps(config).iter().enumerate() {
         let log = logs.join(format!("{index:02}-{name}.log"));
         let (outcome, duration) = run_one(command, checkout, &env, &log, opts.timeout);
         let text = match &outcome {

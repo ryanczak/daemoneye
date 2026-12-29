@@ -26,6 +26,8 @@ pub(super) fn kind_word(name: &str) -> &'static str {
         "run"
     } else if sbx::is_fit_sandbox(name) {
         "fit"
+    } else if sbx::is_factory_sandbox(name) {
+        "factory"
     } else if sbx::is_cloud_sandbox(name) {
         "cloud"
     } else {

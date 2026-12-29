@@ -295,6 +295,7 @@ pub async fn ensure_sandbox(
                     profile.unwrap_or_default()
                 ));
             }
+            SandboxKind::Factory | SandboxKind::CloudFactory => SandboxKind::CloudFactory,
             SandboxKind::Fit => return Err(FIT_REFUSAL.to_string()),
         },
     };
@@ -335,7 +336,8 @@ pub async fn ensure_sandbox(
     // did not see is removed. Wait until the sweep has run (or has been
     // skipped by a failed preflight) before leaving state behind.
     sandboxes.wait_for_startup_sweep(STARTUP_SWEEP_WAIT).await?;
-    let preflight = if kind == SandboxKind::CloudGhost {
+    let cloud = crate::daemon::executor::sbx::is_cloud_sandbox(&name);
+    let preflight = if cloud {
         crate::daemon::executor::sbx_lifecycle::cloud_preflight(run).await
     } else {
         crate::daemon::executor::sbx_lifecycle::preflight(run).await
@@ -347,7 +349,7 @@ pub async fn ensure_sandbox(
     // Cloud names are account-wide: the ledger is how this daemon's sweep
     // tells its own from another machine's, so the name is in it before the
     // first call that can leave state behind (the secret set, the create).
-    if kind == SandboxKind::CloudGhost {
+    if cloud {
         crate::daemon::executor::sbx_cloud_ledger::record(&name);
     }
     if !resolved.secrets.is_empty() {

@@ -23,11 +23,16 @@ pub const TRIAL_RUN_SECS: u64 = 300;
 /// backstop, so a hung `sbx exec` never waits forever.
 pub const RUN_SANDBOX_MAX_SECS: u64 = 3600;
 
+/// The ceiling of a factory command's `exec`. The command has its own limit
+/// inside the sandbox; this one is for an `sbx exec` that hangs.
+pub const FACTORY_EXEC_SECS: u64 = 2 * 3600;
+
 /// The per-command bound `real_runner` gives one `sbx` invocation. A create
 /// can pull a cold kit, which takes minutes; a trial's `exec` of a
 /// `de-fit-*` sandbox runs a script, which gets [`TRIAL_RUN_SECS`]; a
 /// sandbox run's `exec` of a `de-run-*` sandbox gets [`RUN_SANDBOX_MAX_SECS`]
-/// as its backstop; a `template save` builds an image, which gets 900 s;
+/// as its backstop; a factory sandbox's `exec` gets [`FACTORY_EXEC_SECS`] and
+/// its `cp`, which carries a whole repository, 600 s; a `template save` builds an image, which gets 900 s;
 /// every other command is a quick probe or exec.
 pub fn command_timeout(args: &[String]) -> std::time::Duration {
     let verb = args
@@ -43,6 +48,14 @@ pub fn command_timeout(args: &[String]) -> std::time::Duration {
         && args.iter().any(|a| sbx::is_run_sandbox(a))
     {
         std::time::Duration::from_secs(RUN_SANDBOX_MAX_SECS)
+    } else if verb.map(String::as_str) == Some("exec")
+        && args.iter().any(|a| sbx::is_factory_sandbox(a))
+    {
+        std::time::Duration::from_secs(FACTORY_EXEC_SECS)
+    } else if verb.map(String::as_str) == Some("cp")
+        && args.iter().any(|a| sbx::is_factory_sandbox(a))
+    {
+        std::time::Duration::from_secs(600)
     } else if verb.map(String::as_str) == Some("template")
         && args
             .windows(2)

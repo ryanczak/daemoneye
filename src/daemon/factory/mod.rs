@@ -6,6 +6,7 @@ pub mod control;
 pub mod notices;
 pub mod role_runner;
 pub mod runner;
+pub mod sandbox;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
