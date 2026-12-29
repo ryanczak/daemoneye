@@ -272,3 +272,16 @@ fn the_workflows_phase_doc_has_the_layout_the_executor_reads() {
         assert!(!text.contains("cargo"), "any toolchain");
     }
 }
+
+#[test]
+fn a_file_that_came_after_the_plan_is_kept() {
+    let place = Place::new();
+    let repo = place.repo("app");
+    let plan = plan_add(&place.root(), &repo, Choice::default()).expect("a plan");
+    std::fs::create_dir_all(repo.join("docs/dev")).expect("mkdir");
+    let doc = repo.join("docs/dev/WORKFLOW.md");
+    std::fs::write(&doc, "ours\n").expect("write");
+    let failed = carry_out(&place.root(), &plan).expect_err("it is there");
+    assert!(failed.contains("WORKFLOW.md"), "{failed}");
+    assert_eq!(std::fs::read_to_string(&doc).expect("read"), "ours\n");
+}
