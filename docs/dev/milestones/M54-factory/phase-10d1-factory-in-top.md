@@ -1,7 +1,7 @@
 # Phase 10d1: The factory in `top`, `daemoneye status` and the status bar
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10d1-1 to 4)
+**Status:** review
 **Depends on:** phase-10c
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -161,3 +161,42 @@ after `daemoneye factory stop shop`:
   4. With a project selected the footer still reads `enter open`, and Enter does nothing until 10d2.
   5. The `top_screen.rs` row of `CLAUDE.md` lists the sections' targets without `Factory`.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10d1-1 to 4 fixed by the architect; ready for review again)
+
+Commit: `cdceafc5`.
+
+- **bug-10d1-1:** `shells_refresh` sets the snapshot's time, every 2 s, so every age on the live page moves (alerts, shells and jobs too).
+- **bug-10d1-2:** an idle project's milestone, end and cost are parts of their own (`M2-chat  last run finished  $1.50`). A row says `the repository is gone`; its path takes only the room that is left. The overview still prints the whole path.
+- **bug-10d1-3:** `FactoryProjects` and `FactoryStatus` are answered from `spawn_blocking`, and `read_ledger` counts no lines.
+- **bug-10d1-4:** the three tests.
+- **The verdict's notes:** 1 (a ledger that could not be read is tried again, and logged once), 2 (the detail's first line that says something), 5 and the comment of 3 are done. The rest of 3 stays: an error answer looks like no projects. 4 goes with 10d2, which gives Enter its view.
+
+**Gates** at `cdceafc5`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5688 passed, 0 failed, 12 ignored; `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+
+**Mutations** (one build, each alone; with none on, all 40 pass):
+
+```
+the refresh leaves the time:            top::load::tests::shells_refresh_follows_the_runs_in_flight ... FAILED
+the whole path in the row's part:       top::factory::tests::a_long_path_does_not_take_the_other_parts_along ... FAILED
+the name not masked:                    top::factory::tests::a_projects_name_is_masked ... FAILED
+a self-ending park says nothing:        top::factory::tests::a_project_that_tries_again_says_what_happened ... FAILED
+an empty first line is taken:           top::factory::tests::a_project_with_a_question_needs_the_person ... FAILED (and 1 more)
+unknown alerts after the projects:      top::factory::tests::the_projects_come_after_unknown_alerts ... FAILED
+an unread ledger is remembered:         factory::control::tests::a_ledger_that_could_not_be_read_is_tried_again ... FAILED
+```
+
+`an_idle_row_keeps_how_its_run_ended` was red at the review (`[done]`).
+
+**The live `top`** (the built binary, a temporary home, hand-written ledgers, a private tmux). Both runs are of one repository, so the newer takes the older's place:
+
+```
+== live, opened
+  ⚠ · r20261230-072829-aaaa · M1 · phase 1 · blocker 1m · $0.00 · question a
+== live, a second run has parked
+  ⚠ · r20261230-072944-bbbb · M1 · phase 1 · blocker 3s · $0.00 · question b
+== live, two minutes later
+  ⚠ · r20261230-072944-bbbb · M1 · phase 1 · blocker 2m · $0.00 · question b
+== top --once at the same moment
+  ⚠ · r20261230-072944-bbbb · M1 · phase 1 · blocker 2m · $0.00 · question b
+```
