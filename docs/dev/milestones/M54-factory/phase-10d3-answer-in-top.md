@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10d3-1 to 4)
+**Status:** review
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -15,7 +15,7 @@ A person who reads a run's question on the project's page in `top` answers it th
 1. **`a`, `r` and `s` on a page that asks** open a box for approve, reject or stop. The box says what the answer does, in the page's words, and takes an optional note. One key alone never sends anything. On a page that asks nothing, the keys do nothing and the footer does not name them.
 2. **Enter sends, Esc leaves.** Every other printable key is text of the note, `q` too. A note has at most 2000 characters, the daemon's limit.
 3. **The answer names the run and the park that the page showed.** If another park is open by then, the daemon refuses it.
-4. **What the daemon says is in the footer** until the next key, a refusal too. The keys do not wait for it. A person who quits right after Enter has still answered.
+4. **What became of an answer is always said,** in a box over the page, broken to its width. That it was taken goes with the next key; anything else stays until Esc or Enter. The keys do not wait for it. To a person who quits before they saw it, the terminal says it once `top` has left.
 5. **Pasted text is never keys.** It goes into the note or the filter, or nowhere; a line break in it sends nothing.
 6. **No line of the evidence is out of sight:** in `top`, a line wider than the page goes on in rows marked `↪` (note 3 of 10d2's review).
 
@@ -33,13 +33,13 @@ A person who reads a run's question on the project's page in `top` answers it th
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Behaviours 1, 2, 3, 5 and 6 have a test that fails without them; 4 is held by the end-to-end run (not yet: bug-10d3-1 and 2 for 4, bug-10d3-3 for 6).
+- [x] Behaviours 1, 2, 3, 5 and 6 have a test that fails without them; 4 is held by the end-to-end run.
 - [x] End to end with the built binary, a temporary home and a provider double, in a real terminal: an approval with a note, a reject with a pasted note of two lines, and a stop followed at once by `q` are each in the run's history.
-- [ ] bug-10d3-1 and 3: `grep -rhoE 'fn (a_refusal_is_in_the_footer_at_any_width|a_reply_that_comes_while_a_box_is_open_is_not_lost|a_row_with_emoji_is_whole)\b' src | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass. The red runs are in the Update Log.
-- [ ] bug-10d3-1 and 2, end to end with the daemon stopped before Enter: in 80 columns the screen says that the run was not answered, and after Enter and `q` at once the terminal says it once `top` has left (at the bounce neither says anything).
-- [ ] bug-10d3-2: a test holds that every answer on its way is waited for and what was said to it comes back.
-- [ ] bug-10d3-4: `grep -c 'The screen is read-only: stopping' README.md` prints 0 (1 at the bounce).
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10d3-1 and 3: `grep -rhoE 'fn (a_refusal_is_in_the_footer_at_any_width|a_reply_that_comes_while_a_box_is_open_is_not_lost|a_row_with_emoji_is_whole)\b' src | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass. The red runs are in the Update Log.
+- [x] bug-10d3-1 and 2, end to end with the daemon stopped before Enter: in 80 columns the screen says that the run was not answered, and after Enter and `q` at once the terminal says it once `top` has left (at the bounce neither says anything).
+- [x] bug-10d3-2: a test holds that every answer on its way is waited for and what was said to it comes back.
+- [x] bug-10d3-4: `grep -c 'The screen is read-only: stopping' README.md` prints 0 (1 at the bounce).
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -145,3 +145,78 @@ HISTORY
   3. From reading: when the daemon takes the answer and goes away before it replies, `top` says `not answered`, which it cannot know.
   4. On a screen too low for the box, its first rows go first, which are what the answer does.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10d3-1 to 4 fixed; ready for review)
+
+Commit: `dec3c594`.
+
+- **bug-10d3-1:** what became of an answer has a box of its own over the page (behaviour 4 is written anew), so it is never dropped for want of room. The test keeps the name that the bug doc gave it. A box that is being filled in comes first, and what arrived meanwhile is shown after it.
+- **bug-10d3-2:** `top` keeps every answer on its way (`Sending`), gives the terminal back, then waits up to 5 s for all of them and prints what was said, or that nothing was. The loop is a function of its own (`watch`), so a frame that cannot be drawn goes the same way out.
+- **bug-10d3-3:** `wrap_display` measures the whole row, and a mark stays with its character. The chat's approval panel and the viewer use it too, and get the same. A question's rows are measured again by it.
+- **bug-10d3-4:** the README's paragraph.
+- **The verdict's notes:** the box names the gate and the park, a note that was cut says so, and a failed send says that the answer may not have been taken. On a very low screen the box still shows its last rows only.
+
+**Gates** at `dec3c594`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5731 passed, 0 failed, 12 ignored; `cargo test --doc` ok. Nothing under the real `~/.daemoneye/etc` changed.
+
+**Red runs** (one build, each switched on alone; with none on, 60 pass):
+
+```
+what became of an answer is not drawn:
+  cli::commands::top_tui::tests::a_refusal_is_in_the_footer_at_any_width
+  cli::commands::top_tui::tests::a_reply_that_comes_while_a_box_is_open_is_not_lost
+any key clears it, in a box too (as at the bounce):
+  cli::commands::top_tui::tests::a_refusal_is_in_the_footer_at_any_width
+  cli::commands::top_tui::tests::a_reply_that_comes_while_a_box_is_open_is_not_lost
+a refusal goes with any key:
+  cli::commands::top_tui::tests::a_refusal_is_in_the_footer_at_any_width
+  cli::commands::top_tui::tests::a_reply_that_comes_while_a_box_is_open_is_not_lost
+only the first answer is waited for:
+  cli::commands::top_tui::tests::every_answer_on_its_way_is_waited_for
+a late answer says nothing:
+  cli::commands::top_tui::tests::every_answer_on_its_way_is_waited_for
+a refusal counts as taken:
+  cli::commands::top_tui::tests::every_answer_on_its_way_is_waited_for
+a row's width is the sum of its characters' (as at the bounce):
+  cli::commands::top_tui::tests::a_row_with_emoji_is_whole
+  cli::tests::wrap_display_counts_a_mark_with_its_character
+a mark goes to the next row alone:
+  cli::tests::wrap_display_counts_a_mark_with_its_character
+a cut note does not say so:
+  cli::commands::top_tui::tests::the_box_names_the_question_and_a_note_that_was_cut
+thread 'cli::commands::top_tui::tests::a_row_with_emoji_is_whole' (581792) panicked at src/cli/commands/top_tui_tests.rs:1409:5:
+assertion `left == right` failed
+  left: 47
+ right: 60
+```
+
+**End to end** in 80 columns (the built binary, a temporary home, a provider double, `top` in a shell in a private tmux). The run of the last update was repeated as well, with the same history:
+
+```
+│  12-30 01:15  your answer · approve: elsewhere                               │
+│  12-30 01:15  phase 1, draft · stopped: blocker · 1s · $0.00                 │
+│  12-30 01:15  the run · asks: blocker                                        │
+╭ your answer · esc closes ────────────────────────────────────────────────────╮
+│"approve" to run r20261230-091457-4aef was refused: run r20261230-091457-4aef │
+│is live; wait for it to park                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+q quit · esc back · ↑↓ scroll · a approve · r reject · s stop
+== left after Esc
+== answered elsewhere, then Enter and q at once
+"approve" to run r20261230-091457-4aef was refused: run r20261230-091457-4aef is
+ live; wait for it to park
+bash-5.3$
+│the daemon does not answer                                                    │
+╭ your answer · esc closes ────────────────────────────────────────────────────╮
+│"approve" to run r20261230-091457-4aef was not answered, so it may not have   │
+│been taken: Failed to connect to daemon at                                    │
+│…/home.ZBkG/.daemoneye/var/run/da│
+│emoneye.sock                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+q quit · esc back · ↑↓ scroll
+== the daemon is stopped, then Enter and q at once
+"approve" to run r20261230-091457-4aef was not answered, so it may not have been
+ taken: Failed to connect to daemon at /tmp/claude-1000/s/814175498183/scratchpa
+d/e2e/home.ZBkG/.daemoneye/var/run/daemoneye.sock
+bash-5.3$
+alternate screen: 0, cursor: 1
+```
