@@ -1,7 +1,7 @@
 # Phase 10d2: A project's page
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10d2-1 to 4)
+**Status:** review
 **Depends on:** phase-10d1
 **Estimated diff:** ~1300 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -35,11 +35,11 @@ A person whose answer a run waits for sees, in one place, what is asked, what is
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Behaviours 1 to 7 have a test that fails without them (6's keys: by the loop's structure) (not yet: bug-10d2-1, 2 and 4).
+- [x] Behaviours 1 to 7 have a test that fails without them (6's keys: by the loop's structure).
 - [x] End to end with the built binary, a temporary home and a provider double: `factory show` and Enter in `top` show a planned milestone's question, its diff and the three effects; after an approval the open page moves on by itself.
-- [ ] bug-10d2-1: `grep -rhoE 'fn (a_change_is_undone_once|an_undo_that_is_still_to_come_is_said)\b' src | sort -u | wc -l` prints 2 (0 at the bounce), and both pass. The red runs are in the Update Log.
-- [ ] bug-10d2-2 to 4: `grep -rhoE 'fn (a_live_runs_page_does_not_ask|a_huge_change_is_not_read_whole|a_page_has_the_goal_the_phases_and_the_executors_words|a_page_has_twenty_other_runs)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass. The red runs and the new measurement are in the Update Log.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10d2-1: `grep -rhoE 'fn (a_change_is_undone_once|an_undo_that_is_still_to_come_is_said)\b' src | sort -u | wc -l` prints 2 (0 at the bounce), and both pass. The red runs are in the Update Log.
+- [x] bug-10d2-2 to 4: `grep -rhoE 'fn (a_live_runs_page_does_not_ask|a_huge_change_is_not_read_whole|a_page_has_the_goal_the_phases_and_the_executors_words|a_page_has_twenty_other_runs)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass. The red runs and the new measurement are in the Update Log.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -193,3 +193,76 @@ q quit · ↑↓ select · enter open · / filter
   4. From reading: the goal, the notes and the park's detail are not masked by the daemon's page; the client masks them with the built-in patterns only, not with the user's `[masking]` ones. The other factory texts do the same.
   5. From reading: while an answer is an error, `top` asks again every two seconds. The same goes for the page of a repository that is not registered once it has a newer run, since its name in the snapshot changes.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10d2-1 to 4 fixed; ready for review)
+
+Commits: `10131b13`, `7245d87b`.
+
+- **bug-10d2-1:** `RunState::undo_due` says whether an undo is still to come, from the ledger and `undone.json`. The runner's `undo_rejected` goes by it too, so there is one rule. The page names the undo for every answer after which the next step is a plan or a draft, says when a change stays on the branch for now, and says it at a stop. When `undone.json` cannot be read it says that the run asks again, which is what the runner does.
+- **bug-10d2-2:** the page asks only when the daemon gives it a question.
+- **bug-10d2-3:** no more than 256 KiB of git's output is read. Of a text that goes on, the last 64 KiB are not shown, and nothing from the point where a secret begins that ends in them. The page says `… and more, too long to be read here`, since nobody counted the lines.
+- **bug-10d2-4:** two tests through `control::view`, and `a_page_knows_which_changes_are_undone` for bug 1.
+- **The verdict's notes:** 1 (the plan's cost is in no phase), 2 (a park's detail has a `|` before every row) and, of 4, the goal and the notes (masked in the daemon, with the person's own patterns) are done. 3 and 5 stay.
+
+**The measurement again** (debug build, one proposed text file of 100 MB; peak is `VmHWM` before and after):
+
+```
+100 MB, plain rows:           0.25 s, 119540 kB -> 119540 kB, answer 15904 bytes  (was 2.4 s, 119 -> 230 MB)
+100 MB, a database URL each:  0.36 s, 119020 kB -> 119020 kB, answer 4084 bytes   (was 29 s, 119 -> 222 MB)
+```
+
+**Red runs** (one build of the fixed code, each old behaviour switched on alone; with none on, 38 pass):
+
+```
+undo_to is taken for the undo (bug 1, first ledger):
+  daemon::factory::control::tests::a_page_knows_which_changes_are_undone
+  factory::view::tests::a_change_is_undone_once
+the undo is never named (bug 1, second ledger):
+  daemon::factory::control::tests::a_page_knows_which_changes_are_undone
+  factory::view::tests::a_change_is_undone_once
+  factory::view::tests::a_proposed_change_stays_or_is_undone
+  factory::view::tests::an_undo_that_is_still_to_come_is_said
+a change that stays for now is not said:
+  factory::view::tests::an_undo_that_is_still_to_come_is_said
+an unreadable undone.json is passed over:
+  daemon::factory::control::tests::a_page_knows_which_changes_are_undone
+  factory::view::tests::a_change_is_undone_once
+a page without a question asks (bug 2):
+  cli::commands::factory_page::tests::a_live_runs_page_does_not_ask
+git's output is read whole (bug 3):
+  factory::evidence::tests::a_huge_change_is_not_read_whole
+the executor's words are not passed on (bug 4):
+  daemon::factory::control::tests::a_page_has_the_goal_the_phases_and_the_executors_words
+no cap on the other runs (bug 4):
+  daemon::factory::control::tests::a_page_has_twenty_other_runs
+no goal (bug 4):
+  daemon::factory::control::tests::a_page_has_the_goal_the_phases_and_the_executors_words
+no phases (bug 4):
+  daemon::factory::control::tests::a_page_has_the_goal_the_phases_and_the_executors_words
+the goal is not masked:
+  daemon::factory::control::tests::a_page_has_the_goal_the_phases_and_the_executors_words
+the plan's cost is phase 1's:
+  factory::view::tests::a_phase_has_the_cost_of_its_own_steps
+a detail without its bar:
+  cli::commands::factory_page::tests::a_question_cannot_pass_for_the_pages_words
+  cli::commands::factory_page::tests::the_page_has_the_question_before_the_history
+a stop does not say that the change stays:
+  factory::view::tests::a_proposed_change_stays_or_is_undone
+  factory::view::tests::an_undo_that_is_still_to_come_is_said
+the unsure part is shown, or is not left out (two mutations, at 7245d87b):
+  factory::evidence::tests::a_secret_cut_by_the_reading_is_not_shown
+```
+
+The last one survived at first: the test's key was never cut by the reading. `7245d87b` is the repaired test.
+
+From the red run of the first:
+
+```
+assertion `left == right` failed
+  left: "the rejected change is undone, and kept as a patch in the run's record; the architect writes phase 1"
+ right: "the architect writes phase 1"
+
+
+```
+
+**Gates** at `7245d87b`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5719 passed, 0 failed, 12 ignored; `cargo test --doc` ok. The end-to-end run was repeated at `10131b13`: the same pages, with the new wording. Nothing under the real `~/.daemoneye/etc` changed.

@@ -35,7 +35,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M54 phase 10d2, a project's page
 ([`phase-10d2-project-page.md`](milestones/M54-factory/phase-10d2-project-page.md)),
-in progress (written by the architect, no dispatch; bounced 2026-12-30, bug-10d2-1 to 4). Next to draft is 10d3, answering in `top`.
+in review again (written by the architect, no dispatch; bounced 2026-12-30, bug-10d2-1 to 4, fixed). Next to draft is 10d3, answering in `top`.
 M54 phase 10d1 the factory in `top`
 ([`phase-10d1-factory-in-top.md`](milestones/M54-factory/phase-10d1-factory-in-top.md))
 done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
