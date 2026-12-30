@@ -164,18 +164,22 @@ fn a_huge_change_is_not_read_whole() {
     assert_eq!(shown.text.lines().count(), MOST_LINES + 1);
 }
 
-/// Wherever the reading stops in or after a key, no part of the key is shown.
+/// The key is cut by the end of what is read, then by that of its sure part.
 #[test]
 fn a_secret_cut_by_the_reading_is_not_shown() {
+    let words = "word\n".repeat(UNSURE / 4);
     let key = format!(
         "-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n",
         "c2VjcmV0\n".repeat(200)
     );
-    let text = format!("first\n{key}{}", "word\n".repeat(UNSURE));
-    for end in (UNSURE + 10..UNSURE + key.len() + 100).step_by(50) {
-        let shown = masked_head(&text[..end]);
-        assert!(shown.starts_with("first"), "{end}: {shown}");
-        assert!(!shown.contains("c2Vj"), "{end}: {shown}");
+    let text = format!("{words}{key}{words}");
+    let in_key = words.len() + 10..words.len() + key.len();
+    for at in in_key.step_by(50) {
+        for end in [at, at + UNSURE] {
+            let shown = masked_head(&text[..end]);
+            assert!(shown.starts_with("word\n"), "{end}: {shown}");
+            assert!(!shown.contains("c2Vj"), "{end}: {shown}");
+        }
     }
     assert_eq!(masked_head("é"), "");
 }
