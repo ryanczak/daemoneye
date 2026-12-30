@@ -146,6 +146,14 @@ pub enum OpenDetail {
         /// The text the detail panel draws, line-broken.
         text: String,
     },
+    /// A factory project's page (M54 10d2), by its name. The daemon is asked
+    /// for it, so it is empty until the loop has the answer.
+    Project {
+        key: String,
+        view: Option<Result<Box<crate::ipc::FactoryView>, String>>,
+        /// The text the detail panel draws, broken to the screen's width.
+        text: String,
+    },
 }
 
 impl OpenDetail {
@@ -159,6 +167,9 @@ impl OpenDetail {
             OpenDetail::Chat { key, name, .. } => {
                 format!(" Chat {} ", escape_controls(name.as_deref().unwrap_or(key)))
             }
+            OpenDetail::Project { key, .. } => {
+                format!(" Project {} ", crate::cli::commands::factory_run::safe(key))
+            }
         }
     }
 
@@ -168,7 +179,8 @@ impl OpenDetail {
             OpenDetail::Run { text, .. }
             | OpenDetail::Alert { text, .. }
             | OpenDetail::Job { text, .. }
-            | OpenDetail::Chat { text, .. } => text,
+            | OpenDetail::Chat { text, .. }
+            | OpenDetail::Project { text, .. } => text,
         }
     }
 }
@@ -293,6 +305,51 @@ impl TopModel {
                 };
                 OpenDetail::Chat { key, name, text }
             }
+            OpenDetail::Project { key, view, .. } => {
+                let text = match &view {
+                    None => "asking the daemon…".to_string(),
+                    Some(Err(e)) => escape_controls(e),
+                    Some(Ok(view)) => crate::cli::commands::factory_page::render_page(
+                        view,
+                        self.snapshot.taken_at.timestamp(),
+                        &chrono::Local,
+                        self.size
+                            .map(|size| usize::from(size.width.saturating_sub(2))),
+                    ),
+                };
+                OpenDetail::Project { key, view, text }
+            }
+        }
+    }
+
+    /// The open project whose page is to be read: it never was, or the
+    /// snapshot's project differs from the page's.
+    pub(crate) fn project_due(&self) -> Option<String> {
+        let Some(OpenDetail::Project { key, view, .. }) = &self.detail else {
+            return None;
+        };
+        let known = self.snapshot.factory.iter().find(|p| p.name == *key);
+        let current = matches!(view, Some(Ok(view)) if Some(&view.project) == known);
+        (!current).then(|| key.clone())
+    }
+
+    /// Whether a project was opened whose page nobody asked for yet.
+    pub(crate) fn project_opened(&self) -> bool {
+        matches!(&self.detail, Some(OpenDetail::Project { view: None, .. }))
+    }
+
+    /// Takes the daemon's answer for the project `name`, if it is still open.
+    pub(crate) fn apply_project(
+        &mut self,
+        name: &str,
+        answer: Result<Box<crate::ipc::FactoryView>, String>,
+    ) {
+        if let Some(OpenDetail::Project { key, view, .. }) = &mut self.detail
+            && key == name
+        {
+            *view = Some(answer);
+            self.reload_detail();
+            self.clamp_offsets();
         }
     }
 
@@ -443,6 +500,13 @@ impl TopModel {
                             text: String::new(),
                         });
                     }
+                    Some(Target::Factory(target)) if key.code == KeyCode::Enter => {
+                        self.open_item_detail(OpenDetail::Project {
+                            key: target,
+                            view: None,
+                            text: String::new(),
+                        });
+                    }
                     Some(Target::Section(section)) if key.code == KeyCode::Enter => {
                         self.section = Some(section);
                         self.select_first();
@@ -549,6 +613,10 @@ impl TopModel {
             self.size = size;
         }
         self.restore_selection();
+        // A page is broken to the width, and counts its times from now.
+        if matches!(self.detail, Some(OpenDetail::Project { .. })) {
+            self.reload_detail();
+        }
         self.clamp_offsets();
     }
 

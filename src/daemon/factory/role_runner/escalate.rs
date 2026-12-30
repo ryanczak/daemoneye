@@ -122,7 +122,11 @@ impl RoleRunner {
 
 /// What the executor said of its newest run in the phase, when that run failed
 /// and no takeover was finished since. Without it the brief says less.
-pub(super) fn executor_words(state: &RunState, phase: u32, run_dir: &Path) -> Option<String> {
+pub(in crate::daemon::factory) fn executor_words(
+    state: &RunState,
+    phase: u32,
+    run_dir: &Path,
+) -> Option<String> {
     let tried = state.intents.get(&(phase, StepKind::Dispatch)).copied();
     let (step, mut said) = (1..=tried.unwrap_or(0)).rev().find_map(|n| {
         let step = step_id(phase, StepKind::Dispatch, n);

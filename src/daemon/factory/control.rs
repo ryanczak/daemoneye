@@ -8,13 +8,15 @@ use std::sync::Arc;
 
 use super::{FactoryRuns, notices, publish, resume_eligible};
 use crate::daemon::state::DaemonState;
+use crate::factory::evidence::evidence;
 use crate::factory::ledger::{AnswerKind, FinishReason, LedgerRecord, append, ledger_path};
 use crate::factory::projects::{self, Project};
 use crate::factory::roles::PhaseLine;
 use crate::factory::run_facts::phase_lines;
 use crate::factory::state::{RunState, auto_resume_delay};
+use crate::factory::view;
 use crate::factory::{RunId, StepKind};
-use crate::ipc::{FactoryProject, FactoryRunSummary};
+use crate::ipc::{FactoryAsk, FactoryProject, FactoryRunSummary, FactoryView};
 
 /// One summary per run whose ledger reads and folds (the registry's scan),
 /// newest first. With `Some(word)`, only the run of that id or the runs of
@@ -77,6 +79,76 @@ pub fn overview(state: &Arc<DaemonState>) -> Result<Vec<FactoryProject>, String>
         }
     });
     Ok(shown.collect())
+}
+
+/// How many steps and other runs a page has at most: an answer to a client is
+/// one bounded message.
+const MOST_STEPS: usize = 200;
+const MOST_OTHERS: usize = 20;
+
+/// The page of the project of that name, with its run as [`overview`] shows
+/// it; or of that very run, by its id.
+pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String> {
+    let factory = &state.factory;
+    let mut runs = status(state, None)?;
+    let mut projects = overview(state)?;
+    let named = |p: &FactoryProject| p.name.eq_ignore_ascii_case(word);
+    let project = match projects.iter().position(named) {
+        Some(at) => projects.swap_remove(at),
+        None => {
+            let run = runs.iter().find(|run| run.run == word);
+            let run = run.ok_or_else(|| unknown(word))?.clone();
+            let mut own = projects.into_iter();
+            let own = own
+                .find(|p| p.repo == run.repo)
+                .ok_or_else(|| unknown(word))?;
+            FactoryProject {
+                run: Some(run),
+                ..own
+            }
+        }
+    };
+    let Some(run) = project.run.as_ref().map(|run| run.run.clone()) else {
+        return Ok(FactoryView {
+            project,
+            goal: None,
+            phases: Vec::new(),
+            history: Vec::new(),
+            ask: None,
+            others: Vec::new(),
+        });
+    };
+    let records = ledger_records(factory, &run)?;
+    let folded = crate::factory::state::fold(&records)?;
+    let limits = super::limits(&state.config.current().factory);
+    let effect = |answer| view::effect(&records, &limits, answer);
+    // A live run has its answer already.
+    let ask = match (factory.is_live(&run), effect(AnswerKind::Approve)) {
+        (false, Some(approve)) => {
+            let dir = factory.ledger_root().join(&run);
+            let said = super::role_runner::escalate::executor_words(&folded, folded.phase, &dir);
+            Some(FactoryAsk {
+                evidence: evidence(&folded, said),
+                approve,
+                reject: effect(AnswerKind::Reject).unwrap_or_default(),
+                stop: effect(AnswerKind::Stop).unwrap_or_default(),
+            })
+        }
+        _ => None,
+    };
+    let mut history = view::history(&records);
+    let first = history.len().saturating_sub(MOST_STEPS);
+    history.drain(..first);
+    runs.retain(|other| other.repo == project.repo && other.run != run);
+    runs.truncate(MOST_OTHERS);
+    Ok(FactoryView {
+        goal: folded.facts.as_ref().and_then(|facts| facts.goal.clone()),
+        phases: view::phases(&records, &folded),
+        history,
+        ask,
+        others: runs,
+        project,
+    })
 }
 
 fn repo_of(folded: &RunState) -> &str {

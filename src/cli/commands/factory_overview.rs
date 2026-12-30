@@ -54,11 +54,7 @@ pub(crate) fn render_overview(projects: &[FactoryProject], now: i64, front: Fron
         }
         out.push_str(&format!("{heading}\n"));
         for project in shown {
-            out.push_str(&format!(
-                "  {}  {}\n",
-                safe(&project.name),
-                line(project, wanted, now)
-            ));
+            out.push_str(&format!("  {}\n", line(project, wanted, now)));
             let Some(run) = &project.run else { continue };
             if matches!(wanted, Group::NeedsYou | Group::Waiting)
                 && let Some(detail) = &run.park_detail
@@ -75,8 +71,14 @@ pub(crate) fn render_overview(projects: &[FactoryProject], now: i64, front: Fron
     out
 }
 
+/// The project on one line, its name first.
+pub(crate) fn line(project: &FactoryProject, group: Group, now: i64) -> String {
+    let name = safe(&project.name);
+    format!("{name}  {}", standing(project, group, now))
+}
+
 /// What follows a project's name.
-fn line(project: &FactoryProject, group: Group, now: i64) -> String {
+fn standing(project: &FactoryProject, group: Group, now: i64) -> String {
     let words = words(project, group, now);
     let gone = (words.gone).map(|gone| format!("{gone}: {}", safe(&project.repo)));
     let all = [

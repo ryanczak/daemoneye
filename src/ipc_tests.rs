@@ -1678,6 +1678,17 @@ fn factory_requests_round_trip() {
         other => panic!("wrong variant: {other:?}"),
     }
 
+    let page = Request::FactoryView {
+        project: "shop".to_string(),
+    };
+    assert!(matches!(roundtrip_req(&page), Request::FactoryView { project } if project == "shop"));
+    let least = r#"{"FactoryView":{"view":{"project":{"name":"shop","repo":"/s","present":true,"run":null}}}}"#;
+    let least: Response = serde_json::from_str(least).expect("the least a page has");
+    match roundtrip_resp(&least) {
+        Response::FactoryView { view } => assert_eq!(view.project.name, "shop"),
+        other => panic!("wrong variant: {other:?}"),
+    }
+
     let runs = Response::FactoryRuns {
         runs: vec![crate::ipc::FactoryRunSummary {
             run: "r20261227-000000-abcd".to_string(),

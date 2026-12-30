@@ -6,7 +6,7 @@ use crate::cli::commands::factory_overview::{GROUPS, Group, group, words};
 use crate::cli::commands::factory_run::safe;
 use crate::cli::status_bar::words::clip_to_width;
 use crate::cli::status_glyphs::GlyphSet;
-use crate::ipc::FactoryProject;
+use crate::ipc::{FactoryProject, FactoryView};
 use unicode_width::UnicodeWidthStr;
 
 use super::screen::{ScreenItem, Section, Target, Tone, item, lead, one_line, plain, rank};
@@ -24,6 +24,17 @@ pub async fn factory_panel() -> Vec<FactoryProject> {
     match super::ipc_client::request_once(crate::ipc::Request::FactoryProjects).await {
         Ok(crate::ipc::Response::FactoryProjects { projects }) => projects,
         _ => Vec::new(),
+    }
+}
+
+/// One project's page.
+pub async fn project_view(project: &str) -> Result<Box<FactoryView>, String> {
+    let project = project.to_string();
+    match super::ipc_client::request_once(crate::ipc::Request::FactoryView { project }).await {
+        Ok(crate::ipc::Response::FactoryView { view }) => Ok(view),
+        Ok(crate::ipc::Response::Error(e)) => Err(e),
+        Ok(other) => Err(format!("unexpected reply from daemon ({})", other.kind())),
+        Err(_) => Err("the daemon does not answer".to_string()),
     }
 }
 
@@ -78,6 +89,7 @@ fn project_item(
         Group::Working | Group::Idle => None,
     };
     let detail = detail.or(words.gone.map(|_| project.repo.as_str()));
+    let detail = detail.map(|detail| one_line(&safe(detail)));
     let mut shown: Vec<(String, u16)> = [
         (glyph.map(str::to_string), rank::GLYPH),
         (Some(name), rank::NAME),
@@ -95,7 +107,7 @@ fn project_item(
         let used: usize = shown.iter().map(|(text, _)| text.width() + 3).sum();
         let room = usize::from(width).saturating_sub(used);
         if room >= LEAST_DETAIL {
-            let first = safe(detail);
+            let first = detail;
             let cut = match first.width() > room {
                 true => clip_to_width(&first, room - 1) + "…",
                 false => first,

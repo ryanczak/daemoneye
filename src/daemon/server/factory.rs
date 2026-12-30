@@ -1,5 +1,5 @@
 //! The factory control requests' daemon side (M54 06b): `FactoryStart`,
-//! `FactoryCheck`, `FactoryProjects`, `FactoryStatus`, `FactoryAnswer` and `FactoryStop`, each
+//! `FactoryCheck`, `FactoryProjects`, `FactoryView`, `FactoryStatus`, `FactoryAnswer` and `FactoryStop`, each
 //! answered with one response through the registry and the control functions.
 
 use std::sync::Arc;
@@ -66,6 +66,15 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
             Ok(projects) => Response::FactoryProjects { projects },
             Err(e) => Response::Error(e),
         },
+        Request::FactoryView { project } => {
+            let word = project.clone();
+            match off_runtime(state, move |s| control::view(s, &word)).await {
+                Ok(view) => Response::FactoryView {
+                    view: Box::new(view),
+                },
+                Err(e) => Response::Error(e),
+            }
+        }
         Request::FactoryStatus { run } => {
             let run = run.clone();
             match off_runtime(state, move |s| control::status(s, run.as_deref())).await {

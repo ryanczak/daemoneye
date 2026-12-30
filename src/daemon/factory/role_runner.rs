@@ -44,7 +44,7 @@ use crate::factory::{RunId, diffcheck, run_dir};
 use crate::ipc::FactoryKeyProbe;
 
 mod dispatch;
-mod escalate;
+pub(super) mod escalate;
 mod gates;
 pub mod probe;
 mod review;

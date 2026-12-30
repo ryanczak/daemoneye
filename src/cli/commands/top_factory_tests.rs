@@ -265,3 +265,12 @@ fn the_projects_come_after_unknown_alerts() {
     assert_eq!(items[0].target, None, "the daemon is down");
     assert_eq!(items[1].target, Some(Target::Factory("app".into())));
 }
+
+#[test]
+fn a_path_with_a_line_break_stays_on_its_row() {
+    let mut lost = project("lost", "running", |_| {});
+    lost.present = false;
+    lost.repo = "/src/x\nNEEDS YOU".to_string();
+    let rows = factory(&[lost], NOW, 200);
+    assert!(rows.iter().all(|row| !text(row).contains('\n')));
+}

@@ -6,6 +6,7 @@ pub mod checkout_file;
 pub mod diffcheck;
 pub mod driver;
 pub mod escalation;
+pub mod evidence;
 pub mod executor;
 pub mod gates;
 mod git_cmd;
@@ -25,6 +26,7 @@ pub mod state;
 pub mod step_dir;
 pub mod step_git;
 pub mod step_outcome;
+pub mod view;
 pub mod workspace;
 
 pub use ledger::{

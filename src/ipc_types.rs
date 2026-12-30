@@ -560,6 +560,7 @@ impl Response {
             Response::FactoryRuns { .. } => "FactoryRuns",
             Response::FactoryKeys { .. } => "FactoryKeys",
             Response::FactoryProjects { .. } => "FactoryProjects",
+            Response::FactoryView { .. } => "FactoryView",
             Response::FactoryDone { .. } => "FactoryDone",
         }
     }

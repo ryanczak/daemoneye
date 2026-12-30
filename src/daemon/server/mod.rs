@@ -185,6 +185,7 @@ where
         Request::FactoryStart { .. }
         | Request::FactoryCheck { .. }
         | Request::FactoryProjects
+        | Request::FactoryView { .. }
         | Request::FactoryStatus { .. }
         | Request::FactoryAnswer { .. }
         | Request::FactoryStop { .. } => {

@@ -73,6 +73,17 @@ fn factory_status_without_a_name_is_the_overview() {
 }
 
 #[test]
+fn factory_show_prints_the_projects_page() {
+    let (code, shown, request) = factory(
+        &["show", "shop"],
+        r#"{"FactoryView":{"view":{"project":{"name":"shop","repo":"/src/shop","present":true,"run":null}}}}"#,
+    );
+    assert_eq!(code, Some(0), "{shown}");
+    assert_eq!(shown, "shop · no run yet\n  repository  /src/shop\n");
+    assert_eq!(request.trim(), r#"{"FactoryView":{"project":"shop"}}"#);
+}
+
+#[test]
 fn factory_start_sends_a_projects_name_as_it_is() {
     let started = r#"{"FactoryStarted":{"run":"r1","queued":false}}"#;
     let (code, _, request) = factory(&["start", "shop", "M1"], started);

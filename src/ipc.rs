@@ -268,6 +268,9 @@ pub enum Request {
     /// Every factory project with the run that says where it stands (M54
     /// 10a). Answered with `Response::FactoryProjects`.
     FactoryProjects,
+    /// One factory project's page, by the project's name or a run's id (M54
+    /// 10d2). Answered with `Response::FactoryView`, or `Response::Error`.
+    FactoryView { project: String },
     /// Where the factory runs stand (M54 06b). With `run`, only that run, or
     /// the runs of the project of that name; an unknown one is refused.
     /// Answered with `Response::FactoryRuns`.
@@ -570,6 +573,9 @@ pub enum Response {
     /// The factory's projects by name (response to
     /// `Request::FactoryProjects`, M54 10a).
     FactoryProjects { projects: Vec<FactoryProject> },
+    /// One factory project's page (response to `Request::FactoryView`, M54
+    /// 10d2).
+    FactoryView { view: Box<FactoryView> },
     /// A factory control completed (response to `Request::FactoryAnswer`
     /// and `Request::FactoryStop`, M54 06b): one sentence naming what
     /// happened.

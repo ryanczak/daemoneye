@@ -509,6 +509,13 @@ pub fn resume_eligible(state: &Arc<DaemonState>) {
     }
 }
 
+fn limits(factory: &crate::config::FactoryConfig) -> Limits {
+    Limits {
+        max_assists: u32::try_from(factory.max_assists).unwrap_or(u32::MAX),
+        cost_cap_usd: factory.cost_cap_usd,
+    }
+}
+
 /// Spawns one run's drive task. The task parks, finishes or fails onto the
 /// bus, removes itself from the live map, then calls [`resume_eligible`].
 /// The live lock is held across the spawn, so the task cannot remove its
@@ -516,11 +523,7 @@ pub fn resume_eligible(state: &Arc<DaemonState>) {
 fn spawn(state: &Arc<DaemonState>, run: RunId) {
     let runs = &state.factory;
     let path = ledger_path(&runs.root, &run);
-    let factory = &state.config.current().factory;
-    let limits = Limits {
-        max_assists: u32::try_from(factory.max_assists).unwrap_or(u32::MAX),
-        cost_cap_usd: factory.cost_cap_usd,
-    };
+    let limits = limits(&state.config.current().factory);
     let runner = Arc::clone(&runs.runner);
     let ctl = Arc::new(DriveControl::new(chrono::Utc::now));
     let key = run.as_str().to_string();

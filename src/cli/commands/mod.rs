@@ -10,6 +10,7 @@ mod costs;
 mod factory;
 #[path = "factory_overview.rs"]
 mod factory_overview;
+mod factory_page;
 #[path = "factory_run.rs"]
 mod factory_run;
 pub(crate) mod help;

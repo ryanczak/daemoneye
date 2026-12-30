@@ -74,3 +74,63 @@ pub struct FactoryProject {
     /// Its unfinished run, else its newest one.
     pub run: Option<FactoryRunSummary>,
 }
+
+/// One project as its page shows it (M54 10d2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactoryView {
+    pub project: FactoryProject,
+    /// What the run made its milestone from.
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub phases: Vec<FactoryPhase>,
+    /// Oldest first.
+    #[serde(default)]
+    pub history: Vec<FactoryStep>,
+    #[serde(default)]
+    pub ask: Option<FactoryAsk>,
+    /// The project's other runs, newest first.
+    #[serde(default)]
+    pub others: Vec<FactoryRunSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactoryPhase {
+    pub name: String,
+    pub doc: String,
+    /// `approved`, `bounced` or `in progress`.
+    pub outcome: String,
+    pub cost_usd: f64,
+}
+
+/// One thing that happened in a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactoryStep {
+    /// Unix seconds.
+    pub at: i64,
+    pub what: String,
+    /// How it ended. None while it goes on.
+    #[serde(default)]
+    pub end: Option<String>,
+    #[serde(default)]
+    pub took_secs: Option<i64>,
+    #[serde(default)]
+    pub cost_usd: f64,
+}
+
+/// What an open park asks beyond its detail.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactoryAsk {
+    pub evidence: Vec<FactoryEvidence>,
+    /// What each answer does.
+    pub approve: String,
+    pub reject: String,
+    pub stop: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactoryEvidence {
+    pub title: String,
+    /// Masked, and cut.
+    pub text: String,
+}

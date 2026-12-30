@@ -1087,3 +1087,62 @@ fn apply_disk_keeps_taken_at_follow_and_the_selection() {
         detail.text()
     );
 }
+
+#[test]
+fn enter_on_a_project_opens_its_page() {
+    let project = |state: &str| crate::ipc::FactoryProject {
+        name: "shop".to_string(),
+        repo: "/src/shop".to_string(),
+        present: true,
+        run: Some(crate::ipc::FactoryRunSummary {
+            run: "r1".to_string(),
+            state_word: state.to_string(),
+            ..Default::default()
+        }),
+    };
+    let page = |state: &str| {
+        Ok(Box::new(crate::ipc::FactoryView {
+            project: project(state),
+            goal: Some("sell things to people".to_string()),
+            phases: Vec::new(),
+            history: Vec::new(),
+            ask: None,
+            others: Vec::new(),
+        }))
+    };
+    let text = |model: &TopModel| model.detail.as_ref().expect("a detail").text().to_string();
+    let mut snap = snapshot(vec![]);
+    snap.factory = vec![project("running")];
+    let mut model = TopModel::new(snap);
+    let size = |width| Some(ratatui::layout::Rect::new(0, 0, width, 30));
+    model.after_refresh(size(100));
+    assert_eq!(model.project_due(), None, "nothing is open");
+    press(&mut model, KeyCode::Enter);
+    assert!(model.project_opened());
+    assert_eq!(text(&model), "asking the daemon…");
+    let footer = drawn_rows(&drawn(&model)).last().cloned();
+    assert_eq!(footer.unwrap().trim(), "q quit · esc back · ↑↓ scroll");
+    assert_eq!(model.project_due().as_deref(), Some("shop"));
+
+    // An answer for a project that was open before is not this one's.
+    model.apply_project("other", page("running"));
+    assert!(model.project_opened());
+    model.apply_project("shop", page("running"));
+    assert_eq!(
+        model.detail.as_ref().expect("open").title(),
+        " Project shop "
+    );
+    assert!(text(&model).contains("sell things to people"));
+    assert_eq!(model.project_due(), None, "the page is current");
+    model.after_refresh(size(34));
+    assert!(!text(&model).contains("sell things to people"), "narrower");
+
+    // The run moves, so the page is read again; a refusal is shown and retried.
+    model.snapshot.factory = vec![project("parked")];
+    assert_eq!(model.project_due().as_deref(), Some("shop"));
+    model.apply_project("shop", Err("gone\u{1b}".to_string()));
+    assert!(text(&model).starts_with("gone") && !text(&model).contains('\u{1b}'));
+    assert!(!model.project_opened() && model.project_due().is_some());
+    press(&mut model, KeyCode::Esc);
+    assert!(model.detail.is_none());
+}

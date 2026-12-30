@@ -112,8 +112,11 @@ fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
         open_hint.to_string(),
         "/ filter".to_string(),
     ];
-    // In the section view Esc goes back, and the hints say so.
-    if model.section.is_some() {
+    // A detail only scrolls. From it, as from the section view, Esc goes back.
+    if model.detail.is_some() {
+        hints = vec!["\u{2191}\u{2193} scroll".to_string()];
+    }
+    if model.detail.is_some() || model.section.is_some() {
         hints.insert(0, "esc back".to_string());
     }
     if let Some(note) = &model.attach_note {

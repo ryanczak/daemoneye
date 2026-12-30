@@ -811,3 +811,60 @@ fn a_ledger_that_could_not_be_read_is_tried_again() {
     put(&good);
     assert_eq!(fx.state.factory.counts().needs_you, 1);
 }
+
+#[tokio::test]
+async fn a_projects_page_has_its_question_and_its_other_runs() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(ParkingRunner));
+    let repo = tempfile::tempdir().expect("repo");
+    let earlier = parked_in(&fx, "aaaa", repo.path(), ParkGate::Blocker);
+    stop(&fx.state, earlier.as_str()).expect("stopped");
+    until_finished(&fx, &earlier).await;
+    let run = parked_in(&fx, "bbbb", repo.path(), ParkGate::Blocker);
+    let elsewhere = tempfile::tempdir().expect("repo");
+    parked_in(&fx, "cccc", elsewhere.path(), ParkGate::Blocker);
+    let projects = super::overview(&fx.state).expect("projects");
+    let own = projects.iter().find(|p| Path::new(&p.repo) == repo.path());
+    let name = &own.expect("the project").name;
+
+    let page = super::view(&fx.state, &name.to_uppercase()).expect("a page");
+    assert_eq!(
+        page.project.run.as_ref().map(|r| r.run.as_str()),
+        Some(run.as_str())
+    );
+    assert_eq!(
+        page.history.last().map(|s| s.what.as_str()),
+        Some("the run")
+    );
+    let ask = page.ask.expect("a question");
+    assert_eq!(ask.approve, "the architect writes phase 1");
+    assert!(ask.stop.starts_with("the run ends"), "{}", ask.stop);
+    let others: Vec<&str> = page.others.iter().map(|r| r.run.as_str()).collect();
+    assert_eq!(others, [earlier.as_str()]);
+
+    // By its id, an earlier run has a page of its own.
+    let page = super::view(&fx.state, earlier.as_str()).expect("a page");
+    assert_eq!(page.project.name, *name);
+    assert_eq!(page.project.run.expect("a run").run, earlier.as_str());
+    assert_eq!(page.ask, None, "a finished run asks nothing");
+    assert!(super::view(&fx.state, "nope").is_err());
+}
+
+/// A run that goes on has its answer, though its ledger may not say so yet.
+#[tokio::test]
+async fn a_live_runs_page_asks_nothing() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let repo = tempfile::tempdir().expect("repo");
+    let run = parked_in(&fx, "aaaa", repo.path(), ParkGate::Blocker);
+    let live = LiveRun {
+        ctl: Arc::new(crate::factory::driver::DriveControl::new(ts)),
+        finish_on_stop: Arc::default(),
+        _task: tokio::spawn(async {}),
+    };
+    fx.state.factory.live_lock().insert(run.to_string(), live);
+    assert_eq!(
+        super::view(&fx.state, run.as_str()).expect("a page").ask,
+        None
+    );
+}

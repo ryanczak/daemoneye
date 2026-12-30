@@ -6,6 +6,7 @@ use std::path::Path;
 use clap::Subcommand;
 
 use super::factory_overview::render_overview;
+use super::factory_page::render_page;
 use super::factory_run::{Front, answer_word, project_or_repo, render_keys, render_runs};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
 use crate::factory::setup::{self, Choice, SetupPlan};
@@ -77,6 +78,13 @@ pub enum FactoryCommands {
         #[arg(value_name = "PROJECT")]
         run: Option<String>,
     },
+    /// Show one project's page: what it asks with the evidence and what each
+    /// answer does, its phases, history and cost.
+    Show {
+        /// A project's name or a run's id
+        #[arg(value_name = "PROJECT")]
+        project: String,
+    },
     /// Answer a parked run's open gate.
     Answer {
         /// The project's name or the parked run's id
@@ -115,6 +123,7 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
         } => run_start(&repo, milestone, goal).await,
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
+        FactoryCommands::Show { project } => run_show(project).await,
         FactoryCommands::Answer {
             run,
             answer,
@@ -223,6 +232,20 @@ async fn run_status(run: Option<&str>) -> anyhow::Result<()> {
         },
         |response| match response {
             Response::FactoryRuns { runs } => Some(render_runs(&runs, Front::Cli)),
+            _ => None,
+        },
+    )
+    .await
+}
+
+/// `daemoneye factory show <project>`.
+async fn run_show(project: String) -> anyhow::Result<()> {
+    let now = chrono::Utc::now().timestamp();
+    factory_request(
+        "show",
+        Request::FactoryView { project },
+        |response| match response {
+            Response::FactoryView { view } => Some(render_page(&view, now, &chrono::Local, None)),
             _ => None,
         },
     )

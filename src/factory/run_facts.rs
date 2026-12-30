@@ -14,6 +14,12 @@ mod tests;
 
 /// One line for each phase that has a draft, in phase order.
 pub fn phase_lines(state: &RunState) -> Vec<PhaseLine> {
+    let phases = numbered_phases(state).into_iter();
+    phases.map(|(_, line)| line).collect()
+}
+
+/// [`phase_lines`], each with its phase's number.
+pub fn numbered_phases(state: &RunState) -> Vec<(u32, PhaseLine)> {
     let mut drafts = BTreeMap::new();
     let mut verdicts = BTreeMap::new();
     for (phase, outcome) in in_order(state) {
@@ -29,15 +35,18 @@ pub fn phase_lines(state: &RunState) -> Vec<PhaseLine> {
     }
     drafts
         .into_iter()
-        .map(|(phase, (phase_id, doc))| PhaseLine {
-            phase_id: phase_id.clone(),
-            doc: doc.clone(),
-            outcome: match verdicts.get(&phase) {
+        .map(|(phase, (phase_id, doc))| {
+            let outcome = match verdicts.get(&phase) {
                 Some(ReviewVerdict::Approved) => "approved",
                 Some(ReviewVerdict::Bounced) => "bounced",
                 None => "in progress",
-            }
-            .to_string(),
+            };
+            let line = PhaseLine {
+                phase_id: phase_id.clone(),
+                doc: doc.clone(),
+                outcome: outcome.to_string(),
+            };
+            (phase, line)
         })
         .collect()
 }

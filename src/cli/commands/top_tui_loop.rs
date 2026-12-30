@@ -13,6 +13,55 @@ async fn attach_frame(model: &mut TopModel) -> Option<Response> {
     model.attach.as_mut()?.view.frames.recv().await
 }
 
+type PageAnswer = (String, Result<Box<crate::ipc::FactoryView>, String>);
+
+/// The pages of factory projects, asked for beside the loop: the daemon runs
+/// git for one, and the keys must not wait for that.
+struct ProjectPages {
+    /// One question at a time.
+    asked: bool,
+    asker: tokio::sync::mpsc::UnboundedSender<PageAnswer>,
+    answers: tokio::sync::mpsc::UnboundedReceiver<PageAnswer>,
+}
+
+impl ProjectPages {
+    fn new() -> ProjectPages {
+        let (asker, answers) = tokio::sync::mpsc::unbounded_channel();
+        ProjectPages {
+            asked: false,
+            asker,
+            answers,
+        }
+    }
+
+    /// Ask for the page of a project that was only just opened.
+    fn ask_first(&mut self, model: &TopModel) {
+        if model.project_opened() {
+            self.ask(model);
+        }
+    }
+
+    /// Show an answer. Another project may have been opened meanwhile.
+    fn show(&mut self, model: &mut TopModel, (name, view): PageAnswer) {
+        self.asked = false;
+        model.apply_project(&name, view);
+        self.ask_first(model);
+    }
+
+    /// Ask for the open project's page when the one it shows is not current.
+    fn ask(&mut self, model: &TopModel) {
+        let Some(name) = model.project_due().filter(|_| !self.asked) else {
+            return;
+        };
+        self.asked = true;
+        let asker = self.asker.clone();
+        tokio::spawn(async move {
+            let view = crate::cli::commands::top::factory::project_view(&name).await;
+            let _ = asker.send((name, view));
+        });
+    }
+}
+
 /// Open the attach view the last key asked for: the request, the first
 /// frame, and the forwarding task. A failure names itself in the footer and
 /// the panels stay.
@@ -140,6 +189,7 @@ pub(crate) async fn run_tui(
     let mut since_shells = Duration::ZERO;
     let mut disk_in_flight = false;
     let (disk_tx, mut disk_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut pages = ProjectPages::new();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -175,6 +225,7 @@ pub(crate) async fn run_tui(
                 if model.quit {
                     break Ok(());
                 }
+                pages.ask_first(&model);
                 terminal.draw(|f| draw(f, &model))?;
             }
             _ = tick.tick() => {
@@ -202,9 +253,14 @@ pub(crate) async fn run_tui(
                 }
                 if plan.shells {
                     shells_refresh(&mut model, &IpcFetcher).await;
+                    pages.ask(&model);
                     model.after_refresh(size);
                     since_shells = Duration::ZERO;
                 }
+                terminal.draw(|f| draw(f, &model))?;
+            }
+            Some(answer) = pages.answers.recv() => {
+                pages.show(&mut model, answer);
                 terminal.draw(|f| draw(f, &model))?;
             }
             Some(disk) = disk_rx.recv() => {
