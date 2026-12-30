@@ -171,6 +171,10 @@ fn a_configuration_that_is_there_is_kept_and_must_load() {
     };
     let refused = plan_add(&place.root(), &repo, choice).expect_err("a preset");
     assert!(refused.contains("is kept"), "{refused}");
+    let plan = plan_add(&place.root(), &repo, Choice::default()).expect("a plan");
+    let shown = plan.render();
+    let kept = "is there and is kept:\n  | preset = \"go\"\n";
+    assert!(shown.contains(kept), "it is committed too: {shown}");
     place.add(&repo).expect("set up");
     assert_eq!(std::fs::read_to_string(&config).expect("read"), ours);
     assert!(repo.join("plans/WORKFLOW.md").is_file());

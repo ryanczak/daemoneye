@@ -41,6 +41,11 @@ pub trait StepRunner {
         None
     }
 
+    /// Each role's model, or what is missing for it, with no call made.
+    async fn roles(&self, _repo: &std::path::Path) -> Vec<crate::ipc::FactoryKeyProbe> {
+        Vec::new()
+    }
+
     /// Tries each role's model with one small call, before a run starts. The
     /// executor's can be named by the repository.
     async fn probe(&self, _repo: Option<&std::path::Path>) -> Vec<crate::ipc::FactoryKeyProbe> {

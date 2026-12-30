@@ -13,13 +13,14 @@ use super::{SessionCtx, ToolCallOutcome};
 use crate::ai::mask_sensitive;
 use crate::ai::types::FactoryCall;
 use crate::daemon::approval::gate::Gate;
-use crate::daemon::factory::role_runner::probe::roles_present;
-use crate::daemon::factory::{Aim, StartOutcome, control, home_dir, start_proven, startable};
+use crate::daemon::factory::{
+    Aim, StartOutcome, Startable, control, home_dir, prove, start_shown, startable,
+};
 use crate::daemon::state::DaemonState;
 use crate::factory::projects;
 use crate::factory::setup::{self, Choice, SetupPlan};
 use crate::ipc::{FactoryProject, FactoryRunSummary};
-use crate::util::escape_controls;
+use crate::util::{escape_controls, escape_line};
 
 #[cfg(test)]
 #[path = "dispatch_factory_tests.rs"]
@@ -74,10 +75,13 @@ pub(super) async fn run<C: ToolClient>(
             project,
             milestone,
             goal,
-        } => match Aim::of(milestone.as_deref(), goal.as_deref()) {
-            Ok(aim) => start(state, who, project, aim, ctx, client).await?,
-            Err(e) => Err(error(e)),
-        },
+        } => {
+            let aim = OwnAim {
+                milestone: milestone.clone(),
+                goal: goal.clone(),
+            };
+            start(state, who, project, aim, ctx, client).await?
+        }
     };
     Ok(match said {
         Ok(text) => ToolCallOutcome::Result(shown(&text)),
@@ -95,8 +99,10 @@ fn shown(text: &str) -> String {
     escape_controls(&mask_sensitive(text))
 }
 
-fn shown_lines(text: &str) -> Vec<String> {
-    shown(text).lines().map(str::to_string).collect()
+/// [`shown`], on one line of a panel: a line break in it would start another,
+/// which looks like the tool's own.
+fn one_line(text: &str) -> String {
+    escape_line(&mask_sensitive(text))
 }
 
 // --- factory_status --------------------------------------------------------
@@ -105,7 +111,15 @@ fn status(state: &Arc<DaemonState>, word: Option<&str>, now: i64) -> Result<Stri
     match word.map(str::trim).filter(|word| !word.is_empty()) {
         None => Ok(overview_text(&control::overview(state)?, now)),
         Some(word) => {
-            let runs = control::status(state, Some(word))?;
+            let known = projects::load(state.factory.ledger_root())?;
+            let runs = match (
+                control::status(state, Some(word)),
+                projects::find(&known, word),
+            ) {
+                (Ok(runs), _) => runs,
+                (Err(_), Some(project)) => return Ok(format!("{} has no run yet", project.name)),
+                (Err(e), None) => return Err(e),
+            };
             let mut out: Vec<String> = Vec::new();
             for run in runs.iter().take(RUNS_SHOWN) {
                 out.push(run_text(state, run, now));
@@ -218,6 +232,9 @@ struct OwnChoice {
 /// The directory a call names. A relative one would be the daemon's, which the
 /// person cannot see.
 fn place(directory: &str) -> Result<PathBuf, String> {
+    if directory.chars().any(char::is_control) {
+        return Err(format!("{directory:?} is not a name on one line"));
+    }
     let path = match directory.strip_prefix("~/") {
         Some(rest) => home_dir().join(rest),
         None => PathBuf::from(directory),
@@ -292,9 +309,9 @@ async fn set_up<C: ToolClient>(
         &plan.name,
         title,
         &plan.name,
-        shown(&repo),
+        one_line(&repo),
     );
-    call.lines = shown_lines(&plan.render());
+    call.lines = plan.render().lines().map(one_line).collect();
     if let Err(outcome) = artifact_gate::ask(&call, ctx.sessions, client).await? {
         return Ok(Err(outcome));
     }
@@ -322,49 +339,121 @@ async fn set_up<C: ToolClient>(
 
 // --- factory_start ---------------------------------------------------------
 
+/// [`Aim`], for the work off the runtime.
+#[derive(Clone)]
+struct OwnAim {
+    milestone: Option<String>,
+    goal: Option<String>,
+}
+
+impl OwnAim {
+    fn aim(&self) -> Result<Aim<'_>, String> {
+        // A model fills in every argument at times, and then with nothing.
+        let given = |word: &&str| !word.trim().is_empty();
+        let milestone = self.milestone.as_deref().filter(given);
+        let goal = self.goal.as_deref();
+        Aim::of(milestone, goal.filter(|g| milestone.is_none() || given(g)))
+    }
+}
+
+/// What a start would do, and the panel that says so.
+#[derive(PartialEq)]
+struct Asked {
+    planned: Startable,
+    lines: Vec<String>,
+}
+
+/// Looks at everything that the person is asked about. Nothing is written, and
+/// no model is called. The tool's own lines come first.
+async fn look(state: &Arc<DaemonState>, repo: PathBuf, aim: OwnAim) -> Result<Asked, String> {
+    let daemon = Arc::clone(state);
+    let planned = off_runtime(move || startable(&daemon, &repo, aim.aim()?)).await?;
+    let mut lines = vec![match &planned.goal {
+        Some(_) => format!("milestone: {}, planned from the goal", planned.milestone),
+        None => format!("milestone: {}", planned.milestone),
+    }];
+    for role in state.factory.roles(&planned.repo).await {
+        if let Some(e) = role.error {
+            return Err(format!("the {} has no usable model: {e}", role.role));
+        }
+        lines.push(format!("{}: {}", role.role, role.model));
+    }
+    lines.push(match state.config.current().factory.cost_cap_usd {
+        Some(cap) => format!("cost: up to ${cap:.2}, then it asks"),
+        None => "cost: no cap is set (factory.cost_cap_usd)".to_string(),
+    });
+    let mut lines: Vec<String> = lines.iter().map(|line| one_line(line)).collect();
+    if let Some(goal) = &planned.goal {
+        lines.push("goal:".to_string());
+        lines.extend(
+            setup::barred(&mask_sensitive(goal))
+                .lines()
+                .map(str::to_string),
+        );
+    }
+    Ok(Asked { planned, lines })
+}
+
+/// Starts what was asked about. When any of it is not so any more, nothing
+/// starts: the yes was for what the panel showed.
+async fn start_asked(
+    state: &Arc<DaemonState>,
+    asked: &Asked,
+    aim: &OwnAim,
+) -> Result<StartOutcome, String> {
+    prove(state, &asked.planned.repo).await?;
+    let now = look(state, asked.planned.repo.clone(), aim.clone()).await?;
+    if now != *asked {
+        let place = one_line(&now.planned.repo.display().to_string());
+        let mut new: Vec<&str> = (now.lines.iter())
+            .filter(|line| !asked.lines.contains(line))
+            .map(String::as_str)
+            .collect();
+        if new.is_empty() {
+            new.push(&place);
+        }
+        return Err(format!(
+            "something has changed since the question, so no run was started. It is now: {}",
+            new.join("; ")
+        ));
+    }
+    start_shown(state, &asked.planned, aim.aim()?)
+}
+
 async fn start<C: ToolClient>(
     state: &Arc<DaemonState>,
     who: Asker<'_>,
     project: &str,
-    aim: Aim<'_>,
+    aim: OwnAim,
     ctx: SessionCtx<'_>,
     client: &mut C,
 ) -> anyhow::Result<Refused> {
-    let found = control::repo_called(state, project)
-        .and_then(|repo| Ok((startable(state, &repo, aim)?, repo)));
-    let (planned, repo) = match found {
-        Ok(found) => found,
+    if let Err(e) = aim.aim() {
+        return Ok(Err(error(e)));
+    }
+    let repo = match control::repo_called(state, project) {
+        Ok(repo) => repo,
         Err(e) => return Ok(Err(error(e))),
     };
-    let config = crate::config::current();
-    let mut lines = shown_lines(&match &planned.goal {
-        Some(goal) => format!("goal: {goal}\nplanned as: {}", planned.milestone),
-        None => format!("milestone: {}", planned.milestone),
-    });
-    for (role, model) in roles_present(&config, true) {
-        match model {
-            Ok(model) => lines.push(shown(&format!("{role}: {model}"))),
-            Err(e) => return Ok(Err(error(format!("the {role} has no usable model: {e}")))),
-        }
-    }
-    lines.push(match config.factory.cost_cap_usd {
-        Some(cap) => format!("cost: up to ${cap:.2}, then it asks"),
-        None => "cost: no cap is set (factory.cost_cap_usd)".to_string(),
-    });
+    let asked = match with_keepalive_client(client, look(state, repo, aim.clone())).await? {
+        Ok(asked) => asked,
+        Err(e) => return Ok(Err(error(e))),
+    };
+    let project = one_line(project);
     let mut call = artifact_gate::gate_call(
         who,
         "factory_start",
         Gate::Factory,
-        project,
+        &project,
         "Start factory run",
-        &shown(project),
-        shown(&planned.repo.display().to_string()),
+        &project,
+        one_line(&asked.planned.repo.display().to_string()),
     );
-    call.lines = lines;
+    call.lines = asked.lines.clone();
     if let Err(outcome) = artifact_gate::ask(&call, ctx.sessions, client).await? {
         return Ok(Err(outcome));
     }
-    let started = with_keepalive_client(client, start_proven(state, &repo, aim)).await?;
+    let started = with_keepalive_client(client, start_asked(state, &asked, &aim)).await?;
     Ok(match started {
         Ok(StartOutcome::Running(run)) => Ok(format!(
             "The run {} has started. The chat is told when it stops for the user, so do not wait \

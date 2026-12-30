@@ -606,7 +606,7 @@ async fn two_starts_at_one_instant_make_one_run() {
         scope.spawn(|| tx.send(start(&fx.state, &repo, "milestones/M1")));
         let waited = rx.recv_timeout(Duration::from_millis(300));
         assert!(waited.is_err(), "the second start waits: {waited:?}");
-        start_alone(&fx.state, &repo, "milestones/M1".into()).expect("the first");
+        start_alone(&fx.state, &repo, "milestones/M1".into(), None).expect("the first");
         drop(held);
         let second = rx.recv_timeout(Duration::from_secs(10)).expect("an end");
         assert!(second.expect_err("refused").contains("unfinished run"));

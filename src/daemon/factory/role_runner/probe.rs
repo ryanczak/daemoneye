@@ -162,16 +162,36 @@ impl RoleRunner {
         Role {
             name: "executor",
             payer: EXECUTOR.to_string(),
-            model: named.unwrap_or_else(|| "rexymcp.toml".to_string()),
+            model: named.unwrap_or_else(|| match &entry {
+                Ok(entry) => format!("{} (the repository's rexymcp.toml)", entry.model),
+                Err(_) => "rexymcp.toml".to_string(),
+            }),
             entry,
         }
+    }
+
+    async fn all_roles(&self, config: &Config, repo: Option<&Path>) -> Vec<Role> {
+        let mut roles = agent_roles(config, self.load_agent.as_ref());
+        roles.push(self.executor_role(config, repo).await);
+        roles
+    }
+
+    /// Each role's model in `repo`, or what is missing for it, with no call.
+    pub(super) async fn named_roles(&self, repo: &Path) -> Vec<FactoryKeyProbe> {
+        let config = self.config.current();
+        let named = |role: Role| FactoryKeyProbe {
+            role: role.name.to_string(),
+            model: role.model,
+            error: role.entry.err().map(|e| mask_sensitive(&e)),
+        };
+        let roles = self.all_roles(&config, Some(repo)).await;
+        roles.into_iter().map(named).collect()
     }
 
     /// Tries each role's model, all at once.
     pub(super) async fn probe_roles(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
         let config = self.config.current();
-        let mut roles = agent_roles(&config, self.load_agent.as_ref());
-        roles.push(self.executor_role(&config, repo).await);
+        let roles = self.all_roles(&config, repo).await;
         let capped = self.spend.cost_gate(&config, SpendPath::Factory).err();
         let tried = roles.into_iter().map(|role| {
             let capped = capped.clone();

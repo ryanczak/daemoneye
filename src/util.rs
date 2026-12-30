@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::{LockResult, MutexGuard, RwLockReadGuard, RwLockWriteGuard};
 
 thread_local! {
@@ -265,6 +266,55 @@ pub fn escape_controls(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// [`escape_controls`] for text that must stay on one line: a line break is
+/// made visible too.
+pub(crate) fn escape_line(text: &str) -> String {
+    text.chars()
+        .map(|ch| visible_control(ch).unwrap_or_else(|| ch.to_string()))
+        .collect()
+}
+
+/// Why [`read_inside`] gives nothing.
+#[derive(Debug)]
+pub(crate) enum Unreadable {
+    Io(std::io::Error),
+    Outside,
+    NotRegular,
+    TooBig,
+}
+
+/// The bytes of `path`, once its links are followed: a regular file below
+/// `root`, a canonical path, of at most `cap` bytes. No link leads out, and no
+/// pipe or endless file holds the reader up.
+pub(crate) fn read_inside(root: &Path, path: &Path, cap: u64) -> Result<Vec<u8>, Unreadable> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let real = std::fs::canonicalize(path).map_err(Unreadable::Io)?;
+    if !real.starts_with(root) {
+        return Err(Unreadable::Outside);
+    }
+    if !std::fs::metadata(&real).map_err(Unreadable::Io)?.is_file() {
+        return Err(Unreadable::NotRegular);
+    }
+    // Something else can have taken its place since.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&real)
+        .map_err(Unreadable::Io)?;
+    if !file.metadata().map_err(Unreadable::Io)?.is_file() {
+        return Err(Unreadable::NotRegular);
+    }
+    let mut bytes = Vec::new();
+    file.take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Unreadable::Io)?;
+    if bytes.len() as u64 > cap {
+        return Err(Unreadable::TooBig);
+    }
+    Ok(bytes)
 }
 
 /// Convert a JSON event line to a human-readable key=value string.

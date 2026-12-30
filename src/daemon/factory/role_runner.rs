@@ -148,6 +148,16 @@ impl RoleRunner {
         }
     }
 
+    /// A runner that is only asked about its roles, with `path` as its PATH.
+    #[cfg(test)]
+    pub(in crate::daemon) fn for_roles(config: Arc<ConfigHandle>, path: &Path) -> RoleRunner {
+        let checks = Arc::new(RunSandboxes::new(Arc::default()));
+        let home = PathBuf::new();
+        let mut runner = RoleRunner::new(home.clone(), config, Arc::default(), home, checks);
+        runner.base_env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
+        runner
+    }
+
     async fn step(
         &self,
         task: Task,
@@ -382,6 +392,10 @@ impl StepRunner for RoleRunner {
             StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
             StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
         }
+    }
+
+    async fn roles(&self, repo: &Path) -> Vec<FactoryKeyProbe> {
+        self.named_roles(repo).await
     }
 
     async fn probe(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {

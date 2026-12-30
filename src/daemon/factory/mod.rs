@@ -107,6 +107,11 @@ impl FactoryRuns {
         &self.root
     }
 
+    /// Each role's model. See [`StepRunner::roles`].
+    pub async fn roles(&self, repo: &Path) -> Vec<crate::ipc::FactoryKeyProbe> {
+        self.runner.roles(repo).await
+    }
+
     /// Tries each role's model. See [`StepRunner::probe`].
     pub async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
         self.runner.probe(repo).await
@@ -219,6 +224,12 @@ pub async fn start_proven(
     aim: Aim<'_>,
 ) -> Result<StartOutcome, String> {
     startable(state, repo, aim)?;
+    prove(state, repo).await?;
+    start(state, repo, aim)
+}
+
+/// Tries each role's model with one small call.
+pub async fn prove(state: &Arc<DaemonState>, repo: &Path) -> Result<(), String> {
     let probes = state.factory.probe(Some(repo)).await;
     let failed: Vec<String> = probes
         .iter()
@@ -230,7 +241,7 @@ pub async fn start_proven(
             failed.join("; ")
         ));
     }
-    start(state, repo, aim)
+    Ok(())
 }
 
 /// The milestone a person calls `word`: its path in the repository, its
@@ -360,6 +371,7 @@ fn milestone_for(repo: &Path, docs_root: &str, goal: &str, runs: &[(RunId, RunSt
 }
 
 /// What a run that can start works on.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Startable {
     /// The repository's real path.
     pub repo: PathBuf,
@@ -412,7 +424,17 @@ pub fn start<'a>(
     aim: impl Into<Aim<'a>>,
 ) -> Result<StartOutcome, String> {
     let _starting = state.factory.starting.lock().unwrap_or_log();
-    start_alone(state, repo, aim.into())
+    start_alone(state, repo, aim.into(), None)
+}
+
+/// [`start`] of what a person was shown, and of nothing else.
+pub fn start_shown(
+    state: &Arc<DaemonState>,
+    shown: &Startable,
+    aim: Aim<'_>,
+) -> Result<StartOutcome, String> {
+    let _starting = state.factory.starting.lock().unwrap_or_log();
+    start_alone(state, &shown.repo, aim, Some(shown))
 }
 
 /// [`start`], by the holder of the `starting` lock.
@@ -420,12 +442,17 @@ fn start_alone(
     state: &Arc<DaemonState>,
     repo: &Path,
     aim: Aim<'_>,
+    shown: Option<&Startable>,
 ) -> Result<StartOutcome, String> {
+    let found = startable(state, repo, aim)?;
+    if shown.is_some_and(|shown| *shown != found) {
+        return Err("what the run would work on has changed since the question".to_string());
+    }
     let Startable {
         repo: canonical,
         milestone,
         goal,
-    } = startable(state, repo, aim)?;
+    } = found;
     let repo_text = canonical.to_string_lossy().into_owned();
     let config = state.config.current();
     let runs = &state.factory;

@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use super::checkout_file::read_checkout_file;
 use super::git_cmd::{base_git, bounded, nul_names, remove, run};
 use super::projects::{self, Project};
 use super::roles::tidy_path;
@@ -11,6 +12,7 @@ use crate::config::{
     RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, load_factory_repo,
     resolve_factory_repo,
 };
+use crate::util::escape_line;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]
@@ -36,6 +38,8 @@ pub struct SetupPlan {
     pub name: String,
     /// Whether the repository itself is made.
     pub new: bool,
+    /// The text of a configuration that is there, but was never committed.
+    kept: Option<String>,
     /// The files to be written, each with its text.
     files: Vec<(String, String)>,
     /// The files to be committed: a run works from the newest commit.
@@ -43,16 +47,22 @@ pub struct SetupPlan {
 }
 
 impl SetupPlan {
-    /// The plan in words, as a person is asked about it.
+    /// The plan in words, as a person is asked about it. What a repository
+    /// says, its names included, cannot look like a line of the plan.
     pub fn render(&self) -> String {
         let place = match self.new {
             true => "new repository",
             false => "repository",
         };
-        let mut out = format!("{place}: {}\nproject: {}\n", self.repo.display(), self.name);
-        match self.files.iter().find(|(path, _)| path == CONFIG) {
-            Some((_, text)) => out.push_str(&format!("\n{text}\n")),
-            None => out.push_str(&format!("{CONFIG} is there and is kept\n")),
+        let repo = escape_line(&self.repo.display().to_string());
+        let mut out = format!("{place}: {repo}\nproject: {}\n", self.name);
+        let written = self.files.iter().find(|(path, _)| path == CONFIG);
+        match (written, &self.kept) {
+            (Some((_, text)), _) => out.push_str(&format!("{CONFIG}:\n{}", barred(text))),
+            (None, Some(text)) => {
+                out.push_str(&format!("{CONFIG} is there and is kept:\n{}", barred(text)))
+            }
+            (None, None) => out.push_str(&format!("{CONFIG} is there and is kept\n")),
         }
         let written: Vec<&str> = self.files.iter().map(|(path, _)| path.as_str()).collect();
         out.push_str(&listed("writes", &written));
@@ -67,10 +77,17 @@ impl SetupPlan {
     }
 }
 
+/// `text` with a bar before each of its lines, to tell them from one's own.
+pub fn barred(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("  | {}\n", escape_line(line)))
+        .collect()
+}
+
 fn listed(what: &str, paths: &[&str]) -> String {
     match paths {
         [] => format!("{what}: nothing\n"),
-        paths => format!("{what}: {}\n", paths.join(", ")),
+        paths => format!("{what}: {}\n", escape_line(&paths.join(", "))),
     }
 }
 
@@ -106,6 +123,7 @@ pub fn plan_new(root: &Path, directory: &Path, choice: Choice) -> Result<SetupPl
         repo,
         name: project.name,
         new: true,
+        kept: None,
         files,
         commit,
     })
@@ -161,10 +179,16 @@ pub fn plan_add(root: &Path, repo: &Path, choice: Choice) -> Result<SetupPlan, S
         .filter(|path| !committed.contains(path))
         .collect();
     can_commit(&repo, &repo, &commit)?;
+    let own = commit.iter().any(|path| path == CONFIG) && is_there(&repo, CONFIG);
+    let kept = match own {
+        true => Some(read_checkout_file(&repo, Path::new(CONFIG))?),
+        false => None,
+    };
     Ok(SetupPlan {
         repo,
         name: project.name,
         new: false,
+        kept,
         files,
         commit,
     })
@@ -314,9 +338,12 @@ fn preset_called(name: &str) -> Result<RepoPreset, String> {
 /// The configuration proposed for a repository that has none, with what its
 /// `rexymcp.toml` says when it has one.
 fn proposed_config(repo: &Path, preset: Option<&str>) -> Result<String, String> {
-    let imported = match std::fs::read_to_string(repo.join("rexymcp.toml")) {
-        Ok(text) => import_rexymcp_toml(&text).map_err(|e| e.join("; "))?,
-        Err(_) => Default::default(),
+    let imported = match is_there(repo, "rexymcp.toml") {
+        true => {
+            let text = read_checkout_file(repo, Path::new("rexymcp.toml"))?;
+            import_rexymcp_toml(&text).map_err(|e| e.join("; "))?
+        }
+        false => Default::default(),
     };
     let preset = match preset {
         Some(name) => preset_called(name)?,

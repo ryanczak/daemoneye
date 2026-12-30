@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::util::{Unreadable, read_inside};
+
 /// The toolchain a repo's gates run against. `custom` supplies every gate
 /// itself; the others have a fixed preset.
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -330,17 +332,29 @@ fn path_problem(path: &str) -> Option<&'static str> {
     None
 }
 
+/// The most bytes a `factory.toml` has.
+const CONFIG_CAP: u64 = 1024 * 1024;
+
 /// Read and resolve `<repo>/.daemoneye/factory.toml`. A missing file is a
-/// refusal that says how to make one.
+/// refusal that says how to make one. The repository can be anybody's, so
+/// only a regular file inside it is read.
 pub fn load_factory_repo(repo: &Path) -> Result<RepoConfig, Vec<String>> {
     let path = repo.join(".daemoneye").join("factory.toml");
-    let text = std::fs::read_to_string(&path).map_err(|_| {
+    let shown = path.display();
+    let missing = || {
         vec![format!(
-            "{}: no factory configuration — `daemoneye factory add` makes one",
-            path.display()
+            "{shown}: no factory configuration — `daemoneye factory add` makes one"
         )]
+    };
+    let root = std::fs::canonicalize(repo).map_err(|_| missing())?;
+    let bytes = read_inside(&root, &path, CONFIG_CAP).map_err(|e| match e {
+        Unreadable::Io(e) if e.kind() == std::io::ErrorKind::NotFound => missing(),
+        Unreadable::Io(e) => vec![format!("cannot read {shown}: {e}")],
+        Unreadable::Outside => vec![format!("{shown} leads out of the repository")],
+        Unreadable::NotRegular => vec![format!("{shown} is not a regular file")],
+        Unreadable::TooBig => vec![format!("{shown} is over 1 MiB")],
     })?;
-    resolve_factory_repo(&text)
+    resolve_factory_repo(&String::from_utf8_lossy(&bytes))
 }
 
 /// The toolchain a repo directory carries, from the first marker file

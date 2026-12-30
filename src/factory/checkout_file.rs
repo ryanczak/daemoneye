@@ -5,6 +5,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::util::{Unreadable, read_inside};
+
 /// A local `read_file` never reads more than this many bytes: a file over the
 /// cap is refused, pointed at `run_terminal_command`.
 const READ_CAP_BYTES: u64 = 8 * 1024 * 1024;
@@ -26,21 +28,12 @@ pub(super) struct Resolved {
 /// FIFO cannot block), and within the read cap.
 pub(super) fn read_source(path: &Resolved) -> Result<Vec<u8>, String> {
     let name = &path.display;
-    let cannot = |e: std::io::Error| format!("Error: cannot read {name}: {e}");
-    let real = std::fs::canonicalize(&path.joined).map_err(cannot)?;
-    if !real.starts_with(&path.canon) {
-        return Err(format!("Error: {name} resolves outside the checkout."));
-    }
-    let meta = std::fs::metadata(&real).map_err(cannot)?;
-    if !meta.is_file() {
-        return Err(format!("Error: {name} is not a regular file."));
-    }
-    if meta.len() > READ_CAP_BYTES {
-        return Err(format!(
-            "Error: {name} is over the 8 MiB read cap{READ_ADVICE}"
-        ));
-    }
-    std::fs::read(&real).map_err(cannot)
+    read_inside(&path.canon, &path.joined, READ_CAP_BYTES).map_err(|e| match e {
+        Unreadable::Io(e) => format!("Error: cannot read {name}: {e}"),
+        Unreadable::Outside => format!("Error: {name} resolves outside the checkout."),
+        Unreadable::NotRegular => format!("Error: {name} is not a regular file."),
+        Unreadable::TooBig => format!("Error: {name} is over the 8 MiB read cap{READ_ADVICE}"),
+    })
 }
 
 /// The text of a file of the checkout that a role could have changed, under
