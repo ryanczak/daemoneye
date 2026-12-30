@@ -29,7 +29,9 @@ use crate::factory::ledger::{OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::{self, RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
 use crate::factory::role_tools::{CommandPlace, EditScope, HostTools};
-use crate::factory::roles::{ArchitectBrief, ArchitectResult, Task, architect_brief};
+use crate::factory::roles::{
+    ArchitectBrief, ArchitectResult, Task, architect_brief, with_approval_notes,
+};
 use crate::factory::run_facts::phase_lines;
 use crate::factory::scope::{ScopeBrief, scope_brief};
 use crate::factory::session::{SESSION_CAP, Transcript, carried};
@@ -361,6 +363,7 @@ impl RoleRunner {
                 continues,
             })
         };
+        let brief = with_what_was_said(brief, state);
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
         let home = fresh_home(dir.path());
@@ -401,6 +404,16 @@ impl RoleRunner {
     fn agent(&self, config: &Config, name: &str) -> Result<(AgentConfig, ModelEntry), String> {
         probe::agent_model(config, self.load_agent.as_ref(), name)
     }
+}
+
+/// `brief` with the person's approval notes, their secrets masked.
+fn with_what_was_said(brief: String, state: &RunState) -> String {
+    let notes: Vec<String> = state
+        .approval_notes
+        .iter()
+        .map(|note| mask_sensitive(note))
+        .collect();
+    with_approval_notes(brief, &notes)
 }
 
 #[async_trait]

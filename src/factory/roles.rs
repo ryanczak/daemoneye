@@ -614,6 +614,24 @@ fn cut_diff(diff: &str) -> String {
     head
 }
 
+/// `brief`, after what the person wrote with the approvals no role has worked
+/// with yet.
+pub fn with_approval_notes(brief: String, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return brief;
+    }
+    let mut out = String::from(
+        "## What the person wrote\n\nThe run had stopped for the person. They approved that it \
+         goes on, and wrote:\n\n",
+    );
+    for note in notes {
+        out.push_str(&quote_block(note));
+    }
+    out.push('\n');
+    out.push_str(&brief);
+    out
+}
+
 /// The brief the architect starts each step from.
 pub fn architect_brief(brief: &ArchitectBrief) -> String {
     let mut out = String::new();

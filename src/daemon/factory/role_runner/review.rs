@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{About, Place, Ready, RoleRunner, fresh_home, not_put_back, open_dir, put_back};
+use super::{
+    About, Place, Ready, RoleRunner, fresh_home, not_put_back, open_dir, put_back,
+    with_what_was_said,
+};
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
@@ -62,6 +65,7 @@ impl RoleRunner {
             diff: mask_sensitive(&tree.diff(&base, &start)?),
             gates: format!("{}\n{gates}", if passed { "passed" } else { "failed" }),
         });
+        let brief = with_what_was_said(brief, state);
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
 

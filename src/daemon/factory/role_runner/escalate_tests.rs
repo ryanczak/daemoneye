@@ -118,6 +118,7 @@ async fn an_escalation_is_told_what_happened() {
         git(&fx.repo, &["rev-parse", &format!("{BRANCH}^")]),
     );
     fx.state.assists = 2;
+    fx.state.approval_notes = vec!["try once more".into()];
     let report = fx.escalate().await;
     assert!(
         blocker_of(&report).contains("It needs a crate."),
@@ -135,6 +136,7 @@ async fn an_escalation_is_told_what_happened() {
         "everything",
         "hard_fail",
         "assist 2 of 3",
+        "try once more",
         &base,
     ] {
         assert!(brief.contains(part), "{part}: {brief}");

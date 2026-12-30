@@ -733,7 +733,8 @@ async fn a_brief_holds_no_secret() {
     let (_guard, _home) = crate::test_home();
     let key = format!("sk-ant-api03-{}", "a1B2".repeat(20));
     let done = submit(json!({"outcome": "milestone_complete"}));
-    let fx = fixture(vec![vec![done]]);
+    let mut fx = fixture(vec![vec![done]]);
+    fx.state.approval_notes = vec![format!("the rule is in, {key}")];
     fx.commit(
         &format!("{MILESTONE}/README.md"),
         &format!("# M1\nkey {key}\n"),
@@ -744,6 +745,7 @@ async fn a_brief_holds_no_secret() {
     assert_eq!(report.result, OutcomeResult::MilestoneComplete);
     let brief = fx.brief("p01-draft-1");
     assert!(brief.contains("# M1") && brief.contains("use "), "{brief}");
+    assert!(brief.contains("the rule is in, "), "{brief}");
     assert!(!brief.contains(&key), "{brief}");
     assert_eq!(fx.script.seen.lock().expect("seen")[0].0, brief);
 }
@@ -977,7 +979,8 @@ async fn a_review_sees_the_whole_diff_and_no_secret() {
     {
         arguments["summary"] = json!(format!("I saw {key} in it."));
     }
-    let (fx, _) = reviewed_fixture(vec![vec![review]]);
+    let (mut fx, _) = reviewed_fixture(vec![vec![review]]);
+    fx.state.approval_notes = vec![format!("the crate is fine, {key}")];
     fx.commit(DOC, &format!("# Phase 1\nThe plan.\nUse {key}.\n"));
     let raw = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
     fx.commit(".gitattributes", "* -diff\n");
@@ -988,7 +991,12 @@ async fn a_review_sees_the_whole_diff_and_no_secret() {
         "{report:?}"
     );
     let brief = fx.brief("p01-review-1");
-    for part in ["+fn number_1() {}", "+fn number_2() {}", "+const KEY"] {
+    for part in [
+        "+fn number_1() {}",
+        "+fn number_2() {}",
+        "+const KEY",
+        "the crate is fine, ",
+    ] {
         assert!(brief.contains(part), "{part}: {brief}");
     }
     assert!(!brief.contains("+# Phase 1"), "the draft is not in it");

@@ -129,6 +129,9 @@ pub struct RunState {
     /// The note the newest step was started with. The step gets it again when
     /// it runs again, after a park as after a crash.
     pub step_note: Option<String>,
+    /// What the person wrote with their approvals, oldest first. Every role's
+    /// brief says it, until a role finishes a step without a park or an error.
+    pub approval_notes: Vec<String>,
     /// When the run started.
     pub started: Option<chrono::DateTime<Utc>>,
     /// When the newest step began.
@@ -159,6 +162,7 @@ impl Default for RunState {
             architect_steps: Vec::new(),
             undo_to: None,
             step_note: None,
+            approval_notes: Vec::new(),
             started: None,
             step_started: None,
         }
@@ -323,6 +327,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             if open.kind.is_architects() {
                 state.architect_steps.push(step.clone());
             }
+            let by_a_role = open.kind.is_a_roles();
             state.last_result = Some((open, result.clone()));
             if !matches!(
                 result,
@@ -341,6 +346,9 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 OutcomeResult::Park { .. } | OutcomeResult::Error { .. }
             ) {
                 state.undo_to = None;
+                if by_a_role {
+                    state.approval_notes.clear();
+                }
             }
         }
         LedgerRecord::Parked {
@@ -390,8 +398,8 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
 }
 
 /// Applies a person's answer to the taken park: approve redrives the
-/// recorded resume (resetting the budget it names), reject queues the
-/// note, stop requests the stop. Either way the self-resume streak ends.
+/// recorded resume (resetting the budget it names) and keeps the note for the
+/// next role, reject queues the note, stop requests the stop. Either way the self-resume streak ends.
 fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: Option<String>) {
     match answer {
         AnswerKind::Approve => {
@@ -401,6 +409,7 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
                 None => keep_proposed(state, open.gate),
             }
             state.resumed = Some(open.resume.clone());
+            state.approval_notes.extend(note);
         }
         AnswerKind::Reject => {
             // A second reject without a note does not take back the first's.

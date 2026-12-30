@@ -355,78 +355,39 @@ fn apply_live_override(path: &str, held: &mut Config, fresh: &Config) -> bool {
     true
 }
 
-/// Serialize one top-level section to JSON so two `Config`s can be compared
-/// section by section. `name` is a `[models.*]`-free top-level key.
+/// One top-level section as JSON, so two `Config`s can be compared section by
+/// section.
 fn section_json(cfg: &Config, name: &str) -> Option<serde_json::Value> {
-    let value = match name {
-        "ai" => serde_json::to_value(&cfg.ai),
-        "models" => serde_json::to_value(&cfg.models),
-        "hosts" => serde_json::to_value(&cfg.hosts),
-        "masking" => serde_json::to_value(&cfg.masking),
-        "context" => serde_json::to_value(&cfg.context),
-        "notifications" => serde_json::to_value(&cfg.notifications),
-        "webhook" => serde_json::to_value(&cfg.webhook),
-        "ghost" => serde_json::to_value(&cfg.ghost),
-        "daemon" => serde_json::to_value(&cfg.daemon),
-        "digest" => serde_json::to_value(&cfg.digest),
-        "approvals" => serde_json::to_value(&cfg.approvals),
-        "limits" => serde_json::to_value(&cfg.limits),
-        "compaction" => serde_json::to_value(&cfg.compaction),
-        "sessions" => serde_json::to_value(&cfg.sessions),
-        "events" => serde_json::to_value(&cfg.events),
-        "logging" => serde_json::to_value(&cfg.logging),
-        "retention" => serde_json::to_value(&cfg.retention),
-        "sandbox" => serde_json::to_value(&cfg.sandbox),
-        "shells" => serde_json::to_value(&cfg.shells),
-        "budget" => serde_json::to_value(&cfg.budget),
-        "chat" => serde_json::to_value(&cfg.chat),
-        "mcp" => serde_json::to_value(&cfg.mcp),
-        _ => return None,
-    };
-    value.ok()
+    sections_json(cfg).remove(name)
+}
+
+/// Every top-level section as JSON, by name.
+fn sections_json(cfg: &Config) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::to_value(cfg) {
+        Ok(serde_json::Value::Object(sections)) => sections,
+        _ => serde_json::Map::new(),
+    }
 }
 
 /// Dotted keys whose values differ between two configs, one section at a
 /// time, then sorted. Values are compared but never carried — the report
 /// names keys only.
 fn dotted_diff_map(old: &Config, fresh: &Config) -> Vec<String> {
+    let (old, fresh) = (sections_json(old), sections_json(fresh));
+    let null = serde_json::Value::Null;
+    let names: std::collections::BTreeSet<&String> = old.keys().chain(fresh.keys()).collect();
     let mut keys = Vec::new();
-    for name in ALL_SECTIONS {
-        let (Some(a), Some(b)) = (section_json(old, name), section_json(fresh, name)) else {
-            continue;
-        };
+    for name in names {
+        let (a, b) = (
+            old.get(name).unwrap_or(&null),
+            fresh.get(name).unwrap_or(&null),
+        );
         if a != b {
-            keys.extend(dotted_diff(name, &a, &b));
+            keys.extend(dotted_diff(name, a, b));
         }
     }
     sorted(keys)
 }
-
-/// All top-level section names, in `{}`-iterable order.
-const ALL_SECTIONS: &[&str] = &[
-    "ai",
-    "models",
-    "hosts",
-    "mcp",
-    "masking",
-    "context",
-    "notifications",
-    "webhook",
-    "ghost",
-    "daemon",
-    "digest",
-    "approvals",
-    "limits",
-    "compaction",
-    "sessions",
-    "events",
-    "logging",
-    "retention",
-    "sandbox",
-    "shells",
-    "budget",
-    "chat",
-];
 
 /// Flatten a JSON diff into `section.key` leaf paths. Two objects are walked
 /// key-wise; anything else compares whole. A leaf that differs becomes
@@ -502,6 +463,20 @@ mod tests {
             handle.current().limits.total_tool_calls_per_turn,
             42,
             "the value followed the swap"
+        );
+    }
+
+    #[test]
+    fn a_changed_key_of_any_section_is_reported() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[ai]\n");
+        let handle = ConfigHandle::new(Config::load().expect("start"));
+        write_config("[factory]\ncost_cap_usd = 5.0\n[skills]\ncatalog_bytes = \"9KiB\"\n");
+        let report = handle.reload();
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert_eq!(
+            report.applied,
+            ["factory.cost_cap_usd", "skills.catalog_bytes"]
         );
     }
 

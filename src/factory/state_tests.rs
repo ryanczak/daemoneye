@@ -1758,3 +1758,42 @@ fn a_cap_reached_around_the_plan_keeps_the_way() {
     let approved = answered(planned(a_scope()), AnswerKind::Approve);
     assert_step(&rejected(approved), "p01-draft-1", StepKind::Draft);
 }
+
+#[test]
+fn an_approvals_note_waits_for_a_role_that_finishes() {
+    let notes = |records: &[LedgerRecord]| fold(records).expect("folds").approval_notes;
+    let approve = |records: &mut Vec<LedgerRecord>, gate, note| {
+        park_and_answer(records, &limits(), gate, AnswerKind::Approve, note);
+    };
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "01"),
+        intent("p01-dispatch-1", 1, StepKind::Dispatch),
+        ended(
+            "p01-dispatch-1",
+            proposed(
+                ParkGate::Dependency,
+                OutcomeResult::Dispatched {
+                    status: DispatchStatus::Complete,
+                },
+            ),
+        ),
+    ];
+    approve(&mut records, ParkGate::Dependency, Some("serde is fine"));
+    assert_eq!(notes(&records), ["serde is fine"]);
+
+    // The gates read no note, and a review that parks has not used it up.
+    records.push(intent("p01-gates-1", 1, StepKind::Gates));
+    records.push(gates("p01-gates-1", true));
+    records.push(intent("p01-review-1", 1, StepKind::Review));
+    assert_eq!(notes(&records), ["serde is fine"]);
+    records.push(ended("p01-review-1", parked_on(ParkGate::Blocker)));
+    approve(&mut records, ParkGate::Blocker, Some("look at main.rs"));
+    let both = ["serde is fine", "look at main.rs"];
+    assert_eq!(notes(&records), both);
+    records.push(intent("p01-review-2", 1, StepKind::Review));
+    assert_eq!(notes(&records), both);
+    records.push(reviewed("p01-review-2", ReviewVerdict::Approved));
+    assert!(notes(&records).is_empty());
+}
