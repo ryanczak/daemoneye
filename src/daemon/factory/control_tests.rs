@@ -868,3 +868,32 @@ async fn a_live_runs_page_asks_nothing() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_page_has_the_newest_steps_of_a_long_run() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(ParkingRunner));
+    let run = RunId::new(ts(), "aaaa");
+    let mut records = vec![started(&run)];
+    for n in 1..=250 {
+        let step = format!("p01-draft-{n}");
+        records.push(LedgerRecord::StepIntent {
+            ts: ts(),
+            step: step.clone(),
+            phase: 1,
+            kind: StepKind::Draft,
+        });
+        records.push(LedgerRecord::StepOutcome {
+            ts: ts(),
+            step,
+            cost_usd: f64::from(n),
+            result: OutcomeResult::Refined,
+        });
+    }
+    write_ledger(&fx.root, &run, &records);
+    let history = super::view(&fx.state, run.as_str())
+        .expect("a page")
+        .history;
+    assert_eq!(history.len(), 200);
+    assert_eq!(history.last().map(|step| step.cost_usd), Some(250.0));
+}
