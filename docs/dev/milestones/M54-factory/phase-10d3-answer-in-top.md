@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced again: bug-10d3-5 and 6)
+**Status:** review
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -40,8 +40,8 @@ A person who reads a run's question on the project's page in `top` answers it th
 - [x] bug-10d3-2: a test holds that every answer on its way is waited for and what was said to it comes back.
 - [x] bug-10d3-4: `grep -c 'The screen is read-only: stopping' README.md` prints 0 (1 at the bounce).
 - [x] The four gates pass again after the fixes.
-- [ ] bug-10d3-5 and 6: `grep -rhoE 'fn (a_command_with_arabic_is_whole_in_the_panel|every_row_is_drawn_whole|a_line_of_marks_is_broken_in_time)\b' src | sort -u | wc -l` prints 3 (0 at the second bounce), and all three pass. The red runs are in the Update Log.
-- [ ] The four gates pass after the fixes of bug-10d3-5 and 6.
+- [x] bug-10d3-5 and 6: `grep -rhoE 'fn (a_command_with_arabic_is_whole_in_the_panel|every_row_is_drawn_whole|a_line_of_marks_is_broken_in_time)\b' src | sort -u | wc -l` prints 3 (0 at the second bounce), and all three pass. The red runs are in the Update Log.
+- [x] The four gates pass after the fixes of bug-10d3-5 and 6.
 
 ## Out of scope
 
@@ -244,3 +244,34 @@ alternate screen: 0, cursor: 1
   3. On a very low screen, or with several refusals, the box shows the end of the words and not what they are about; at 20 columns and 5 rows only a part of the socket's path. A title that says that the answer was not taken would be enough.
   4. `last_columns` still adds up characters, so the end of a note with emoji can be out of sight in the box. What is sent is whole.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10d3-5 and 6 fixed; ready for review)
+
+Commit: `7723d8bb`.
+
+- **bug-10d3-5:** `drawn_graphemes` takes a text apart with ratatui's own segmentation and cell width, both public in the crate we have, and `wrap_display` breaks rows by it. The project's page, the approval panel and the viewer all go through it.
+- **bug-10d3-6:** each piece is measured once.
+- **Found while writing the test:** one grapheme can be wider than a row (a run of leading jamo, a chain of Devanagari conjuncts), and ratatui then draws nothing of it. Such a one is broken between its characters. So is an escape form wider than the row.
+- **The verdict's notes:** 1, 3 and 4 are done: `top` says that it waits, the box's title says that the answer may not have been taken, and the end of a note is measured as drawn. Note 2 stays: a daemon that hangs holds the refresh, and with it the keys, as before this phase.
+
+**Gates** at `7723d8bb`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5734 passed, 0 failed, 12 ignored; `cargo test --doc` ok. Nothing under the real `~/.daemoneye/etc` changed.
+
+**Red runs**, with the `wrap_display` of `b88582ad` and characters added up in the note:
+
+```
+test cli::render_ratatui::tests::a_command_with_arabic_is_whole_in_the_panel ... FAILED
+test cli::tests::every_row_is_drawn_whole ... FAILED
+test cli::commands::top_tui::tests::the_end_of_a_long_note_stays_in_sight ... FAILED
+test cli::tests::a_line_of_marks_is_broken_in_time ... FAILED
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 5742 filtered out; finished in 19.39s
+```
+
+**End to end:** both runs of the updates before were repeated, with the same outcomes. Left with an answer on its way:
+
+```
+waiting for the daemon to say that it took your answer…
+"approve" to run r20261230-093634-25df was not answered, so it may not have been
+ taken: Failed to connect to daemon at /tmp/claude-1000/s/814175498183/scratchpa
+d/e2e/home.8oW9/.daemoneye/var/run/daemoneye.sock
+bash-5.3$
+```
