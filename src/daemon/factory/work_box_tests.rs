@@ -653,6 +653,43 @@ async fn changes_that_are_too_large_do_not_come_back() {
     fx.assert_tidy();
 }
 
+/// What did not come back is not one of the files that both sides had, so an
+/// ignore rule is enough to have the next changes come back.
+#[tokio::test]
+async fn what_did_not_come_back_can_be_ignored_from_then_on() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(true).await;
+    let build = format!(
+        "mkdir -p dist; head -c {} /dev/urandom > dist/large",
+        2 * FILE_BYTES
+    );
+    let (_, said) = fx.run(&build).await;
+    assert!(said.contains("too large to bring back"), "{said}");
+    fx.write(".gitignore", "junk\ndist/\n");
+    assert_eq!(fx.run(&format!("{build}; echo a > a")).await.1, "");
+    assert_eq!(fx.read("a").as_deref(), Some("a\n"));
+
+    let fx = fixture(true).await;
+    fx.write("junk", "mine\n");
+    let (_, said) = fx.run("echo theirs > junk; echo > .gitignore").await;
+    assert!(said.contains("junk is in the worktree"), "{said}");
+    assert_eq!(fx.run("echo theirs > junk; echo a > a").await.1, "");
+    assert_eq!(fx.read("a").as_deref(), Some("a\n"));
+    assert_eq!(fx.read("junk").as_deref(), Some("mine\n"));
+}
+
+/// A command made it, and an edit removed it before the next command.
+#[tokio::test]
+async fn a_file_that_came_back_once_is_known_from_then_on() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(true).await;
+    fx.run("echo a > f").await;
+    std::fs::remove_file(fx.tree.join("f")).expect("remove");
+    fx.write(".gitignore", "f\n");
+    fx.run("echo b > f").await;
+    assert_eq!(fx.read("f").as_deref(), Some("b\n"));
+}
+
 #[tokio::test]
 async fn a_sandbox_that_is_gone_is_an_error() {
     let (_guard, _home) = crate::test_home();

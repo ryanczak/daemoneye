@@ -91,7 +91,8 @@ again() {
 "#;
 
 /// Makes the files those of the commit `$1`, which the bundle `$2` has when it
-/// is named, on its branch `$3`. `HEAD` is the step's start, so git there says
+/// is named, on its branch `$3`. `$4` is the last commit that both sides had.
+/// `HEAD` is the step's start, so git there says
 /// what it says in the worktree. Files that git ignores stay: they are the
 /// build's.
 const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
@@ -99,6 +100,7 @@ const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
     git fetch -q --no-tags "$2" "+$3:$3"
 }
 share "$start"
+share "$4"
 share "$1"
 bring() {
     # A git repository that a command left there may be refused. The next line
@@ -112,7 +114,9 @@ git reset -q "$start""#;
 
 /// Packs what differs from the commit `$1` as one commit on `$3` into the
 /// bundle `$2`, of `$4` bytes at most. Prints `same` when nothing does.
-const PACK_SCRIPT: &str = r#"again files "$1"
+/// The commit is not shared yet: the worktree may not get it.
+const PACK_SCRIPT: &str = r#"share "$1"
+again files "$1"
 tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
     echo same
@@ -120,7 +124,6 @@ if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
 fi
 work=$(git -c user.name=factory -c user.email=factory@factory.invalid \
     commit-tree "$tree" -p "$1" -m work)
-share "$work"
 git update-ref "$3" "$work"
 git bundle create -q "$2" "$1..$3"
 [ "$(stat -c %s "$2")" -le "$4" ] || {
@@ -201,7 +204,11 @@ impl FollowsWorktree {
             remove(&bundle);
             copied?;
         }
-        let args = [&files.commit, &inside, NOW_BRANCH];
+        let last = known
+            .has
+            .as_ref()
+            .map_or(&self.worktree.start, |f| &f.commit);
+        let args = [&files.commit, &inside, NOW_BRANCH, last];
         self.script(BRING_SCRIPT, &args).await?;
         *known = Known {
             has: Some(files.clone()),

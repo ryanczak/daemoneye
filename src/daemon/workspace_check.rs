@@ -74,12 +74,25 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
         if let Some(model) = &agent.model
             && !cfg.models.contains_key(model)
         {
-            out.push(warning(
+            // A factory run takes no other model in its place.
+            let roles = &cfg.factory.roles;
+            let in_factory = [&roles.architect, &roles.reviewer].contains(&&info.name);
+            let configured = cfg.factory != crate::config::FactoryConfig::default();
+            let (report, effect): (fn(&str, KeyPath, String) -> Diagnostic, _) = match (
+                in_factory, configured,
+            ) {
+                (true, true) => (error, "no factory run starts without it"),
+                (true, false) => (
+                    warning,
+                    "no factory run starts without it, and its ghost runs use the default model",
+                ),
+                (false, _) => (warning, "its runs use the default model"),
+            };
+            out.push(report(
                 &file,
                 KeyPath::new().key("model"),
                 format!(
-                    "agent {} names model {model}, which has no [models.{model}]; \
-                     its runs use the default model",
+                    "agent {} names model {model}, which has no [models.{model}]; {effect}",
                     agent.name
                 ),
             ));
@@ -458,6 +471,32 @@ mod tests {
             warns[0].message.contains("default model"),
             "names the fallback"
         );
+    }
+
+    #[test]
+    fn a_factory_role_without_its_model_has_no_default() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        agent("factory-architect", "model = \"nope\"\n");
+        agent("mine", "model = \"nope\"\n");
+        for (factory, severity) in [
+            ("", Severity::Warning),
+            ("[factory]\nmax_assists = 2\n", Severity::Error),
+            ("[factory.roles]\nreviewer = \"mine\"\n", Severity::Error),
+        ] {
+            let diags = check_workspace(&config(&format!("{BASE}{factory}")));
+            let about = |name: &str| {
+                let named = |d: &&Diagnostic| d.message.contains(&format!("agent {name} "));
+                diags.iter().find(named).expect("a diagnostic")
+            };
+            let role = about("factory-architect");
+            assert_eq!(role.severity, severity, "{factory}");
+            assert!(role.message.contains("no factory run starts"), "{role:?}");
+            let mine = about("mine");
+            let as_role = factory.contains("mine");
+            assert_eq!(mine.severity == Severity::Error, as_role, "{mine:?}");
+            assert_eq!(mine.message.contains("no factory run starts"), as_role);
+        }
     }
 
     #[test]
