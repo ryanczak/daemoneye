@@ -163,7 +163,12 @@ impl RoleRunner {
             name: "executor",
             payer: EXECUTOR.to_string(),
             model: named.unwrap_or_else(|| match &entry {
-                Ok(entry) => format!("{} (the repository's rexymcp.toml)", entry.model),
+                // The address too: the code goes there.
+                Ok(entry) => format!(
+                    "{} at {} (the repository's rexymcp.toml)",
+                    entry.model,
+                    entry.effective_base_url()
+                ),
                 Err(_) => "rexymcp.toml".to_string(),
             }),
             entry,

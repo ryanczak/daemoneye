@@ -594,7 +594,8 @@ async fn the_panel_names_the_executors_own_model() {
     std::fs::write(app.join("rexymcp.toml"), own).expect("write");
     let start = start_of(&app.to_string_lossy(), Some("milestones/M1"), None);
     let (_, frames) = call(&fx, start, Some(ApprovalAnswer::Deny), false).await;
-    let line = "executor: own-7b (the repository's rexymcp.toml)".to_string();
+    let at = "http://localhost:7/v1";
+    let line = format!("executor: own-7b at {at} (the repository's rexymcp.toml)");
     assert!(frames[0].lines.contains(&line), "{:?}", frames[0].lines);
 }
 
