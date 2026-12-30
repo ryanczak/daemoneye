@@ -284,8 +284,9 @@ A factory run works for hours with nobody watching, on text that models wrote.
   - The chat's agent can run it on this host. The `commands` gate asks you
     first, unless YOLO is on, `commands = "allow"`, or commands are approved for
     the session.
-  - A role's commands on this host pass no gate at all: the architect's always,
-    the executor's, the gates' and the reviewer's with the sandbox off.
+  - A role's commands on this host pass no gate at all: with the sandbox off,
+    that is the executor's, the gates' and both agents'. With it on, there are
+    none.
 - **The driver checks; it takes no model's word.** It runs the gates itself and
   compares files through a git directory of its own, so neither the
   repository's config, hooks nor index can hide a change. A change to a
@@ -295,11 +296,11 @@ A factory run works for hours with nobody watching, on text that models wrote.
   instruction; it does not remove it.
 - **With the sandbox on,** a commit goes in as a git bundle and work comes out
   as one, which is only read as data. The repository is not mounted. The
-  executor, the gates and the reviewer's commands run there.
-- **The architect's commands run on this host even with the sandbox on,** as
-  you, with the network open. When it escalates or takes over a phase, it builds
-  and tests what the executor wrote. So the sandbox does not keep a run's code
-  off your host.
+  executor, the gates, and the architect's and the reviewer's commands run
+  there, so no command of a run is on this host. The two agents' model calls,
+  file reads and file edits are, held to the run's checkout. A repository's
+  runs share its build caches. The checks have one of their own, so who writes
+  the code cannot change what the gates build with.
 - **With the sandbox off, there is no barrier.** The executor, the gates and the
   roles' commands run as you, on this host, with the network open. A throwaway
   `HOME` and a cleared environment stop accidents, not an attacker.

@@ -569,3 +569,102 @@ async fn a_secret_stays_out_of_the_brief_and_the_entry() {
     assert_eq!(entries.matches("Seen: ").count(), 2, "{entries}");
     assert!(!entries.contains(key), "{entries}");
 }
+
+/// What the model was told of its first call.
+fn first_result(fx: &Fixture) -> String {
+    let sent = fx.script.sent.lock().expect("sent");
+    let results = sent[1].last().and_then(|m| m.tool_results.as_ref());
+    results.expect("a result")[0].content.clone()
+}
+
+#[tokio::test]
+async fn an_architects_commands_run_in_a_sandbox() {
+    let (_guard, _home) = crate::test_home();
+    // The model edits, looks at it from a command, and changes more by one.
+    let look = "pwd; cat src/made.rs half.rs; echo by hand > src/more.rs";
+    let steps = |end: AiEvent| vec![vec![write_doc("src/made.rs"), command(look)], vec![end]];
+    let done = take_over(json!({"outcome": "done", "summary": "It is done."}));
+    let mut fx = failed_fixture(steps(done)).await;
+    watch_manifest(&fx);
+    let (mut fx2, fake) = super::gates::sandboxed(fx);
+    let report = fx2.takes_over(TAKEOVER).await;
+    assert_eq!(report.result, OutcomeResult::TakenOver, "{report:?}");
+    let (names, _) = fx2.last_commit();
+    assert_eq!(names, [DOC, "src/made.rs", "src/more.rs"]);
+    let sent = fx2.script.sent.lock().expect("sent")[1].clone();
+    let results = sent.last().and_then(|m| m.tool_results.clone());
+    let said = &results.expect("results")[1].content;
+    assert!(said.contains("/home/checkout\n# Phase 1\nfn\n"), "{said}");
+    assert!(!said.contains(&*fx2.worktree.to_string_lossy()), "{said}");
+    assert!(fake.sandboxes().is_empty(), "the step's end removes it");
+    // Its build cache is not the one that the gates build with.
+    let calls = fake.calls.lock().expect("calls").clone();
+    let creates: Vec<_> = calls.iter().filter(|argv| argv[0] == "create").collect();
+    let [create] = &creates[..] else {
+        panic!("one create: {creates:?}");
+    };
+    assert!(
+        create.iter().any(|arg| arg.ends_with("/architect:/cache")),
+        "{create:?}"
+    );
+
+    // A manifest that a command changed waits for a person all the same.
+    let done = take_over(json!({"outcome": "done", "summary": "More."}));
+    *fx2.script.replies.lock().expect("replies") =
+        vec![vec![command("echo x > Cargo.toml")], vec![done]];
+    let report = fx2.takes_over("p01-takeover-2").await;
+    let waits = matches!(
+        &report.result,
+        OutcomeResult::Proposed {
+            gate: ParkGate::Dependency,
+            ..
+        }
+    );
+    assert!(waits, "{report:?}");
+
+    // What the other steps' commands change does not stay.
+    for (step, kind) in [
+        ("p01-escalate-1", StepKind::Escalate),
+        ("p01-draft-2", StepKind::Draft),
+    ] {
+        fx = failed_fixture(vec![]).await;
+        let (on, fake) = super::gates::sandboxed(fx);
+        fx2 = on;
+        let end = match kind {
+            StepKind::Escalate => decide(json!({"decision": "refine", "reason": "x"})),
+            _ => submit(json!({"outcome": "blocked", "blocker": "x"})),
+        };
+        *fx2.script.replies.lock().expect("replies") =
+            vec![vec![command("pwd; echo x > src.rs; ls")], vec![end]];
+        fx2.script.sent.lock().expect("sent").clear();
+        let start = fx2.head();
+        fx2.runner.run(&fx2.state, &a_step(step, kind), None).await;
+        let said = first_result(&fx2);
+        assert!(said.contains("/home/checkout\n"), "{step}: {said}");
+        assert!(said.contains("src.rs"), "{step}: {said}");
+        assert!(!fx2.worktree.join("src.rs").exists(), "{step}");
+        let kept = git(&fx2.repo, &["diff", "--name-only", &start, BRANCH]);
+        assert!(!kept.contains("src.rs"), "{step}: {kept}");
+        assert!(fake.sandboxes().is_empty(), "{step}");
+    }
+}
+
+#[tokio::test]
+async fn an_architect_without_a_sandbox_is_not_called() {
+    let (_guard, _home) = crate::test_home();
+    for (step, kind) in [
+        (ESCALATE, StepKind::Escalate),
+        (TAKEOVER, StepKind::Takeover),
+        ("p01-draft-2", StepKind::Draft),
+    ] {
+        let (mut fx, _fake) = super::gates::sandboxed(failed_fixture(vec![]).await);
+        let start = fx.head();
+        let mut config = (*fx.runner.config.current()).clone();
+        config.factory.sandboxes.local_profile = "nope".into();
+        fx.runner.config = Arc::new(ConfigHandle::new(config));
+        let report = fx.runner.run(&fx.state, &a_step(step, kind), None).await;
+        assert!(blocker_of(&report).contains("nope"), "{report:?}");
+        assert_eq!((fx.calls(), fx.head()), (0, start), "{step}");
+        fx.assert_clean();
+    }
+}

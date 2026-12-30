@@ -28,7 +28,7 @@ const REFUSED: i32 = 3;
 const LATE: i32 = 124;
 
 /// The most bytes of one file that comes out.
-const FILE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
+pub(super) const FILE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
 
 /// What `sbx` may need of the daemon's environment to find its own daemon and
 /// its login, beside what every server gets.
@@ -236,19 +236,8 @@ impl FactorySandbox {
             log: work.join("executor.log"),
         };
         for (from, to) in [("bundle", &packed.bundle), ("log", &packed.log)] {
-            let from_path = format!("{}:{inside}.{from}", self.name());
-            let copy = ["cp", &from_path, &to.to_string_lossy()].map(String::from);
-            // One of an earlier try, which a copy could go into.
-            let _ = std::fs::remove_file(to);
-            succeeded(&self.sbx(copy.to_vec()).await).map_err(NotPacked::Lost)?;
-            let meta = std::fs::symlink_metadata(to)
-                .map_err(|e| NotPacked::Lost(format!("{from}: {e}")))?;
-            if !meta.is_file() || meta.len() > FILE_BYTES {
-                let _ = std::fs::remove_file(to);
-                return Err(NotPacked::Refused(format!(
-                    "what came out as the {from} is not a plain file, or too large"
-                )));
-            }
+            self.bring_out(&format!("{inside}.{from}"), to, from)
+                .await?;
         }
         // The next phase works in the same sandbox.
         let left = ["bundle", "log", "index"].map(|end| format!("{inside}.{end}"));
@@ -256,5 +245,29 @@ impl FactorySandbox {
         self.sbx(command_exec_args(self.name(), &remove, self.opts()))
             .await;
         Ok(packed)
+    }
+
+    /// Copies the sandbox's file `inside` to `to`. Only a plain file of a size
+    /// that is allowed comes out. `what` is its name in an error.
+    pub(super) async fn bring_out(
+        &self,
+        inside: &str,
+        to: &Path,
+        what: &str,
+    ) -> Result<(), NotPacked> {
+        let from = format!("{}:{inside}", self.name());
+        let copy = ["cp", &from, &to.to_string_lossy()].map(String::from);
+        // One of an earlier try, which a copy could go into.
+        let _ = std::fs::remove_file(to);
+        succeeded(&self.sbx(copy.to_vec()).await).map_err(NotPacked::Lost)?;
+        let meta =
+            std::fs::symlink_metadata(to).map_err(|e| NotPacked::Lost(format!("{what}: {e}")))?;
+        if !meta.is_file() || meta.len() > FILE_BYTES {
+            let _ = std::fs::remove_file(to);
+            return Err(NotPacked::Refused(format!(
+                "what came out as the {what} is not a plain file, or too large"
+            )));
+        }
+        Ok(())
     }
 }

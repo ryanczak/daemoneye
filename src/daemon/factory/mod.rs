@@ -13,6 +13,7 @@ pub mod runner;
 pub mod sandbox;
 #[cfg(test)]
 pub(crate) mod sandbox_fake;
+pub mod work_box;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

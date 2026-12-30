@@ -93,6 +93,7 @@
    | Architect, reviewer (model calls) | Host | Host. These are DaemonEye agents; only their commands enter a sandbox. |
    | Architect edits | The run's host worktree, docs only | The same |
    | Executor | Host worktree, throwaway `HOME` | rexyMCP in a local sandbox, on a clone made from a git bundle |
+   | Architect commands (11b) | The run's host worktree, throwaway `HOME` | The sandbox of the checks, on a checkout kept the same as the worktree |
    | Gates, reviewer commands | Fresh host checkout of the commit, throwaway `HOME` | Local sandbox, else a cloud sandbox, else wait (the commit goes in as a git bundle) |
 
 10. **Sandbox placement follows the factory's limits:**
@@ -207,7 +208,8 @@
 | 10d1 | the factory in `top` ([phase-10d1-factory-in-top.md](phase-10d1-factory-in-top.md)): its rows in `top` and `daemoneye status`, a step that waits for a sandbox, the status bar's count | done |
 | 10d2 | a project's page ([phase-10d2-project-page.md](phase-10d2-project-page.md)): phases, history and cost, a park's evidence and what each answer does, in `top` and `factory show` | done |
 | 10d3 | answering in `top` ([phase-10d3-answer-in-top.md](phase-10d3-answer-in-top.md)): approve, reject or stop from the project's page, with a note | done |
-| 11 | docs ([phase-11-docs.md](phase-11-docs.md)): README, CLAUDE.md, `docs/security.md`, `docs/architecture.md` ([proposal](architecture-proposal.md)), the base prompt | in-progress |
+| 11 | docs ([phase-11-docs.md](phase-11-docs.md)): README, CLAUDE.md, `docs/security.md`, `docs/architecture.md` ([proposal](architecture-proposal.md)), the base prompt | review |
+| 11b | the architect's commands in a sandbox ([phase-11b-architect-sandbox.md](phase-11b-architect-sandbox.md)): with the sandbox on, no command of a run is on the host; edits go in before each command, and a takeover's changes come out as a bundle | review |
 | 12 | live close: a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | todo |
 
 Phases will be split further at drafting where a phase is too large for one dispatch.

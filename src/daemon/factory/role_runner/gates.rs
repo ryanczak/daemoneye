@@ -83,7 +83,13 @@ impl RoleRunner {
     async fn gates_in_sandbox(&self, ready: Ready) -> OutcomeResult {
         let run = &ready.place.run;
         let sandbox = match self
-            .sandbox_for(&ready.place, &ready.repo_config, &ready.commit, &ready.work)
+            .sandbox_for(
+                &ready.place,
+                &ready.repo_config,
+                &ready.commit,
+                &ready.work,
+                Part::Checks,
+            )
             .await
         {
             Ok(sandbox) => sandbox,
@@ -111,6 +117,7 @@ impl RoleRunner {
         repo_config: &RepoConfig,
         commit: &str,
         work: &Path,
+        part: Part,
     ) -> Result<Arc<FactorySandbox>, StepEnd> {
         if let Err(e) = std::fs::create_dir_all(work) {
             let why = format!("cannot make {}: {e}", work.display());
@@ -123,12 +130,7 @@ impl RoleRunner {
             commit,
             profile: repo_config.sandbox_profile.as_deref(),
             work,
-            cache: BuildCache::of(
-                &self.config.current(),
-                &self.home,
-                &place.repo,
-                Part::Checks,
-            ),
+            cache: BuildCache::of(&self.config.current(), &self.home, &place.repo, part),
         };
         self.checks
             .checkout(&self.config, &wanted)

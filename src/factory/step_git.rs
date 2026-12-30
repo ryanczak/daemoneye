@@ -27,7 +27,7 @@ use crate::factory::step_dir::StepDir;
 mod look;
 mod take;
 
-pub use take::WORK_BRANCH;
+pub use take::{Files, NOW_BRANCH, WORK_BRANCH};
 
 /// The branch of the driver's own git directory, which never has a commit.
 const OWN_HEAD: &str = "ref: refs/heads/none\n";

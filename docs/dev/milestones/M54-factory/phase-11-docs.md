@@ -1,7 +1,7 @@
 # Phase 11: Docs
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bug-11-1 to 5 fixed; blocked on the PE)
+**Status:** review
 **Depends on:** phase-10d3
 **Estimated diff:** ~250 lines, nearly all text
 **Tags:** kind=docs, size=s
@@ -82,3 +82,7 @@ Added at the review of 2026-12-30; each fails on `9c267b30`:
 - **Fixed:** the README, `docs/security.md`, CLAUDE.md and two comments in `role_runner.rs` now say what the code does: the architect's commands run on the host, which costs are counted, when a shell can answer a park, what parks as `infra`, and what a turn budget and a first gate failure lead to.
 - **Blocker, for the PE:** two sentences of the approved § 2.9 of `docs/architecture.md` are false. "With `[sandbox] enabled`, commands run in `de-factory-*` sandboxes" leaves out the architect's, and "No tool of a model can" answer a park leaves out a shell command.
 - **The first is more than wording.** An exit criterion of the milestone says that with the sandbox on "no step sees `~/.daemoneye` or the user's secrets". The architect's commands on the host can read both. Either they move into a sandbox, or the criterion changes.
+
+### Update — 2026-12-30 (the PE decided; ready for its second review)
+
+- **Decided:** the PE chose the code change, [phase 11b](phase-11b-architect-sandbox.md), and approved the correction of the two sentences of § 2.9. The texts that bug-11-1 asked for now say what holds after 11b.

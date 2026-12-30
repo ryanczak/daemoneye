@@ -264,4 +264,17 @@ fn a_sandboxed_step_is_told_where_its_commands_run() {
     place.sandboxed = true;
     let prompt = role_system_prompt("", &place);
     assert!(prompt.contains("- Your commands run in a sandbox, in another checkout"));
+    // Only a takeover keeps what a command changes, and each is told.
+    for (task, kept) in [
+        (Task::Scope, false),
+        (Task::Draft, false),
+        (Task::Escalate, false),
+        (Task::Takeover, true),
+    ] {
+        place.task = task;
+        let prompt = role_system_prompt("", &place);
+        assert!(prompt.contains("in a checkout that has your edits"));
+        assert_eq!(prompt.contains("comes back when it ends"), kept, "{task:?}");
+        assert_eq!(prompt.contains("is dropped"), !kept, "{task:?}");
+    }
 }

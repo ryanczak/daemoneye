@@ -19,14 +19,16 @@ use crate::ai::filter::mask_sensitive;
 use crate::ai::{AiClient, Message};
 use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
 use crate::cost::spend::SpendLedger;
+use crate::daemon::factory::cache::Part;
 use crate::daemon::factory::pool::{InCheckout, RunSandboxes};
+use crate::daemon::factory::work_box::{FollowsWorktree, Worktree};
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::{self, RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
-use crate::factory::role_tools::{EditScope, HostTools};
+use crate::factory::role_tools::{CommandPlace, EditScope, HostTools};
 use crate::factory::roles::{ArchitectBrief, ArchitectResult, Task, architect_brief};
 use crate::factory::run_facts::phase_lines;
 use crate::factory::scope::{ScopeBrief, scope_brief};
@@ -61,8 +63,8 @@ pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
 pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
 
 /// Runs every step of a factory run. With the sandbox on, the
-/// executor, the gates and the reviewer's commands run in one; all else, the
-/// architect's commands included, is on the host.
+/// executor, the gates and the roles' commands run in one. The model calls and
+/// the edits of a role are on the host.
 #[derive(Clone)]
 pub struct RoleRunner {
     /// Where the runs' directories are.
@@ -76,7 +78,7 @@ pub struct RoleRunner {
     load_agent: Arc<LoadAgent>,
     make_client: Arc<MakeClient>,
     connect_executor: Arc<ConnectExecutor>,
-    /// Where the gates and the reviewer's commands run with the sandbox on.
+    /// Where the gates and the roles' commands run with the sandbox on.
     checks: Arc<RunSandboxes>,
 }
 
@@ -190,11 +192,8 @@ impl RoleRunner {
             }
         };
 
-        let sandbox = if task == Task::Review && config.sandbox.enabled {
-            let work = ready.home.join("sandbox");
-            let (place, repo_config) = (&ready.place, &ready.repo_config);
-            let taken = self.sandbox_for(place, repo_config, &ready.start, &work);
-            Some(taken.await)
+        let sandbox = if config.sandbox.enabled {
+            Some(self.commands_place(task, &ready).await)
         } else {
             None
         };
@@ -245,8 +244,8 @@ impl RoleRunner {
         let client = (self.make_client)(&ready.model);
         let ended = match sandbox {
             None => run_role_step(client.as_ref(), &tools, &role_step, &cost).await,
-            Some(Ok(sandbox)) => {
-                let tools = tools.with_commands_in(Arc::new(InCheckout(sandbox)));
+            Some(Ok(place)) => {
+                let tools = tools.with_commands_in(place);
                 run_role_step(client.as_ref(), &tools, &role_step, &cost).await
             }
             Some(Err(end)) => role_loop::StepReport {
@@ -256,7 +255,8 @@ impl RoleRunner {
                 messages: Vec::new(),
             },
         };
-        if task == Task::Review {
+        // A review ends the use of the gates' sandbox, whoever made it.
+        if task == Task::Review || config.sandbox.enabled {
             self.checks.release_checks(&ready.place.run).await;
         }
 
@@ -283,6 +283,38 @@ impl RoleRunner {
             cost_usd,
             result: finished.unwrap_or_else(|e| blocked(&e)),
         }
+    }
+
+    /// Where the step's commands run, in the run's sandbox. The reviewer has
+    /// the checkout to itself; the architect's follows the worktree it edits.
+    async fn commands_place(
+        &self,
+        task: Task,
+        ready: &Ready,
+    ) -> Result<Arc<dyn CommandPlace>, StepEnd> {
+        let work = ready.home.join("sandbox");
+        let (place, repo_config) = (&ready.place, &ready.repo_config);
+        let part = match task {
+            Task::Review => Part::Checks,
+            _ => Part::Architect,
+        };
+        let taken = self.sandbox_for(place, repo_config, &ready.start, &work, part);
+        let sandbox = taken.await?;
+        if task == Task::Review {
+            return Ok(Arc::new(InCheckout(sandbox)));
+        }
+        let worktree = Worktree {
+            repo: place.repo.clone(),
+            path: place.worktree.clone(),
+            start: ready.start.clone(),
+            run_dir: place.run_dir.clone(),
+            step: place.step.clone(),
+            work,
+        };
+        let comes_back = task == Task::Takeover;
+        Ok(Arc::new(FollowsWorktree::new(
+            sandbox, worktree, comes_back,
+        )))
     }
 
     /// All a draft of a phase or a milestone needs before its model is called.

@@ -1,5 +1,6 @@
 //! The sandboxes that the runs work in. A commit under review has one: its
-//! gates make it, and the reviewer's commands take it over. The executor has
+//! gates make it, and the reviewer's commands take it over. A step of the
+//! architect has one of the same kind for its commands. The executor has
 //! another, which it keeps from one phase to the next. No two runs share one,
 //! and `[factory.sandboxes]` says how many there are; past that a step waits
 //! for its place.

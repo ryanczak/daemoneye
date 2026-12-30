@@ -14,8 +14,12 @@ use std::time::{Duration, Instant};
 use daemoneye::config::{Config, SandboxConfig, SandboxProfile, resolve_factory_repo};
 use daemoneye::daemon::executor::ghost_sandbox::SandboxState;
 use daemoneye::daemon::factory::cache::{BuildCache, Part};
+use daemoneye::daemon::factory::pool::CHECKOUT;
 use daemoneye::daemon::factory::sandbox::{FactorySandbox, run_sandbox_gates};
+use daemoneye::daemon::factory::work_box::{FollowsWorktree, Worktree};
 use daemoneye::factory::gates::GateOutcome;
+use daemoneye::factory::role_tools::CommandPlace;
+use daemoneye::factory::workspace::create_run_worktree;
 use daemoneye::shell::{real_runner, which_sbx};
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -90,7 +94,7 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
         "factory",
     )
     .await;
-    let sandbox = opened.expect("opens");
+    let sandbox = Arc::new(opened.expect("opens"));
 
     let work = tmp.path().join("work");
     std::fs::create_dir(&work).expect("mkdir");
@@ -141,6 +145,8 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
     assert_eq!(report.gates.len(), 4);
     assert_eq!(report.gates[2].tail.trim(), "x");
     assert_eq!(report.gates[3].outcome, GateOutcome::Failed(4));
+
+    commands_follow_a_worktree(&sandbox, &repo, &commit, tmp.path()).await;
 
     let name = sandbox.name().to_string();
     sandbox.close().await;
@@ -194,6 +200,42 @@ async fn the_factory_sandbox_holds_on_the_installed_sbx() {
         }
         sandbox.close().await;
     }
+}
+
+/// An architect's step: its edits go in, and a takeover's changes come out.
+async fn commands_follow_a_worktree(
+    sandbox: &Arc<FactorySandbox>,
+    repo: &Path,
+    commit: &str,
+    tmp: &Path,
+) {
+    let (path, work) = (tmp.join("tree"), tmp.join("way"));
+    create_run_worktree(repo, &path, "factory/step", commit).expect("the worktree");
+    std::fs::create_dir(&work).expect("mkdir");
+    let put = sandbox.put_commit(repo, "factory/step", commit, CHECKOUT, &work);
+    put.await.expect("the commit goes in");
+    let worktree = Worktree {
+        repo: repo.to_path_buf(),
+        path: path.clone(),
+        start: commit.to_string(),
+        run_dir: tmp.join("run"),
+        step: "p01-takeover-1".to_string(),
+        work,
+    };
+    let place = FollowsWorktree::new(Arc::clone(sandbox), worktree, true);
+    std::fs::write(path.join("mine"), "mine\n").expect("write");
+    let start = Instant::now();
+    let command = "git status --porcelain; echo theirs >> mine; rm kept; echo x > made";
+    let ran = place.run(command, Duration::from_secs(60)).await;
+    println!("in, run, out: {:?}", start.elapsed());
+    assert_eq!(ran, Ok((Some(0), "?? mine\n".to_string())));
+    let read = |name: &str| std::fs::read_to_string(path.join(name)).ok();
+    assert_eq!(read("mine").as_deref(), Some("mine\ntheirs\n"));
+    assert_eq!((read("made").as_deref(), read("kept")), (Some("x\n"), None));
+    let start = Instant::now();
+    let ran = place.run("ls", Duration::from_secs(60)).await;
+    println!("run, look: {:?}", start.elapsed());
+    assert_eq!(ran, Ok((Some(0), "made\nmine\n".to_string())));
 }
 
 /// A crate with a dependency.

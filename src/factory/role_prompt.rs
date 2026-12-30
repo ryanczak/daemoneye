@@ -115,12 +115,25 @@ fn step_section(place: &RolePlace) -> String {
         place.task.result_tool(),
     );
     if place.sandboxed {
-        section.push_str(
-            "- Your commands run in a sandbox, in another checkout of the same commit, where \
-             the gates may have built already. Use relative paths: the path above is not \
-             there. `read_file` does not see what a command writes, so have the command \
-             print it.\n",
-        );
+        section.push_str(match place.task {
+            Task::Review => {
+                "- Your commands run in a sandbox, in another checkout of the same commit, where \
+                 the gates may have built already. Use relative paths: the path above is not \
+                 there. `read_file` does not see what a command writes, so have the command \
+                 print it.\n"
+            }
+            Task::Takeover => {
+                "- Your commands run in a sandbox, in a checkout that has your edits. Use \
+                 relative paths: the path above is not there. What a command changes in the \
+                 checkout comes back when it ends, but for files that git ignores.\n"
+            }
+            Task::Scope | Task::Draft | Task::Escalate => {
+                "- Your commands run in a sandbox, in a checkout that has your edits. Use \
+                 relative paths: the path above is not there. What a command changes there is \
+                 dropped, so change files with `edit_file` alone, and have a command print \
+                 what you need of what it writes.\n"
+            }
+        });
     }
     if place.task != Task::Review {
         section.push_str(match place.task {

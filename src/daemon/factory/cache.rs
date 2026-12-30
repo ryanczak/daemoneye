@@ -1,11 +1,11 @@
 //! A repository's build caches: directories on this host that its local
-//! sandboxes have at `/cache`, one for the checks and one for the executor. A
-//! repository has one run at a time, and a run one sandbox of each kind, so
-//! nothing shares a cache at the same time.
+//! sandboxes have at `/cache`, one for the checks, one for the executor and one for
+//! the architect. A repository has one run at a time, and a run one sandbox of
+//! each kind, so nothing shares a cache at the same time.
 //!
 //! The code under review writes here, and a sandbox that could not be removed
 //! may still do so. So nothing on this host follows a link in it or runs
-//! anything from it, and the executor cannot reach the one of the checks.
+//! anything from it, and who writes the code cannot reach the one of the checks.
 
 use std::collections::HashSet;
 use std::fs::{OpenOptions, Permissions};
@@ -42,6 +42,8 @@ pub enum Part {
     /// The gates and the reviewer's commands.
     Checks,
     Executor,
+    /// The commands of the architect, who takes over code.
+    Architect,
 }
 
 /// Where a cache is, and how much it may hold.
@@ -71,6 +73,7 @@ impl BuildCache {
             dir: dir.join(match part {
                 Part::Checks => "checks",
                 Part::Executor => "executor",
+                Part::Architect => "architect",
             }),
             max,
         })

@@ -237,8 +237,8 @@ manifests = ["Cargo.toml", "Cargo.lock"]
 
 **Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout.
 
-- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the reviewer's commands run in Docker Sandboxes. The architect's commands do not: they run on this host, as you, and when it escalates or takes over a phase it builds and tests the executor's code there. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the reviewer can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
-- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier. For code you would never run yourself, the sandbox is not enough either, because of the architect's commands.
+- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the agents' commands can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
+- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
 
 **What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it. An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
 
@@ -1573,7 +1573,7 @@ The [software factory](#-software-factory). All of it is optional.
 | `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. |
 | `sandboxes.cloud_profile` | string | *(none)* | The profile of cloud sandboxes, one with a `cloud` table. Required when `cloud` is above 0. |
 | `sandboxes.cloud` | integer | `0` | How many cloud sandboxes the runs may hold. |
-| `sandboxes.cache_max` | size | `"40GiB"` | The most disk space of each of a repository's two build caches. `"0B"` means none. |
+| `sandboxes.cache_max` | size | `"40GiB"` | The most disk space of each of a repository's three build caches (the checks', the executor's and the architect's). `"0B"` means none. |
 
 ```toml
 [factory]
