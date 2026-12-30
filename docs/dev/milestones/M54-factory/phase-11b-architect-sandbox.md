@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -157,3 +157,24 @@ Added at the third review of 2026-12-30; each fails on `ad00d966`:
 - **Mutations:** twelve, each caught by at least one test, four of them only after new cases were added.
 - **Left:** notes 1 (a command that breaks the checkout's `.git`; the model is told) and 3 (empty directories go neither way).
 - **Gates:** format, build and clippy clean; 5949 tests passed, 0 failed, 20 ignored; `cargo test --doc` ok; `factory_sandbox_live` passed in 98 s, `sbx ls` the same before and after.
+
+### Review verdict — 2026-12-30 (fourth review)
+
+- **Verdict:** escalated
+- **Bounces:** 3 (bug-11b-1 to 5; bug-11b-6; bug-11b-7 and 8), all fixed by the architect
+- **Executor:** Claude Code (direct); there was no executor run to inspect, and so no telemetry record
+- **Scope deviations:** none
+- **Verified at review:** format, build and clippy clean at `a92ca6cf`; every test binary passed (5949 passed, 0 failed, 20 ignored); `cargo test --doc` ok. `tests/factory_sandbox_live.rs` passed on the local sbx in 96 s, and `sbx ls` was the same before and after. No file under the real `~/.daemoneye/etc` changed.
+- **bug-11b-7:** its steps now leave `v2` and no `lib/other`, whether a command or `edit_file` made the ignore rule. The trials of bugs 2, 4, 5 and 6 end right as well.
+- **bug-11b-8:** the comparison test fails with the code of `cb3125b6` and with that of `ad00d966` (`work_box.rs` and `take.rs`), both at seed 4. With the scripts of `ad00d966` alone beside the new `take.rs` it passes at the suite's four seeds and fails at seed 6: the host's half of the fix covers those four. Its rule for what it leaves out is not too wide: at the suite's seeds it compares 396 of 399 shared files.
+- **Trials of the fix,** in a scratch worktree over the fake `sbx`:
+  - The walk against a plain directory, up to 40 steps for each of 160 walks (80 seeds, with and without rules taken out). Four differ, each through an empty directory, which git does not carry. Four end at the new refusal to replace a file that the sandbox never had, with its message.
+  - The random walk of the second review: 120 steps for each of 6 seeds, both sides the same after each.
+  - A new sandbox in the middle of a step, with the host's list kept: an ignored file goes in and comes back.
+  - Shared names that become a link, a file, a directory or a git repository; names that look like patterns.
+  - 20,000 tracked files: 0.4 to 0.9 s for a command that changes nothing, 1.5 s for one that makes 5,000 files.
+- **Notes, not blocking:**
+  1. `PACK_SCRIPT` notes the files of its commit as shared before they have come back (`share "$work"`, before the size check and before the worktree takes them). When they do not, the sandbox's list has names that the worktree never had. A command makes a `dist/` that is too large, the architect ignores `dist/`, and the next command that builds it is too large again, so its other changes do not come back either. The same holds after the refusal to replace an ignored file. The model is told each time, and a command that does not make those files works. At `ad00d966` the ignore rule was enough. Worth a small fix.
+  2. After a restart in the middle of a step, a shared and ignored file that the step had removed, and that a command makes again, does not come back while it is ignored: the new sandbox does not know its name.
+  3. As before: a command that breaks the checkout's `.git` stops the later ones, and the model is told; empty directories go neither way.
+- **Calibration:** none

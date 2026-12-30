@@ -33,9 +33,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 11b, the architect's commands in a sandbox
-([`phase-11b-architect-sandbox.md`](milestones/M54-factory/phase-11b-architect-sandbox.md)),
-in progress (written by the architect, no dispatch; bounced three times 2026-12-30: bug-11b-1 to 8, fixed; in its fourth review).
+**Active phase:** M54 phase 12, the live close, is next. It is not drafted, and it needs the PE.
+M54 phase 11b the architect's commands in a sandbox
+([`phase-11b-architect-sandbox.md`](milestones/M54-factory/phase-11b-architect-sandbox.md))
+done 2026-12-30, escalated (written by the architect, no dispatch; three bounces, fixed by the architect).
 M54 phase 11 the docs
 ([`phase-11-docs.md`](milestones/M54-factory/phase-11-docs.md))
 done 2026-12-30, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
