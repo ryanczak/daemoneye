@@ -17,11 +17,13 @@ type Stamp = (Option<SystemTime>, u64);
 /// How a run stands by its ledger alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Standing {
-    /// Finished, or not to be read.
+    /// Finished, or never started.
     Over,
     Open,
     /// Parked, and nothing but an answer ends the park.
     Asks,
+    /// Not read. The file may be the same when it can be, so it is tried again.
+    Unread,
 }
 
 #[derive(Default)]
@@ -50,15 +52,21 @@ impl FactoryRuns {
             };
             let stamp = (meta.modified().ok(), meta.len());
             let standing = match ledgers.get(&name) {
-                Some((seen, standing)) if *seen == stamp => *standing,
-                _ => standing(&ledger),
+                Some((seen, was)) if *seen == stamp && *was != Standing::Unread => *was,
+                was => standing(&ledger).unwrap_or_else(|e| {
+                    // Once, not every second.
+                    if was.is_none_or(|(_, was)| *was != Standing::Unread) {
+                        log::warn!("factory ledger {} not counted: {e}", ledger.display());
+                    }
+                    Standing::Unread
+                }),
             };
             found.insert(name, (stamp, standing));
         }
         *ledgers = found;
         let mut counts = FactoryCounts::default();
         for (run, (_, standing)) in ledgers.iter() {
-            if *standing != Standing::Over {
+            if matches!(standing, Standing::Open | Standing::Asks) {
                 counts.runs += 1;
             }
             // A live run has its answer, whatever its ledger says yet.
@@ -86,19 +94,13 @@ impl FactoryRuns {
     }
 }
 
-fn standing(ledger: &std::path::Path) -> Standing {
-    let folded = read_ledger(ledger)
-        .map_err(|e| e.to_string())
-        .and_then(|records| fold(&records));
-    match folded {
-        Ok(state) if state.finished || state.facts.is_none() => Standing::Over,
-        Ok(state) if state.open_park.is_some() && auto_resume_delay(&state).is_none() => {
-            Standing::Asks
-        }
-        Ok(_) => Standing::Open,
-        Err(e) => {
-            log::warn!("factory ledger {} not counted: {e}", ledger.display());
-            Standing::Over
-        }
-    }
+fn standing(ledger: &std::path::Path) -> Result<Standing, String> {
+    let state = fold(&read_ledger(ledger)?)?;
+    Ok(if state.finished || state.facts.is_none() {
+        Standing::Over
+    } else if state.open_park.is_some() && auto_resume_delay(&state).is_none() {
+        Standing::Asks
+    } else {
+        Standing::Open
+    })
 }

@@ -78,8 +78,9 @@ pub(crate) fn render_overview(projects: &[FactoryProject], now: i64, front: Fron
 /// What follows a project's name.
 fn line(project: &FactoryProject, group: Group, now: i64) -> String {
     let words = words(project, group, now);
+    let gone = (words.gone).map(|gone| format!("{gone}: {}", safe(&project.repo)));
     let all = [
-        &words.gone,
+        &gone,
         &words.milestone,
         &words.phase,
         &words.state,
@@ -92,7 +93,7 @@ fn line(project: &FactoryProject, group: Group, now: i64) -> String {
 /// How a project stands, each part masked and escaped.
 pub(crate) struct Words {
     /// Said when the repository is not there.
-    pub gone: Option<String>,
+    pub gone: Option<&'static str>,
     pub milestone: Option<String>,
     pub phase: Option<String>,
     /// The step or the gate with its time, or what is waited for.
@@ -101,8 +102,7 @@ pub(crate) struct Words {
 }
 
 pub(crate) fn words(project: &FactoryProject, group: Group, now: i64) -> Words {
-    let gone =
-        (!project.present).then(|| format!("the repository is gone: {}", safe(&project.repo)));
+    let gone = (!project.present).then_some("the repository is gone");
     let Some(run) = &project.run else {
         return Words {
             gone,
@@ -114,13 +114,12 @@ pub(crate) fn words(project: &FactoryProject, group: Group, now: i64) -> Words {
     };
     let cost = Some(format!("${:.2}", run.total_cost_usd));
     if group == Group::Idle {
-        let last = format!("last run: {}, {}, ", milestone(run), run.state_word);
         return Words {
             gone,
-            milestone: None,
+            milestone: Some(milestone(run)),
             phase: None,
-            state: Some(last + cost.as_deref().unwrap_or_default()),
-            cost: None,
+            state: Some(format!("last run {}", run.state_word)),
+            cost,
         };
     }
     let since = run.since.map(|at| age(now - at));

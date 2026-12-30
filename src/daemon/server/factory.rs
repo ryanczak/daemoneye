@@ -61,14 +61,18 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
             Ok(aim) => start_response(state, repo, aim).await,
             Err(e) => Response::Error(e),
         },
-        Request::FactoryProjects => match control::overview(state) {
+        // An open `top` asks every two seconds, and both read every ledger.
+        Request::FactoryProjects => match off_runtime(state, control::overview).await {
             Ok(projects) => Response::FactoryProjects { projects },
             Err(e) => Response::Error(e),
         },
-        Request::FactoryStatus { run } => match control::status(state, run.as_deref()) {
-            Ok(runs) => Response::FactoryRuns { runs },
-            Err(e) => Response::Error(e),
-        },
+        Request::FactoryStatus { run } => {
+            let run = run.clone();
+            match off_runtime(state, move |s| control::status(s, run.as_deref())).await {
+                Ok(runs) => Response::FactoryRuns { runs },
+                Err(e) => Response::Error(e),
+            }
+        }
         Request::FactoryAnswer {
             run,
             park,
@@ -96,6 +100,16 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
         }
         _ => Response::Error("not a factory request".to_string()),
     }
+}
+
+/// Runs a look at the ledgers and the repositories on a thread for blocking.
+async fn off_runtime<T: Send + 'static>(
+    state: &Arc<DaemonState>,
+    look: impl FnOnce(&Arc<DaemonState>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let state = Arc::clone(state);
+    let looked = tokio::task::spawn_blocking(move || look(&state)).await;
+    looked.unwrap_or_else(|e| Err(format!("the factory's runs cannot be read: {e}")))
 }
 
 async fn start_response(state: &Arc<DaemonState>, repo: &str, aim: Aim<'_>) -> Response {

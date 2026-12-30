@@ -578,7 +578,7 @@ impl TopModel {
     }
 
     /// Apply one disk read to the model: the panels replaced, the frame's
-    /// `taken_at` kept — the header clock is the draw time, not the read's —
+    /// `taken_at` kept — the daemon's answers move that clock, not the disk's —
     /// and an open detail reloaded. The loop calls it with a blocking
     /// read's result; [`Self::after_refresh`] follows.
     pub(super) fn apply_disk(&mut self, disk: crate::cli::commands::top::DiskPanels) {

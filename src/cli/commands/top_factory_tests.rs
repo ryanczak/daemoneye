@@ -34,7 +34,8 @@ fn projects() -> Vec<FactoryProject> {
     let parked = |retry_at| {
         move |run: &mut FactoryRunSummary| {
             run.park_gate = Some("boundary".into());
-            run.park_detail = Some("approve postgres://bob:hunter2pw@db/x \u{1b}[31m\nmore".into());
+            run.park_detail =
+                Some("\napprove postgres://bob:hunter2pw@db/x \u{1b}[31m\nmore".into());
             run.retry_at = retry_at;
         }
     };
@@ -140,7 +141,7 @@ fn the_other_projects_are_in_the_overviews_order() {
         (0, "review 4m"),
         (1, "boundary, tries again in 5m"),
         (2, "gates waits for a sandbox"),
-        (3, "last run: M2-chat, finished, $1.50"),
+        (3, "M2-chat · last run finished · $1.50"),
     ] {
         assert!(shown[row].contains(part), "no {part:?}: {shown:?}");
     }
@@ -207,4 +208,60 @@ fn the_page_shows_each_project_once() {
     };
     assert!(only(Section::Factory).contains("boxed"));
     assert!(only(Section::NeedsYou).contains("app"));
+}
+
+#[test]
+fn an_idle_row_keeps_how_its_run_ended() {
+    let long = |run: &mut FactoryRunSummary| run.milestone = "M1-a-page-that-says-hello".into();
+    let idle = [project("done", "finished", long)];
+    for width in [28, 58] {
+        let shown = text(&factory(&idle, NOW, width)[0]);
+        assert!(
+            shown.contains("done") && shown.contains("finished"),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn a_long_path_does_not_take_the_other_parts_along() {
+    let mut all = projects();
+    let web = all.last_mut().expect("web");
+    web.present = false;
+    web.repo = "/home/matt/src/a-rather-long-directory/for-a-repository/web".into();
+    let row = |width| text(&factory(&all, NOW, width)[0]);
+    for part in ["gone", "M2-chat", "phase 3", "review 4m", "$1.50"] {
+        assert!(row(98).contains(part), "no {part:?}: {}", row(98));
+    }
+    assert!(row(110).contains("/home/matt/") && row(110).ends_with('…'));
+    assert!(row(200).contains("for-a-repository/web"), "{}", row(200));
+}
+
+#[test]
+fn a_projects_name_is_masked() {
+    let mut all = projects();
+    all[1].name = "postgres://bob:hunter2pw@db/x".into();
+    let shown = text(&factory_needs_you(&all, &EMOJI, NOW, 200)[0]);
+    assert!(
+        !shown.contains("hunter2pw") && shown.contains("<DB_URL>"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_project_that_tries_again_says_what_happened() {
+    let shown = text(&factory(&projects(), NOW, 200)[1]);
+    assert!(
+        shown.contains("limits") && shown.contains("approve <DB_URL>"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_projects_come_after_unknown_alerts() {
+    let mut snapshot = snapshot();
+    snapshot.alerts = AlertsPanel::DaemonDown;
+    let items = page::attention(&snapshot, &EMOJI, NOW, 160);
+    assert_eq!(items[0].target, None, "the daemon is down");
+    assert_eq!(items[1].target, Some(Target::Factory("app".into())));
 }

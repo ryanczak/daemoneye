@@ -73,7 +73,7 @@ WAITING
   boxed  M2-chat  phase 3  gates waits for a sandbox  $1.50
 IDLE
   bare  no run yet
-  old  the repository is gone: /src/old  last run: M2-chat, finished, $1.50
+  old  the repository is gone: /src/old  M2-chat  last run finished  $1.50
 ";
     assert_eq!(text, expected);
 }

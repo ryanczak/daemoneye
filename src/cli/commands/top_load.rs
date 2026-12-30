@@ -175,6 +175,8 @@ pub(crate) async fn shells_refresh(
     model.snapshot.chats = chats;
     model.snapshot.in_flight_runs = in_flight_runs;
     model.snapshot.factory = fetch.factory().await;
+    // The page counts its ages from here: the first frame's time would stand still.
+    model.snapshot.taken_at = Utc::now();
     model.after_refresh(model.size);
 }
 
@@ -407,7 +409,12 @@ mod tests {
                 name: "shop".to_string(),
                 repo: "/shop".to_string(),
                 present: true,
-                run: None,
+                run: Some(crate::ipc::FactoryRunSummary {
+                    state_word: "parked".to_string(),
+                    park_gate: Some("blocker".to_string()),
+                    since: Some(Utc::now().timestamp() - 150),
+                    ..Default::default()
+                }),
             }]
         }
     }
@@ -418,7 +425,7 @@ mod tests {
     #[test]
     fn shells_refresh_follows_the_runs_in_flight() {
         let snapshot = TopSnapshot {
-            taken_at: Utc::now(),
+            taken_at: Utc::now() - chrono::Duration::minutes(5),
             runs: Vec::new(),
             budget: BudgetPanel {
                 ai_cost: 0.0,
@@ -450,5 +457,11 @@ mod tests {
         );
         assert_eq!(model.snapshot.chats, ChatsPanel::Rows(Vec::new()));
         assert_eq!(model.snapshot.factory[0].name, "shop", "and the projects");
+        model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
+        let shown = crate::cli::commands::rows_to_plain_text(&model.page_rows());
+        assert!(
+            shown.contains("shop") && shown.contains("blocker 2m"),
+            "its age is that of now, not of the first frame: {shown}"
+        );
     }
 }

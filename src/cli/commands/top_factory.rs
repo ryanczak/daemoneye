@@ -19,7 +19,7 @@ const LEAST_DETAIL: usize = 16;
 mod tests;
 
 /// Ask the daemon for its projects: one read-only `Request::FactoryProjects`.
-/// None when no daemon answers.
+/// Empty when no daemon answers.
 pub async fn factory_panel() -> Vec<FactoryProject> {
     match super::ipc_client::request_once(crate::ipc::Request::FactoryProjects).await {
         Ok(crate::ipc::Response::FactoryProjects { projects }) => projects,
@@ -69,17 +69,19 @@ fn project_item(
 ) -> ScreenItem {
     let words = words(project, group, i64::try_from(now_unix).unwrap_or(i64::MAX));
     let name = lead(&safe(&project.name), width);
-    // What it waits on, or what happened: the detail's first line.
+    // What it waits on, or what happened: the detail's first line. Without
+    // one, where a repository that is gone was.
     let detail = match group {
-        Group::NeedsYou | Group::Waiting => {
-            (project.run.as_ref()).and_then(|run| run.park_detail.as_deref())
-        }
+        Group::NeedsYou | Group::Waiting => (project.run.as_ref())
+            .and_then(|run| run.park_detail.as_deref())
+            .and_then(|detail| detail.lines().find(|line| !line.trim().is_empty())),
         Group::Working | Group::Idle => None,
     };
+    let detail = detail.or(words.gone.map(|_| project.repo.as_str()));
     let mut shown: Vec<(String, u16)> = [
         (glyph.map(str::to_string), rank::GLYPH),
         (Some(name), rank::NAME),
-        (words.gone, rank::RUN),
+        (words.gone.map(str::to_string), rank::RUN),
         (words.milestone, rank::SUBJECT),
         (words.phase, rank::OUTCOME),
         (words.state, rank::HISTORY),
@@ -93,7 +95,7 @@ fn project_item(
         let used: usize = shown.iter().map(|(text, _)| text.width() + 3).sum();
         let room = usize::from(width).saturating_sub(used);
         if room >= LEAST_DETAIL {
-            let first = safe(detail.lines().next().unwrap_or_default());
+            let first = safe(detail);
             let cut = match first.width() > room {
                 true => clip_to_width(&first, room - 1) + "…",
                 false => first,

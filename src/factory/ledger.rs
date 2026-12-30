@@ -283,11 +283,12 @@ pub fn read_ledger(path: &Path) -> Result<Vec<LedgerRecord>, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read ledger {}: {e}", path.display()))?;
     let mut records = Vec::new();
-    for (i, line) in text.lines().enumerate() {
+    let mut lines = text.lines().enumerate().peekable();
+    while let Some((i, line)) = lines.next() {
         if line.is_empty() {
             continue;
         }
-        let is_last = i + 1 == text.lines().count();
+        let is_last = lines.peek().is_none();
         match serde_json::from_str::<LedgerRecord>(line) {
             Ok(record) => records.push(record),
             Err(e) if is_last => {

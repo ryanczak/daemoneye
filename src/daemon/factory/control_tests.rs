@@ -785,3 +785,29 @@ fn an_unchanged_ledger_is_not_read_again() {
     rewrite(time + Duration::from_secs(1));
     assert_eq!(fx.state.factory.counts().runs, 0, "no run in it now");
 }
+
+#[test]
+fn a_ledger_that_could_not_be_read_is_tried_again() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let run = parked_in(&fx, "aaaa", Path::new("/repo/app"), ParkGate::Blocker);
+    let ledger = ledger_path(&fx.root, &run);
+    let good = std::fs::read(&ledger).expect("read");
+    let time = std::fs::metadata(&ledger)
+        .expect("metadata")
+        .modified()
+        .expect("time");
+    // The length and the time stay, so that only the retry can find it.
+    let put = |bytes: &[u8]| {
+        std::fs::write(&ledger, bytes).expect("write");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&ledger)
+            .expect("open");
+        file.set_modified(time).expect("the time");
+    };
+    put(&vec![0xff; good.len()]);
+    assert_eq!(fx.state.factory.counts().runs, 0);
+    put(&good);
+    assert_eq!(fx.state.factory.counts().needs_you, 1);
+}
