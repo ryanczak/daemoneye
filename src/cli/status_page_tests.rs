@@ -598,7 +598,7 @@ fn the_factorys_projects_are_in_the_page() {
         }),
     };
     let mut snap = snapshot();
-    snap.factory = vec![project("web", "running"), project("app", "parked")];
+    snap.factory = vec![project("shop", "running"), project("app", "parked")];
     let r = report();
     let ags = agents();
     let texts = rows_text(&page(&input(&r, &snap, None, &ags, false)));
@@ -607,7 +607,7 @@ fn the_factorys_projects_are_in_the_page() {
         at("NEEDS YOU"),
         at("app"),
         at("FACTORY"),
-        at("web"),
+        at("shop"),
         at("SPEND"),
     ];
     assert!(order.iter().all(Option::is_some), "{order:?}: {texts:?}");

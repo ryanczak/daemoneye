@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use super::{AnswerKind, answer, status, stop};
 use crate::config::Config;
 use crate::daemon::DaemonState;
-use crate::daemon::factory::{Notice, StartOutcome, resume_eligible, start};
+use crate::daemon::factory::{LiveRun, Notice, StartOutcome, resume_eligible, start};
 use crate::factory::RunState;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::state::{Action, StepRef};
@@ -732,6 +732,16 @@ async fn the_bar_counts_the_unfinished_runs_and_the_ones_that_ask() {
         ],
     );
     assert_eq!(factory.counts(), counts(2, 1));
+
+    // A run that is driven has its answer, whatever its ledger says yet.
+    let driven = LiveRun {
+        ctl: Arc::new(crate::factory::driver::DriveControl::new(ts)),
+        finish_on_stop: Arc::default(),
+        _task: tokio::spawn(async {}),
+    };
+    factory.live_lock().insert(asks.to_string(), driven);
+    assert_eq!(factory.counts(), counts(2, 0));
+    factory.live_lock().remove(asks.as_str());
 
     // Pushed when it changes, and given to a chat that attaches.
     let pushed = Mutex::new(Vec::new());

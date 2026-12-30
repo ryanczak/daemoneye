@@ -148,3 +148,7 @@ test src/config/tests.rs 2030
 # M54 phase-02f — the factory subcommand: the `Factory` enum variant and its
 # dispatch arm push main.rs past its cap.
 file src/main.rs 807
+
+# M54 phase-10d1 — the factory: its field in TopSnapshot and the declaration
+# of top_factory.rs beside top's other children.
+file src/cli/commands/top.rs 804
