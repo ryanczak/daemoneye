@@ -1,7 +1,7 @@
 # Phase 12: Live close and the 2.26.0 release
 
 **Milestone:** M54 Factory foundations
-**Status:** todo
+**Status:** in-progress
 **Depends on:** phase-11b
 **Executor:** Claude Code (direct): it needs a terminal, paid calls and the PE
 **Tags:** kind=release, size=l
@@ -82,11 +82,11 @@ Each is recorded in the Update Log with what was seen. A finding that breaks a s
 
 ## Acceptance criteria
 
-- [ ] The two fixes are reviewed, and a test fails without each.
-- [ ] Runs A and B reach the boundary park, with a person only at the parks.
-- [ ] Every exit criterion of the milestone has a line in the Update Log: seen, or not checked and why.
-- [ ] The daemon was restarted during a step, and the ledger has no finished step twice.
-- [ ] The marker shows no change under the real `~/.daemoneye/etc`, and the PE's sandboxes are the same before and after.
+- [x] The two fixes are reviewed, and a test fails without each.
+- [x] Runs A and B reach the boundary park, with a person only at the parks.
+- [x] Every exit criterion of the milestone has a line in the Update Log: seen, or not checked and why.
+- [x] The daemon was restarted during a step, and the ledger has no finished step twice.
+- [x] The marker shows no change under the real `~/.daemoneye/etc`, and the PE's sandboxes are the same before and after.
 - [ ] The spend stayed within what the PE allowed, and the default of the cost cap is set from the measured runs.
 - [ ] The four gates pass on the release commit, and `git tag -l v2.26.0` names the tag.
 
@@ -117,3 +117,61 @@ Both fixes are right at `ec336358`. This is a review of a part: the phase stays 
 - **Notes, not blocking:**
   1. A command that deletes the branch `factory-out` and prunes the checkout's objects stops the later commands of the step, and the model is told. From reading, the next edit mended it before this fix; now `share "$4"` needs the lost commit.
   2. The error's text does not say that the agent's ghost runs use the default model, as the warning's does. The head of `workspace_check.rs` still says that a missing model is always a warning.
+
+### Update — 2026-12-30 (steps 1 to 8: the live test)
+
+**The PE's decisions (2026-12-30):** at most $5 a run and $15 for the day; the executor's model is free in the test; cloud sandboxes one at a time with a `ttl` of an hour. The PE's daemon stayed stopped, and the PE removed `de-chat-04b3ddd27bab4664` before the start.
+
+**Different from the plan**
+- The home was `/home/matt/de54-live`, on disk, since `/tmp` is a tmpfs with a quota.
+- No sandbox of the PE's was left, so the wrapper had none to hide. It refused what changes the account or the sbx daemon. It let through `policy allow` for one `de-factory-*` sandbox after it had wrongly refused it once.
+- The chat used the local GLM model.
+
+**Runs.** Money that was paid, by role; the executor is free. Minutes in brackets.
+
+| Run | Goal | Scope | Drafts | Escalation | Reviews | Total | Time |
+|---|---|---|---|---|---|---|---|
+| A, sandbox off | a word counter, then `-t` (2 phases) | $0.05 | $0.19 | $0.13 | $0.21 (21) | $0.58 | 34 min |
+| B, sandbox on | `--json` with `serde_json` | $0.05 | $0.16 | – | $0.05 (4) | $0.26 | 18 min |
+| C, checks in the cloud | `--help` | $0.06 | $0.14 | – | $0.02 (2) | $0.22 | 11 min |
+| D, a protected document | a rule in the standards | $0.14 | $0.24 | – | $0.07 (7) | $0.45 | 59 min, most of it waiting for me |
+| `probe`, a second project | a sum tool | $0.04 | $0.11 | $0.11 | $0.22 (23) | $0.47 | 40 min |
+
+Together $1.98, and a few tenths of a cent for `factory check`. By kind of step, on average: a plan $0.03, a draft $0.07, a review $0.07, an escalation $0.12. Cloud sandboxes are not in these numbers.
+
+**The milestone's exit criteria**
+
+1. **From the first phase to the boundary, a person only at the parks, sandbox off and on:** seen. A and B. I ran the tests on both branches, and the programs do what the goals say.
+2. **Isolation:** seen.
+   - On: no build tool of B, C, D or `probe` ran on the host. In 29 local factory sandboxes a search for `~/.daemoneye`'s config, key files, ledgers and event logs found nothing, and `/home/matt` held only the empty workspace. One more was searched in a narrower way, and three were gone before the search ended. The cloud sandboxes were not searched: nothing of this host is mounted there.
+   - Off: each gate and each role's command had a `HOME` of its own under the step's directory.
+   - The marker: nothing under the real `~/.daemoneye` changed.
+3. **Checks in a cloud sandbox, and the wait:** seen. C's gates, review and last draft ran in `de-cloud-factory-*`, and nothing was left there. With `cloud = 0` and two projects at work, a step waited, `top` and `status` said "waits for a sandbox", and it went on when a place was free. **Not checked live:** an escalation or a takeover over a cloud sandbox. No cloud run had one.
+4. **Parks:** seen for a dependency (A by `Cargo.lock`, B by `serde_json`, answered from `top`) and for a protected document that the executor made, rejected with a note and undone, the patch kept. A park for `infra` went on by itself after a minute. No tool answers a park. **Not checked live:** an architect's edit outside the docs, which only a takeover can make; no run had a takeover. Tests cover it.
+5. **A park shows in the chat; a route adds other notices:** seen ("probe finished").
+6. **A restart during a step:** seen three times, once during the executor's step without a sandbox, once with one, and once with every run parked. No ledger has a step with two outcomes.
+7. **A bad key:** seen. `factory start` was refused, naming the reviewer.
+8. **`top`:** seen, with a park answered in it.
+9. **A new project from a chat request:** seen, with no path and no run id typed.
+10. **The overview, those that need the person first:** seen in `factory status`, `top`, `status` and `/factory`.
+11. **The gates:** format, build and clippy clean; 5957 tests passed, 0 failed.
+
+**Found and fixed,** each reviewed by the independent reviewer:
+
+- **A note with `approve` was lost.** The architect asked, I approved with an answer, and it asked the same again. The note was in the ledger and nobody read it. Now each role's brief has it until the architect's work with it stands (`aed31935`). The first review bounced this: the note stood in a quoted block, which the roles' rules say is never an instruction. `a842451f` mends that.
+- **A person's leave to change a protected file was not followed.** The architect's prompt knew only `blocked`. It asked three times. Now it names the edit in the phase doc, the executor makes it, and the run parks for the person. Seen live after the fix: the same answer worked in 45 seconds.
+- **`daemoneye reload` said "nothing changed"** when only `[factory]` or `[skills]` keys had changed, though they were applied (`aed31935`).
+- **A protected directory did not protect what is in it** at the check that parks the run (found by the reviewer, `60573433`), and an entry written as a pattern was taken and protected nothing (`8154ddde`).
+
+**Found and left, for the PE to decide**
+
+1. A new Rust project parks at its first phase, since the first `Cargo.lock` counts as a dependency change even with no dependency.
+2. "waits for a sandbox" does not say when it is the memory budget that is full. On this machine (26 GB) two sandboxes of 8 GiB do not fit in half of the memory, so `local = 2` gives one.
+3. When a person has to change a file on the run's branch, the page does not name the worktree to do it in.
+4. An approval's note names the phase by the run's own count, not by the doc's id.
+
+**Contracts.** `factory_sandbox_live` passed (89 s) and `sbx_live` passed (13 s). `sbx_cloud_live` was not run: it needs the sbx daemon stopped, and Run C has used the cloud path.
+
+**Teardown.** The daemon, the chat, tmux and the watchers are stopped, the home is deleted, and there is no sandbox and no sbx secret, here or in the cloud.
+
+**The cost cap.** A run of one or two small phases cost $0.22 to $0.58 with these models. Proposed default: **$5**. That is about ten times the dearest run, so real milestones have room, and a run that goes round in circles stops. It is open until the PE sets it.

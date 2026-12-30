@@ -35,7 +35,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M54 phase 12, the live close
 ([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md)),
-todo (drafted 2026-12-30; its two first fixes are made). Its paid steps wait for the PE's spending limit.
+in progress: steps 1 to 8 are done. The default of the cost cap, the PE's sign-off and the release are open.
 M54 phase 11b the architect's commands in a sandbox
 ([`phase-11b-architect-sandbox.md`](milestones/M54-factory/phase-11b-architect-sandbox.md))
 done 2026-12-30, escalated (written by the architect, no dispatch; three bounces, fixed by the architect).
