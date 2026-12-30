@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced again: bug-10d3-5 and 6)
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -40,6 +40,8 @@ A person who reads a run's question on the project's page in `top` answers it th
 - [x] bug-10d3-2: a test holds that every answer on its way is waited for and what was said to it comes back.
 - [x] bug-10d3-4: `grep -c 'The screen is read-only: stopping' README.md` prints 0 (1 at the bounce).
 - [x] The four gates pass again after the fixes.
+- [ ] bug-10d3-5 and 6: `grep -rhoE 'fn (a_command_with_arabic_is_whole_in_the_panel|every_row_is_drawn_whole|a_line_of_marks_is_broken_in_time)\b' src | sort -u | wc -l` prints 3 (0 at the second bounce), and all three pass. The red runs are in the Update Log.
+- [ ] The four gates pass after the fixes of bug-10d3-5 and 6.
 
 ## Out of scope
 
@@ -220,3 +222,25 @@ d/e2e/home.ZBkG/.daemoneye/var/run/daemoneye.sock
 bash-5.3$
 alternate screen: 0, cursor: 1
 ```
+
+### Review verdict — 2026-12-30 (second review)
+
+- **Verdict:** bounced
+- **Bugs:** bug-10d3-5 (major) and bug-10d3-6 (minor), both from the fix of bug-10d3-3
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `b88582ad`, whose code is that of `dec3c594`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5731 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **bug-10d3-1, 2 and 4 are fixed:** each definition of done is met. The red runs were read in the log and not repeated. bug-10d3-3 is fixed for emoji.
+- **Trials:**
+  - End to end in 80 columns: a refusal stays after a key for the page and goes with Esc. With a daemon that was held still, an answer is on its way in the footer, and is in the run's history once the daemon goes on. After `top` has left, the main screen, the cursor and the paste mode are back.
+  - In a scratch worktree: `wrap_display` on 39000 random lines in 13 scripts and its cost (bugs 5 and 6); the panel with a command (bug 5); three refusals at once on small screens; a refusal while the filter is typed.
+- **Read and found right:**
+  - Every way out of `watch` goes through the same end: `q`, Ctrl-C, no more events, and a frame that cannot be drawn. The reader ends, then the screen is given back, then what was not seen is printed.
+  - The loop did the same before it was moved, apart from the new branch for `Sending`.
+  - A key never sends an answer without a box: the keys that close a refusal do nothing else, and in a box they are the box's.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. After `q` with an answer on its way, the shell's screen is empty for up to 5 s and nothing says what `top` waits for. A Ctrl-C there ends it, and nothing is said about the answer (tried). A line before the wait would tell the person.
+  2. While the daemon does not reply at all, `top` takes no keys once a refresh is due, `q` neither (tried: 6.5 s). The refresh is awaited on the loop, as before this phase.
+  3. On a very low screen, or with several refusals, the box shows the end of the words and not what they are about; at 20 columns and 5 rows only a part of the socket's path. A title that says that the answer was not taken would be enough.
+  4. `last_columns` still adds up characters, so the end of a note with emoji can be out of sight in the box. What is sent is whole.
+- **Calibration:** none
