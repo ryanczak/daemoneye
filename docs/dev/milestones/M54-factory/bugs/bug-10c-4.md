@@ -1,7 +1,7 @@
 # Bug 4 on phase-10c: a start with no model for the executor is asked, and then fails
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (22dabbbc, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -28,7 +28,7 @@ Behaviour 4: what cannot be done is refused before the question, a role with no 
 
 ## Definition of done
 
-- [ ] `an_executor_without_a_model_is_refused_without_a_question` in `src/daemon/executor/dispatch_factory_tests.rs` passes: with no `executor_model` and no `rexymcp.toml` there is no panel and the answer names what to set. (Tried at review: it fails.)
-- [ ] `the_panel_names_the_executors_own_model` passes: with a `rexymcp.toml` that names a model, the panel shows it.
-- [ ] Without `rexymcp` on the PATH there is no panel either, with a test.
-- [ ] The red runs are in the Update Log.
+- [x] `an_executor_without_a_model_is_refused_without_a_question` in `src/daemon/executor/dispatch_factory_tests.rs` passes: with no `executor_model` and no `rexymcp.toml` there is no panel and the answer names what to set. (Tried at review: it fails.)
+- [x] `the_panel_names_the_executors_own_model` passes: with a `rexymcp.toml` that names a model, the panel shows it.
+- [x] Without `rexymcp` on the PATH there is no panel either, with a test.
+- [x] The red runs are in the Update Log.

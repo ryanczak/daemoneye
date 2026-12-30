@@ -1,7 +1,7 @@
 # Bug 1 on phase-10c: a line break in a goal or a directory forges lines of the panel
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (22dabbbc, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -37,6 +37,6 @@ Behaviours 2 and 3: the panel shows the plan, and the goal, each role's model an
 
 ## Definition of done
 
-- [ ] `a_goal_cannot_forge_a_line_of_the_panel` in `src/daemon/executor/dispatch_factory_tests.rs` passes: with the goal above, no line of the frame equals `cost: up to $1.00, then it asks` or `architect: haiku`, and all of the goal is still shown. (Tried at review: it fails.)
-- [ ] `a_directory_cannot_forge_a_line_of_the_panel` passes: with the directory above, the call is refused with no question, or no line of the frame equals `writes: nothing` and `where_label` has no line break. (Tried at review: it fails.)
-- [ ] The two red runs are in the Update Log.
+- [x] `a_goal_cannot_forge_a_line_of_the_panel` in `src/daemon/executor/dispatch_factory_tests.rs` passes: with the goal above, no line of the frame equals `cost: up to $1.00, then it asks` or `architect: haiku`, and all of the goal is still shown. (Tried at review: it fails.)
+- [x] `a_directory_cannot_forge_a_line_of_the_panel` passes: with the directory above, the call is refused with no question, or no line of the frame equals `writes: nothing` and `where_label` has no line break. (Tried at review: it fails.)
+- [x] The two red runs are in the Update Log.

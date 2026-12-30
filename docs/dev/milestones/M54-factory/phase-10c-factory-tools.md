@@ -1,7 +1,7 @@
 # Phase 10c: The chat's factory tools
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10c-1 to 5)
+**Status:** review
 **Depends on:** phase-10b2
 **Estimated diff:** ~1000 lines, a third tests
 **Tags:** language=rust, kind=feature, size=m
@@ -36,11 +36,11 @@ The three are the deferred group `factory`.
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Behaviours 1 to 5 and 7 have a test that fails without them (not yet: bug-10c-1 to 5); for 6, a test holds the group's tools to the three.
+- [x] Behaviours 1 to 5 and 7 have a test that fails without them; for 6, a test holds the group's tools to the three.
 - [x] End to end with the built binary, a temporary home and a provider double: a chat request, both panels, a no, an unattended turn, a run that starts, and its question in `factory_status`.
-- [ ] bug-10c-1 to 5: `grep -rhoE 'fn (a_goal_cannot_forge_a_line_of_the_panel|a_directory_cannot_forge_a_line_of_the_panel|a_yes_holds_for_the_repository_that_was_shown|a_start_that_changed_since_the_question_is_refused|a_link_in_a_repository_shows_no_secret|a_pipe_in_a_repository_holds_nothing_up|an_executor_without_a_model_is_refused_without_a_question|the_panel_names_the_executors_own_model|with_nobody_to_ask_both_are_refused|a_project_shows_its_newest_five_runs_and_their_phases|refusals_and_panels_are_masked_and_escaped|the_look_for_a_milestone_fetches_nothing)\b' src tests | sort -u | wc -l` prints 12 (0 at the bounce), and all twelve pass.
-- [ ] The Update Log pastes the red runs that the bug files ask for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10c-1 to 5: `grep -rhoE 'fn (a_goal_cannot_forge_a_line_of_the_panel|a_directory_cannot_forge_a_line_of_the_panel|a_yes_holds_for_the_repository_that_was_shown|a_start_that_changed_since_the_question_is_refused|a_link_in_a_repository_shows_no_secret|a_pipe_in_a_repository_holds_nothing_up|an_executor_without_a_model_is_refused_without_a_question|the_panel_names_the_executors_own_model|with_nobody_to_ask_both_are_refused|a_project_shows_its_newest_five_runs_and_their_phases|refusals_and_panels_are_masked_and_escaped|the_look_for_a_milestone_fetches_nothing)\b' src tests | sort -u | wc -l` prints 12 (0 at the bounce), and all twelve pass.
+- [x] The Update Log pastes the red runs that the bug files ask for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -183,3 +183,151 @@ Only the user can answer, with /factory answer shop approve|reject|stop [note]. 
   3. Some refusals give the model advice for the command line: `daemoneye factory add`, `--goal`, `--preset`. The tools' own words are `new`, `goal` and `preset`.
   4. An empty `goal` beside a milestone is refused as "not both", though an empty `milestone` beside a goal is taken as left out. Models do send empty strings for what they leave out.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10c-1 to 5 fixed, by takeover; ready for review again)
+
+Commit: `22dabbbc`.
+
+- **bug-10c-1:** the panel's own lines (milestone, models, cap) come first, each one line. The goal and a configuration's text follow with a bar (`  | `) before each line, and nothing else begins with one. A directory with a control character is refused, and every path, name and place is escaped to one line.
+- **bug-10c-2:** after the yes, the start works on the repository that was shown, by its real path. The look is repeated after the models are tried, and anything that differs from the panel (repository, milestone, goal, a role's model, the cap) refuses the start and is named. `start_shown` compares once more under the lock.
+- **bug-10c-3:** `util::read_inside` reads a regular file inside a directory, up to a cap, and never waits for a pipe. `load_factory_repo` and the import of `rexymcp.toml` use it; `read_checkout_file` is built on it. The look before the question runs off the runtime's threads and under the keepalive.
+- **bug-10c-4:** `StepRunner::roles` says each role's model in this repository, or what is missing for it, with no call. A role with an error is refused with no question; the panel names the model of the repository's own `rexymcp.toml`.
+- **bug-10c-5:** the four tests, with the absent repository in the second.
+- **The verdict's notes:** 1 (a project with no run yet is no error), 2's first half (the panel shows a configuration that it commits) and 4 (an empty word is left out) are done. Note 3, and a change to an uncommitted configuration while the question is open, stay as they are.
+
+**Gates** at `22dabbbc`: format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5671 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 588.75s`. The real `config.toml` is unchanged.
+
+**Red runs** (each change alone, then undone; lines cut at 240 characters). The first six put the fault of bugs 1 to 4 back:
+
+```
+a_goal: goal lines unbarred:
+thread 'daemon::executor::dispatch_factory::tests::a_goal_cannot_forge_a_line_of_the_panel' (3008415) panicked at src/daemon/executor/dispatch_factory_tests.rs:412:9:
+["milestone: docs/dev/milestones/M1-sell-hats-planned-as-x, planned from the goal", "architect: m", "reviewer: m", "executor: glm", "cost: up to $12.50, then it asks", "goal:", "Sell hats", "planned as: x", "architect: haiku", "cost: up to 
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.06s
+
+a_yes_holds: started from the path again:
+thread 'daemon::executor::dispatch_factory::tests::a_yes_holds_for_the_repository_that_was_shown' (3008741) panicked at src/daemon/executor/dispatch_factory_tests.rs:478:5:
+assertion `left == right` failed: only where the person said yes
+  left: ["/tmp/.tmpdIdHQK/bank"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.13s
+
+a_link: startable config read plainly:
+thread 'daemon::executor::dispatch_factory::tests::a_link_in_a_repository_shows_no_secret' (3009090) panicked at src/daemon/executor/dispatch_factory_tests.rs:538:9:
+Setup { directory: "/tmp/.tmpDMja1y/ours", new: false, name: None, preset: None }: Error: TOML parse error at line 1, column 20
+  |
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.08s
+
+a_pipe: config read plainly:
+thread 'daemon::executor::dispatch_factory::tests::a_pipe_in_a_repository_holds_nothing_up' (3009431) panicked at src/daemon/executor/dispatch_factory_tests.rs:567:9:
+Error: preset is required — name one of rust, go, python, typescript or custom
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 5.06s
+
+an_executor: role errors ignored:
+thread 'daemon::executor::dispatch_factory::tests::an_executor_without_a_model_is_refused_without_a_question' (3009768) panicked at src/daemon/executor/dispatch_factory_tests.rs:583:5:
+The run r20261230-050716-a9a4 has started. The chat is told when it stops for the user, so do not wait for it. factory_status shows how it stands.
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.13s
+
+without_the_executor: role errors ignored:
+thread 'daemon::executor::dispatch_factory::tests::without_the_executor_on_the_path_there_is_no_question' (3010108) panicked at src/daemon/executor/dispatch_factory_tests.rs:610:5:
+The run r20261230-050733-3702 has started. The chat is told when it stops for the user, so do not wait for it. factory_status shows how it stands.
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.13s
+
+refusals: only escape kept, no mask in error:
+thread 'daemon::executor::dispatch_factory::tests::refusals_and_panels_are_masked_and_escaped' (3010462) panicked at src/daemon/executor/dispatch_factory_tests.rs:714:5:
+"Error: TOML parse error at line 1, column 10\n  |\n1 | preset = \"\u{202e}rust\"\n  |          ^^^^^^^^^\nunknown variant `\u{202e}rust`, expected one of `rust`, `go`, `python`, `typescript`, `custom`\n"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.06s
+
+setup: kept text not shown:
+thread 'factory::setup::tests::a_configuration_that_is_there_is_kept_and_must_load' (3010784) panicked at src/factory/setup_tests.rs:177:5:
+it is committed too: repository: /tmp/.tmpfbLDrp/app
+project: app
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5682 filtered out; finished in 0.19s
+
+b1-dir-control:
+thread 'daemon::executor::dispatch_factory::tests::a_directory_cannot_forge_a_line_of_the_panel' (2911369) panicked at src/daemon/executor/dispatch_factory_tests.rs:183:10:
+the call returns: client closed while the approval prompt was open
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.71s
+
+b1-paths-raw:
+thread 'daemon::executor::dispatch_factory::tests::a_directory_cannot_forge_a_line_of_the_panel' (2912164) panicked at src/daemon/executor/dispatch_factory_tests.rs:451:9:
+["repository: /tmp/.tmp7lDObk/shop", "project: other", "writes: nothing", "project: plain", ".daemoneye/factory.toml is there and is kept:", "  | preset = \"rust\"", "  | [docs]", "  | root = \"docs\\ncommits: nothing\"", "writes: docs\\nco
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.71s
+
+b1-listed-raw:
+thread 'daemon::executor::dispatch_factory::tests::a_directory_cannot_forge_a_line_of_the_panel' (2912950) panicked at src/daemon/executor/dispatch_factory_tests.rs:451:9:
+["repository: /tmp/.tmpfuMMeD/shop\\nproject: other\\nwrites: nothing", "project: plain", ".daemoneye/factory.toml is there and is kept:", "  | preset = \"rust\"", "  | [docs]", "  | root = \"docs\\ncommits: nothing\"", "writes: docs", "com
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.75s
+
+b2-look-at-word:
+thread 'daemon::executor::dispatch_factory::tests::a_start_that_changed_since_the_question_is_refused' (2914532) panicked at src/daemon/executor/dispatch_factory_tests.rs:494:5:
+The run r20261230-044207-86c8 has started. The chat is told when it stops for the user, so do not wait for it. factory_status shows how it stands.
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.77s
+
+b3-import-plain-read:
+thread 'daemon::executor::dispatch_factory::tests::a_link_in_a_repository_shows_no_secret' (2916142) panicked at src/daemon/executor/dispatch_factory_tests.rs:538:9:
+Setup { directory: "/tmp/.tmphvBOa6/theirs", new: false, name: None, preset: None }: Error: rexymcp.toml is not valid TOML: TOML parse error at line 1, column 20
+  |
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.75s
+
+b4-own-model-unnamed:
+thread 'daemon::executor::dispatch_factory::tests::the_panel_names_the_executors_own_model' (2917802) panicked at src/daemon/executor/dispatch_factory_tests.rs:598:5:
+["milestone: milestones/M1", "architect: m", "reviewer: m", "executor: rexymcp.toml", "cost: no cap is set (factory.cost_cap_usd)"]
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.74s
+
+b5-human:
+thread 'daemon::executor::dispatch_factory::tests::with_nobody_to_ask_both_are_refused' (2918644) panicked at src/daemon/executor/dispatch_factory_tests.rs:628:9:
+The project shop is ready in /tmp/.tmp09zIli/shop. factory_start with a goal, or with a milestone that is committed there, starts a run.
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.91s
+
+b5-one-run:
+thread 'daemon::executor::dispatch_factory::tests::a_project_shows_its_newest_five_runs_and_their_phases' (2919427) panicked at src/daemon/executor/dispatch_factory_tests.rs:684:5:
+assertion `left == right` failed
+  left: ["run r20260102-030407-ab12"]
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.74s
+
+b5-no-older-line:
+thread 'daemon::executor::dispatch_factory::tests::a_project_shows_its_newest_five_runs_and_their_phases' (2920216) panicked at src/daemon/executor/dispatch_factory_tests.rs:689:5:
+run r20260102-030407-ab12
+  repository: /tmp/.tmpNzAO40/app
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.72s
+
+b5-no-phases:
+thread 'daemon::executor::dispatch_factory::tests::a_project_shows_its_newest_five_runs_and_their_phases' (2921011) panicked at src/daemon/executor/dispatch_factory_tests.rs:685:5:
+run r20260102-030407-ab12
+  repository: /tmp/.tmp66sx3q/app
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.74s
+
+b5-not-there:
+thread 'daemon::executor::dispatch_factory::tests::a_project_shows_its_newest_five_runs_and_their_phases' (2921807) panicked at src/daemon/executor/dispatch_factory_tests.rs:693:5:
+app — /tmp/.tmpjUnQ6z/app
+  queued (milestones/M1) · 07-hats · $0.00 · assists 0
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.75s
+
+b5-error-unmasked:
+thread 'daemon::executor::dispatch_factory::tests::refusals_and_panels_are_masked_and_escaped' (2922600) panicked at src/daemon/executor/dispatch_factory_tests.rs:704:5:
+Error: no factory run or project "postgres://bob:hunter2pw@db/x \u{202e}x" exists
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.56s
+
+b5-panel-unmasked:
+thread 'daemon::executor::dispatch_factory::tests::refusals_and_panels_are_masked_and_escaped' (2923350) panicked at src/daemon/executor/dispatch_factory_tests.rs:727:9:
+/tmp/.tmpFs2YM2/AKIAIOSFODNN7EXAMPLE ‮x/app
+test result: FAILED. 17 passed; 2 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.73s
+
+b5-fetch:
+thread 'daemon::executor::dispatch_factory::tests::the_look_for_a_milestone_fetches_nothing' (2924154) panicked at src/daemon/executor/dispatch_factory_tests.rs:765:5:
+nothing was fetched
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 6.74s
+```
+
+**End to end**, with the setup of the first entry, the second panel now reads
+
+```
+PANEL factory | Start factory run | <home>/shop | offer None
+   milestone: docs/dev/milestones/M1-a-page-that-says-hello, planned from the goal
+   architect: opus
+   reviewer: openai
+   executor: glm
+   cost: no cap is set (factory.cost_cap_usd)
+   goal:
+     | a page that says hello
+```

@@ -1,7 +1,7 @@
 # Bug 3 on phase-10c: before the question, a repository's link shows a secret to the model and a pipe stops the runtime
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (22dabbbc, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -31,7 +31,7 @@ What runs before the yes reads only plain files of the repository, up to a size,
 
 ## Definition of done
 
-- [ ] `a_link_in_a_repository_shows_no_secret` in `src/daemon/executor/dispatch_factory_tests.rs` passes for both files and both tools. (Tried at review: it fails for all three cases above.)
-- [ ] `a_pipe_in_a_repository_holds_nothing_up` passes: with a FIFO as `.daemoneye/factory.toml`, both tools answer with an error within a few seconds. (Tried at review for `factory_start`: it fails.)
-- [ ] `startable` before the question runs off the runtime's threads and under the keepalive.
-- [ ] The two red runs are in the Update Log.
+- [x] `a_link_in_a_repository_shows_no_secret` in `src/daemon/executor/dispatch_factory_tests.rs` passes for both files and both tools. (Tried at review: it fails for all three cases above.)
+- [x] `a_pipe_in_a_repository_holds_nothing_up` passes: with a FIFO as `.daemoneye/factory.toml`, both tools answer with an error within a few seconds. (Tried at review for `factory_start`: it fails.)
+- [x] `startable` before the question runs off the runtime's threads and under the keepalive.
+- [x] The two red runs are in the Update Log.

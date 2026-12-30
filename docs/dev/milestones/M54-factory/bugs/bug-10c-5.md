@@ -1,7 +1,7 @@
 # Bug 5 on phase-10c: eight changes to what the phase states leave the tests green
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (22dabbbc, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -29,8 +29,8 @@ The tests' one `call` helper always has a person, the fixture's project has one 
 
 ## Definition of done
 
-- [ ] `with_nobody_to_ask_both_are_refused` passes, and fails with change 1.
-- [ ] `a_project_shows_its_newest_five_runs_and_their_phases` passes, and fails with changes 2, 3 and 4.
-- [ ] `refusals_and_panels_are_masked_and_escaped` passes, and fails with change 6 and with change 7.
-- [ ] `the_look_for_a_milestone_fetches_nothing` passes, and fails with change 8.
-- [ ] The red runs are in the Update Log.
+- [x] `with_nobody_to_ask_both_are_refused` passes, and fails with change 1.
+- [x] `a_project_shows_its_newest_five_runs_and_their_phases` passes, and fails with changes 2, 3 and 4.
+- [x] `refusals_and_panels_are_masked_and_escaped` passes, and fails with change 6 and with change 7.
+- [x] `the_look_for_a_milestone_fetches_nothing` passes, and fails with change 8.
+- [x] The red runs are in the Update Log.

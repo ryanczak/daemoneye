@@ -1,7 +1,7 @@
 # Bug 2 on phase-10c: a yes for one repository can start the run in another
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (22dabbbc, takeover)
 **Filed:** 2026-12-29
 
 ## What's wrong
@@ -26,6 +26,6 @@ The yes covers what the panel showed. The run starts in the repository shown, or
 
 ## Definition of done
 
-- [ ] `a_yes_holds_for_the_repository_that_was_shown` in `src/daemon/executor/dispatch_factory_tests.rs` passes: a link is moved to a second repository while the question is open, and no run is in the second one. (Tried at review: it fails.)
-- [ ] `a_start_that_changed_since_the_question_is_refused` passes: with another cost cap or another model for a role after the question than in it, there is no run and the answer names the change.
-- [ ] The two red runs are in the Update Log.
+- [x] `a_yes_holds_for_the_repository_that_was_shown` in `src/daemon/executor/dispatch_factory_tests.rs` passes: a link is moved to a second repository while the question is open, and no run is in the second one. (Tried at review: it fails.)
+- [x] `a_start_that_changed_since_the_question_is_refused` passes: with another cost cap or another model for a role after the question than in it, there is no run and the answer names the change.
+- [x] The two red runs are in the Update Log.
