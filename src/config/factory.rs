@@ -1,7 +1,6 @@
 //! Config section: `[factory]`. The daemon-wide factory settings — where run
 //! worktrees go, the run limits, the role agent names and the sandbox
-//! placement. Nothing reads the section yet; the run driver (M54 phase 04)
-//! and sandbox placement do later.
+//! placement.
 
 use serde::{Deserialize, Serialize};
 
@@ -84,8 +83,8 @@ impl FactoryConfig {
     }
 }
 
-/// The factory's role agents (`[factory.roles]`). Phase 07 seeds these
-/// agents; the names are not checked here.
+/// The factory's role agents (`[factory.roles]`). The two default agents are
+/// seeded; a start refuses a name that has none.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FactoryRoles {
@@ -98,7 +97,7 @@ pub struct FactoryRoles {
     #[serde(default = "default_reviewer")]
     pub reviewer: String,
     /// The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the
-    /// executor's own configuration applies. Must name an OpenAI-compatible
+    /// repository's own `rexymcp.toml` names the model. Must name an OpenAI-compatible
     /// provider (`openai`, `ollama` or `lmstudio`).
     #[serde(default)]
     pub executor_model: Option<String>,

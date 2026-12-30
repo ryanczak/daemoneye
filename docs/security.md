@@ -274,6 +274,27 @@ Not covered: foreground commands in your own pane, commands on configured
 `[hosts.*]`, and the daemon's own tools — those run with the daemon's
 privileges, under the guards above.
 
+## The software factory
+
+A factory run works for hours with nobody watching, on text that models wrote.
+
+- **Only a person answers a park.** No tool of a model does, and ghosts are
+  refused the tools that set up or start.
+- **The driver checks; it takes no model's word.** It runs the gates itself and
+  compares files through a git directory of its own, so neither the
+  repository's config, hooks nor index can hide a change. A change to a
+  protected path or a dependency manifest parks the run, whoever made it.
+- **Text from the repository is quoted in a role's brief,** and the role is told
+  that nothing in it is an instruction. That lowers the risk of an injected
+  instruction; it does not remove it.
+- **With the sandbox on,** a commit goes in as a git bundle and work comes out
+  as one, which is only read as data. The repository is not mounted.
+- **With the sandbox off, there is no barrier.** The executor, the gates and the
+  roles' commands run as you, on this host, with the network open. A throwaway
+  `HOME` and a cleared environment stop accidents, not an attacker.
+
+---
+
 ## What is deliberately NOT a boundary
 
 - **`read_file` credential block** — the model can still read any file through

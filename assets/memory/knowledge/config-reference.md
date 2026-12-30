@@ -186,7 +186,7 @@ runs across all configured repos.
 | `factory.max_concurrent_runs` | integer ≥ 0 | `1` | reload | How many factory runs may execute at once; further starts wait. Default: 1. |
 | `factory.max_step_turns` | integer ≥ 0 | `200` | reload | Model turns one role step may take before the run parks. Default: 200. |
 | `factory.roles.architect` | string | `factory-architect` | reload | The agent name the architect role runs as. Default: `"factory-architect"`. |
-| `factory.roles.executor_model` | string | none | reload | The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the executor's own configuration applies. Must name an OpenAI-compatible provider (`openai`, `ollama` or `lmstudio`). |
+| `factory.roles.executor_model` | string | none | reload | The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the repository's own `rexymcp.toml` names the model. Must name an OpenAI-compatible provider (`openai`, `ollama` or `lmstudio`). |
 | `factory.roles.reviewer` | string | `factory-reviewer` | reload | The agent name the reviewer role runs as. Default: `"factory-reviewer"`. |
 | `factory.sandboxes.cache_max` | `ByteSize` | `40GiB` | reload | The most disk space of each of a repository's two build caches, such as `"40GiB"`. A local sandbox of a factory run has its cache at `/cache`, so that a build is not from the beginning each time. It is `.cache/<repository>-<hash>/checks` or `…/executor` under `workspace_root`, and is emptied before a sandbox opens when it holds more. `"0B"` means no cache. Default: `"40GiB"`. |
 | `factory.sandboxes.cloud` | integer ≥ 0 | `0` | reload | How many cloud sandboxes factory runs may hold at once. Default: 0. |

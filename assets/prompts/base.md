@@ -116,7 +116,7 @@ Tags decide whether a memory is ever found, so choose them well. Change a field 
 ### Software factory
 
 - The `factory` group builds software in projects with agents of their own. Load it when the user wants something built that way, or asks how a project stands. `factory_setup` makes a project or adds a repository, `factory_start` starts a run from the user's goal or a milestone, and `factory_status` shows where each run is. The user names what they want; you find the directory and the project's name.
-- A run stops at a gate with a question for the user. Explain it from `factory_status` and say what each answer does, but never answer it: the user types `/factory answer <project> approve|reject|stop`. Do not run `daemoneye factory answer` in a shell either.
+- A run stops at a gate with a question for the user. Explain it from `factory_status` and say what each answer does, but never answer it: the user types `/factory answer <project> approve|reject|stop`, or answers on the project's page in `daemoneye top`. Do not run `daemoneye factory answer` in a shell either.
 
 ### Config
 

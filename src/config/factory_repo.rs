@@ -120,9 +120,9 @@ pub struct RepoConfig {
     pub docs_root: String,
     /// The architecture doc.
     pub docs_architecture: String,
-    /// Paths a diff touching parks the run (phase 05).
+    /// Paths a diff touching parks the run.
     pub protected: Vec<String>,
-    /// Paths a diff touching parks it as a dependency change (phase 05).
+    /// Paths a diff touching parks it as a dependency change.
     pub manifests: Vec<String>,
     /// The `[sandbox.profile.<name>]` override, if any.
     pub sandbox_profile: Option<String>,

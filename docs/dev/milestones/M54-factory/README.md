@@ -207,7 +207,7 @@
 | 10d1 | the factory in `top` ([phase-10d1-factory-in-top.md](phase-10d1-factory-in-top.md)): its rows in `top` and `daemoneye status`, a step that waits for a sandbox, the status bar's count | done |
 | 10d2 | a project's page ([phase-10d2-project-page.md](phase-10d2-project-page.md)): phases, history and cost, a park's evidence and what each answer does, in `top` and `factory show` | done |
 | 10d3 | answering in `top` ([phase-10d3-answer-in-top.md](phase-10d3-answer-in-top.md)): approve, reject or stop from the project's page, with a note | done |
-| 11 | docs: README, CLAUDE.md, `docs/architecture.md`, the base prompt | todo |
+| 11 | docs ([phase-11-docs.md](phase-11-docs.md)): README, CLAUDE.md, `docs/security.md`, `docs/architecture.md` ([proposal](architecture-proposal.md)), the base prompt | in-progress |
 | 12 | live close: a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | todo |
 
 Phases will be split further at drafting where a phase is too large for one dispatch.

@@ -184,6 +184,59 @@ security-coordinator  (depth 0)
 
 ---
 
+### 🏭 Software Factory
+
+Give DaemonEye a goal, and it builds the software while you do something else. A **factory run** has an *architect* plan the milestone and design each phase, an *executor* write the code, the daemon run your checks, and a *reviewer* judge the result. You are asked at the gates that matter. What you get is a branch of reviewed commits, `factory/<run>`, for you to merge: the factory never merges or pushes.
+
+**From a chat:** *"make a new Rust project in ~/src/shop and build a page that says hello"*. The agent shows the plan, and you approve it. **From a shell:**
+
+```sh
+daemoneye factory new ~/src/shop --goal "a page that says hello"  # or: factory add <repo>
+daemoneye factory status                     # every project, those that need you first
+daemoneye factory show shop                  # what it asks, the evidence, what each answer does
+daemoneye factory answer shop approve        # or: reject --note "…", stop
+```
+
+**What a run does.** For each phase the architect writes a phase doc, the executor implements it, the daemon runs the gates (setup, format, build, lint, test), and the reviewer judges the commit against the doc. A phase that fails its gates or its review goes back; the architect then refines the doc, takes the code over itself, or asks you. The run goes on in the daemon when you close the chat, and resumes after a daemon restart without repeating a finished step.
+
+**When it asks you.** A run *parks* and waits, holding no shell or sandbox:
+
+| It asks because | Approve means |
+|---|---|
+| the milestone's scope is planned, or the milestone is done (`boundary`) | the work starts, or the run ends with its branch ready to merge |
+| a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`) | the change stays and the run goes on |
+| a role cannot go on without a person (`blocker`) | the run tries again |
+| the phase used up its fix rounds, or the run its cost cap (`budget`) | the phase gets as many again, or the cap is raised by the same amount |
+
+`reject` sends your note to the architect and undoes the change in question, keeping it as a patch in the run's record; `stop` ends the run and leaves its work on the branch. A provider's rate limit or a broken connection (`quota`, `infra`) parks too, and resumes by itself after a minute, then two, and so on up to an hour. A park reaches every chat, [`daemoneye top`](#command-reference) under NEEDS YOU, and the status bar. **Only a person answers:** the agent can explain the question, but has no tool to answer it.
+
+**What you need.**
+
+- A [`[models.<name>]`](#modelsname-sections) entry with a key for the two agents, `factory-architect` (on `[models.opus]`) and `factory-reviewer` (on `[models.openai]`). Each is an ordinary [named agent](#-named-agents--multi-agent-orchestration), so its model is one line in `agents/<name>/config.toml`.
+- [rexyMCP](https://github.com/ryanczak/rexyMCP) as `rexymcp` on the daemon's `PATH`. It is the executor, on the model that `[factory.roles] executor_model` names.
+- `daemoneye factory check` tries all three with one small call. Every start does the same, and refuses to begin when one fails.
+
+**What a project needs** is made for you by `factory new` and `factory add`: `.daemoneye/factory.toml` and the workflow docs, in one commit. `add` overwrites nothing. A preset fills in the gates for `rust`, `go`, `python` or `typescript`; `custom` names its own:
+
+```toml
+# <repo>/.daemoneye/factory.toml
+preset = "rust"
+
+[gates]                                  # each one optional: the preset has it
+test = "cargo test --workspace"
+
+[watch]                                  # a change to one of these asks you
+protected = ["docs/architecture.md", "docs/dev/STANDARDS.md", "docs/dev/WORKFLOW.md"]
+manifests = ["Cargo.toml", "Cargo.lock"]
+```
+
+**Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout.
+
+- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the reviewer's commands run in Docker Sandboxes. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the reviewer can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
+- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
+
+**What it costs.** Every model call of a run is in `daemoneye costs`, and the run's total is on its page. Set `[factory] cost_cap_usd` for a cap per run. See [`[factory]`](#factory-section) for all settings.
+
 ### 📡 Webhook Alert Ingestion
 
 Expose an optional HTTP endpoint (default port 9393) to receive alerts from Prometheus Alertmanager, Grafana, or any tool that can POST JSON.
@@ -716,7 +769,13 @@ Critical alerts, failures and dead runs read red; warnings, stale runs, blocked 
 | `daemoneye profile <model>` | One model's scorecard rows and its failure classes ranked, `(not the model)` marked on classes the model could not have avoided (no daemon required) |
 | `daemoneye profile <model> --since DATE --until DATE --by tag --json` | Filter the profile's window and bucketing; `--by kind|agent|tag`, `--json` also available |
 | `daemoneye top` | The live screen: a header, then NEEDS YOU, CHATS, FACTORY, WORKING, JOBS, SPEND and RECENT, fitted to the terminal; `↑↓` select, `Enter` opens a run, alert, job, chat, factory project or whole section, `Enter`/`a` on a shell opens it read-only, `Esc` back, `/` filters RECENT, `q` quits |
+| `daemoneye factory new <dir>` / `factory add <repo>` | Make a new [factory](#-software-factory) project, or an existing repository one: shows the plan, asks, then writes and commits it. `--preset`, `--name`, `--goal "…"` to start a run at once, `--yes` to skip the question |
+| `daemoneye factory start <project> <milestone>` / `--goal "…"` | Start a run for a milestone of the repository, or from a goal |
+| `daemoneye factory check [project]` | Try each role's model with one small call, as a start does |
+| `daemoneye factory status [project]` | Every project by what it needs, or one project's runs |
 | `daemoneye factory show <project>` | A factory project's page, as `Enter` on it in `daemoneye top` shows it: what its run asks and what each answer does, its phases, history and cost |
+| `daemoneye factory answer <project> approve\|reject\|stop` | Answer what its run asks, with `--note "…"` for the architect |
+| `daemoneye factory stop <project>` | Stop its run; the work stays on the branch |
 | `daemoneye top --once` | One frame of the same page as plain text (width 100 into a pipe) |
 | `daemoneye top --once --filter ai_cost` | Keep only the RECENT rows whose event name contains the filter |
 | `daemoneye top --once --run <id>` | One run's detail — the `run` record's fields (status, failure class, model, turns, tool calls and rate, tokens, cost, wall clock) or the running state, how it ended (briefing or cancel), and the turn log's tail; `run <id> not found` and exit 1 when the id has no turn log |
@@ -990,6 +1049,9 @@ On first run all seeded files (binary, memories, prompt) are written automatical
       schedules.json      ← scheduled job store
     sessions/             ← named session store, <name>/meta.toml + messages.jsonl (on first use)
     skills-quarantine/    ← where a skill install is fetched and checked before it lands (on first use)
+    factory/              ← the factory (on first use)
+      projects.json       ← the registered projects
+      <run>/              ← one run: ledger.jsonl, and what each step was given and did
     index/
       memory.db           ← FTS5 full-text search index, namespaced (built on first index write)
 ```
@@ -1225,7 +1287,7 @@ Each `[[notifications.route]]` table routes notices to one sink behind a filter.
 | `sink` | string | *(required)* | Where matched notices go: `"history"` (append to every session's chat history), `"chat_notice"` (one-line overlay to every attached chat), `"command"` (run `command`) or `"analyze"` (feed the webhook alert to the runbook analysis that may start a ghost shell — webhook alerts only). |
 | `command` | string | *(required for `sink = "command"`)* | The shell command to run, with the four `$DAEMONEYE_*` variables: `$DAEMONEYE_JOB` (notice name), `$DAEMONEYE_MSG` (message text), `$DAEMONEYE_SEVERITY` (severity) and `$DAEMONEYE_SOURCE` (source). Refused on a `history`, `chat_notice` or `analyze` route. |
 | `min_severity` | string | *(any)* | Minimum severity, inclusive: `"debug"`, `"info"`, `"warning"`, `"error"`, `"critical"`. |
-| `sources` | list | `[]` (any) | Any-of list of sources: `"webhook"`, `"scheduler"`, `"watchdog"`, `"ghost"`, `"background"`, `"shell"`, `"daemon"`. |
+| `sources` | list | `[]` (any) | Any-of list of sources: `"webhook"`, `"scheduler"`, `"watchdog"`, `"ghost"`, `"background"`, `"shell"`, `"daemon"`, `"factory"`. |
 | `names` | list | `[]` (any) | Any-of list of exact notice names (e.g. `"HighCPU"`). |
 | `statuses` | list | `[]` (any) | Any-of list: `"firing"`, `"resolved"`, `"event"`. |
 
@@ -1250,12 +1312,12 @@ names = ["WatchdogHighLoad"]
 
 #### Default routes
 
-Every subsystem publishes notices: `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell` and `daemon`. Severities, from lowest to highest, are `debug`, `info`, `warning`, `error` and `critical`. An external severity the daemon does not recognise becomes `debug`, which is below every default route.
+Every subsystem publishes notices: `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell`, `daemon` and `factory`. Severities, from lowest to highest, are `debug`, `info`, `warning`, `error` and `critical`. An external severity the daemon does not recognise becomes `debug`, which is below every default route.
 
 | Sink | Default routes (a notice matching any one is routed) |
 |---|---|
-| `history` | webhook at `warning` or above; any ghost notice; any background notice |
-| `chat_notice` | webhook at `warning` or above; any ghost, scheduler or watchdog notice |
+| `history` | webhook at `warning` or above; any ghost notice; any background notice; a factory run that parks |
+| `chat_notice` | webhook at `warning` or above; any ghost, scheduler or watchdog notice; a factory run that parks |
 | `analyze` | webhook alerts, firing or resolved, at `warning` or above |
 | `command` | none: command routes exist only when you configure them |
 
@@ -1487,6 +1549,34 @@ http            = { url = "https://mcp.example.com/mcp",
 **Approval.** In a chat, every MCP call not in `auto_approve` shows a panel with the server, the tool, any hints the server declares about the tool (shown, never trusted) and the masked arguments. You can answer **Y**, **A** (approve this tool for the rest of the session), **N**, or type a message to redirect the model. `daemoneye ask --raw` denies the panel. A Ghost Shell never prompts: it sees and calls only the MCP tools its agent's tool policy names in an explicit `allow` list. A deny-only policy gives it none.
 
 **Results.** A call's text is masked like every other tool's, cut to 256 KiB, and kept in the session history. Each call writes one `mcp_call` event with the server, the tool, the outcome and the elapsed time, never the arguments or the result. Cancelling a turn (`daemoneye stop`, or a ghost's cancel) cancels an MCP call in flight.
+
+### `[factory]` section
+
+The [software factory](#-software-factory). All of it is optional.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `workspace_root` | string | `"~/src/daemoneye-factory"` | Where the runs' worktrees go: `<workspace_root>/<repo>/<run>`. |
+| `max_concurrent_runs` | integer | `1` | How many runs work at once. Others wait. |
+| `cost_cap_usd` | number | *(none)* | A run that has cost this much parks. Each approval raises its cap by the same amount. |
+| `max_assists` | integer | `3` | How many times a phase may go back before the run parks. |
+| `max_step_turns` | integer | `200` | Model turns one step of the architect or the reviewer may take. |
+| `roles.architect` | string | `"factory-architect"` | The agent that plans, designs and takes over. |
+| `roles.reviewer` | string | `"factory-reviewer"` | The agent that reviews. |
+| `roles.executor_model` | string | *(none)* | The `[models.<name>]` entry the executor runs on: an `openai`, `ollama` or `lmstudio` one. Without it, the repository's own `rexymcp.toml` names the model. |
+| `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
+| `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. |
+| `sandboxes.cloud_profile` | string | *(none)* | The profile of cloud sandboxes, one with a `cloud` table. Required when `cloud` is above 0. |
+| `sandboxes.cloud` | integer | `0` | How many cloud sandboxes the runs may hold. |
+| `sandboxes.cache_max` | size | `"40GiB"` | The most disk space of each of a repository's two build caches. `"0B"` means none. |
+
+```toml
+[factory]
+cost_cap_usd = 25.0
+
+[factory.roles]
+executor_model = "glm"
+```
 
 ### `[skills]` section
 

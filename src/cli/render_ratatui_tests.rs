@@ -1238,8 +1238,8 @@ fn renderer_draws_the_status_bar_from_the_model() {
     );
 }
 
-/// Lam and alef are narrower as a pair than they are drawn: a row measured as
-/// one string would be cut, with a part of the command in it.
+/// The marks are one grapheme, wider than the row, and each is drawn in two
+/// cells though it counts as one column.
 #[test]
 fn a_command_with_sound_marks_is_whole_in_the_panel() {
     for n in 90..=112 {
@@ -1265,6 +1265,8 @@ fn a_command_with_sound_marks_is_whole_in_the_panel() {
     }
 }
 
+/// Lam and alef are narrower as a pair than they are drawn: a row measured as
+/// one string would be cut, with a part of the command in it.
 #[test]
 fn a_command_with_arabic_is_whole_in_the_panel() {
     let depth = crate::cli::palette::ColorDepth::Truecolor;

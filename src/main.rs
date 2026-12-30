@@ -134,8 +134,8 @@ enum Commands {
         #[command(subcommand)]
         cmd: cli::SkillCommands,
     },
-    /// Initialise and run the factory: propose a repo's factory.toml (init),
-    /// then start, watch, answer and stop (phase 06).
+    /// The software factory: set a project up, start a run, see what it asks,
+    /// and answer it.
     Factory {
         #[command(subcommand)]
         cmd: cli::FactoryCommands,
