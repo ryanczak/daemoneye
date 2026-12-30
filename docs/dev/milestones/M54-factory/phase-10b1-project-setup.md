@@ -1,7 +1,7 @@
 # Phase 10b1: Project setup
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10a
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -334,3 +334,23 @@ docs/dev/milestones/.gitkeep
 ```
 
 **Known limits:** a repository with a sparse checkout that leaves the docs out still fails at `git add` (note 3); a tracked file that the person deleted is written again (note 2).
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10b1-1 and -2 major, -3 and -4 minor). The architect wrote the phase and fixed the bugs in `0aedbcbd`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `8441c584`, each run once (lib `5636 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **End to end, the built binary with a temporary home:** the scenarios of bug-10b1-1 to 3 again. An ignored file, a detached HEAD, a stopped rebase (both backends) and an open merge are each refused with nothing written, staged or registered; the person's untracked `NEXT.md` is still there after the checkout. An ignore rule that only the new repository's own place brings in (`includeIf`) is found when the plan is carried out, and all is taken back. A name taken at the prompt leaves nothing, and the same `new` with another name makes a project with its six files. A write that fails half way takes back what was made and leaves the person's empty directory. A repository without a commit and a linked worktree are still taken. No `sbx` call was made and no daemon was started.
+- **The taking back, read and tried:** only a path that this setup made gets on the list: a file after `create_new`, a directory after `create_dir`, so neither can be one that was there. A directory goes with `remove_dir`, so one that holds something else stays. The exceptions are the `.git` of a new project, which goes with all in it, and a file that was changed after the setup wrote it: note 2.
+- **Behaviours 6 and 7 as reworded:** sound. 6 lists what the plan refuses. 7 is stricter than before, since what fails before the commit now leaves nothing. It does not speak of a setup that is killed: note 3.
+- **Mutations, in a scratch worktree, each alone:** 9 on the new code. Five make a test fail: a file listed before it is made, a directory or the `.git` not listed, the oldest removed first, a failed commit taken back too. Four do not: note 1.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that taking back leaves a directory with something else in it, that this is no error, that an empty directory which was there before `new` stays, or that the repository in the temporary directory is removed. The code is right in all four.
+  2. What a person does to the new files between the write and a failure is lost. The registration waits for the registry's lock without a limit, so this can be longer than a moment: with the lock held for five seconds and the registry then broken, an edit to the new `NEXT.md` was removed, while a file put beside it stayed. The error still said that nothing is left. The same holds for a `.git` that someone makes between the look at the empty directory and `git init`.
+  3. A setup that is killed says nothing and takes nothing back. `factory add` finishes it, but needs `--preset` when `factory.toml` was not written yet, and makes no `.gitignore`.
+  4. A stopped `git am` is not seen, since its HEAD is on the branch. The setup's commit goes on the branch, and `git am --abort` keeps it.
+  5. From reading: when git refuses to work in a repository at all, such as one that another user owns, the refusal says that no branch is checked out.
+  6. Notes 2, 3, 5 and 6 of the first review stand. So does note 1, except for the broken `rexymcp.toml`, which has a test now.
+- **Calibration:** none
