@@ -294,6 +294,24 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         }
     }
 
+    // Neither is a pattern, and one written as such would match nothing.
+    for path in &protected {
+        if path.trim() != path || path.starts_with('!') || path.contains(['*', '?', '\\']) {
+            refusals.push(format!(
+                "watch.protected `{path}` is not a plain path — name a file, or a directory to \
+                 protect all that is in it"
+            ));
+        }
+    }
+    for name in &manifests {
+        if name.trim() != name || name.contains(['/', '*', '?', '\\']) {
+            refusals.push(format!(
+                "watch.manifests `{name}` is not a file name — a name alone matches the file in \
+                 every directory"
+            ));
+        }
+    }
+
     if !refusals.is_empty() {
         return Err(refusals);
     }

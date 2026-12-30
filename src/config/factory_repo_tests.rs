@@ -245,3 +245,24 @@ fn a_missing_factory_toml_says_how_to_make_one() {
     let cfg = load_factory_repo(dir.path()).expect("a valid file loads");
     assert_eq!(cfg.preset, RepoPreset::Rust);
 }
+
+#[test]
+fn a_watch_entry_that_matches_nothing_is_refused() {
+    let load = |key: &str, entry: &str| {
+        resolve_factory_repo(&format!(
+            "preset = \"rust\"\n[watch]\n{key} = ['{entry}']\n"
+        ))
+    };
+    for entry in ["docs/**", "docs/?.md", "!docs", "docs\\a", " docs", "docs "] {
+        let refused = load("protected", entry).expect_err(entry).join("\n");
+        assert!(refused.contains("not a plain path"), "{entry}: {refused}");
+    }
+    for entry in ["docs/design", "./docs/design/", "app/[id]/a b.md"] {
+        assert_eq!(load("protected", entry).expect(entry).protected, [entry]);
+    }
+    for entry in ["crates/a/Cargo.toml", "./Cargo.toml", "*.toml"] {
+        let refused = load("manifests", entry).expect_err(entry).join("\n");
+        assert!(refused.contains("not a file name"), "{entry}: {refused}");
+    }
+    assert!(load("manifests", "Cargo.toml").is_ok());
+}
