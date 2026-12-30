@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced a third time 2026-12-30: bug-11b-7 and 8)
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -47,6 +47,11 @@ Added at the review of 2026-12-30; each fails on `de324f7f`:
 Added at the second review of 2026-12-30; it fails on `cb3125b6`:
 
 - [x] A test has the architect's own new file stay in the worktree, and come back to the sandbox, after a takeover's command made git pass over it: by an ignore rule, and by a closed directory ([bug-11b-6](bugs/bug-11b-6.md)).
+
+Added at the third review of 2026-12-30; each fails on `ad00d966`:
+
+- [ ] A test has the architect's edit of a file, and the removal of another, stay as they are when one command made git ignore them and a later one took the rule out ([bug-11b-7](bugs/bug-11b-7.md)).
+- [ ] `a_takeover_leaves_what_it_leaves_without_a_sandbox` fails with the `work_box.rs` of `cb3125b6` and with that of `ad00d966` ([bug-11b-8](bugs/bug-11b-8.md)).
 
 ## Out of scope
 
@@ -125,3 +130,20 @@ Added at the second review of 2026-12-30; it fails on `cb3125b6`:
 - **Notes taken up:** 1 (a file in place of `.git/info`) and 2 (a NUL in the ignore file, with no test of its own). Note 3 stays: only the daemon's log says that there were too many rules.
 - **Mutations:** nine on the shared part and both scripts, each caught by at least one test.
 - **Gates:** format, build and clippy clean; 5946 tests passed, 0 failed, 20 ignored; `cargo test --doc` ok; `factory_sandbox_live` passed in 106 s, `sbx ls` the same before and after.
+
+### Review verdict — 2026-12-30 (third review)
+
+- **Verdict:** bounced
+- **Bugs:** bug-11b-7 (major), bug-11b-8 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect, and so no telemetry record
+- **Verified at review:** format, build and clippy clean at `ad00d966`; every test binary passed (5946 passed, 0 failed, 20 ignored); `cargo test --doc` ok. `tests/factory_sandbox_live.rs` passed on sbx v0.57.0 in 99 s, and `sbx ls` was the same before and after. No file under the real `~/.daemoneye/etc` changed.
+- **bug-11b-6 is fixed:** its definition of done is met, and both of its ways, tried again, keep the file on both sides. The trials of bugs 2, 4 and 5 end right as well.
+- **Trials of the fix,** in a scratch worktree over the fake `sbx`:
+  - The random walk of the second review, 120 steps for each of 10 seeds, the two that found bug 6 among them: both sides have the same files after each step.
+  - A walk against a plain directory that compares every file on disk, ignored ones too. With ignore rules that are added and closed directories: 60 seeds of 40 steps, no difference. With rules taken out as well: 3 of 60 seeds differ. One is bug 7; two are an empty directory that git does not carry.
+  - A tracked file that the step removed and a command made again, ignored, unreadable and with a line break in its name, comes back. So does a change to a file that the same command starts to ignore. A file named as git's warning does no harm.
+- **Notes, not blocking:**
+  1. A command that breaks the checkout's `.git` stops all later commands of the step, or their way back: mode 555 on it, mode 000 on `.git/info`, `core.bare` or `core.worktree` in its config, a directory in the place of `factory-index` or `factory-gone`. The model is told each time.
+  2. A tracked and ignored file that the step removed, made again by a command that closes its directory with mode 000, does not come back, and nothing is said: `git ls-files -o` only warns. The retry looks for the warning of `git add` alone.
+  3. Empty directories go neither way, as with git.
+- **Calibration:** none
