@@ -336,3 +336,46 @@ fn wrap_display_counts_a_mark_with_its_character() {
         }
     }
 }
+
+#[test]
+fn every_row_is_drawn_whole() {
+    use ratatui::widgets::Widget;
+    let texts = [
+        "\u{26a0}\u{fe0f}1\u{fe0f}\u{20e3}\u{1f44d}\u{1f3fd} a".repeat(20),
+        "\u{644}\u{627} \u{645}\u{644}\u{627}".repeat(30),
+        "\u{a4d0}\u{a4f8}\u{a4fc}\u{a4f9}".repeat(30),
+        "日本語 と a".repeat(20),
+        "\u{ff76}\u{ff9e}\u{ff8a}\u{ff9f}".repeat(30),
+        "e\u{301}\u{200d}\u{1b}x".repeat(20),
+        // One grapheme each, wider than any row here.
+        "\u{1112}".repeat(60),
+        "\u{915}\u{94d}".repeat(120),
+    ];
+    let letters = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
+    for text in texts {
+        let whole: String = text
+            .chars()
+            .map(|c| crate::util::visible_control(c).unwrap_or_else(|| c.to_string()))
+            .collect();
+        for width in 16..50u16 {
+            let rows = wrap_display(&text, usize::from(width));
+            assert_eq!(rows.concat(), whole);
+            for row in rows {
+                let area = ratatui::layout::Rect::new(0, 0, width, 1);
+                let mut buffer = ratatui::buffer::Buffer::empty(area);
+                ratatui::widgets::Paragraph::new(row.as_str()).render(area, &mut buffer);
+                let drawn: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+                assert_eq!(letters(&drawn), letters(&row), "at {width}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_of_marks_is_broken_in_time() {
+    let line = format!("a{}", "\u{301}".repeat(32768));
+    let start = std::time::Instant::now();
+    let rows = wrap_display(&line, 96);
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(rows.concat(), line);
+}

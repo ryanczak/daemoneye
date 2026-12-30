@@ -176,12 +176,13 @@ fn draw_box(
 fn last_columns(text: &str, width: usize) -> &str {
     let mut used = 0;
     let mut from = text.len();
-    for (at, c) in text.char_indices().rev() {
-        used += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+    let graphemes = crate::cli::render::drawn_graphemes(text);
+    for (grapheme, cells) in graphemes.into_iter().rev() {
+        used += cells;
         if used > width {
             break;
         }
-        from = at;
+        from -= grapheme.len();
     }
     &text[from..]
 }
@@ -289,7 +290,7 @@ pub(super) fn draw_told(
     let taken = told.iter().all(|told| told.taken);
     let title = match taken {
         true => " your answer ",
-        false => " your answer · esc closes ",
+        false => " your answer may not have been taken · esc closes ",
     };
     let words: Vec<&str> = told.iter().map(|told| told.words.as_str()).collect();
     draw_box(frame, title.to_string(), &words.join("\n"), None, body);

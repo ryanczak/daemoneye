@@ -1237,3 +1237,28 @@ fn renderer_draws_the_status_bar_from_the_model() {
         "no legacy session:/up labels: {all_text:?}"
     );
 }
+
+/// Lam and alef are narrower as a pair than they are drawn: a row measured as
+/// one string would be cut, with a part of the command in it.
+#[test]
+fn a_command_with_arabic_is_whole_in_the_panel() {
+    let depth = crate::cli::palette::ColorDepth::Truecolor;
+    let mut renderer = test_renderer(80, 14, VIEWPORT_ROWS, depth);
+    let letters = "\u{644}\u{627}".repeat(36);
+    let command = format!(
+        "echo \"{letters}\"; rm -rf ~/work; echo \"{}\"",
+        "done ".repeat(6)
+    );
+    renderer
+        .commit_panel("terminal", &[command], false)
+        .expect("drawn");
+    let backend = renderer.terminal.backend();
+    let cells = backend
+        .scrollback()
+        .content
+        .iter()
+        .chain(&backend.buffer().content);
+    let all: String = cells.map(|cell| cell.symbol()).collect();
+    assert!(all.contains("rm -rf ~/work"), "{all}");
+    assert_eq!(all.matches('\u{644}').count(), 36);
+}

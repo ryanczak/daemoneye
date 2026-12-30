@@ -231,6 +231,9 @@ pub(crate) async fn run_tui(
     // when they left before they saw it.
     drop(guard);
     let mut told = std::mem::take(&mut model.told);
+    if !pages.sending.is_empty() {
+        eprintln!("waiting for the daemon to say that it took your answer…");
+    }
     told.extend(pages.sending.finish(LEAVE_WAIT).await);
     for told in told {
         eprintln!("{}", told.words);

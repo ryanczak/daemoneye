@@ -1286,6 +1286,12 @@ fn the_end_of_a_long_note_stays_in_sight() {
         rows.iter().any(|row| row.contains("xEND\u{2588}")),
         "{rows:?}"
     );
+    model.handle_paste(&format!("{}FIN", "\u{26a0}\u{fe0f}".repeat(100)));
+    let rows = drawn_rows(&drawn(&model));
+    assert!(
+        rows.iter().any(|row| row.contains("FIN\u{2588}")),
+        "{rows:?}"
+    );
 }
 
 #[test]

@@ -1,48 +1,83 @@
+use ratatui::buffer::CellWidth;
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 pub use crate::util::escape_controls;
 use crate::util::visible_control;
 
-/// Hard-wrap `text` at `width` display columns (measured with
-/// `unicode-width`), one row per hard line at least. A character that does
+/// The graphemes of `text` with the cells that each is drawn in, as ratatui
+/// segments and measures them. Neither the sum of the characters' widths nor
+/// the width of the whole string is that: a selector widens its emoji, and
+/// some letters are narrower as a pair. `text` has no control characters.
+pub(crate) fn drawn_graphemes(text: &str) -> Vec<(&str, usize)> {
+    let span = Span::raw(text);
+    let mut at = 0;
+    span.styled_graphemes(ratatui::style::Style::default())
+        .map(|grapheme| {
+            let from = at;
+            at += grapheme.symbol.len();
+            (&text[from..at], usize::from(grapheme.symbol.cell_width()))
+        })
+        .collect()
+}
+
+/// Hard-wrap `text` at `width` display columns (measured as ratatui draws,
+/// [`drawn_graphemes`]), one row per hard line at least. A grapheme that does
 /// not fit in the rest of the row starts the next row: a wide character is
 /// never split across the edge and no character is dropped. Every control or
 /// invisible format character except `\n` is shown in its visible escape form
 /// (`visible_control`), which counts toward the row's width like any other
-/// text and is never split across rows. Joining the rows of a hard line gives
-/// back that line with the escapes undone.
+/// text. Only a grapheme or an escape form that is wider than a whole row is
+/// split, between its characters. Joining the rows of a hard line gives back
+/// that line with the escapes undone.
 pub fn wrap_display(text: &str, width: usize) -> Vec<String> {
     let mut rows = Vec::new();
     for hard_line in text.split('\n') {
-        let mut row = String::new();
-        let mut used = 0usize;
+        let mut shown = String::with_capacity(hard_line.len());
+        let mut escapes = Vec::new();
         for ch in hard_line.chars() {
-            let shown = visible_control(ch).unwrap_or_else(|| ch.to_string());
-            // A mark can widen the character before it, as an emoji's selector
-            // does, so only the whole row tells its width.
-            row.push_str(&shown);
-            let with = match ch.is_ascii() {
-                true => used + UnicodeWidthStr::width(shown.as_str()),
-                false => UnicodeWidthStr::width(row.as_str()),
-            };
-            if with <= width || row.len() == shown.len() {
-                used = with;
+            match visible_control(ch) {
+                Some(escape) => {
+                    escapes.push(shown.len()..shown.len() + escape.len());
+                    shown.push_str(&escape);
+                }
+                None => shown.push(ch),
+            }
+        }
+
+        // What stays together: where each piece starts, and its width.
+        let mut pieces: Vec<(usize, usize)> = Vec::new();
+        let mut escapes = escapes.into_iter().peekable();
+        let mut at = 0;
+        for (grapheme, cells) in drawn_graphemes(&shown) {
+            while escapes.next_if(|escape| escape.end <= at).is_some() {}
+            let inside = escapes.peek().is_some_and(|escape| escape.start < at);
+            match pieces.last_mut() {
+                Some(piece) if inside => piece.1 += cells,
+                _ => pieces.push((at, cells)),
+            }
+            at += grapheme.len();
+        }
+
+        let (mut start, mut used) = (0, 0);
+        let mut place = |at: usize, cells: usize| {
+            if at > start && used + cells > width {
+                rows.push(shown[start..at].to_string());
+                (start, used) = (at, 0);
+            }
+            used += cells;
+        };
+        for (i, &(at, cells)) in pieces.iter().enumerate() {
+            if cells <= width {
+                place(at, cells);
                 continue;
             }
-            let mut from = row.len() - shown.len();
-            // A mark goes to the next row together with its character.
-            if UnicodeWidthChar::width(ch) == Some(0)
-                && let Some((base, _)) = row[..from].char_indices().next_back()
-                && base > 0
-            {
-                from = base;
+            let end = pieces.get(i + 1).map_or(shown.len(), |next| next.0);
+            for (offset, ch) in shown[at..end].char_indices() {
+                place(at + offset, UnicodeWidthChar::width(ch).unwrap_or(0));
             }
-            let next = row.split_off(from);
-            used = UnicodeWidthStr::width(next.as_str());
-            rows.push(std::mem::replace(&mut row, next));
         }
-        rows.push(row);
+        rows.push(shown[start..].to_string());
     }
     rows
 }
