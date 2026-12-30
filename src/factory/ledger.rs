@@ -133,6 +133,22 @@ pub enum ParkGate {
     Infra,
 }
 
+impl ParkGate {
+    /// The gate, as a person reads it.
+    pub fn word(self) -> &'static str {
+        match self {
+            ParkGate::Boundary => "boundary",
+            ParkGate::Ship => "ship",
+            ParkGate::Dependency => "dependency",
+            ParkGate::ContractDoc => "contract doc",
+            ParkGate::Blocker => "blocker",
+            ParkGate::Budget => "budget",
+            ParkGate::Quota => "quota",
+            ParkGate::Infra => "infra",
+        }
+    }
+}
+
 /// Why a run finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

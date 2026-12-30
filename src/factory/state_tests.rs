@@ -1761,6 +1761,7 @@ fn a_cap_reached_around_the_plan_keeps_the_way() {
 
 #[test]
 fn an_approvals_note_waits_for_the_architects_work() {
+    const SERDE: &str = "In phase 1, asked about a dependency: serde is fine";
     let said = |records: &[LedgerRecord]| {
         let state = fold(records).expect("folds");
         (state.approval_notes, state.approval_is_newer)
@@ -1788,7 +1789,7 @@ fn an_approvals_note_waits_for_the_architects_work() {
     records.push(intent("p01-review-1", 1, StepKind::Review));
     records.push(reviewed("p01-review-1", ReviewVerdict::Bounced));
     records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
-    assert_eq!(said(&records), (list(&["serde is fine"]), true));
+    assert_eq!(said(&records), (list(&[SERDE]), true));
 
     // A step that parks has not used it up, nor has a change that is rejected.
     records.push(ended("p01-escalate-1", parked_on(ParkGate::Blocker)));
@@ -1796,14 +1797,20 @@ fn an_approvals_note_waits_for_the_architects_work() {
     records.push(intent("p01-escalate-2", 1, StepKind::Escalate));
     let change = proposed(ParkGate::ContractDoc, OutcomeResult::Refined);
     records.push(ended("p01-escalate-2", change.clone()));
-    let both = list(&["serde is fine", "look again"]);
+    let both = list(&[SERDE, "In phase 1, asked about a blocker: look again"]);
     let mut rejected = records.clone();
     answer(&mut rejected, ParkGate::ContractDoc, no, "not that file");
     assert_eq!(said(&rejected), (both, false));
 
     // A change that is kept has.
     answer(&mut records, ParkGate::ContractDoc, yes, "and the tests");
-    assert_eq!(said(&records), (list(&["and the tests"]), true));
+    assert_eq!(
+        said(&records),
+        (
+            list(&["In phase 1, asked about a contract doc: and the tests"]),
+            true
+        )
+    );
     records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
     records.push(dispatched("p01-dispatch-2", DispatchStatus::HardFail));
     records.push(intent("p01-escalate-3", 1, StepKind::Escalate));

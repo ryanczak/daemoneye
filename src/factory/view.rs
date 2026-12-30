@@ -95,7 +95,7 @@ pub fn history(records: &[LedgerRecord]) -> Vec<FactoryStep> {
                 out.push(entry(
                     ts,
                     "the run".to_string(),
-                    &format!("asks: {}", gate_word(*gate)),
+                    &format!("asks: {}", gate.word()),
                 ));
             }
             LedgerRecord::Answered {
@@ -159,22 +159,9 @@ fn ended(result: &OutcomeResult) -> String {
         OutcomeResult::Refined => "sent back to the executor".to_string(),
         OutcomeResult::TakeoverChosen => "chose to take over".to_string(),
         OutcomeResult::TakenOver => "taken over".to_string(),
-        OutcomeResult::Park { gate, .. } => format!("stopped: {}", gate_word(*gate)),
+        OutcomeResult::Park { gate, .. } => format!("stopped: {}", gate.word()),
         OutcomeResult::Error { .. } => "failed: infra".to_string(),
-        OutcomeResult::Proposed { gate, .. } => format!("proposed: {}", gate_word(*gate)),
-    }
-}
-
-fn gate_word(gate: ParkGate) -> &'static str {
-    match gate {
-        ParkGate::Boundary => "boundary",
-        ParkGate::Ship => "ship",
-        ParkGate::Dependency => "dependency",
-        ParkGate::ContractDoc => "contract doc",
-        ParkGate::Blocker => "blocker",
-        ParkGate::Budget => "budget",
-        ParkGate::Quota => "quota",
-        ParkGate::Infra => "infra",
+        OutcomeResult::Proposed { gate, .. } => format!("proposed: {}", gate.word()),
     }
 }
 
@@ -230,7 +217,7 @@ pub fn effect(
         (None, true) if after.undo_to.is_some() => {
             return Some(format!(
                 "the run asks again: {}; it cannot tell which changes are undone",
-                gate_word(ParkGate::Blocker)
+                ParkGate::Blocker.word()
             ));
         }
         (Some(true), true) => said.push(
@@ -255,7 +242,7 @@ pub fn effect(
             let with = if stays { ", with this change," } else { "" };
             format!("the run ends; its work{with} is on the branch {branch}")
         }
-        Action::Park { gate, .. } => format!("the run asks again: {}", gate_word(gate)),
+        Action::Park { gate, .. } => format!("the run asks again: {}", gate.word()),
         Action::Reconcile { .. } | Action::Wait { .. } => "the run goes on".to_string(),
     });
     Some(said.join("; "))

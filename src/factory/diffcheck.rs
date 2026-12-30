@@ -1,7 +1,7 @@
 //! The pure diff checks over a commit range's changed paths: each rule names
 //! the park a step sits behind when it crossed a boundary.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::config::RepoConfig;
 use crate::factory::ledger::{ParkGate, StepKind};
@@ -33,7 +33,10 @@ pub fn check(step: StepKind, paths: &[String], config: &RepoConfig) -> Option<(P
             ));
         }
     }
-    if let Some(path) = paths.iter().find(|p| config.protected.contains(p)) {
+    if let Some(path) = paths
+        .iter()
+        .find(|p| config.protected.iter().any(|root| is_under(p, root)))
+    {
         return Some((
             ParkGate::ContractDoc,
             format!("a protected path changed: {path}"),
@@ -48,10 +51,19 @@ pub fn check(step: StepKind, paths: &[String], config: &RepoConfig) -> Option<(P
     None
 }
 
-/// `docs/dev/p.md` is under `docs/dev`; `docs/devx/a.md` is not — the match
-/// is on whole path components.
 fn under_docs_root(path: &str, config: &RepoConfig) -> bool {
-    Path::new(path).starts_with(Path::new(&config.docs_root))
+    is_under(path, &config.docs_root)
+}
+
+/// Whether `path` is `root` or in it, by whole components: `docs/dev/p.md` is
+/// under `docs/dev`, and `docs/devx/a.md` is not. `root` is as a person wrote
+/// it, so it may start with `./`.
+fn is_under(path: &str, root: &str) -> bool {
+    let root: PathBuf = Path::new(root)
+        .components()
+        .filter(|c| *c != Component::CurDir)
+        .collect();
+    Path::new(path).starts_with(root)
 }
 
 fn is_manifest(path: &str, config: &RepoConfig) -> bool {

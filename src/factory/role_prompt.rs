@@ -158,7 +158,13 @@ fn step_section(place: &RolePlace) -> String {
             for p in &place.protected {
                 section.push_str(&format!("  - `{p}`\n"));
             }
-            if place.task != Task::Takeover {
+            if place.task == Task::Takeover {
+                section.push_str(
+                    "  When what the person wrote already allows such a change, do not ask again: \
+                     make it with a command, since `edit_file` refuses it. The run stops when the \
+                     step ends, for the person to look at it.\n",
+                );
+            } else {
                 section.push_str(
                     "  When what the person wrote already allows such a change, do not ask again: \
                      name the edit in the milestone's plan or the phase doc. The executor makes \

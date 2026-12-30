@@ -72,3 +72,24 @@ fn the_diff_checks_name_their_park() {
     assert!(why.ends_with("and 2 more"), "tail: {why}");
     assert!(why.contains("a.rs, b.rs, c.rs"), "head: {why}");
 }
+
+#[test]
+fn a_protected_directory_protects_what_is_in_it() {
+    let mut config = resolve_factory_repo("preset = \"rust\"\n").expect("resolves");
+    for (entry, path, parks) in [
+        ("docs/design", "docs/design/a/x.md", true),
+        ("docs/design/", "docs/design/x.md", true),
+        ("./docs/design/x.md", "docs/design/x.md", true),
+        ("docs/design", "docs/designs.md", false),
+        ("docs/design/x.md", "docs/design/y.md", false),
+    ] {
+        config.protected = vec![entry.to_string()];
+        let found = check(StepKind::Dispatch, &[path.to_string()], &config);
+        let gate = found.map(|(gate, _)| gate);
+        assert_eq!(
+            gate,
+            parks.then_some(ParkGate::ContractDoc),
+            "{entry} {path}"
+        );
+    }
+}

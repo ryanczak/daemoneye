@@ -414,6 +414,9 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
             }
             state.resumed = Some(open.resume.clone());
             if let Some(note) = note {
+                // A narrow yes must not be read as one to all that comes after.
+                let about = open.gate.word();
+                let note = format!("In phase {}, asked about a {about}: {note}", state.phase);
                 state.approval_notes.push(note);
                 state.approval_is_newer = true;
             }
