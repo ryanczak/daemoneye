@@ -207,8 +207,10 @@ async fn a_stopped_run_waits_no_more() {
     fx.take("r1", 0).await.expect("the only place");
     let start = std::time::Instant::now();
     let taken = tokio::time::timeout(LOOK_AGAIN * 2, fx.take("r2", 0));
+    assert!(!fx.checks.waits("r2"), "not yet");
     let (end, ()) = tokio::join!(taken, async {
         tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(fx.checks.waits("r2") && !fx.checks.waits("r1"));
         fx.checks.stopping("r2", true);
     });
     let Err(NoSandbox::Failed(why)) = end.expect("it still waits") else {
@@ -216,6 +218,7 @@ async fn a_stopped_run_waits_no_more() {
     };
     assert!(why.contains("stopped"), "{why}");
     assert!(start.elapsed() < LOOK_AGAIN);
+    assert!(!fx.checks.waits("r2"), "nor any more");
 
     fx.checks.release("r1").await;
     fx.checks.stopping("r2", false);

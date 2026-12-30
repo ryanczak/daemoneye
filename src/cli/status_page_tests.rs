@@ -135,6 +135,7 @@ fn snapshot() -> TopSnapshot {
         jobs: Vec::new(),
         failures: Vec::new(),
         spend: SpendPanel::default(),
+        factory: Vec::new(),
     }
 }
 
@@ -580,6 +581,37 @@ fn needs_you_carries_tops_items() {
         texts.iter().any(|t| t.contains("job:weather")),
         "the failure is a NEEDS YOU item: {texts:?}"
     );
+}
+
+/// The factory's projects are in the page as in `top`: a question under
+/// `NEEDS YOU`, the rest under `FACTORY`.
+#[test]
+fn the_factorys_projects_are_in_the_page() {
+    let project = |name: &str, state: &str| crate::ipc::FactoryProject {
+        name: name.to_string(),
+        repo: "/src".to_string(),
+        present: true,
+        run: Some(crate::ipc::FactoryRunSummary {
+            state_word: state.to_string(),
+            park_gate: Some("ship".to_string()),
+            ..Default::default()
+        }),
+    };
+    let mut snap = snapshot();
+    snap.factory = vec![project("web", "running"), project("app", "parked")];
+    let r = report();
+    let ags = agents();
+    let texts = rows_text(&page(&input(&r, &snap, None, &ags, false)));
+    let at = |part: &str| texts.iter().position(|t| t.contains(part));
+    let order = [
+        at("NEEDS YOU"),
+        at("app"),
+        at("FACTORY"),
+        at("web"),
+        at("SPEND"),
+    ];
+    assert!(order.iter().all(Option::is_some), "{order:?}: {texts:?}");
+    assert!(order.is_sorted(), "{order:?}: {texts:?}");
 }
 
 /// A daemon on another release with the same protocol is a warning, and a

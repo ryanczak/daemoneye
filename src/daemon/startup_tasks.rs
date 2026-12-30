@@ -83,6 +83,21 @@ async fn session_counters_loop(state: Arc<DaemonState>) {
                 crate::daemon::counters::presence_push_to_session(&state.presence, sid, frame);
             },
         );
+        if !session_ids.is_empty() {
+            push_factory_counts(&state).await;
+        }
+    }
+}
+
+/// The ledgers are files, so they are looked at off the runtime.
+async fn push_factory_counts(state: &Arc<DaemonState>) {
+    let seen = Arc::clone(state);
+    let counts = tokio::task::spawn_blocking(move || seen.factory.counts()).await;
+    match counts {
+        Ok(counts) => state.factory.push_counts(counts, |frame| {
+            state.presence.broadcast_frame(frame);
+        }),
+        Err(e) => log::warn!("cannot count the factory's runs: {e}"),
     }
 }
 

@@ -1696,6 +1696,7 @@ fn factory_requests_round_trip() {
             step: Some("review".to_string()),
             since: Some(5),
             retry_at: Some(65),
+            waits_for: Some("a sandbox".to_string()),
         }],
     };
     match roundtrip_resp(&runs) {

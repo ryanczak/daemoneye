@@ -35,6 +35,8 @@ pub struct GlyphSet {
     /// the spinner row (`cli::background_lines`).
     pub background_line: &'static str,
     pub ghosts: &'static str,
+    /// The factory's unfinished runs.
+    pub factories: &'static str,
     pub tools: &'static str,
     pub shells: &'static str,
     /// The live sandbox shells the session or the user owns (05c).
@@ -102,6 +104,7 @@ pub static EMOJI: GlyphSet = GlyphSet {
     background: "⏳",
     background_line: "⛭",
     ghosts: "👻",
+    factories: "🏭",
     tools: "🔧",
     shells: "🐚",
     sandboxes: "📦",
@@ -156,6 +159,7 @@ pub static SYMBOLS: GlyphSet = GlyphSet {
     background: "⧖",
     background_line: "⛭",
     ghosts: "◆",
+    factories: "▥",
     tools: "⚒",
     shells: "⌨",
     sandboxes: "⊡",
@@ -210,6 +214,7 @@ pub static ASCII: GlyphSet = GlyphSet {
     background: "bg",
     background_line: "bg:",
     ghosts: "gh",
+    factories: "fa",
     tools: "tl",
     shells: "sh",
     sandboxes: "sb",
@@ -259,6 +264,7 @@ pub fn glyph_sample(g: &GlyphSet) -> String {
         g.background,
         g.background_line,
         g.ghosts,
+        g.factories,
         g.tools,
         g.shells,
         g.sandboxes,

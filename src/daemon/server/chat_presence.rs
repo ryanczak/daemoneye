@@ -164,6 +164,9 @@ where
         // seeds the 1 s task's last-pushed record, so a session whose
         // counters are already stable gets no duplicate push a second later.
         record_attach_counters(&state, &session_id);
+        state.factory.greet_with_counts(|frame| {
+            crate::daemon::counters::presence_push_to_session(&state.presence, &session_id, frame);
+        });
         crate::daemon::server::approvals::push_approval_state(&state, &session_id);
 
         // Hold the connection for the client's lifetime. Any bytes the client

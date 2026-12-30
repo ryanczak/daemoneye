@@ -62,6 +62,20 @@ impl StepRunner for HangingRunner {
     }
 }
 
+/// Its step waits for a sandbox, for ever.
+struct WaitingRunner;
+
+#[async_trait]
+impl StepRunner for WaitingRunner {
+    async fn run(&self, s: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
+        HangingRunner.run(s, step, note).await
+    }
+
+    fn waits(&self, _run: &str) -> bool {
+        true
+    }
+}
+
 struct Fixture {
     state: Arc<DaemonState>,
     root: std::path::PathBuf,
@@ -649,6 +663,24 @@ async fn a_run_at_work_says_which_step_and_since_when() {
     wait_until("the step", || step().step.is_some()).await;
     assert_eq!(step().step.as_deref(), Some("draft"));
     assert!((before..=ts().timestamp()).contains(&step().since.expect("since when")));
+    assert_eq!(step().waits_for, None);
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn a_step_that_waits_for_a_sandbox_says_so() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(WaitingRunner));
+    let run = RunId::parse("r20260102-030405-ab12").expect("run");
+    write_ledger(&fx.root, &run, &[started(&run)]);
+    let waits = || {
+        status(&fx.state, None).expect("status")[0]
+            .waits_for
+            .clone()
+    };
+    assert_eq!(waits(), None, "no step is at work");
+    resume_eligible(&fx.state);
+    assert_eq!(waits().as_deref(), Some("a sandbox"));
     fx.state.factory.stop_all();
 }
 
@@ -674,4 +706,72 @@ async fn a_name_reaches_only_its_own_projects_run() {
     assert_eq!(others(), before);
     assert!(!fx.state.factory.is_live(other.as_str()));
     fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn the_bar_counts_the_unfinished_runs_and_the_ones_that_ask() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let counts = |runs, needs_you| crate::ipc::FactoryCounts { runs, needs_you };
+    let factory = &fx.state.factory;
+    assert_eq!(factory.counts(), counts(0, 0), "no directory yet");
+
+    let repo = Path::new("/repo/app");
+    let asks = parked_in(&fx, "aaaa", repo, ParkGate::Blocker);
+    parked_in(&fx, "bbbb", repo, ParkGate::Quota);
+    let over = RunId::new(ts(), "cccc");
+    write_ledger(
+        &fx.root,
+        &over,
+        &[
+            started(&over),
+            LedgerRecord::RunFinished {
+                ts: ts(),
+                reason: FinishReason::Finished,
+            },
+        ],
+    );
+    assert_eq!(factory.counts(), counts(2, 1));
+
+    // Pushed when it changes, and given to a chat that attaches.
+    let pushed = Mutex::new(Vec::new());
+    let push = |frame: &crate::ipc::Response| match frame {
+        crate::ipc::Response::FactoryCounts(counts) => pushed.lock().expect("pushed").push(*counts),
+        other => panic!("another frame: {other:?}"),
+    };
+    factory.push_counts(factory.counts(), push);
+    factory.push_counts(factory.counts(), push);
+    factory.greet_with_counts(push);
+    assert_eq!(*pushed.lock().expect("pushed"), [counts(2, 1); 2]);
+
+    // An answer sets the run going again, and a stop ends it.
+    answer(&fx.state, asks.as_str(), None, AnswerKind::Approve, None).expect("answered");
+    assert_eq!(factory.counts(), counts(2, 0));
+    stop(&fx.state, asks.as_str()).expect("stopped");
+    until_finished(&fx, &asks).await;
+    assert_eq!(factory.counts(), counts(1, 0));
+}
+
+#[test]
+fn an_unchanged_ledger_is_not_read_again() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let run = parked_in(&fx, "aaaa", Path::new("/repo/app"), ParkGate::Blocker);
+    let ledger = ledger_path(&fx.root, &run);
+    assert_eq!(fx.state.factory.counts().runs, 1);
+    // Other bytes of the same length and time: what was read before stays.
+    let meta = std::fs::metadata(&ledger).expect("metadata");
+    let rewrite = |time| {
+        std::fs::write(&ledger, vec![b'x'; meta.len() as usize]).expect("write");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&ledger)
+            .expect("open");
+        file.set_modified(time).expect("the time");
+    };
+    let time = meta.modified().expect("time");
+    rewrite(time);
+    assert_eq!(fx.state.factory.counts().runs, 1);
+    rewrite(time + Duration::from_secs(1));
+    assert_eq!(fx.state.factory.counts().runs, 0, "no run in it now");
 }

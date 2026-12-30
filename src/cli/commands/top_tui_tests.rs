@@ -135,6 +135,7 @@ pub(super) fn snapshot_with(
         jobs: Vec::new(),
         failures: Vec::new(),
         spend: SpendPanel::default(),
+        factory: Vec::new(),
     }
 }
 

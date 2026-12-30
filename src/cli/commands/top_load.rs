@@ -1,5 +1,6 @@
 //! `top`'s loaders and change fingerprint: the Runs, Budget, Shells and header reads, `take_snapshot`, `fingerprint`.
 
+use super::factory::factory_panel;
 use super::jobs::{failure_rows, spend_panel};
 use super::*;
 
@@ -173,6 +174,7 @@ pub(crate) async fn shells_refresh(
     let (chats, in_flight_runs) = fetch.chats().await;
     model.snapshot.chats = chats;
     model.snapshot.in_flight_runs = in_flight_runs;
+    model.snapshot.factory = fetch.factory().await;
     model.after_refresh(model.size);
 }
 
@@ -187,6 +189,10 @@ pub(crate) trait ShellFetcher {
     /// it answers as a daemon that is down.
     fn chats(&self) -> impl Future<Output = (ChatsPanel, Option<Vec<String>>)> {
         async { (ChatsPanel::DaemonDown, None) }
+    }
+    /// The factory's projects.
+    fn factory(&self) -> impl Future<Output = Vec<crate::ipc::FactoryProject>> {
+        async { Vec::new() }
     }
 }
 
@@ -208,6 +214,10 @@ impl ShellFetcher for IpcFetcher {
 
     async fn chats(&self) -> (ChatsPanel, Option<Vec<String>>) {
         chats_panel().await
+    }
+
+    async fn factory(&self) -> Vec<crate::ipc::FactoryProject> {
+        factory_panel().await
     }
 }
 
@@ -238,11 +248,12 @@ pub async fn chats_panel() -> (ChatsPanel, Option<Vec<String>>) {
 /// Take one frame: the disk panels plus the Shells panel from the daemon.
 pub async fn take_snapshot(cache: &mut RunCache, config_cap: f64) -> TopSnapshot {
     let now = Utc::now();
-    let (shells, alerts, daemon, (chats, in_flight_runs)) = tokio::join!(
+    let (shells, alerts, daemon, (chats, in_flight_runs), factory) = tokio::join!(
         shells_panel(),
         alerts_panel(),
         daemon_header(),
-        chats_panel()
+        chats_panel(),
+        factory_panel()
     );
     let DiskPanels {
         runs,
@@ -265,6 +276,7 @@ pub async fn take_snapshot(cache: &mut RunCache, config_cap: f64) -> TopSnapshot
         jobs,
         failures,
         spend,
+        factory,
     }
 }
 
@@ -390,6 +402,14 @@ mod tests {
                 Some(vec!["run-new".to_string()]),
             )
         }
+        async fn factory(&self) -> Vec<crate::ipc::FactoryProject> {
+            vec![crate::ipc::FactoryProject {
+                name: "shop".to_string(),
+                repo: "/shop".to_string(),
+                present: true,
+                run: None,
+            }]
+        }
     }
 
     /// M52 09b2: the runs in flight decide which running runs are dead, so
@@ -416,6 +436,7 @@ mod tests {
             jobs: Vec::new(),
             failures: Vec::new(),
             spend: SpendPanel::default(),
+            factory: Vec::new(),
         };
         let mut model = crate::cli::commands::top_tui::TopModel::new(snapshot);
         tokio::runtime::Builder::new_current_thread()
@@ -428,5 +449,6 @@ mod tests {
             "the tick replaces the first frame's list"
         );
         assert_eq!(model.snapshot.chats, ChatsPanel::Rows(Vec::new()));
+        assert_eq!(model.snapshot.factory[0].name, "shop", "and the projects");
     }
 }

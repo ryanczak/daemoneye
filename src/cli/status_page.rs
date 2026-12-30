@@ -7,8 +7,8 @@
 use ratatui::text::{Line, Span};
 
 use crate::cli::commands::{
-    ChatsPanel, PageRow, Section, Tone, header, heading, indent, needs_you, one_line, plain, shown,
-    spend, tone_line,
+    ChatsPanel, PageRow, Section, Tone, attention, factory, header, heading, indent, one_line,
+    plain, shown, spend, tone_line,
 };
 use crate::cli::palette::Palette;
 use crate::cli::status_bar::fit_slots;
@@ -32,7 +32,7 @@ pub(crate) struct StatusPage<'a> {
 }
 
 /// The page: `top`'s header row, then the sections in order — `NEEDS YOU`
-/// (`top`'s items, then status's own problems), `DAEMON`, `NOW`, `SPEND`,
+/// (`top`'s items, then status's own problems), `DAEMON`, `NOW`, `FACTORY`, `SPEND`,
 /// and under `--all` `LIFETIME`, `REDACTIONS`, `LIMITS`, `AGENTS` and
 /// `COST`. A section with nothing to show is left out.
 pub(crate) fn page(input: &StatusPage) -> Vec<PageRow> {
@@ -43,17 +43,10 @@ pub(crate) fn page(input: &StatusPage) -> Vec<PageRow> {
     }];
 
     let now_unix = input.snapshot.taken_at.timestamp().max(0) as u64;
-    let mut problems: Vec<PageRow> = needs_you(
-        &input.snapshot.alerts,
-        &input.snapshot.shells,
-        &input.snapshot.failures,
-        input.g,
-        now_unix,
-        item_w,
-    )
-    .into_iter()
-    .map(|item| shown(item, input.palette))
-    .collect();
+    let mut problems: Vec<PageRow> = attention(input.snapshot, input.g, now_unix, item_w)
+        .into_iter()
+        .map(|item| shown(item, input.palette))
+        .collect();
     problems.extend(own_problems(input, item_w));
     if !problems.is_empty() {
         rows.push(heading(Section::NeedsYou, None));
@@ -62,6 +55,12 @@ pub(crate) fn page(input: &StatusPage) -> Vec<PageRow> {
 
     section(&mut rows, "DAEMON", daemon_rows(input.report, item_w));
     section(&mut rows, "NOW", now_rows(input, item_w));
+
+    let projects = factory(&input.snapshot.factory, now_unix, item_w);
+    if !projects.is_empty() {
+        rows.push(heading(Section::Factory, None));
+        rows.extend(projects.into_iter().map(|item| shown(item, input.palette)));
+    }
 
     let spend_rows: Vec<PageRow> = spend(
         &input.snapshot.spend,

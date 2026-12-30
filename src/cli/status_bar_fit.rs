@@ -9,7 +9,8 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use super::gray;
-use super::words::{TwoFormPart, counter_parts, word};
+use super::words::{TwoFormPart, counter_parts, two_form, word};
+use crate::cli::palette::Palette;
 use crate::cli::status_bar::StatusModel;
 use crate::cli::status_glyphs::GlyphSet;
 /// The separator between segments: ` · ` at ≥ 36 columns, a single space
@@ -33,14 +34,17 @@ pub(super) const RANK_SHELLS: u16 = 11;
 pub(super) const RANK_TOOLS: u16 = 12;
 pub(super) const RANK_GHOSTS: u16 = 13;
 pub(super) const RANK_BACKGROUND: u16 = 14;
-pub(super) const RANK_GRANTS: u16 = 15;
-pub(super) const RANK_TURN: u16 = 16;
-pub(super) const RANK_COST: u16 = 17;
-pub(super) const RANK_CONTEXT: u16 = 18;
-pub(super) const RANK_ALERTS: u16 = 19;
-pub(super) const RANK_STATE: u16 = 20;
+pub(super) const RANK_FACTORIES: u16 = 15;
+pub(super) const RANK_GRANTS: u16 = 16;
+pub(super) const RANK_TURN: u16 = 17;
+pub(super) const RANK_COST: u16 = 18;
+pub(super) const RANK_CONTEXT: u16 = 19;
+/// A factory run waits for the person: as near to the end as an alert.
+pub(super) const RANK_FACTORY_NEEDS_YOU: u16 = 20;
+pub(super) const RANK_ALERTS: u16 = 21;
+pub(super) const RANK_STATE: u16 = 22;
 /// The YOLO badge (M51 07c): above `RANK_STATE`, so the fit drops it last.
-pub(super) const RANK_YOLO: u16 = 21;
+pub(super) const RANK_YOLO: u16 = 23;
 
 /// The five counters (background, tools, ghosts, shells, sandboxes — the
 /// PE's order, sandboxes after shells) as
@@ -85,6 +89,34 @@ pub(super) fn counters_slot(model: &StatusModel, g: &GlyphSet) -> Vec<TwoFormPar
         word::SANDBOX,
         word::SANDBOXES,
     ));
+    parts
+}
+
+/// The factory's unfinished runs, then those that wait for the person, in
+/// yellow. Hidden at zero, as the counters are.
+pub(super) fn factory_parts(
+    model: &StatusModel,
+    g: &GlyphSet,
+    palette: &Palette,
+) -> Vec<TwoFormPart> {
+    let crate::ipc::FactoryCounts { runs, needs_you } = model.factory;
+    let mut parts = counter_parts(
+        g.factories,
+        runs,
+        RANK_FACTORIES,
+        word::FACTORY,
+        word::FACTORIES,
+    );
+    if needs_you > 0 {
+        let words = word::plural(needs_you, word::NEEDS_YOU, word::NEED_YOU);
+        parts.push(two_form(
+            gray().fg(palette.yellow()),
+            g.awaiting_approval,
+            needs_you.to_string(),
+            Some((format!("{needs_you} {words}"), false)),
+            RANK_FACTORY_NEEDS_YOU,
+        ));
+    }
     parts
 }
 
@@ -238,4 +270,44 @@ pub(super) fn join_slots(
         }
     }
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::palette::ColorDepth;
+    use crate::cli::status_bar::status_bar_line;
+    use crate::cli::status_glyphs::{ASCII, EMOJI};
+
+    #[test]
+    fn the_bar_counts_the_factorys_runs() {
+        let palette = Palette::for_depth(ColorDepth::Truecolor);
+        let mut model = StatusModel::default();
+        let now = std::time::Instant::now();
+        let line = |model: &StatusModel, width| status_bar_line(model, now, &palette, width);
+        let text = |model: &StatusModel, width| line(model, width).to_string();
+        for (runs, needs_you, shown) in [
+            (1, 0, "🏭 1 factory"),
+            (3, 1, "🏭 3 factories ✋ 1 needs you"),
+            (2, 2, "🏭 2 factories ✋ 2 need you"),
+        ] {
+            assert!(!text(&model, 200).contains(shown));
+            model.factory = crate::ipc::FactoryCounts { runs, needs_you };
+            assert!(text(&model, 200).contains(shown), "{}", text(&model, 200));
+        }
+        let yellow = line(&model, 200)
+            .spans
+            .into_iter()
+            .find(|s| s.content.contains("need you"));
+        assert_eq!(yellow.expect("a span").style.fg, Some(palette.yellow()));
+
+        // Of a narrow bar, what waits for the person goes after the counts.
+        let narrow = text(&model, 12);
+        assert!(narrow.contains("✋2") && !narrow.contains("🏭"), "{narrow}");
+        model.glyphs = &ASCII;
+        assert!(text(&model, 200).contains("2 factories ? 2 need you"));
+        model.factory = crate::ipc::FactoryCounts::default();
+        assert!(!text(&model, 200).contains("factor"));
+        assert_ne!(EMOJI.factories, ASCII.factories);
+    }
 }

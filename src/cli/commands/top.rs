@@ -191,6 +191,8 @@ pub struct TopSnapshot {
     /// The Spend panel (M52 09b3): today's cost by local hour and by kind.
     /// Drawn by phase 09c.
     pub spend: SpendPanel,
+    /// The factory's projects, each with its run (M54 10d1).
+    pub factory: Vec<crate::ipc::FactoryProject>,
 }
 
 /// The Chats panel: one row per live chat session, or the mark that the
@@ -687,6 +689,10 @@ use super::{ipc_client, scorecard};
 /// `top_jobs`, so `super::…` reaches the panels and `short_owner`.
 #[path = "top_screen.rs"]
 pub(crate) mod screen;
+
+/// The factory's projects (M54 10d1).
+#[path = "top_factory.rs"]
+pub(crate) mod factory;
 
 /// The page the screen assembles into (M52 09c2): header, headings, tone
 /// colour and folding to the height, and the `--once` text.

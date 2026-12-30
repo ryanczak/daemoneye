@@ -137,6 +137,8 @@ pub struct RunSandboxes {
     slots: Mutex<Slots>,
     /// The runs a person stopped, until they are driven again.
     stopping: Mutex<BTreeSet<String>>,
+    /// The runs whose step waits for a place.
+    waiting: Mutex<BTreeSet<String>>,
     changed: tokio::sync::Notify,
 }
 
@@ -351,7 +353,7 @@ impl RunSandboxes {
         own_profile: Option<&str>,
         take: &Take<'_>,
     ) -> Result<(Arc<Config>, String), NoSandbox> {
-        let mut told = false;
+        let mut waits = None;
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -369,9 +371,9 @@ impl RunSandboxes {
             if self.one_gives_way(run).await {
                 continue;
             }
-            if !told {
+            if waits.is_none() {
                 log::info!("run {run} waits for a sandbox");
-                told = true;
+                waits = Some(Waits::new(&self.waiting, run));
             }
             let _ = tokio::time::timeout(LOOK_AGAIN, changed).await;
         }
@@ -534,6 +536,11 @@ impl RunSandboxes {
         }
     }
 
+    /// Whether the run's step waits for a sandbox.
+    pub fn waits(&self, run: &str) -> bool {
+        self.waiting.lock().unwrap_or_log().contains(run)
+    }
+
     /// Whether a person has stopped the run: it then waits no more.
     pub fn stopping(&self, run: &str, yes: bool) {
         let mut stopping = self.stopping.lock().unwrap_or_log();
@@ -544,6 +551,25 @@ impl RunSandboxes {
         }
         drop(stopping);
         self.changed.notify_waiters();
+    }
+}
+
+/// Says that a run waits, for as long as it lives.
+struct Waits<'a> {
+    waiting: &'a Mutex<BTreeSet<String>>,
+    run: &'a str,
+}
+
+impl<'a> Waits<'a> {
+    fn new(waiting: &'a Mutex<BTreeSet<String>>, run: &'a str) -> Self {
+        waiting.lock().unwrap_or_log().insert(run.to_string());
+        Waits { waiting, run }
+    }
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        self.waiting.lock().unwrap_or_log().remove(self.run);
     }
 }
 

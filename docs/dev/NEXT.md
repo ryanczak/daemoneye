@@ -33,7 +33,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none; next to draft is M54 phase 10d, visibility.
+**Active phase:** M54 phase 10d1 the factory in `top`
+([`phase-10d1-factory-in-top.md`](milestones/M54-factory/phase-10d1-factory-in-top.md)), in progress, written by the architect.
 M54 phase 10c the chat's factory tools
 ([`phase-10c-factory-tools.md`](milestones/M54-factory/phase-10c-factory-tools.md))
 done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).

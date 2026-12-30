@@ -20,6 +20,8 @@ use super::ipc_client::{connect, recv, send_request};
 pub(crate) enum PresencePush {
     Text(String),
     Alerts(Vec<crate::ipc::AlertBadge>),
+    /// The factory's counts (M54 10d1).
+    Factory(crate::ipc::FactoryCounts),
     /// The session's live counters (M37 02b): the bar's background, ghost and
     /// shell slots, plus the sandbox-shell slot (05c), and the list of the
     /// session's running `wait: false` commands (M52 03d1).
@@ -102,6 +104,10 @@ pub(crate) fn apply_in_turn(
         }
         PresencePush::Alerts(alerts) => {
             sb.set_alerts(alerts, std::time::Instant::now());
+            None
+        }
+        PresencePush::Factory(counts) => {
+            sb.factory = counts;
             None
         }
         held @ (PresencePush::Text(_) | PresencePush::Wake(_) | PresencePush::Approvals(_)) => {
@@ -243,6 +249,9 @@ impl HeldPresence {
                         }
                         Ok(Response::AlertState { alerts }) => {
                             let _ = push_tx.send(PresencePush::Alerts(alerts));
+                        }
+                        Ok(Response::FactoryCounts(counts)) => {
+                            let _ = push_tx.send(PresencePush::Factory(counts));
                         }
                         Ok(Response::SessionCounters {
                             background,
@@ -656,6 +665,19 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn parked_presence_forwards_the_factorys_counts() {
+        let frame = "{\"FactoryCounts\":{\"runs\":2,\"needs_you\":1}}\n".to_string();
+        let mut parked = park_with_daemon_held(vec![frame]).await;
+        let wait = std::time::Duration::from_secs(5);
+        let push = tokio::time::timeout(wait, parked.pushes().recv()).await;
+        let counts = crate::ipc::FactoryCounts {
+            runs: 2,
+            needs_you: 1,
+        };
+        assert_eq!(push.expect("in time"), Some(PresencePush::Factory(counts)));
+    }
+
     /// An `AlertState` frame the fake daemon pushes arrives on the channel as
     /// `PresencePush::Alerts`, not as text — the slot the bar diffs.
     #[tokio::test]
@@ -879,7 +901,13 @@ mod tests {
         })
         .unwrap();
         tx.send(text.clone()).unwrap();
+        let counts = crate::ipc::FactoryCounts {
+            runs: 2,
+            needs_you: 1,
+        };
+        tx.send(PresencePush::Factory(counts)).unwrap();
         queue.drain_in_turn(&mut sb);
+        assert_eq!(sb.factory, counts, "a turn takes the factory's counts");
         assert!(
             sb.running.is_empty(),
             "the drained counters emptied the lines"

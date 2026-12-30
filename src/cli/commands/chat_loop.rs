@@ -671,6 +671,7 @@ async fn read_input_line_inner_ratatui(
                     super::chat_presence::PresencePush::Alerts(alerts) => {
                         sb.set_alerts(alerts, std::time::Instant::now());
                     }
+                    super::chat_presence::PresencePush::Factory(counts) => sb.factory = counts,
                     super::chat_presence::PresencePush::Counters {
                         background,
                         ghosts,

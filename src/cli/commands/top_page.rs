@@ -8,7 +8,7 @@ use std::time::Instant;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::screen::{ScreenItem, Section, Tone};
+use super::screen::{ScreenItem, Section, Target, Tone};
 use crate::cli::palette::Palette;
 use crate::cli::status_bar::fit_slots;
 use crate::cli::status_bar::words::TwoFormPart;
@@ -130,6 +130,7 @@ fn section_label(section: Section) -> &'static str {
     match section {
         Section::NeedsYou => "NEEDS YOU",
         Section::Chats => "CHATS",
+        Section::Factory => "FACTORY",
         Section::Working => "WORKING",
         Section::Jobs => "JOBS",
         Section::Spend => "SPEND",
@@ -165,6 +166,24 @@ pub(crate) fn tone_line(line: Line<'static>, tone: Tone, palette: &Palette) -> L
     line.patch_style(Style::default().fg(fg))
 }
 
+/// What needs the person, the same for `status`: the firing alerts, the factory
+/// projects with a question, then the shells and the failures.
+pub(crate) fn attention(
+    snapshot: &super::TopSnapshot,
+    g: &GlyphSet,
+    now_unix: u64,
+    width: u16,
+) -> Vec<ScreenItem> {
+    let (alerts, shells) = (&snapshot.alerts, &snapshot.shells);
+    let mut items =
+        super::screen::needs_you(alerts, shells, &snapshot.failures, g, now_unix, width);
+    let first = |item: &ScreenItem| matches!(item.target, None | Some(Target::Alert(_)));
+    let at = items.iter().take_while(|item| first(item)).count();
+    let parked = super::factory::factory_needs_you(&snapshot.factory, g, now_unix, width);
+    items.splice(at..at, parked);
+    items
+}
+
 /// The page: the header, then every shown section in order — heading first,
 /// then its items. With `height: Some(h)` at most `h` rows are kept: every
 /// shown section first earns its heading and one item, then a section with
@@ -192,20 +211,17 @@ pub fn page(
     // Items are indented two columns, so they are built two narrower.
     let item_w = width.saturating_sub(2);
     let mut sections: Vec<(Section, Vec<ScreenItem>)> = Vec::new();
-    let needs_you = super::screen::needs_you(
-        &snapshot.alerts,
-        &snapshot.shells,
-        &snapshot.failures,
-        g,
-        now_unix,
-        item_w,
-    );
+    let needs_you = attention(snapshot, g, now_unix, item_w);
     if !needs_you.is_empty() {
         sections.push((Section::NeedsYou, needs_you));
     }
     let chats = super::screen::chats(&snapshot.chats, g, palette, now, now_unix, item_w);
     if !chats.is_empty() {
         sections.push((Section::Chats, chats));
+    }
+    let factory = super::factory::factory(&snapshot.factory, now_unix, item_w);
+    if !factory.is_empty() {
+        sections.push((Section::Factory, factory));
     }
     let working = super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, item_w);
     if !working.is_empty() {
@@ -346,15 +362,9 @@ pub fn section_page(
     let now_unix = snapshot.taken_at.timestamp().max(0) as u64;
     let item_w = width.saturating_sub(2);
     let items: Vec<ScreenItem> = match section {
-        Section::NeedsYou => super::screen::needs_you(
-            &snapshot.alerts,
-            &snapshot.shells,
-            &snapshot.failures,
-            g,
-            now_unix,
-            item_w,
-        ),
+        Section::NeedsYou => attention(snapshot, g, now_unix, item_w),
         Section::Chats => super::screen::chats(&snapshot.chats, g, palette, now, now_unix, item_w),
+        Section::Factory => super::factory::factory(&snapshot.factory, now_unix, item_w),
         Section::Working => {
             super::screen::working(&snapshot.runs, &snapshot.shells, now_unix, item_w)
         }

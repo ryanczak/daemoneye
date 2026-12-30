@@ -540,6 +540,7 @@ impl Response {
             Response::ToolOutput { .. } => "ToolOutput",
             Response::ToolFinished { .. } => "ToolFinished",
             Response::AlertState { .. } => "AlertState",
+            Response::FactoryCounts(_) => "FactoryCounts",
             Response::UsageUpdate { .. } => "UsageUpdate",
             Response::KeepAlive => "KeepAlive",
             Response::ModelChanged { .. } => "ModelChanged",

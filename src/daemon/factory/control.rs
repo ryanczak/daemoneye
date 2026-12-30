@@ -185,6 +185,7 @@ fn summary(
         step: open_step.map(|s| step_word(s.kind).to_string()),
         since: since.map(|at| at.timestamp()),
         retry_at,
+        waits_for: factory.waits(run.as_str()).then(|| "a sandbox".to_string()),
     }
 }
 

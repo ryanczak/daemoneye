@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod control;
+mod counts;
 pub mod executor_box;
 pub mod notices;
 pub mod pool;
@@ -63,6 +64,7 @@ pub struct FactoryRuns {
     /// Set by [`FactoryRuns::stop_all`]: the daemon is shutting down, so no
     /// run starts or resumes in this process again.
     shutting_down: AtomicBool,
+    seen: counts::Seen,
 }
 
 impl Default for FactoryRuns {
@@ -92,6 +94,7 @@ impl FactoryRuns {
             live: Mutex::new(BTreeMap::new()),
             starting: Mutex::new(()),
             shutting_down: AtomicBool::new(false),
+            seen: counts::Seen::default(),
         }
     }
 
@@ -131,6 +134,11 @@ impl FactoryRuns {
     /// Whether a run id is live.
     pub fn is_live(&self, run: &str) -> bool {
         self.live.lock().unwrap_or_log().contains_key(run)
+    }
+
+    /// Whether a live run's step waits for a sandbox. See [`StepRunner::waits`].
+    pub fn waits(&self, run: &str) -> bool {
+        self.is_live(run) && self.runner.waits(run)
     }
 
     /// How many runs are live.

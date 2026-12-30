@@ -29,8 +29,8 @@ pub struct FactoryRunSummary {
     /// The project's name, empty when the repository has none (M54 10a).
     #[serde(default)]
     pub project: String,
-    /// The step at work: `draft`, `dispatch`, `gates`, `review`, `escalate`
-    /// or `takeover`.
+    /// The step at work: `scope`, `draft`, `dispatch`, `gates`, `review`,
+    /// `escalate` or `takeover`.
     #[serde(default)]
     pub step: Option<String>,
     /// When that step, or the open park, began. Unix seconds.
@@ -39,6 +39,9 @@ pub struct FactoryRunSummary {
     /// When the open park ends by itself, if it does. Unix seconds.
     #[serde(default)]
     pub retry_at: Option<i64>,
+    /// What the step at work waits for, if it does: `a sandbox` (M54 10d1).
+    #[serde(default)]
+    pub waits_for: Option<String>,
 }
 
 /// Whether one factory role's model answers (M54 09).
@@ -50,6 +53,15 @@ pub struct FactoryKeyProbe {
     pub model: String,
     /// What is wrong, masked. `None` when the model answered.
     pub error: Option<String>,
+}
+
+/// What the chat's status bar shows of the factory (M54 10d1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactoryCounts {
+    /// The runs that have not ended.
+    pub runs: u32,
+    /// Those that only the person's answer moves on.
+    pub needs_you: u32,
 }
 
 /// One factory project (M54 10a).

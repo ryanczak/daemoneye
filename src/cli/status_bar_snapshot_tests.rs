@@ -69,7 +69,7 @@ fn fixture() -> (StatusModel, Instant) {
         sandboxes: 0,
         session_name: Some("incident-42".to_string()),
         session_dirty: false,
-        glyphs: &EMOJI,
+        ..StatusModel::default()
     };
     (m, now)
 }

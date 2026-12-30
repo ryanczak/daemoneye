@@ -402,6 +402,10 @@ impl StepRunner for RoleRunner {
         self.probe_roles(repo).await
     }
 
+    fn waits(&self, run: &str) -> bool {
+        self.checks.waits(run)
+    }
+
     fn stopping(&self, run: &str, yes: bool) {
         self.checks.stopping(run, yes);
     }

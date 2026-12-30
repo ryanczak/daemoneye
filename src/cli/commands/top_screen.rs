@@ -24,7 +24,7 @@ use crate::ipc::ShellInfo;
 
 /// The ranks a section line drops through, lowest first. The lead — a row's
 /// name or id — sits at the highest rank, so it is the last part to go.
-mod rank {
+pub(super) mod rank {
     pub const SUMMARY: u16 = 1;
     pub const NEXT: u16 = 3;
     pub const SUBJECT: u16 = 4;
@@ -46,7 +46,7 @@ pub(crate) fn one_line(s: &str) -> String {
 /// A row's lead (its name or id) as one line, clipped so it fits beside a
 /// glyph at `width`: the lead is cut, never dropped, so a row is never
 /// blank.
-fn lead(s: &str, width: u16) -> String {
+pub(super) fn lead(s: &str, width: u16) -> String {
     clip_to_width(&one_line(s), (width as usize).saturating_sub(4).max(1))
 }
 
@@ -97,6 +97,7 @@ pub enum Tone {
 pub enum Section {
     NeedsYou,
     Chats,
+    Factory,
     Working,
     Jobs,
     Spend,
@@ -116,6 +117,8 @@ pub enum Target {
     Job(String),
     /// The chat session, by session id.
     Chat(String),
+    /// The factory project, by name.
+    Factory(String),
     /// The section view: every item of one section, unfolded.
     Section(Section),
 }
@@ -641,7 +644,7 @@ pub fn recent(activity: &[ActivityRow], width: u16) -> Vec<ScreenItem> {
 }
 
 /// Fit the slots into one `ScreenItem`, carrying its tone.
-fn item(
+pub(super) fn item(
     section: Section,
     slots: Vec<Vec<TwoFormPart>>,
     width: u16,

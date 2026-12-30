@@ -122,6 +122,8 @@ pub struct StatusModel {
     pub shells: u32,
     /// Live sandbox shells this session or the user owns. Zero until 05c.
     pub sandboxes: u32,
+    /// The factory's unfinished runs, and those that wait for the person.
+    pub factory: crate::ipc::FactoryCounts,
     /// The saved session's name; `None` when unnamed.
     pub session_name: Option<String>,
     /// Whether the saved session has changes since its last save.
@@ -157,6 +159,7 @@ impl Default for StatusModel {
             tools_total: 0,
             shells: 0,
             sandboxes: 0,
+            factory: crate::ipc::FactoryCounts::default(),
             session_name: None,
             session_dirty: false,
             glyphs: &EMOJI,
@@ -332,6 +335,7 @@ pub fn status_bar_line(
         cost_parts(model, now, g),
         turn_parts(model, g),
         counters_slot(model, g),
+        factory_parts(model, g, palette),
         model_parts(model, g),
         session_parts(model, g),
     ];
@@ -733,7 +737,7 @@ pub(crate) mod words;
 use fit::{
     NARROW_BELOW, NARROW_SEP, RANK_ALERT_AGE, RANK_ALERT_NAME, RANK_ALERTS, RANK_BURN,
     RANK_CONTEXT, RANK_COST, RANK_GROWTH, RANK_MODEL, RANK_SESSION, RANK_STATE, WIDE_SEP,
-    counters_slot, drop_loop, join_slots,
+    counters_slot, drop_loop, factory_parts, join_slots,
 };
 use words::{TwoFormPart as Part, turn_parts, two_form as part_two_form, word};
 use words::{age_str, clip_to_width, compact_tokens, elapsed_str};

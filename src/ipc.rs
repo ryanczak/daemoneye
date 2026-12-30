@@ -454,6 +454,9 @@ pub enum Response {
     /// to `Request::AlertList`, M37 phase 01). Also pushed over the presence
     /// connection whenever the active-alert record changes.
     AlertState { alerts: Vec<AlertBadge> },
+    /// The factory's counts, pushed over the presence connection at attach
+    /// and whenever they change (M54 10d1).
+    FactoryCounts(FactoryCounts),
     /// The session's live counters (M37 phase 02b), pushed over the presence
     /// connection whenever they change and once at attach. `background` is
     /// the session's running `wait: false` commands, `ghosts` the daemon-wide

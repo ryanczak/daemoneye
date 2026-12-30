@@ -54,7 +54,7 @@ fn full_model() -> StatusModel {
         sandboxes: 0,
         session_name: Some("incident-42".to_string()),
         session_dirty: false,
-        glyphs: &EMOJI,
+        ..StatusModel::default()
     };
     m.alerts = vec![AlertBadge {
         fingerprint: "fp-disk".to_string(),

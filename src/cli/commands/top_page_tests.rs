@@ -86,6 +86,7 @@ fn full_snapshot() -> TopSnapshot {
         }],
         failures: Vec::new(),
         spend: SpendPanel::default(),
+        factory: Vec::new(),
     }
 }
 

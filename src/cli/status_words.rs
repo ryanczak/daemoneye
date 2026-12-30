@@ -34,6 +34,11 @@ pub(super) mod word {
     pub const BACKGROUND: &str = "bg";
     pub const GHOST: &str = "ghost";
     pub const GHOSTS: &str = "ghosts";
+    pub const FACTORY: &str = "factory";
+    pub const FACTORIES: &str = "factories";
+    /// One factory, then several.
+    pub const NEEDS_YOU: &str = "needs you";
+    pub const NEED_YOU: &str = "need you";
     pub const TOOL: &str = "tool";
     pub const TOOLS: &str = "tools";
     pub const SHELL: &str = "shell";

@@ -1,6 +1,6 @@
 //! The one overview of the factory's projects (M54 10a), the same in
-//! `daemoneye factory status` and `/factory`. Pure: the daemon's answer in,
-//! text out.
+//! `daemoneye factory status`, `/factory` and `top` (`top_factory.rs`, 10d1).
+//! Pure: the daemon's answer in, text out.
 
 use super::factory_run::{Front, answer_hint, safe};
 use crate::ipc::{FactoryProject, FactoryRunSummary};
@@ -12,25 +12,26 @@ mod tests;
 
 /// What a project needs, in the order shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Group {
+pub(crate) enum Group {
     NeedsYou,
     Working,
     Waiting,
     Idle,
 }
 
-const GROUPS: [(Group, &str); 4] = [
+pub(crate) const GROUPS: [(Group, &str); 4] = [
     (Group::NeedsYou, "NEEDS YOU"),
     (Group::Working, "WORKING"),
     (Group::Waiting, "WAITING"),
     (Group::Idle, "IDLE"),
 ];
 
-fn group(project: &FactoryProject) -> Group {
+pub(crate) fn group(project: &FactoryProject) -> Group {
     let Some(run) = &project.run else {
         return Group::Idle;
     };
     match run.state_word.as_str() {
+        "running" if run.waits_for.is_some() => Group::Waiting,
         "running" => Group::Working,
         "parked" if run.retry_at.is_none() => Group::NeedsYou,
         "parked" | "queued" => Group::Waiting,
@@ -76,42 +77,81 @@ pub(crate) fn render_overview(projects: &[FactoryProject], now: i64, front: Fron
 
 /// What follows a project's name.
 fn line(project: &FactoryProject, group: Group, now: i64) -> String {
-    let gone = match project.present {
-        true => String::new(),
-        false => format!("the repository is gone: {}  ", safe(&project.repo)),
-    };
+    let words = words(project, group, now);
+    let all = [
+        &words.gone,
+        &words.milestone,
+        &words.phase,
+        &words.state,
+        &words.cost,
+    ];
+    let said: Vec<&str> = all.into_iter().flatten().map(String::as_str).collect();
+    said.join("  ")
+}
+
+/// How a project stands, each part masked and escaped.
+pub(crate) struct Words {
+    /// Said when the repository is not there.
+    pub gone: Option<String>,
+    pub milestone: Option<String>,
+    pub phase: Option<String>,
+    /// The step or the gate with its time, or what is waited for.
+    pub state: Option<String>,
+    pub cost: Option<String>,
+}
+
+pub(crate) fn words(project: &FactoryProject, group: Group, now: i64) -> Words {
+    let gone =
+        (!project.present).then(|| format!("the repository is gone: {}", safe(&project.repo)));
     let Some(run) = &project.run else {
-        return format!("{gone}no run yet");
+        return Words {
+            gone,
+            milestone: None,
+            phase: None,
+            state: Some("no run yet".to_string()),
+            cost: None,
+        };
     };
-    let cost = format!("${:.2}", run.total_cost_usd);
-    let place = place(run);
+    let cost = Some(format!("${:.2}", run.total_cost_usd));
+    if group == Group::Idle {
+        let last = format!("last run: {}, {}, ", milestone(run), run.state_word);
+        return Words {
+            gone,
+            milestone: None,
+            phase: None,
+            state: Some(last + cost.as_deref().unwrap_or_default()),
+            cost: None,
+        };
+    }
     let since = run.since.map(|at| age(now - at));
     let gate = run.park_gate.as_deref().unwrap_or("park").replace('_', " ");
     let state = match group {
-        Group::NeedsYou => format!("{gate} {}", since.unwrap_or_default()),
+        Group::NeedsYou | Group::Idle => format!("{gate} {}", since.unwrap_or_default()),
         Group::Working => match (&run.step, since) {
             (Some(step), Some(since)) => format!("{step} {since}"),
             _ => "between steps".to_string(),
         },
-        Group::Waiting => match run.retry_at {
-            Some(at) if at > now => format!("{gate}, tries again in {}", age(at - now)),
-            Some(_) => format!("{gate}, tries again now"),
-            None => "waits for a free slot".to_string(),
+        Group::Waiting => match (&run.waits_for, run.retry_at) {
+            (Some(what), _) => {
+                let step = run.step.as_deref().unwrap_or("a step");
+                format!("{step} waits for {}", safe(what))
+            }
+            (None, Some(at)) if at > now => format!("{gate}, tries again in {}", age(at - now)),
+            (None, Some(_)) => format!("{gate}, tries again now"),
+            (None, None) => "waits for a free slot".to_string(),
         },
-        Group::Idle => {
-            let milestone = milestone(run);
-            return format!("{gone}last run: {milestone}, {}, {cost}", run.state_word);
-        }
     };
-    format!("{gone}{place}  {}  {cost}", state.trim_end())
-}
-
-fn place(run: &FactoryRunSummary) -> String {
     let phase = match &run.phase_id {
         Some(id) => format!("phase {} ({})", run.phase, safe(id)),
         None => format!("phase {}", run.phase),
     };
-    format!("{}  {phase}", milestone(run))
+    Words {
+        gone,
+        milestone: Some(milestone(run)),
+        phase: Some(phase),
+        state: Some(state.trim_end().to_string()),
+        cost,
+    }
 }
 
 /// The milestone's directory: the path to it is the same for each.

@@ -52,6 +52,11 @@ fn each_project_is_under_what_it_needs() {
         parked("limits", "quota", Some(NOW + 300)),
         working,
         parked("app", "contract_doc", None),
+        project("boxed", "running", |run| {
+            run.step = Some("gates".into());
+            run.since = Some(NOW - 60);
+            run.waits_for = Some("a sandbox".into());
+        }),
     ];
     let text = render_overview(&all, NOW, Front::Cli);
     let expected = "\
@@ -65,6 +70,7 @@ WAITING
   later  M2-chat  phase 3  waits for a free slot  $1.50
   limits  M2-chat  phase 3  quota, tries again in 5m  $1.50
     what \\x1b[31mhappened
+  boxed  M2-chat  phase 3  gates waits for a sandbox  $1.50
 IDLE
   bare  no run yet
   old  the repository is gone: /src/old  last run: M2-chat, finished, $1.50

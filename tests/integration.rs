@@ -2005,6 +2005,19 @@ async fn attach_sends_session_counters_after_ok() {
         "no running background commands: {running:?}"
     );
 
+    // Then the factory's counts, zeros too: a chat that attaches again may
+    // still show older ones.
+    line.clear();
+    tokio::time::timeout(std::time::Duration::from_secs(5), rx.read_line(&mut line))
+        .await
+        .expect("the FactoryCounts frame within 5 s")
+        .expect("the handler is writing");
+    let third: Response = serde_json::from_str(line.trim()).expect("the frame parses");
+    assert!(
+        matches!(third, Response::FactoryCounts(counts) if counts == Default::default()),
+        "{third:?}"
+    );
+
     client_w.shutdown().await.unwrap();
     task.await.unwrap().unwrap();
 
