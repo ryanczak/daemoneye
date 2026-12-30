@@ -1,7 +1,7 @@
 # Phase 11: Docs
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10d3
 **Estimated diff:** ~250 lines, nearly all text
 **Tags:** kind=docs, size=s
@@ -86,3 +86,16 @@ Added at the review of 2026-12-30; each fails on `9c267b30`:
 ### Update — 2026-12-30 (the PE decided; ready for its second review)
 
 - **Decided:** the PE chose the code change, [phase 11b](phase-11b-architect-sandbox.md), and approved the correction of the two sentences of § 2.9. The texts that bug-11-1 asked for now say what holds after 11b.
+
+### Review verdict — 2026-12-30 (second review)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-11-1 to 5, fixed by the architect in `a0276af8`, and bug-11-1 by the code of phase 11b, `de324f7f`)
+- **Executor:** Claude Code (direct); there was no executor run to inspect, and so no telemetry record
+- **Verified at review:** the four gates at `de324f7f`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5748 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **The bugs' definitions of done are met,** each command run again. Read against the code: `role_runner.rs` gives every role step's commands to a sandbox when it is on; `record_cost` in `dispatch.rs` gives $0 without a model entry; `state.rs` sends a first gate failure back to the executor and the rest to the architect; the daily cap parks as `quota`, a sandbox that does not start as `infra`.
+- **`docs/architecture.md`:** § 2.9 is the proposal's text to the character, but for the two sentences whose correction the PE approved on 2026-12-30. Nothing else in the file changed since `9c267b30`.
+- **Not part of this verdict:** what phase 11b added to `docs/security.md` about the build caches is not true (bug-11b-3), and is fixed there. Until bug-11b-1 is fixed, "a takeover's changes come back" is not true of a cloud sandbox; there the code gives way, not the text.
+- **Scope deviations:** none.
+- **Notes, none blocking:** the README and § 2.9 name the chat's agent alone as able to run `daemoneye factory answer` unasked. With the sandbox off a role's command can too, as `docs/security.md` says; the README links there.
+- **Calibration:** none
