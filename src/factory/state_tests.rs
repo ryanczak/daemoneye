@@ -1817,3 +1817,18 @@ fn an_approvals_note_waits_for_the_architects_work() {
     records.push(ended("p01-escalate-3", OutcomeResult::Refined));
     assert!(said(&records).0.is_empty());
 }
+
+#[test]
+fn a_note_names_no_earlier_phase_before_the_draft() {
+    let mut records = vec![
+        run_started(),
+        intent("p01-draft-1", 1, StepKind::Draft),
+        drafted("p01-draft-1", "01a"),
+        intent("p02-draft-1", 2, StepKind::Draft),
+        ended("p02-draft-1", parked_on(ParkGate::Blocker)),
+    ];
+    let yes = AnswerKind::Approve;
+    park_and_answer(&mut records, &limits(), ParkGate::Blocker, yes, Some("go"));
+    let notes = fold(&records).expect("folds").approval_notes;
+    assert_eq!(notes, ["In phase 2, asked about a blocker: go"]);
+}

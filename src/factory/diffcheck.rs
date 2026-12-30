@@ -51,8 +51,8 @@ pub fn check(step: StepKind, paths: &[String], config: &RepoConfig) -> Option<(P
     None
 }
 
-/// [`check`] for work that is to stay. A new project's first manifest is no
-/// question for a person when it names no dependency: `brings_none` tells.
+/// [`check`] for work that is to stay. A new manifest is no question for a
+/// person when it names no dependency: `brings_none` tells.
 pub fn check_work(
     step: StepKind,
     paths: &[String],
@@ -89,7 +89,19 @@ pub fn names_no_dependency(name: &str, text: &str) -> bool {
                 .iter()
                 .any(|key| manifest.contains_key(*key))
                 && !has_dependencies(&manifest)
+                && !manifest.values().any(leads_outside)
         }
+        _ => false,
+    }
+}
+
+/// Whether a value has a path that leads out of where the manifest is, as a
+/// workspace's member or a library's source can.
+fn leads_outside(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::String(text) => text.starts_with('/') || text.split('/').any(|p| p == ".."),
+        toml::Value::Array(values) => values.iter().any(leads_outside),
+        toml::Value::Table(table) => table.values().any(leads_outside),
         _ => false,
     }
 }

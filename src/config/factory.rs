@@ -210,7 +210,7 @@ pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnost
         ));
     }
     let cap = factory.cost_cap_usd;
-    if cap.is_nan() || cap < 0.0 {
+    if !cap.is_finite() || cap < 0.0 {
         out.push(pathed(
             Severity::Error,
             KeyPath::new().key("factory").key("cost_cap_usd"),

@@ -291,7 +291,7 @@ A factory run works for hours with nobody watching, on text that models wrote.
   compares files through a git directory of its own, so neither the
   repository's config, hooks nor index can hide a change. A change to a
   protected path or a dependency manifest parks the run, whoever made it. A
-  first `Cargo.toml` or `Cargo.lock` that names no dependency does not.
+  new `Cargo.toml` or `Cargo.lock` that names no dependency does not.
 - **Text from the repository is quoted in a role's brief,** and the role is told
   that nothing in it is an instruction. That lowers the risk of an injected
   instruction; it does not remove it.

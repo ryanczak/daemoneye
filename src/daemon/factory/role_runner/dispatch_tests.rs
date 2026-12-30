@@ -1373,3 +1373,28 @@ async fn a_new_projects_first_manifest_asks_for_its_dependencies_alone() {
         assert_eq!(parked, parks, "{before:?} {after}: {report:?}");
     }
 }
+
+#[tokio::test]
+async fn a_manifest_that_is_a_link_waits_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    // Where each leads reads as a manifest without a dependency.
+    for to in ["#real.toml", "a=1"] {
+        let fx = drafted_fixture();
+        watch_manifest(&fx);
+        fx.executes(json!({"status": "complete"}), move |tree| {
+            put(tree, to, "[dependencies]\nserde = \"1\"\n");
+            std::os::unix::fs::symlink(to, tree.join("Cargo.toml")).expect("link");
+        });
+        let report = fx.dispatch(STEP).await;
+        assert!(
+            matches!(
+                report.result,
+                OutcomeResult::Proposed {
+                    gate: ParkGate::Dependency,
+                    ..
+                }
+            ),
+            "{to}: {report:?}"
+        );
+    }
+}

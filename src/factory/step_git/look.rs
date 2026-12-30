@@ -55,10 +55,20 @@ impl StepTree<'_> {
         let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) else {
             return false;
         };
-        let blob = format!("HEAD:{path}");
-        matches!(self.holds(start, path), Ok(false))
+        if !matches!(self.holds(start, path), Ok(false)) {
+            return false;
+        }
+        // Of a link, git has only where it leads: cargo reads what is there.
+        let Ok(entry) = self.shared(&["ls-tree", "HEAD", "--", path]) else {
+            return false;
+        };
+        let about = entry.split_once('\t').map_or("", |(about, _)| about);
+        let [mode, "blob", id] = about.split(' ').collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        mode.starts_with("100")
             && self
-                .shared(&["cat-file", "blob", &blob])
+                .shared(&["cat-file", "blob", id])
                 .is_ok_and(|text| names_no_dependency(name, &text))
     }
 

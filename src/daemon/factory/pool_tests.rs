@@ -199,6 +199,10 @@ async fn a_step_waits_for_memory() {
             .take_place(&current, &profiles, &fx.wanted("r1", 0))
     };
     assert_eq!(place(), Ok(None));
+    // With every place taken as well, freed memory alone would not help.
+    let mut one = (*current).clone();
+    one.factory.sandboxes.local = 0;
+    assert_eq!(fx.checks.what_is_short(&one, &profiles), "a sandbox");
     // Freed without a word to the factory.
     forget_record(&fx.checks.state, "de-chat-a");
     fx.take("r1", 0).await.expect("there is room");

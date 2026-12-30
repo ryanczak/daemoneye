@@ -142,6 +142,14 @@ fn a_manifest_names_no_dependency_only_when_that_is_sure() {
             "[patch.crates-io]\nx = { path = \"x\" }\n",
             false,
         ),
+        (
+            "Cargo.toml",
+            "[replace]\n\"x:1.0.0\" = { path = \"x\" }\n",
+            false,
+        ),
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n", true),
+        ("Cargo.toml", "[workspace]\nmembers = [\"../a\"]\n", false),
+        ("Cargo.toml", "[lib]\npath = \"/x/lib.rs\"\n", false),
         ("Cargo.toml", "[dependencies\n", false),
         (
             "Cargo.lock",

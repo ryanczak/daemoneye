@@ -292,12 +292,15 @@ async fn a_takeover_that_does_not_finish_keeps_its_work() {
 #[tokio::test]
 async fn a_takeover_that_changes_a_manifest_waits_for_a_person() {
     let (_guard, _home) = crate::test_home();
-    let done = take_over(json!({"outcome": "done", "summary": "With a crate."}));
-    for (last, finished) in [
-        (vec![done], true),
-        (vec![AiEvent::Error("dead".into())], false),
+    let done = || take_over(json!({"outcome": "done", "summary": "With a crate."}));
+    let linked = "printf '[dependencies]\\nserde = \"1\"\\n' > '#r'; ln -s '#r' Cargo.toml";
+    let plain = "printf '[dependencies]\\nserde = \"1\"\\n' > Cargo.toml";
+    for (adds, last, finished) in [
+        (plain, vec![done()], true),
+        (linked, vec![done()], true),
+        (plain, vec![AiEvent::Error("dead".into())], false),
     ] {
-        let adds = command("printf '[dependencies]\\nserde = \"1\"\\n' > Cargo.toml");
+        let adds = command(adds);
         let fx = failed_fixture(vec![vec![adds], last]).await;
         watch_manifest(&fx);
         let start = fx.head();
