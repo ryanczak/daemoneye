@@ -209,7 +209,7 @@
 | 10d2 | a project's page ([phase-10d2-project-page.md](phase-10d2-project-page.md)): phases, history and cost, a park's evidence and what each answer does, in `top` and `factory show` | done |
 | 10d3 | answering in `top` ([phase-10d3-answer-in-top.md](phase-10d3-answer-in-top.md)): approve, reject or stop from the project's page, with a note | done |
 | 11 | docs ([phase-11-docs.md](phase-11-docs.md)): README, CLAUDE.md, `docs/security.md`, `docs/architecture.md` ([proposal](architecture-proposal.md)), the base prompt | done |
-| 11b | the architect's commands in a sandbox ([phase-11b-architect-sandbox.md](phase-11b-architect-sandbox.md)): with the sandbox on, no command of a run is on the host; edits go in before each command, and a takeover's changes come out as a bundle | in-progress |
+| 11b | the architect's commands in a sandbox ([phase-11b-architect-sandbox.md](phase-11b-architect-sandbox.md)): with the sandbox on, no command of a run is on the host; edits go in before each command, and a takeover's changes come out as a bundle | review |
 | 12 | live close: a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | todo |
 
 Phases will be split further at drafting where a phase is too large for one dispatch.

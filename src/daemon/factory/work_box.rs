@@ -39,6 +39,12 @@ const RULES_BYTES: usize = 100_000;
 /// tries once more with the files opened to their owner: a command can leave
 /// one that nothing can read or remove. Git only warns of a directory that it
 /// cannot open, so the first try takes that for an error.
+///
+/// `share` notes the files of a commit that both sides have. From then on such
+/// a file goes both ways, also when git ignores it by now: else a side would
+/// take it for removed, or keep an old copy that comes back over a newer one.
+/// The worktree's git does the same. Any other file that git ignores goes
+/// neither way: it is the build's.
 const SYNC_SCRIPT: &str = r#"set -eo pipefail
 export LC_ALL=C
 cd "$HOME/$1"
@@ -56,11 +62,23 @@ files() {
         g read-tree "$1"
     } || return
     said=$(g add -A -- . 2>&1) && added=0 || added=$?
+    # The shared files that are there, and that git ignores by now.
+    g ls-files -z | sort -z | comm -z -13 - .git/factory-shared >.git/factory-hidden || return
+    if [ -s .git/factory-hidden ]; then
+        g ls-files -o -z 2>.git/factory-said | sort -z |
+            comm -z -12 - .git/factory-hidden | g update-index -z --add --stdin || return
+        said+=$(cat .git/factory-said)
+    fi
     printf '%s\n' "$said" >&2
     case $said in
     *"could not open directory"*) [ -n "$opened" ] || return 1 ;;
     esac
     return "$added"
+}
+share() {
+    touch .git/factory-shared
+    g ls-tree -r -z --name-only "$1" |
+        sort -z -u -o .git/factory-shared - .git/factory-shared
 }
 opened=
 again() {
@@ -80,6 +98,8 @@ const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
     trap 'rm -f "$2"' EXIT
     git fetch -q --no-tags "$2" "+$3:$3"
 }
+share "$start"
+share "$1"
 bring() {
     # A git repository that a command left there may be refused. The next line
     # has what is then not up to date, and the clean has the rest.
@@ -92,20 +112,7 @@ git reset -q "$start""#;
 
 /// Packs what differs from the commit `$1` as one commit on `$3` into the
 /// bundle `$2`, of `$4` bytes at most. Prints `same` when nothing does.
-///
-/// A file that is missing from the pack is removed from the worktree, so one
-/// that is still there must be in it, also when git ignores it by now. The
-/// index has all files of `$1` for that. The ones that only the step's start
-/// had are looked for: the worktree's git knows them still.
-const PACK_SCRIPT: &str = r#"all() {
-    files "$1" || return
-    g diff-tree -r -z --name-only --no-renames --diff-filter=D "$start" "$1" |
-        sort -z >.git/factory-gone
-    [ -s .git/factory-gone ] || return 0
-    g ls-files -o -z | sort -z | comm -z -12 - .git/factory-gone |
-        g update-index -z --add --stdin
-}
-again all "$1"
+const PACK_SCRIPT: &str = r#"again files "$1"
 tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
     echo same
@@ -113,6 +120,7 @@ if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
 fi
 work=$(git -c user.name=factory -c user.email=factory@factory.invalid \
     commit-tree "$tree" -p "$1" -m work)
+share "$work"
 git update-ref "$3" "$work"
 git bundle create -q "$2" "$1..$3"
 [ "$(stat -c %s "$2")" -le "$4" ] || {
@@ -222,7 +230,7 @@ impl FollowsWorktree {
         })?;
         let (file, from) = (bundle.clone(), base.commit.clone());
         let taken = self
-            .on_tree(move |tree, _| tree.take(&file, &from).and_then(|()| tree.taken()))
+            .on_tree(move |tree, _| tree.take_back(&file, &from))
             .await;
         remove(&bundle);
         *known = Known {

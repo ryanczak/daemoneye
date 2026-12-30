@@ -125,13 +125,13 @@ fn step_section(place: &RolePlace) -> String {
             Task::Takeover => {
                 "- Your commands run in a sandbox, in a checkout that has your edits. Use \
                  relative paths: the path above is not there. What a command changes in the \
-                 checkout comes back when it ends. A file that git ignores goes neither way.\n"
+                 checkout comes back when it ends. A new file that git ignores goes neither way.\n"
             }
             Task::Scope | Task::Draft | Task::Escalate => {
                 "- Your commands run in a sandbox, in a checkout that has your edits. Use \
                  relative paths: the path above is not there. What a command changes there is \
                  dropped, so change files with `edit_file` alone, and have a command print \
-                 what you need of what it writes. A file that git ignores does not go in.\n"
+                 what you need of what it writes. A new file that git ignores does not go in.\n"
             }
         });
     }

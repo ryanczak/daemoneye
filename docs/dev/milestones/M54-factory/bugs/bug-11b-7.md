@@ -1,7 +1,7 @@
 # Bug 7 on phase-11b: a takeover's command can put an old copy over the architect's newer edit, without a word
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -31,5 +31,5 @@ After the first command the sandbox and the worktree both have `lib/code`, now i
 
 ## Definition of done
 
-- [ ] A test in `work_box_tests.rs` does the steps above, and the worktree ends with `v2` and without `lib/other`. (At review: `v1`, and `lib/other` is back.)
-- [ ] `a_file_that_git_passes_over_is_not_a_removed_one`, `a_tracked_file_that_git_ignores_is_kept` and `the_persons_own_ignore_rules_hold_there` still hold what bugs 11b-2, 11b-4 and 11b-6 ask for. What a build made and git ignores still stays in the sandbox.
+- [x] A test in `work_box_tests.rs` does the steps above, and the worktree ends with `v2` and without `lib/other`. (At review: `v1`, and `lib/other` is back.)
+- [x] `a_file_that_git_passes_over_is_not_a_removed_one`, `a_tracked_file_that_git_ignores_is_kept` and `the_persons_own_ignore_rules_hold_there` still hold what bugs 11b-2, 11b-4 and 11b-6 ask for. What a build made and git ignores still stays in the sandbox.

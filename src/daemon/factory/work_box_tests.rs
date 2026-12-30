@@ -408,25 +408,128 @@ async fn a_file_that_git_passes_over_is_not_a_removed_one() {
     }
 }
 
-/// The files that git would keep of a step in `tree`, as the end of a step
-/// has them.
-fn would_keep(tree: &Path, start: &str) -> String {
+#[tokio::test]
+async fn an_old_copy_does_not_come_back_over_a_newer_one() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(true).await;
+    std::fs::create_dir(fx.tree.join("lib")).expect("mkdir");
+    fx.write("lib/code", "v1\n");
+    fx.write("lib/other", "other\n");
+    fx.run("echo lib/ >> .gitignore; echo built > lib/built")
+        .await;
+    fx.write("lib/code", "v2\n");
+    std::fs::remove_file(fx.tree.join("lib/other")).expect("remove");
+    // What a build made stays there, and only there.
+    assert_eq!(fx.run("cat lib/*").await.1, "built\nv2\n");
+    assert_eq!(fx.read("lib/built"), None);
+    fx.run("sed -i /lib/d .gitignore").await;
+    assert_eq!(fx.read("lib/code").as_deref(), Some("v2\n"));
+    assert_eq!(fx.read("lib/other"), None);
+    // The same for one that a command made, removed and made again.
+    fx.run("echo a > made").await;
+    fx.run("echo made >> .gitignore; rm made").await;
+    fx.run("echo b > made").await;
+    assert_eq!(fx.read("made").as_deref(), Some("b\n"));
+    fx.write("made", "c\n");
+    fx.run("sed -i /made/d .gitignore").await;
+    assert_eq!(fx.read("made").as_deref(), Some("c\n"));
+}
+
+/// Whoever made it first, and however both sides came to have it.
+#[tokio::test]
+async fn a_file_that_both_sides_had_goes_both_ways_once_it_is_ignored() {
+    let (_guard, _home) = crate::test_home();
+    for by_hand in [false, true] {
+        let make = async |fx: &Fixture| match by_hand {
+            true => {
+                fx.write("f", "a\n");
+                fx.run("true").await;
+            }
+            false => drop(fx.run("echo a > f").await),
+        };
+        let fx = fixture(true).await;
+        make(&fx).await;
+        fx.write(".gitignore", "f\n");
+        fx.write("f", "b\n");
+        assert_eq!(fx.run("cat f").await.1, "b\n", "{by_hand}");
+
+        let fx = fixture(true).await;
+        make(&fx).await;
+        fx.run("echo f >> .gitignore; rm f").await;
+        assert_eq!(fx.read("f"), None);
+        fx.run("echo c > f").await;
+        assert_eq!(fx.read("f").as_deref(), Some("c\n"), "{by_hand}");
+    }
+    // Git looks into no directory that is ignored, so only the look for the
+    // shared files meets the closed one.
+    let fx = fixture(true).await;
+    fx.run("mkdir lib; echo a > lib/f").await;
+    fx.run("echo lib/ >> .gitignore; rm -r lib").await;
+    fx.run("mkdir lib; echo b > lib/f; chmod 000 lib").await;
+    assert_eq!(fx.read("lib/f").as_deref(), Some("b\n"));
+}
+
+#[tokio::test]
+async fn an_ignored_file_that_the_sandbox_never_had_is_not_replaced() {
+    let (_guard, _home) = crate::test_home();
+    for command in ["echo theirs > junk", "mkdir junk; echo theirs > junk/x"] {
+        let fx = fixture(true).await;
+        fx.write("junk", "mine\n");
+        let (code, said) = fx.run(&format!("{command}; echo > .gitignore")).await;
+        assert_eq!(code, Some(0));
+        assert!(
+            said.contains("junk is in the worktree, where git ignores it"),
+            "{said}"
+        );
+        assert_eq!(fx.read("junk").as_deref(), Some("mine\n"));
+        assert_eq!(fx.read(".gitignore").as_deref(), Some("junk\n"));
+        assert_eq!(fx.run("cat .gitignore").await.1, "junk\n");
+        fx.assert_tidy();
+    }
+}
+
+type Names = std::collections::BTreeSet<String>;
+
+/// Every file below `tree`, and those that git would keep of a step that began
+/// at `start`.
+fn files_of(tree: &Path, start: &str) -> (Names, Names) {
     let index = tree.parent().expect("a parent").join("look-index");
     let _ = std::fs::remove_file(&index);
-    let look = |args: &[&str]| {
+    let look = |args: &[&str]| -> Names {
         let mut git = std::process::Command::new("git");
         git.arg("-C").arg(tree).env("GIT_INDEX_FILE", &index);
         let out = git.args(args).output().expect("git runs");
         assert!(out.status.success(), "git {args:?}: {out:?}");
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        out.split_terminator('\0').map(String::from).collect()
     };
     look(&["read-tree", start]);
     look(&["add", "-A"]);
-    look(&["ls-files", "-s"])
+    let kept = look(&["ls-files", "-z"]);
+    let mut all = look(&["ls-files", "-o", "-z"]);
+    all.extend(kept.iter().cloned());
+    (all, kept)
+}
+
+/// What is at `path`: a link's target, or a file's text and whether it runs.
+fn what_is(path: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => format!("{:?}", std::fs::read_link(path)),
+        Ok(meta) if meta.is_file() => {
+            let runs = meta.permissions().mode() & 0o100 != 0;
+            format!("{runs} {:?}", std::fs::read_to_string(path))
+        }
+        _ => "no file".to_string(),
+    }
 }
 
 /// A step's edits and commands leave the same as with the sandbox off, where
 /// both work in one directory.
+///
+/// One thing differs by design: a file that git ignored before a command ran
+/// with it goes neither way. So nothing of its name, below it or above it is compared
+/// from then on. Every other file is, also one that git ignores by now.
 #[tokio::test]
 async fn a_takeover_leaves_what_it_leaves_without_a_sandbox() {
     let (_guard, _home) = crate::test_home();
@@ -435,10 +538,11 @@ async fn a_takeover_leaves_what_it_leaves_without_a_sandbox() {
         git(repo, &["add", "-f", "junk"]);
         git(repo, &["commit", "-q", "-m", "junk"]);
     };
-    let names = ["one", "two", "junk", "new", "a b", "d", "d/x", "d/y/z"];
-    let rules = ["new", "d/", "one", "*.log"];
-    let seeds = std::env::var("DE_WALKS").ok().and_then(|n| n.parse().ok());
-    for seed in 1..=seeds.unwrap_or(3_u64) {
+    let names = ["one", "junk", "new", "a b", "d", "d/x", "d/y/z"];
+    let rules = ["new", "d", "one", "a b", "x"];
+    let number = |name: &str| std::env::var(name).ok().and_then(|n| n.parse().ok());
+    let first = number("DE_WALK_FROM").unwrap_or(1_u64);
+    for seed in first..first + number("DE_WALKS").unwrap_or(4) {
         let fake = FakeSbx::new();
         let runner = fake.runner();
         let fx = fixture_of(fake, runner, true, tracked).await;
@@ -454,43 +558,70 @@ async fn a_takeover_leaves_what_it_leaves_without_a_sandbox() {
             usize::try_from(state >> 33).expect("fits") % most
         };
         let mut done = Vec::new();
+        let (_, mut before) = files_of(&plain, &fx.start);
+        let mut shared = before.clone();
+        let mut apart = Names::new();
         for n in 0..20 {
             let name = names[next(names.len())];
-            let what = match next(8) {
-                0..=3 => format!("rm -rf '{name}'"),
-                4 => format!("echo '{}' >> .gitignore", rules[next(rules.len())]),
-                5 => format!("chmod +x '{name}'"),
-                _ => String::new(),
-            };
-            // A file takes the place of a directory, and the other way round.
-            let make = format!(
-                "p='{name}'; mkdir -p \"$(dirname \"$p\")\" && rm -rf \"$p\" && echo {n} > \"$p\""
-            );
-            let what = if what.is_empty() { make } else { what };
+            let rule = rules[next(rules.len())];
             let by_hand = next(3) == 0;
-            done.push(format!(
-                "{}: {what}",
-                if by_hand { "edit" } else { "command" }
-            ));
+            // A file takes the place of a directory, and the other way round.
+            let place = "mkdir -p \"$(dirname \"$p\")\" && rm -rf \"$p\"";
+            let mut here = true;
+            let what = match next(10) {
+                0 | 1 => "rm -rf \"$p\"".to_string(),
+                2 | 3 => format!("echo '{rule}' >> .gitignore"),
+                4 | 5 => format!("sed -i '/^{rule}$/d' .gitignore"),
+                // Not through a link, which may be one that is not compared.
+                6 => "[ -L \"$p\" ] || [ ! -f \"$p\" ] || chmod +x \"$p\"".to_string(),
+                7 if !by_hand => {
+                    // Git has no word for it, so only the sandbox is closed.
+                    here = false;
+                    "[ ! -d d ] || chmod 000 d".to_string()
+                }
+                8 => format!("{place} && ln -s one \"$p\""),
+                _ => format!("{place} && echo {n} > \"$p\""),
+            };
+            let what = format!("p='{name}'; {what}");
+            let who = if by_hand { "edit" } else { "command" };
+            done.push(format!("{who}: {what}"));
             let bash = |dir: &Path| {
                 let mut bash = std::process::Command::new("bash");
-                bash.args(["-c", &what])
-                    .current_dir(dir)
-                    .output()
-                    .expect("runs")
+                bash.args(["-c", &what]).current_dir(dir);
+                bash.output().expect("runs")
             };
-            bash(&plain);
+            if here {
+                bash(&plain);
+            }
             if by_hand {
                 bash(&fx.tree);
             } else {
                 let (_, said) = fx.run(&what).await;
-                assert!(!said.contains("[factory"), "{done:#?}: {said}");
+                if said.contains("where git ignores it") {
+                    assert!(!apart.is_empty(), "seed {seed}: {done:#?}: {said}");
+                    break;
+                }
+                assert!(!said.contains("[factory"), "seed {seed}: {done:#?}: {said}");
             }
-            let (ours, theirs) = (
-                would_keep(&fx.tree, &fx.start),
-                would_keep(&plain, &fx.start),
-            );
-            assert_eq!(ours, theirs, "seed {seed}: {done:#?}");
+            let (all, kept) = files_of(&plain, &fx.start);
+            // Only a command brings the two sides together.
+            if !by_hand {
+                let both = before.union(&kept).filter(|name| !apart.contains(*name));
+                shared.extend(both.cloned().collect::<Names>());
+            }
+            let ignored = all.difference(&kept).cloned();
+            apart.extend(ignored.filter(|name| !shared.contains(name)));
+            before = kept;
+            for name in &shared {
+                let touches = |other: &String| {
+                    let below = |a: &str, b: &str| a.starts_with(&format!("{b}/"));
+                    other == name || below(name, other) || below(other, name)
+                };
+                if !apart.iter().any(touches) {
+                    let (ours, theirs) = (what_is(&fx.tree.join(name)), what_is(&plain.join(name)));
+                    assert_eq!(ours, theirs, "seed {seed}: {name}: {done:#?}");
+                }
+            }
         }
     }
 }

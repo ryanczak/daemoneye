@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced a third time 2026-12-30: bug-11b-7 and 8)
+**Status:** review
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -50,8 +50,8 @@ Added at the second review of 2026-12-30; it fails on `cb3125b6`:
 
 Added at the third review of 2026-12-30; each fails on `ad00d966`:
 
-- [ ] A test has the architect's edit of a file, and the removal of another, stay as they are when one command made git ignore them and a later one took the rule out ([bug-11b-7](bugs/bug-11b-7.md)).
-- [ ] `a_takeover_leaves_what_it_leaves_without_a_sandbox` fails with the `work_box.rs` of `cb3125b6` and with that of `ad00d966` ([bug-11b-8](bugs/bug-11b-8.md)).
+- [x] A test has the architect's edit of a file, and the removal of another, stay as they are when one command made git ignore them and a later one took the rule out ([bug-11b-7](bugs/bug-11b-7.md)).
+- [x] `a_takeover_leaves_what_it_leaves_without_a_sandbox` fails with the `work_box.rs` of `cb3125b6` and with that of `ad00d966` ([bug-11b-8](bugs/bug-11b-8.md)).
 
 ## Out of scope
 
@@ -147,3 +147,13 @@ Added at the third review of 2026-12-30; each fails on `ad00d966`:
   2. A tracked and ignored file that the step removed, made again by a command that closes its directory with mode 000, does not come back, and nothing is said: `git ls-files -o` only warns. The retry looks for the warning of `git add` alone.
   3. Empty directories go neither way, as with git.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-11b-7 and 8 fixed; ready for its fourth review)
+
+- **The cause of 2, 6 and 7 is one:** a file that git ignores by now was followed by one side only. Both sides now note the files that they had at once (`.git/factory-shared` in the sandbox, `shared` in the step's own git directory on the host), and such a file goes both ways, ignored or not. Any other ignored file goes neither way: it is the build's.
+- **A file that the sandbox never had**, since git ignored it, is not replaced by a command's file of its name: the command's changes do not come back, and its result names the file (`StepTree::take_back`). The executor's way out keeps `take` as it was.
+- **Note 2 of the review:** the look for the shared files heeds git's warning of a closed directory as well.
+- **The comparison test (bug-11b-8)** compares every file that both sides had at once, ignored or not, takes ignore rules out again, closes directories and makes links. It fails with the scripts of `cb3125b6` and `ad00d966` at the seeds of the suite. It found one fault of this fix before the commit: a tracked file that was removed before the first command. 120 more walks of 20 steps pass (`DE_WALK_FROM`, `DE_WALKS`).
+- **Mutations:** twelve, each caught by at least one test, four of them only after new cases were added.
+- **Left:** notes 1 (a command that breaks the checkout's `.git`; the model is told) and 3 (empty directories go neither way).
+- **Gates:** format, build and clippy clean; 5949 tests passed, 0 failed, 20 ignored; `cargo test --doc` ok; `factory_sandbox_live` passed in 98 s, `sbx ls` the same before and after.
