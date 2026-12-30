@@ -217,6 +217,12 @@ fn each_architect_step_is_told_its_own_rule() {
     let manifest = "a dependency manifest (Cargo.toml) waits for a person";
     for (task, tool, has, hasnt) in [
         (
+            Task::Scope,
+            "submit_milestone",
+            vec![docs_only, "no product code", "no phase doc"],
+            vec![anywhere, manifest],
+        ),
+        (
             Task::Draft,
             "submit_phase_doc",
             vec![docs_only, "no product code"],

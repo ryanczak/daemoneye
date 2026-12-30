@@ -39,6 +39,7 @@ pub struct ToolSelection {
 /// to one of these reaches the caller as a `CallKind::Mcp` pending call even
 /// though no backend renders them — the role loop dispatches the call itself.
 pub const RESULT_TOOL_NAMES: &[&str] = &[
+    "submit_milestone",
     "submit_phase_doc",
     "submit_escalation",
     "submit_takeover",

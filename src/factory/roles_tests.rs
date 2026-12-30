@@ -386,20 +386,22 @@ fn a_brief_says_that_it_goes_on() {
 /// The dispatch layer's result-tool names are exactly the two roles' result
 /// tools: a call to either reaches the caller as an MCP-shaped call.
 #[test]
-fn result_tool_names_match_the_roles() {
-    let mut from_roles: Vec<String> = [Task::Draft, Task::Escalate, Task::Takeover, Task::Review]
-        .iter()
-        .flat_map(|r| result_tools(*r))
-        .map(|t| t.name)
+fn every_tasks_result_tool_is_dispatched() {
+    // Each task leads to the next, so a new one does not compile without a place.
+    let next = |task| match task {
+        Task::Scope => Some(Task::Draft),
+        Task::Draft => Some(Task::Escalate),
+        Task::Escalate => Some(Task::Takeover),
+        Task::Takeover => Some(Task::Review),
+        Task::Review => None,
+    };
+    let mut from_tasks: Vec<&str> = std::iter::successors(Some(Task::Scope), |task| next(*task))
+        .map(Task::result_tool)
         .collect();
-    from_roles.sort();
+    from_tasks.sort_unstable();
     let mut from_dispatch: Vec<&str> = crate::ai::RESULT_TOOL_NAMES.to_vec();
-    from_dispatch.sort();
-    let from_dispatch: Vec<String> = from_dispatch.into_iter().map(str::to_string).collect();
-    assert_eq!(
-        from_roles, from_dispatch,
-        "RESULT_TOOL_NAMES must name exactly the roles' result tools"
-    );
+    from_dispatch.sort_unstable();
+    assert_eq!(from_tasks, from_dispatch);
 }
 
 #[test]
