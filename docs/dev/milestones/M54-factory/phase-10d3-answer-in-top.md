@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced a third time: bug-10d3-7)
+**Status:** review
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -42,8 +42,8 @@ A person who reads a run's question on the project's page in `top` answers it th
 - [x] The four gates pass again after the fixes.
 - [x] bug-10d3-5 and 6: `grep -rhoE 'fn (a_command_with_arabic_is_whole_in_the_panel|every_row_is_drawn_whole|a_line_of_marks_is_broken_in_time)\b' src | sort -u | wc -l` prints 3 (0 at the second bounce), and all three pass. The red runs are in the Update Log.
 - [x] The four gates pass after the fixes of bug-10d3-5 and 6.
-- [ ] bug-10d3-7: `grep -rhoE 'fn a_command_with_sound_marks_is_whole_in_the_panel\b' src | wc -l` prints 1 (0 at the third bounce), the test passes, and `every_row_is_drawn_whole` has a run of U+FF9E and passes. The red runs are in the Update Log.
-- [ ] The four gates pass after the fix of bug-10d3-7.
+- [x] bug-10d3-7: `grep -rhoE 'fn a_command_with_sound_marks_is_whole_in_the_panel\b' src | wc -l` prints 1 (0 at the third bounce), the test passes, and `every_row_is_drawn_whole` has a run of U+FF9E and passes. The red runs are in the Update Log.
+- [x] The four gates pass after the fix of bug-10d3-7.
 
 ## Out of scope
 
@@ -297,3 +297,32 @@ bash-5.3$
   3. Older than the phase, and not its files: `wrap_line`, which breaks the diff in the file-edit approval, still adds up characters. Of a line of 124 characters with 60 warning signs, 64 are drawn at 60 columns. The viewer's prose (`wrap_words`) has the same. The diff deserves a fix of its own.
   4. At 40 columns the new title is cut after "may not have been taken"; the part that matters is there.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10d3-7 fixed; ready for review)
+
+Commits: `ef25f3ba`, `89da7129`.
+
+- **bug-10d3-7:** `drawn_pieces` gives a text in pieces that a row can hold, a grapheme wider than the row as its characters, each with ratatui's own cell width. No other measure is left in `wrap_display`.
+- **Note 1:** the answer's boxes put `wrap_display` after `wrap_words`, as the page does.
+- **Note 3, outside this phase and older than it:** `wrap_line`, which breaks the diff in a file-edit approval and the markdown, goes by `drawn_pieces` too, in a commit of its own. It is the same fault with the same harm.
+- **Left:** note 2 (a grapheme of 32768 jamo), and `wrap_words` alone in the viewer's prose and in `/help`.
+
+**Gates** at `89da7129`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5736 passed, 0 failed, 12 ignored; `cargo test --doc` ok; both end-to-end runs repeated with the same outcomes. Nothing under the real `~/.daemoneye/etc` changed.
+
+**Red runs**, the new tests on the code of `7723d8bb`, then `every_row_is_drawn_whole` with `wrap_line` in it on `ef25f3ba`:
+
+```
+test cli::render_ratatui::tests::a_command_with_sound_marks_is_whole_in_the_panel ... FAILED
+test cli::tests::every_row_is_drawn_whole ... FAILED
+thread 'cli::render_ratatui::tests::a_command_with_sound_marks_is_whole_in_the_panel' (844539) panicked at src/cli/render_ratatui_tests.rs:1264:9:
+assertion `left == right` failed
+  left: 19
+thread 'cli::tests::every_row_is_drawn_whole' (844540) panicked at src/cli/tests.rs:370:17:
+assertion `left == right` failed: at 16
+  left: ""
+
+test cli::tests::every_row_is_drawn_whole ... FAILED
+thread 'cli::tests::every_row_is_drawn_whole' (848875) panicked at src/cli/tests.rs:377:17:
+assertion `left == right` failed: at 17
+  left: "⚠\u{fe0f}1\u{fe0f}\u{20e3}👍🏽a⚠\u{fe0f}1\u{fe0f}\u{20e3}👍🏽a"
+```
