@@ -1,7 +1,7 @@
 # Phase 10b2: A run from a goal
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10b1
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -238,3 +238,18 @@ thread 'factory::scope::tests::a_control_character_does_not_hide_a_secret_in_a_g
 use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789
 test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 5659 filtered out; finished in 0.12s
 ```
+
+### Review verdict — 2026-12-29 (second round)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10b2-1 major, -2 minor). The architect wrote the phase and fixed the bugs in `b43421c7` and `f78ad21b`. This second review filed none.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `bb4e6c5a`, each run once (lib `5652 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **End to end, the built binary with a temporary home and a provider double:** in a repository with a committed `README.md` at its top, a start with `''`, `' '`, `.`, `./`, `././`, `.//`, `docs/..` or the repository's own path is refused. After all of them the provider had no call, and there was no run and no branch. `M0` and `./docs/dev/milestones/M0-old/` still start. The scenarios of the first review were run again and end the same way, with a tab in the goal now a space and the brief's note in its new words.
+- **Mutations, in a scratch worktree, each alone:** 12 on the new code. Nine make a test fail: both daemon checks gone, the repository compared before its path is tidied, every repository's runs counted, the path not quoted, a goal masked only before the control characters go, a tab dropped, the scope step editing anywhere, a goal checked after the models, the command line not checking an empty word. Two do not: note 1. One proves nothing: it masked a goal before the control characters go and again after, which is no change in what is kept.
+- **A correction to bug-10b2-2:** the first review's change 3 was that same double masking, so its green run proved nothing. The rule did have no test, since the goal's secret had no control character in it, and the new test holds it.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds the new words of the note in the scope's brief, or that the command line takes a blank word as empty (without that the daemon refuses it as a milestone without a README).
+  2. Notes 3, 4 and 6 of the first review stand, and so does the step word `scope` of note 1. Of note 5, an approval still drops its note, and the drafts' brief still says that a proposal was rejected.
+- **Calibration:** none
