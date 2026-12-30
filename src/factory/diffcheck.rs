@@ -51,6 +51,62 @@ pub fn check(step: StepKind, paths: &[String], config: &RepoConfig) -> Option<(P
     None
 }
 
+/// [`check`] for work that is to stay. A new project's first manifest is no
+/// question for a person when it names no dependency: `brings_none` tells.
+pub fn check_work(
+    step: StepKind,
+    paths: &[String],
+    config: &RepoConfig,
+    brings_none: impl Fn(&str) -> bool,
+) -> Option<(ParkGate, String)> {
+    let crossed = check(step, paths, config)?;
+    if crossed.0 != ParkGate::Dependency {
+        return Some(crossed);
+    }
+    let asks = |path: &&String| !(is_manifest(path, config) && brings_none(path));
+    let rest: Vec<String> = paths.iter().filter(asks).cloned().collect();
+    check(step, &rest, config)
+}
+
+/// Whether the text of a manifest called `name` surely names no dependency.
+/// Only Cargo's are read; of any other, and of one that does not parse, a
+/// person is asked.
+pub fn names_no_dependency(name: &str, text: &str) -> bool {
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    match name {
+        // A package of the workspace itself has no source.
+        "Cargo.lock" => match manifest.get("package") {
+            None => true,
+            Some(toml::Value::Array(packages)) => packages
+                .iter()
+                .all(|p| p.is_table() && p.get("source").is_none()),
+            Some(_) => false,
+        },
+        "Cargo.toml" => {
+            !["patch", "replace"]
+                .iter()
+                .any(|key| manifest.contains_key(*key))
+                && !has_dependencies(&manifest)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a table that lists dependencies, wherever it stands, has an entry.
+fn has_dependencies(table: &toml::Table) -> bool {
+    table.iter().any(|(key, value)| {
+        let lists = key == "dependencies" || key.ends_with("-dependencies")
+            // The old spelling, which cargo still reads.
+            || key.ends_with("_dependencies");
+        match value {
+            toml::Value::Table(inner) => (lists && !inner.is_empty()) || has_dependencies(inner),
+            _ => lists,
+        }
+    })
+}
+
 fn under_docs_root(path: &str, config: &RepoConfig) -> bool {
     is_under(path, &config.docs_root)
 }

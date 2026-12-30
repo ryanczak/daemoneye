@@ -39,7 +39,8 @@ pub struct FactoryRunSummary {
     /// When the open park ends by itself, if it does. Unix seconds.
     #[serde(default)]
     pub retry_at: Option<i64>,
-    /// What the step at work waits for, if it does: `a sandbox` (M54 10d1).
+    /// What the step at work waits for, if it does: `a sandbox`, or
+    /// that and why there is none (M54 10d1).
     #[serde(default)]
     pub waits_for: Option<String>,
 }
@@ -82,6 +83,9 @@ pub struct FactoryView {
     /// What the run made its milestone from.
     #[serde(default)]
     pub goal: Option<String>,
+    /// Where the run's branch is checked out, while it is.
+    #[serde(default)]
+    pub worktree: Option<String>,
     #[serde(default)]
     pub phases: Vec<FactoryPhase>,
     /// Oldest first.

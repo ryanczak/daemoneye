@@ -52,9 +52,10 @@ pub trait StepRunner {
         Vec::new()
     }
 
-    /// Whether the run's step waits for a sandbox.
-    fn waits(&self, _run: &str) -> bool {
-        false
+    /// What the run's step waits for, if it does: a sandbox, and why there is
+    /// none.
+    fn waits(&self, _run: &str) -> Option<&'static str> {
+        None
     }
 
     /// Whether a person has stopped the run: a step that only waits for

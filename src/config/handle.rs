@@ -471,7 +471,7 @@ mod tests {
         let (_guard, _home) = crate::test_home();
         write_config("[ai]\n");
         let handle = ConfigHandle::new(Config::load().expect("start"));
-        write_config("[factory]\ncost_cap_usd = 5.0\n[skills]\ncatalog_bytes = \"9KiB\"\n");
+        write_config("[factory]\ncost_cap_usd = 7.0\n[skills]\ncatalog_bytes = \"9KiB\"\n");
         let report = handle.reload();
         assert!(report.error.is_none(), "{:?}", report.error);
         assert_eq!(

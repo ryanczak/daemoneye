@@ -204,7 +204,7 @@ daemoneye factory answer shop approve        # or: reject --note "…", stop
 | It asks because | Approve means |
 |---|---|
 | the milestone's scope is planned, or the milestone is done (`boundary`) | the work starts, or the run ends with its branch ready to merge |
-| a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`) | the change stays and the run goes on |
+| a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`; a new Rust project's first `Cargo.toml` and `Cargo.lock` ask only when they name a dependency) | the change stays and the run goes on |
 | a role cannot go on without a person (`blocker`) | the run tries again |
 | the phase used up its fix rounds, or the run its cost cap (`budget`) | the phase gets as many again, or the cap is raised by the same amount |
 | a step of the architect or the reviewer ran out of turns (`budget`) | the step runs again, with a fresh turn budget |
@@ -235,12 +235,12 @@ protected = ["docs/architecture.md", "docs/dev/STANDARDS.md", "docs/dev/WORKFLOW
 manifests = ["Cargo.toml", "Cargo.lock"]
 ```
 
-**Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout.
+**Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout. The run's page names it: to change a file yourself while the run is parked, do it there and commit it.
 
-- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the agents' commands can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
+- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the agents' commands can use cloud sandboxes; the executor needs a local one. When none is free, or `[sandbox] max_memory` has no room for one more, the step waits and `top` says which.
 - **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
 
-**What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it. An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
+**What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it ($5 by default, then it asks). An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
 
 ### 📡 Webhook Alert Ingestion
 
@@ -1563,14 +1563,14 @@ The [software factory](#-software-factory). All of it is optional.
 |---|---|---|---|
 | `workspace_root` | string | `"~/src/daemoneye-factory"` | Where the runs' worktrees go: `<workspace_root>/<repo>/<run>`. |
 | `max_concurrent_runs` | integer | `1` | How many runs work at once. Others wait. |
-| `cost_cap_usd` | number | *(none)* | A run that has cost this much parks. Each approval raises its cap by the same amount. It counts only models whose `[models]` entry has a price, and the executor only when `roles.executor_model` is set. |
+| `cost_cap_usd` | number | `5.0` | A run that has cost this much parks. Each approval raises its cap by the same amount. `0` means no cap. It counts only models whose `[models]` entry has a price, and the executor only when `roles.executor_model` is set. |
 | `max_assists` | integer | `3` | How many times a phase may go back before the run parks. |
 | `max_step_turns` | integer | `200` | Model turns one step of the architect or the reviewer may take. |
 | `roles.architect` | string | `"factory-architect"` | The agent that plans, designs and takes over. |
 | `roles.reviewer` | string | `"factory-reviewer"` | The agent that reviews. |
 | `roles.executor_model` | string | *(none)* | The `[models.<name>]` entry the executor runs on: an `openai`, `ollama` or `lmstudio` one. Without it, the repository's own `rexymcp.toml` names the model. |
 | `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
-| `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. |
+| `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. `[sandbox] max_memory` can allow fewer: each `factory` one takes 8 GiB of it. |
 | `sandboxes.cloud_profile` | string | *(none)* | The profile of cloud sandboxes, one with a `cloud` table. Required when `cloud` is above 0. |
 | `sandboxes.cloud` | integer | `0` | How many cloud sandboxes the runs may hold. |
 | `sandboxes.cache_max` | size | `"40GiB"` | The most disk space of each of a repository's three build caches (the checks', the executor's and the architect's). `"0B"` means none. |

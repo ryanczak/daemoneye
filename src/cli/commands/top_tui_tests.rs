@@ -1102,6 +1102,7 @@ fn enter_on_a_project_opens_its_page() {
     };
     let page = |state: &str| {
         Ok(Box::new(crate::ipc::FactoryView {
+            worktree: None,
             project: project(state),
             goal: Some("sell things to people".to_string()),
             phases: Vec::new(),
@@ -1166,6 +1167,7 @@ fn asking() -> TopModel {
     model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
     press(&mut model, KeyCode::Enter);
     let view = crate::ipc::FactoryView {
+        worktree: None,
         project,
         goal: None,
         phases: Vec::new(),

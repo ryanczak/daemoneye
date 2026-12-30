@@ -304,7 +304,7 @@ async fn an_executor_past_the_cost_cap_is_stopped() {
     ] {
         let mut fx = drafted_fixture();
         let mut config = (*fx.runner.config.current()).clone();
-        config.factory.cost_cap_usd = cap;
+        config.factory.cost_cap_usd = cap.unwrap_or(0.0);
         fx.runner.config = Arc::new(ConfigHandle::new(config));
         // One and a half are left, or no cap at all.
         fx.state.total_cost = 1.5;
@@ -377,7 +377,7 @@ async fn an_executor_that_changes_a_manifest_waits_for_a_person() {
         let worktree = fx.worktree.clone();
         fx.answers(move |tool, _| {
             if tool == "execute_phase" {
-                put(&worktree, "Cargo.toml", "[package]\n");
+                put(&worktree, "Cargo.toml", "[dependencies]\nserde = \"1\"\n");
                 return Ok(json!({"run_id": "r-1"}));
             }
             let lost = LinkError {
@@ -795,7 +795,7 @@ async fn an_executor_that_does_not_stop_is_left() {
     let (_guard, _home) = crate::test_home();
     let mut fx = drafted_fixture();
     let mut config = (*fx.runner.config.current()).clone();
-    config.factory.cost_cap_usd = Some(1.0);
+    config.factory.cost_cap_usd = 1.0;
     fx.runner.config = Arc::new(ConfigHandle::new(config));
     let worktree = fx.worktree.clone();
     fx.answers(move |tool, _| {
@@ -891,7 +891,11 @@ async fn a_cut_off_dispatch_that_cannot_start_is_put_back() {
                 &serde_json::to_string(&start).expect("json"),
             );
             if committed {
-                commit_in(&fx.worktree, "Cargo.toml", "[package]\n");
+                commit_in(
+                    &fx.worktree,
+                    "Cargo.toml",
+                    "[dependencies]\nserde = \"1\"\n",
+                );
             } else {
                 put(&fx.worktree, "half.rs", "fn\n");
             }
@@ -944,7 +948,7 @@ async fn a_repository_left_by_the_executor_hides_no_change() {
     watch_manifest(&fx);
     let start = fx.head();
     fx.executes(json!({"status": "complete"}), |tree| {
-        commit_in(tree, "Cargo.toml", "[package]\n");
+        commit_in(tree, "Cargo.toml", "[dependencies]\nserde = \"1\"\n");
         put(tree, "one.rs", "fn one() {}\n");
         git(tree, &["init", "-q", "sub"]);
     });
@@ -1147,7 +1151,7 @@ async fn a_sandboxed_executors_work_is_checked_like_any_other() {
     let fx = drafted_fixture();
     watch_manifest(&fx);
     let (fx, _fake) = in_a_sandbox(fx, json!({"status": "complete"}), |root| {
-        put(root, "Cargo.toml", "[package]\n");
+        put(root, "Cargo.toml", "[dependencies]\nserde = \"1\"\n");
     });
     let report = fx.dispatch(STEP).await;
     let gate = match &report.result {
@@ -1300,7 +1304,7 @@ async fn a_sandboxed_executor_is_held_to_its_limits() {
     ] {
         let (mut fx, _fake) = in_a_sandbox(drafted_fixture(), json!({}), |_| ());
         let mut config = (*fx.runner.config.current()).clone();
-        config.factory.cost_cap_usd = cap;
+        config.factory.cost_cap_usd = cap.unwrap_or(0.0);
         fx.runner.config = Arc::new(ConfigHandle::new(config));
         let connect = Arc::clone(&fx.runner.connect_executor);
         fx.runner.connect_executor = Arc::new(move |server| {
@@ -1342,5 +1346,30 @@ async fn a_sandboxed_executor_is_held_to_its_limits() {
         assert_eq!(past, cap.is_none(), "{:?}", start.elapsed());
         let stops = fx.executor.called("stop_phase").len();
         assert_eq!(stops, usize::from(status != DispatchStatus::Complete));
+    }
+}
+
+#[tokio::test]
+async fn a_new_projects_first_manifest_asks_for_its_dependencies_alone() {
+    let (_guard, _home) = crate::test_home();
+    let plain = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+    let with_one = "[package]\nname = \"a\"\n[dependencies]\nserde = \"1\"\n";
+    // The one that is there before the step, the step's, and whether it parks.
+    for (before, after, parks) in [
+        (None, plain, false),
+        (None, with_one, true),
+        (Some("[package]\nname = \"b\"\n"), plain, true),
+    ] {
+        let fx = drafted_fixture();
+        watch_manifest(&fx);
+        if let Some(text) = before {
+            commit_in(&fx.worktree, "Cargo.toml", text);
+        }
+        fx.executes(json!({"status": "complete"}), move |tree| {
+            put(tree, "Cargo.toml", after);
+        });
+        let report = fx.dispatch(STEP).await;
+        let parked = matches!(report.result, OutcomeResult::Proposed { .. });
+        assert_eq!(parked, parks, "{before:?} {after}: {report:?}");
     }
 }

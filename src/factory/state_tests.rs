@@ -1761,7 +1761,7 @@ fn a_cap_reached_around_the_plan_keeps_the_way() {
 
 #[test]
 fn an_approvals_note_waits_for_the_architects_work() {
-    const SERDE: &str = "In phase 1, asked about a dependency: serde is fine";
+    const SERDE: &str = "In phase 01, asked about a dependency: serde is fine";
     let said = |records: &[LedgerRecord]| {
         let state = fold(records).expect("folds");
         (state.approval_notes, state.approval_is_newer)
@@ -1797,7 +1797,7 @@ fn an_approvals_note_waits_for_the_architects_work() {
     records.push(intent("p01-escalate-2", 1, StepKind::Escalate));
     let change = proposed(ParkGate::ContractDoc, OutcomeResult::Refined);
     records.push(ended("p01-escalate-2", change.clone()));
-    let both = list(&[SERDE, "In phase 1, asked about a blocker: look again"]);
+    let both = list(&[SERDE, "In phase 01, asked about a blocker: look again"]);
     let mut rejected = records.clone();
     answer(&mut rejected, ParkGate::ContractDoc, no, "not that file");
     assert_eq!(said(&rejected), (both, false));
@@ -1807,7 +1807,7 @@ fn an_approvals_note_waits_for_the_architects_work() {
     assert_eq!(
         said(&records),
         (
-            list(&["In phase 1, asked about a contract doc: and the tests"]),
+            list(&["In phase 01, asked about a contract doc: and the tests"]),
             true
         )
     );

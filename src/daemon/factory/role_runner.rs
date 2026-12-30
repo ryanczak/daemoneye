@@ -219,7 +219,7 @@ impl RoleRunner {
             tools: role_tool_names(task, ready.agent.tools.as_ref()),
             max_turns,
             cost_left_usd: cost_left(
-                config.factory.cost_cap_usd,
+                config.factory.cost_cap(),
                 state.cap_approvals,
                 state.total_cost,
             ),
@@ -450,7 +450,7 @@ impl StepRunner for RoleRunner {
         self.probe_roles(repo).await
     }
 
-    fn waits(&self, run: &str) -> bool {
+    fn waits(&self, run: &str) -> Option<&'static str> {
         self.checks.waits(run)
     }
 

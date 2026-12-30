@@ -39,6 +39,9 @@ pub const CHECKOUT: &str = "checkout";
 /// chat's or a ghost's sandbox holds is freed without a word to the factory.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
+/// What a step waits for when a place is free and the memory for it is not.
+const MEMORY_IS_SHORT: &str = "a sandbox: [sandbox] max_memory is used up";
+
 /// Why a step has no sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoSandbox {
@@ -138,8 +141,8 @@ pub struct RunSandboxes {
     slots: Mutex<Slots>,
     /// The runs a person stopped, until they are driven again.
     stopping: Mutex<BTreeSet<String>>,
-    /// The runs whose step waits for a place.
-    waiting: Mutex<BTreeSet<String>>,
+    /// The runs whose step waits for a place, each with what it waits for.
+    waiting: Mutex<BTreeMap<String, &'static str>>,
     changed: tokio::sync::Notify,
 }
 
@@ -372,11 +375,22 @@ impl RunSandboxes {
             if self.one_gives_way(run).await {
                 continue;
             }
-            if waits.is_none() {
-                log::info!("run {run} waits for a sandbox");
-                waits = Some(Waits::new(&self.waiting, run));
-            }
+            let what = self.what_is_short(&current, &profiles);
+            waits
+                .get_or_insert_with(|| Waits::new(&self.waiting, run))
+                .says(what);
             let _ = tokio::time::timeout(LOOK_AGAIN, changed).await;
+        }
+    }
+
+    /// What a step that found no place waits for. A person can mend a full
+    /// memory budget, and the limits alone do not tell that it is that.
+    fn what_is_short(&self, config: &Config, profiles: &Profiles) -> &'static str {
+        let slots = self.slots();
+        let (limits, held, local_fits) = self.room(config, profiles, &slots);
+        match profiles.local.is_some() && held.local < limits.local && !local_fits {
+            true => MEMORY_IS_SHORT,
+            false => "a sandbox",
         }
     }
 
@@ -537,9 +551,9 @@ impl RunSandboxes {
         }
     }
 
-    /// Whether the run's step waits for a sandbox.
-    pub fn waits(&self, run: &str) -> bool {
-        self.waiting.lock().unwrap_or_log().contains(run)
+    /// What the run's step waits for, if it does.
+    pub fn waits(&self, run: &str) -> Option<&'static str> {
+        self.waiting.lock().unwrap_or_log().get(run).copied()
     }
 
     /// Whether a person has stopped the run: it then waits no more.
@@ -555,16 +569,22 @@ impl RunSandboxes {
     }
 }
 
-/// Says that a run waits, for as long as it lives.
+/// Says what a run waits for, for as long as it lives.
 struct Waits<'a> {
-    waiting: &'a Mutex<BTreeSet<String>>,
+    waiting: &'a Mutex<BTreeMap<String, &'static str>>,
     run: &'a str,
 }
 
 impl<'a> Waits<'a> {
-    fn new(waiting: &'a Mutex<BTreeSet<String>>, run: &'a str) -> Self {
-        waiting.lock().unwrap_or_log().insert(run.to_string());
+    fn new(waiting: &'a Mutex<BTreeMap<String, &'static str>>, run: &'a str) -> Self {
         Waits { waiting, run }
+    }
+
+    fn says(&self, what: &'static str) {
+        let mut waiting = self.waiting.lock().unwrap_or_log();
+        if waiting.insert(self.run.to_string(), what) != Some(what) {
+            log::info!("run {} waits for {what}", self.run);
+        }
     }
 }
 

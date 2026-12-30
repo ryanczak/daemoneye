@@ -153,6 +153,7 @@ fn fixture_with(
     ))
     .expect("the config");
     config.factory.workspace_root = "~/runs".into();
+    config.factory.cost_cap_usd = 0.0;
     let worktree = run_worktree_path(&home.join("runs"), &repo, RUN);
     create_run_worktree(&repo, &worktree, BRANCH, &base).expect("the worktree");
 
@@ -599,7 +600,7 @@ async fn a_step_stops_at_what_the_cap_leaves() {
     let (_guard, _home) = crate::test_home();
     let mut fx = fixture(vec![vec![command("true")], vec![command("true")]]);
     let mut config = (*fx.runner.config.current()).clone();
-    config.factory.cost_cap_usd = Some(5.0);
+    config.factory.cost_cap_usd = 5.0;
     fx.runner.config = Arc::new(ConfigHandle::new(config));
     fx.state.total_cost = 4.5;
     let report = fx.draft("p01-draft-1").await;

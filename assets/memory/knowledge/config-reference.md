@@ -181,7 +181,7 @@ runs across all configured repos.
 
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `factory.cost_cap_usd` | number | none | reload | The spend cap per run, in USD: a run that reaches it parks for a person. Unset means no cap (the default until measured). |
+| `factory.cost_cap_usd` | number | `5.0` | reload | The spend cap per run, in USD: a run that reaches it parks for a person. 0 means no cap. Default: 5. |
 | `factory.max_assists` | integer ≥ 0 | `3` | reload | Escalation round trips a phase may take before the run parks. Default: 3. |
 | `factory.max_concurrent_runs` | integer ≥ 0 | `1` | reload | How many factory runs may execute at once; further starts wait. Default: 1. |
 | `factory.max_step_turns` | integer ≥ 0 | `200` | reload | Model turns one role step may take before the run parks. Default: 200. |

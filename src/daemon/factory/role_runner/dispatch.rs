@@ -36,7 +36,7 @@ use crate::factory::executor::{
     Poll, RunEnd, config_for_sandbox, executor_config, guidance, last_usage, read_poll, run_end,
 };
 use crate::factory::gates::{gate_env, make_executor_home};
-use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
+use crate::factory::ledger::{DispatchStatus, OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::run_facts::{current_draft, last_gates, sent_back};
 use crate::factory::state::{RunState, StepRef};
@@ -213,7 +213,7 @@ impl RoleRunner {
             }
         };
         let left = cost_left(
-            config.factory.cost_cap_usd,
+            config.factory.cost_cap(),
             state.cap_approvals,
             state.total_cost,
         );
@@ -636,10 +636,8 @@ fn end_dispatch(ready: &Ready, ran: &Ran, packed: Option<Result<Packed, String>>
         .and_then(|()| set_log_aside(&place.worktree, &dir))
         .and_then(|()| commit_work(ready, &dir, &ran.end));
     match committed {
-        Ok(changed) => match diffcheck::check(StepKind::Dispatch, &changed, &ready.repo_config) {
-            None => outcome,
-            Some((gate, detail)) => proposed(outcome, gate, &detail, &ready.start),
-        },
+        Ok(None) => outcome,
+        Ok(Some((gate, detail))) => proposed(outcome, gate, &detail, &ready.start),
         Err(e) => {
             let dropped = blocked(&format!("the executor's work cannot be kept: {e}"));
             put_back(place, &dir, &ready.start, dropped)
@@ -680,7 +678,11 @@ fn free_log_dir(dir: &StepDir) -> Result<PathBuf, String> {
 }
 
 /// Commits what the executor left and gives the files it changed.
-fn commit_work(ready: &Ready, dir: &StepDir, end: &RunEnd) -> Result<Vec<String>, String> {
+fn commit_work(
+    ready: &Ready,
+    dir: &StepDir,
+    end: &RunEnd,
+) -> Result<Option<(ParkGate, String)>, String> {
     let place = &ready.place;
     let word = match end {
         RunEnd::Ended(DispatchStatus::Complete) => "feat",
@@ -689,7 +691,15 @@ fn commit_work(ready: &Ready, dir: &StepDir, end: &RunEnd) -> Result<Vec<String>
     let message = format!("{word}: phase {}", ready.phase_id);
     let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
     tree.commit(&place.branch, &ready.start, &message)?;
-    tree.changed_files(&ready.start)
+    let changed = tree.changed_files(&ready.start)?;
+    let brings_none = |path: &str| tree.is_first_without_dependency(&ready.start, path);
+    let config = &ready.repo_config;
+    Ok(diffcheck::check_work(
+        StepKind::Dispatch,
+        &changed,
+        config,
+        brings_none,
+    ))
 }
 
 /// Moves rexyMCP's directory out of the worktree into the step's, so that its

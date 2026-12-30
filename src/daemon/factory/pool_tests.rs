@@ -186,7 +186,11 @@ async fn a_step_waits_for_memory() {
     config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(4 * GIB);
     let fx = fixture(config);
     record_created(&fx.checks.state, "de-chat-a", 8 * GIB);
-    assert!(fx.waits("r1").await);
+    let (still, ()) = tokio::join!(fx.waits("r1"), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(fx.checks.waits("r1"), Some(MEMORY_IS_SHORT));
+    });
+    assert!(still);
     // It has no place meanwhile, so it does not try over and over.
     let current = fx.config.current();
     let profiles = Profiles::of(&current, None).expect("profiles");
@@ -207,10 +211,10 @@ async fn a_stopped_run_waits_no_more() {
     fx.take("r1", 0).await.expect("the only place");
     let start = std::time::Instant::now();
     let taken = tokio::time::timeout(LOOK_AGAIN * 2, fx.take("r2", 0));
-    assert!(!fx.checks.waits("r2"), "not yet");
+    assert!(fx.checks.waits("r2").is_none(), "not yet");
     let (end, ()) = tokio::join!(taken, async {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(fx.checks.waits("r2") && !fx.checks.waits("r1"));
+        assert!(fx.checks.waits("r2") == Some("a sandbox") && fx.checks.waits("r1").is_none());
         fx.checks.stopping("r2", true);
     });
     let Err(NoSandbox::Failed(why)) = end.expect("it still waits") else {
@@ -218,7 +222,7 @@ async fn a_stopped_run_waits_no_more() {
     };
     assert!(why.contains("stopped"), "{why}");
     assert!(start.elapsed() < LOOK_AGAIN);
-    assert!(!fx.checks.waits("r2"), "nor any more");
+    assert!(fx.checks.waits("r2").is_none(), "nor any more");
 
     fx.checks.release("r1").await;
     fx.checks.stopping("r2", false);

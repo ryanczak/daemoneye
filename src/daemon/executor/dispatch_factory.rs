@@ -378,9 +378,9 @@ async fn look(state: &Arc<DaemonState>, repo: PathBuf, aim: OwnAim) -> Result<As
         }
         lines.push(format!("{}: {}", role.role, role.model));
     }
-    lines.push(match state.config.current().factory.cost_cap_usd {
+    lines.push(match state.config.current().factory.cost_cap() {
         Some(cap) => format!("cost: up to ${cap:.2}, then it asks"),
-        None => "cost: no cap is set (factory.cost_cap_usd)".to_string(),
+        None => "cost: no cap (factory.cost_cap_usd is 0)".to_string(),
     });
     let mut lines: Vec<String> = lines.iter().map(|line| one_line(line)).collect();
     if let Some(goal) = &planned.goal {

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{FactoryRuns, notices, publish, resume_eligible};
+use super::{FactoryRuns, home_dir, notices, publish, resume_eligible};
 use crate::ai::mask_sensitive;
 use crate::daemon::state::DaemonState;
 use crate::factory::evidence::evidence;
@@ -16,6 +16,7 @@ use crate::factory::roles::PhaseLine;
 use crate::factory::run_facts::phase_lines;
 use crate::factory::state::{RunState, auto_resume_delay};
 use crate::factory::view;
+use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, StepKind};
 use crate::ipc::{FactoryAsk, FactoryProject, FactoryRunSummary, FactoryView};
 
@@ -113,6 +114,7 @@ pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String>
         return Ok(FactoryView {
             project,
             goal: None,
+            worktree: None,
             phases: Vec::new(),
             history: Vec::new(),
             ask: None,
@@ -141,6 +143,7 @@ pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String>
         _ => None,
     };
     let mut history = view::history(&records);
+    let worktree = worktree_of(state, &project.repo, &run);
     let first = history.len().saturating_sub(MOST_STEPS);
     history.drain(..first);
     // A person's own words, which may hold what they have masked elsewhere.
@@ -155,12 +158,21 @@ pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String>
             .as_ref()
             .and_then(|facts| facts.goal.as_deref())
             .map(mask_sensitive),
+        worktree,
         phases: view::phases(&records, &folded),
         history,
         ask,
         others: runs,
         project,
     })
+}
+
+/// The run's worktree, while it is there.
+fn worktree_of(state: &DaemonState, repo: &str, run: &str) -> Option<String> {
+    let config = state.config.current();
+    let root = config.factory.workspace_root_against(&home_dir());
+    let path = run_worktree_path(&root, Path::new(repo), run);
+    path.is_dir().then(|| path.display().to_string())
 }
 
 fn repo_of(folded: &RunState) -> &str {
@@ -269,7 +281,7 @@ fn summary(
         step: open_step.map(|s| step_word(s.kind).to_string()),
         since: since.map(|at| at.timestamp()),
         retry_at,
-        waits_for: factory.waits(run.as_str()).then(|| "a sandbox".to_string()),
+        waits_for: factory.waits(run.as_str()).map(str::to_string),
     }
 }
 

@@ -1,8 +1,10 @@
 //! What a step's git tells about a worktree without changing it.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::{StepTree, full};
+use crate::factory::diffcheck::names_no_dependency;
 use crate::factory::git_cmd::{lossy, run};
 
 impl StepTree<'_> {
@@ -44,6 +46,20 @@ impl StepTree<'_> {
     pub fn holds(&self, commit: &str, name: &str) -> Result<bool, String> {
         self.shared(&["ls-tree", "--name-only", commit, "--", name])
             .map(|found| !found.is_empty())
+    }
+
+    /// Whether `path` is a manifest that `start` does not have and that surely
+    /// names no dependency, read from the commit at `HEAD`. When it cannot be
+    /// told, it is not.
+    pub fn is_first_without_dependency(&self, start: &str, path: &str) -> bool {
+        let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        let blob = format!("HEAD:{path}");
+        matches!(self.holds(start, path), Ok(false))
+            && self
+                .shared(&["cat-file", "blob", &blob])
+                .is_ok_and(|text| names_no_dependency(name, &text))
     }
 
     /// Whether the worktree still stands at `commit`: `HEAD` on `branch`, or on

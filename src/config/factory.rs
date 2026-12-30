@@ -21,9 +21,9 @@ pub struct FactoryConfig {
     #[serde(default = "default_max_concurrent_runs")]
     pub max_concurrent_runs: usize,
     /// The spend cap per run, in USD: a run that reaches it parks for a
-    /// person. Unset means no cap (the default until measured).
-    #[serde(default)]
-    pub cost_cap_usd: Option<f64>,
+    /// person. 0 means no cap. Default: 5.
+    #[serde(default = "default_cost_cap_usd")]
+    pub cost_cap_usd: f64,
     /// Escalation round trips a phase may take before the run parks.
     /// Default: 3.
     #[serde(default = "default_max_assists")]
@@ -48,6 +48,11 @@ fn default_max_concurrent_runs() -> usize {
     1
 }
 
+/// About ten times the dearest of the runs measured at M54's close.
+fn default_cost_cap_usd() -> f64 {
+    5.0
+}
+
 fn default_max_assists() -> usize {
     3
 }
@@ -61,7 +66,7 @@ impl Default for FactoryConfig {
         Self {
             workspace_root: default_workspace_root(),
             max_concurrent_runs: default_max_concurrent_runs(),
-            cost_cap_usd: None,
+            cost_cap_usd: default_cost_cap_usd(),
             max_assists: default_max_assists(),
             max_step_turns: default_max_step_turns(),
             roles: FactoryRoles::default(),
@@ -71,6 +76,11 @@ impl Default for FactoryConfig {
 }
 
 impl FactoryConfig {
+    /// The cap a run has, or `None` for no cap.
+    pub fn cost_cap(&self) -> Option<f64> {
+        (self.cost_cap_usd > 0.0).then_some(self.cost_cap_usd)
+    }
+
     /// `workspace_root` with a leading `~/` replaced by `home`. An absolute
     /// path is unchanged; anything else is taken as relative to `home`'s
     /// current directory convention is not applied — the path is returned
@@ -199,17 +209,14 @@ pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnost
             "max_concurrent_runs = 0 — a factory needs at least one run at a time".to_string(),
         ));
     }
-    if let Some(cap) = factory.cost_cap_usd
-        && cap <= 0.0
-    {
+    let cap = factory.cost_cap_usd;
+    if cap.is_nan() || cap < 0.0 {
         out.push(pathed(
             Severity::Error,
             KeyPath::new().key("factory").key("cost_cap_usd"),
             file,
             text,
-            format!(
-                "cost_cap_usd ({cap}) is not positive — unset it for no cap, or set one above 0"
-            ),
+            format!("cost_cap_usd = {cap} — set one above 0, or 0 for no cap"),
         ));
     }
     if factory.max_step_turns == 0 {
@@ -401,7 +408,7 @@ mod tests {
         let factory = Config::default().factory;
         assert_eq!(factory.workspace_root, "~/src/daemoneye-factory");
         assert_eq!(factory.max_concurrent_runs, 1);
-        assert_eq!(factory.cost_cap_usd, None, "no cap until one is measured");
+        assert_eq!(factory.cost_cap(), Some(5.0));
         assert_eq!(factory.max_assists, 3);
         assert_eq!(factory.max_step_turns, 200);
         assert_eq!(factory.roles.architect, "factory-architect");
@@ -438,7 +445,7 @@ mod tests {
         let factory = &cfg.factory;
         assert_eq!(factory.workspace_root, "/srv/factory");
         assert_eq!(factory.max_concurrent_runs, 4);
-        assert_eq!(factory.cost_cap_usd, Some(12.5));
+        assert_eq!(factory.cost_cap(), Some(12.5));
         assert_eq!(factory.max_assists, 5);
         assert_eq!(factory.max_step_turns, 90);
         assert_eq!(factory.roles.architect, "a1");
@@ -500,7 +507,7 @@ mod tests {
                 "[factory]\nmax_concurrent_runs = 0\n",
             ),
             ("factory.max_step_turns", "[factory]\nmax_step_turns = 0\n"),
-            ("factory.cost_cap_usd", "[factory]\ncost_cap_usd = 0.0\n"),
+            ("factory.cost_cap_usd", "[factory]\ncost_cap_usd = -1.0\n"),
         ] {
             let text = format!("{BASE}{table}");
             let found = errors(&text);

@@ -297,7 +297,8 @@ async fn a_takeover_that_changes_a_manifest_waits_for_a_person() {
         (vec![done], true),
         (vec![AiEvent::Error("dead".into())], false),
     ] {
-        let fx = failed_fixture(vec![vec![write_doc("Cargo.toml")], last]).await;
+        let adds = command("printf '[dependencies]\\nserde = \"1\"\\n' > Cargo.toml");
+        let fx = failed_fixture(vec![vec![adds], last]).await;
         watch_manifest(&fx);
         let start = fx.head();
         match fx.takes_over(TAKEOVER).await.result {
@@ -342,7 +343,11 @@ async fn every_step_puts_back_what_was_left() {
         let start = fx.head();
         let json = serde_json::to_string(&start).expect("json");
         put(&fx.step_dir(step), "start.json", &json);
-        commit_in(&fx.worktree, "Cargo.toml", "[package]\n");
+        commit_in(
+            &fx.worktree,
+            "Cargo.toml",
+            "[dependencies]\nserde = \"1\"\n",
+        );
         // What stops the step comes before it looks at the worktree.
         fx.runner.load_agent = Arc::new(|_| Err("no such agent".into()));
         put(

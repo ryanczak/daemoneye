@@ -137,9 +137,9 @@ impl FactoryRuns {
         self.live.lock().unwrap_or_log().contains_key(run)
     }
 
-    /// Whether a live run's step waits for a sandbox. See [`StepRunner::waits`].
-    pub fn waits(&self, run: &str) -> bool {
-        self.is_live(run) && self.runner.waits(run)
+    /// What a live run's step waits for. See [`StepRunner::waits`].
+    pub fn waits(&self, run: &str) -> Option<&'static str> {
+        self.is_live(run).then(|| self.runner.waits(run)).flatten()
     }
 
     /// How many runs are live.
@@ -513,7 +513,7 @@ pub fn resume_eligible(state: &Arc<DaemonState>) {
 fn limits(factory: &crate::config::FactoryConfig) -> Limits {
     Limits {
         max_assists: u32::try_from(factory.max_assists).unwrap_or(u32::MAX),
-        cost_cap_usd: factory.cost_cap_usd,
+        cost_cap_usd: factory.cost_cap(),
     }
 }
 

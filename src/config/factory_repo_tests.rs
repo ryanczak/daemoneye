@@ -264,5 +264,12 @@ fn a_watch_entry_that_matches_nothing_is_refused() {
         let refused = load("manifests", entry).expect_err(entry).join("\n");
         assert!(refused.contains("not a file name"), "{entry}: {refused}");
     }
+    for entry in ["", ".", "!Cargo.toml"] {
+        let refused = load("manifests", entry).expect_err(entry).join("\n");
+        assert!(refused.contains("not a file name"), "{entry}: {refused}");
+    }
+    assert_eq!(load("manifests", "/abs").expect_err("absolute").len(), 1);
     assert!(load("manifests", "Cargo.toml").is_ok());
+    // What the person did not write is not held against them there.
+    assert!(resolve_factory_repo("preset = \"rust\"\n[docs]\nroot = 'docs?'\n").is_ok());
 }

@@ -31,6 +31,7 @@ fn view() -> FactoryView {
             run: Some(asking),
         },
         goal: Some("sell things".into()),
+        worktree: Some("/w/shop/r2".into()),
         phases: vec![FactoryPhase {
             name: "phase-01".into(),
             doc: "docs/phase-01.md".into(),
@@ -73,6 +74,7 @@ fn page(view: &FactoryView, width: Option<usize>) -> String {
 #[test]
 fn the_page_has_the_question_before_the_history() {
     let text = page(&view(), None);
+    assert!(text.contains("  worktree    /w/shop/r2\n"), "{text}");
     let mut rest = text.as_str();
     for part in [
         "shop · ",

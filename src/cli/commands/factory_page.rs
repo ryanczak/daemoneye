@@ -46,6 +46,9 @@ where
     };
     page.put("  run         ", &safe(&run.run));
     page.put("  branch      ", &safe(&run.branch));
+    if let Some(worktree) = &view.worktree {
+        page.put("  worktree    ", &safe(worktree));
+    }
     page.put("  milestone   ", &safe(&run.milestone));
     if let Some(goal) = &view.goal {
         page.put("  goal        ", &safe(goal));

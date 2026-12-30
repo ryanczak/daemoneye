@@ -226,7 +226,9 @@ impl PhaseWork {
         } else {
             with_work_kept(leaves.outcome)
         };
-        Ok(match diffcheck::check(self.kind, &changed, repo_config) {
+        let brings_none = |path: &str| tree.is_first_without_dependency(start, path);
+        let crossed = diffcheck::check_work(self.kind, &changed, repo_config, brings_none);
+        Ok(match crossed {
             None => outcome,
             Some((gate, detail)) => proposed(outcome, gate, &detail, start),
         })

@@ -2,9 +2,10 @@
 //! its entities — agents (`model`, `sandbox`), runbook frontmatter (`agent:`,
 //! `hosts:`) and the role `[ai] role` names — checked against the loaded
 //! config. A dangling reference the run time refuses (an agent's sandbox
-//! profile, a runbook host) is an `Error`; one it silently falls back from
-//! (a model, a runbook's agent, the prompt) is a `Warning` naming the
-//! fallback, as is a sandbox profile nothing names. The report is logged at
+//! profile, a runbook host, the model of a factory role) is an `Error`; one it
+//! silently falls back from (another agent's model, a runbook's agent, the
+//! prompt) is a `Warning` naming the fallback, as is a sandbox profile nothing
+//! names. The report is logged at
 //! start, carried in the reload reply and shown by `doctor`; it gates
 //! nothing.
 

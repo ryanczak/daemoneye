@@ -11,6 +11,7 @@ use super::ledger::{
     AnswerKind, DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict,
     StepKind,
 };
+use super::run_facts::numbered_phases;
 
 #[cfg(test)]
 #[path = "state_tests.rs"]
@@ -416,7 +417,8 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
             if let Some(note) = note {
                 // A narrow yes must not be read as one to all that comes after.
                 let about = open.gate.word();
-                let note = format!("In phase {}, asked about a {about}: {note}", state.phase);
+                let at = drafted_id(state).unwrap_or_else(|| state.phase.to_string());
+                let note = format!("In phase {at}, asked about a {about}: {note}");
                 state.approval_notes.push(note);
                 state.approval_is_newer = true;
             }
@@ -434,6 +436,14 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
         AnswerKind::Stop => state.stop_requested = true,
     }
     state.auto_resumes = 0;
+}
+
+/// The id of the phase the run is at, as its doc has it. `None` before that is
+/// drafted: the last one is then of the phase before.
+fn drafted_id(state: &RunState) -> Option<String> {
+    let mut phases = numbered_phases(state).into_iter();
+    let (_, line) = phases.find(|(number, _)| *number == state.phase)?;
+    Some(line.phase_id)
 }
 
 /// The note the step whose intent is being applied was started with.

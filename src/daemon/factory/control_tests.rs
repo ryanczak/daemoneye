@@ -71,8 +71,8 @@ impl StepRunner for WaitingRunner {
         HangingRunner.run(s, step, note).await
     }
 
-    fn waits(&self, _run: &str) -> bool {
-        true
+    fn waits(&self, _run: &str) -> Option<&'static str> {
+        Some("a sandbox")
     }
 }
 
@@ -1012,4 +1012,27 @@ async fn a_page_knows_which_changes_are_undone() {
     assert!(!approve().contains("undone"), "{}", approve());
     std::fs::write(&undone, "[").expect("write");
     assert!(approve().starts_with("the run asks again"), "{}", approve());
+}
+
+#[tokio::test]
+async fn a_page_names_the_worktree_while_it_is_there() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(HangingRunner));
+    let run = RunId::new(ts(), "aaaa");
+    write_ledger(&fx.root, &run, &[started(&run)]);
+    let page = || crate::daemon::factory::control::view(&fx.state, run.as_str()).expect("the page");
+    assert_eq!(page().worktree, None);
+    let root = fx
+        .state
+        .config
+        .current()
+        .factory
+        .workspace_root_against(&crate::daemon::factory::home_dir());
+    let at = crate::factory::workspace::run_worktree_path(
+        &root,
+        std::path::Path::new(&page().project.repo),
+        run.as_str(),
+    );
+    std::fs::create_dir_all(&at).expect("mkdir");
+    assert_eq!(page().worktree, Some(at.display().to_string()));
 }

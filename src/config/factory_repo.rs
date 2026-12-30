@@ -294,8 +294,9 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         }
     }
 
-    // Neither is a pattern, and one written as such would match nothing.
-    for path in &protected {
+    // Neither is a pattern, and one written as such would match nothing. Only
+    // what the file has is looked at: the rest is made from `[docs]`.
+    for path in watch.protected.iter().flatten() {
         if path.trim() != path || path.starts_with('!') || path.contains(['*', '?', '\\']) {
             refusals.push(format!(
                 "watch.protected `{path}` is not a plain path — name a file, or a directory to \
@@ -304,7 +305,17 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         }
     }
     for name in &manifests {
-        if name.trim() != name || name.contains(['/', '*', '?', '\\']) {
+        let plain = matches!(
+            Path::new(name).components().next(),
+            Some(std::path::Component::Normal(_))
+        );
+        // An absolute path and one with `..` have their refusal above.
+        if path_problem(name).is_none()
+            && (!plain
+                || name.trim() != name
+                || name.starts_with('!')
+                || name.contains(['/', '*', '?', '\\']))
+        {
             refusals.push(format!(
                 "watch.manifests `{name}` is not a file name — a name alone matches the file in \
                  every directory"
