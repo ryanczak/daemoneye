@@ -13,7 +13,12 @@ async fn attach_frame(model: &mut TopModel) -> Option<Response> {
     model.attach.as_mut()?.view.frames.recv().await
 }
 
-type PageAnswer = (String, Result<Box<crate::ipc::FactoryView>, String>);
+enum PageAnswer {
+    /// The page of the project of that name.
+    Page(String, Result<Box<crate::ipc::FactoryView>, String>),
+    /// What the daemon said to an answer.
+    Said(String),
+}
 
 /// The pages of factory projects, asked for beside the loop: the daemon runs
 /// git for one, and the keys must not wait for that.
@@ -22,6 +27,8 @@ struct ProjectPages {
     asked: bool,
     asker: tokio::sync::mpsc::UnboundedSender<PageAnswer>,
     answers: tokio::sync::mpsc::UnboundedReceiver<PageAnswer>,
+    /// The person's answer on its way.
+    sending: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ProjectPages {
@@ -31,6 +38,7 @@ impl ProjectPages {
             asked: false,
             asker,
             answers,
+            sending: None,
         }
     }
 
@@ -42,10 +50,43 @@ impl ProjectPages {
     }
 
     /// Show an answer. Another project may have been opened meanwhile.
-    fn show(&mut self, model: &mut TopModel, (name, view): PageAnswer) {
-        self.asked = false;
-        model.apply_project(&name, view);
-        self.ask_first(model);
+    fn show(&mut self, model: &mut TopModel, answer: PageAnswer) {
+        match answer {
+            PageAnswer::Page(name, view) => {
+                self.asked = false;
+                model.apply_project(&name, view);
+                self.ask_first(model);
+            }
+            PageAnswer::Said(words) => {
+                model.attach_note = Some(escape_controls(&words).replace('\n', " "));
+            }
+        }
+    }
+
+    /// Send the answer the last key gave. It goes beside the loop as well.
+    fn send(&mut self, model: &mut TopModel) {
+        let Some(request) = model.to_send.take() else {
+            return;
+        };
+        let asker = self.asker.clone();
+        self.sending = Some(tokio::spawn(async move {
+            let said = crate::cli::commands::ipc_client::request_once(request).await;
+            let words = match said {
+                Ok(Response::FactoryDone { message }) => message,
+                Ok(Response::Error(e)) => format!("refused: {e}"),
+                Ok(other) => format!("unexpected reply from daemon ({})", other.kind()),
+                Err(e) => format!("not answered: {e}"),
+            };
+            let _ = asker.send(PageAnswer::Said(words));
+        }));
+    }
+
+    /// Wait, but not for ever, for an answer that is on its way: a person who
+    /// leaves right after it has given it.
+    async fn finish(self) {
+        if let Some(sending) = self.sending {
+            let _ = tokio::time::timeout(Duration::from_secs(5), sending).await;
+        }
     }
 
     /// Ask for the open project's page when the one it shows is not current.
@@ -57,7 +98,7 @@ impl ProjectPages {
         let asker = self.asker.clone();
         tokio::spawn(async move {
             let view = crate::cli::commands::top::factory::project_view(&name).await;
-            let _ = asker.send((name, view));
+            let _ = asker.send(PageAnswer::Page(name, view));
         });
     }
 }
@@ -114,12 +155,14 @@ fn real_top_steps() -> (TopTerminalStep, TopTerminalStep, fn()) {
         crossterm::execute!(
             std::io::stdout(),
             crossterm::terminal::EnterAlternateScreen,
+            crossterm::event::EnableBracketedPaste,
             crossterm::cursor::Hide
         )
     }
     fn restore() {
         let _ = crossterm::execute!(
             std::io::stdout(),
+            crossterm::event::DisableBracketedPaste,
             crossterm::terminal::LeaveAlternateScreen,
             crossterm::cursor::Show
         );
@@ -216,12 +259,14 @@ pub(crate) async fn run_tui(
             maybe_event = event_rx.recv() => {
                 match maybe_event {
                     Some(Event::Key(key)) => model.handle_key(key),
+                    Some(Event::Paste(text)) => model.handle_paste(&text),
                     Some(_) => {}
                     None => break Ok(()),
                 }
                 if model.attach_requested && model.attach.is_none() {
                     open_requested_attach(&mut model).await;
                 }
+                pages.send(&mut model);
                 if model.quit {
                     break Ok(());
                 }
@@ -279,6 +324,7 @@ pub(crate) async fn run_tui(
 
     running.store(false, Ordering::Relaxed);
     let _ = reader.join();
+    pages.finish().await;
     result
 }
 

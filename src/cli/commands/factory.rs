@@ -245,7 +245,9 @@ async fn run_show(project: String) -> anyhow::Result<()> {
         "show",
         Request::FactoryView { project },
         |response| match response {
-            Response::FactoryView { view } => Some(render_page(&view, now, &chrono::Local, None)),
+            Response::FactoryView { view } => {
+                Some(render_page(&view, now, &chrono::Local, Front::Cli, None))
+            }
             _ => None,
         },
     )

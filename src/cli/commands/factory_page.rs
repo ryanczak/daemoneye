@@ -5,6 +5,7 @@ use chrono::{DateTime, TimeZone};
 
 use super::factory_overview::{group, line};
 use super::factory_run::{Front, answer_hint, safe};
+use crate::cli::render::wrap_display;
 use crate::cli::viewer::wrap_words;
 use crate::ipc::FactoryView;
 use crate::shell::status::format_age;
@@ -19,12 +20,14 @@ const NARROWEST: usize = 16;
 /// Between the parts of a line: breaking it to a width drops double spaces.
 const BETWEEN: &str = " · ";
 
-/// The page as text. With a `width`, what is prose is broken to it; what a
-/// program wrote keeps its lines.
+/// The page as text. With a `width`, prose is broken to it between words. A
+/// longer line that a program wrote goes on in a marked row, so that none of it
+/// is out of sight.
 pub(crate) fn render_page<Tz: TimeZone>(
     view: &FactoryView,
     now: i64,
     zone: &Tz,
+    front: Front,
     width: Option<usize>,
 ) -> String
 where
@@ -59,7 +62,7 @@ where
         page.put("  approve  ", &safe(&ask.approve));
         page.put("  reject   ", &safe(&ask.reject));
         page.put("  stop     ", &safe(&ask.stop));
-        page.put("  ", &answer_hint(Front::Cli, &safe(&project.name)));
+        page.put("  ", &answer_hint(front, &safe(&project.name)));
     }
     if !view.phases.is_empty() {
         page.heading("PHASES");
@@ -73,7 +76,7 @@ where
     for piece in view.ask.iter().flat_map(|ask| &ask.evidence) {
         page.heading(&safe(&piece.title).to_uppercase());
         for text in safe(&piece.text.replace('\t', "    ")).lines() {
-            page.out.push_str(&format!("  {text}\n"));
+            page.code(text);
         }
     }
     if !view.history.is_empty() {
@@ -118,6 +121,19 @@ impl Page {
         for row in self.broken(text, 4) {
             self.out.push_str(format!("  | {row}").trim_end());
             self.out.push('\n');
+        }
+    }
+
+    /// A line that a program wrote.
+    fn code(&mut self, text: &str) {
+        let room = self.width.map(|width| width.saturating_sub(4));
+        let rows = match room.filter(|room| *room >= NARROWEST) {
+            Some(room) => wrap_display(text, room),
+            None => vec![text.to_string()],
+        };
+        for (i, row) in rows.iter().enumerate() {
+            let lead = if i == 0 { "  " } else { "  ↪ " };
+            self.out.push_str(&format!("{lead}{row}\n"));
         }
     }
 

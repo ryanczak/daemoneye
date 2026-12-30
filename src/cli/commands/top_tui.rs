@@ -5,7 +5,7 @@
 //! daemon's shells, alerts, header and chats every 2 s. The selection moves
 //! across the page's items by their [`super::screen::Target`]; `Enter` on a
 //! shell attaches, `Enter` on a run opens its detail; `/` edits the filter;
-//! `q` quits. Read-only.
+//! `q` quits. Read-only, but for the answer a factory project's page takes.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,8 +95,13 @@ pub struct TopModel {
     pub detail_top: usize,
     /// The open attach view on a shell, when one is.
     pub attach: Option<AttachBox>,
-    /// Why the last attach open failed; cleared by the next key.
+    /// Why the last attach open failed, or what the daemon said to an answer;
+    /// cleared by the next key.
     pub attach_note: Option<String>,
+    /// The answer to a factory run that is being given (M54 10d3).
+    pub(crate) answering: Option<Answering>,
+    /// The answer the loop is to send.
+    pub(crate) to_send: Option<crate::ipc::Request>,
     /// Set while a key asked for the attach view to open; the loop opens it.
     pub attach_requested: bool,
     /// The section view Enter opened from a `… N more` row, when one is
@@ -218,6 +223,8 @@ impl TopModel {
             detail_top: 0,
             attach: None,
             attach_note: None,
+            answering: None,
+            to_send: None,
             attach_requested: false,
             section: None,
         };
@@ -313,6 +320,7 @@ impl TopModel {
                         view,
                         self.snapshot.taken_at.timestamp(),
                         &chrono::Local,
+                        crate::cli::commands::factory_run::Front::Top,
                         self.size
                             .map(|size| usize::from(size.width.saturating_sub(2))),
                     ),
@@ -445,6 +453,10 @@ impl TopModel {
             return;
         }
         if self.detail.is_some() {
+            self.attach_note = None;
+            if self.answer_key(key) {
+                return;
+            }
             match key.code {
                 KeyCode::Esc => self.detail = None,
                 KeyCode::Up | KeyCode::Char('k') => {
@@ -706,6 +718,10 @@ impl TopModel {
 #[path = "top_tui_draw.rs"]
 mod draw;
 pub use draw::draw;
+#[path = "top_tui_answer.rs"]
+mod answer;
+use answer::{Answering, draw_answering};
+
 #[path = "top_tui_attach.rs"]
 mod attach;
 use attach::attach_key;

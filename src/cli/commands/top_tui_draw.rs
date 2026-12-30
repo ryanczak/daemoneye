@@ -23,6 +23,10 @@ pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     let body_h = area.height.saturating_sub(1);
     if let Some(detail) = &model.detail {
         draw_detail(frame, model, detail, body_h);
+        if let Some(answering) = &model.answering {
+            let body = ratatui::layout::Rect::new(area.x, area.y, area.width, body_h);
+            draw_answering(frame, answering, body);
+        }
         render_footer(frame, model);
         return;
     }
@@ -102,6 +106,12 @@ fn draw_detail(frame: &mut ratatui::Frame<'_>, model: &TopModel, detail: &OpenDe
 /// leaves.
 fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     let area = frame.area();
+    if model.answering.is_some() {
+        let rect =
+            ratatui::layout::Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+        Paragraph::new(Line::raw("enter send \u{b7} esc cancel")).render(rect, frame.buffer_mut());
+        return;
+    }
     let open_hint = if matches!(model.selected, Some(Target::Shell(_))) {
         "enter attach"
     } else {
@@ -115,6 +125,9 @@ fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     // A detail only scrolls. From it, as from the section view, Esc goes back.
     if model.detail.is_some() {
         hints = vec!["\u{2191}\u{2193} scroll".to_string()];
+        if model.takes_answer() {
+            hints.push("a approve \u{b7} r reject \u{b7} s stop".to_string());
+        }
     }
     if model.detail.is_some() || model.section.is_some() {
         hints.insert(0, "esc back".to_string());

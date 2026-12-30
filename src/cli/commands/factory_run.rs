@@ -11,6 +11,8 @@ use crate::ipc::{FactoryKeyProbe, FactoryRunSummary};
 pub(crate) enum Front {
     Cli,
     Chat,
+    /// The project's page in `daemoneye top`, which takes the answer itself.
+    Top,
 }
 
 /// How a person answers the open park of `name`.
@@ -19,6 +21,7 @@ pub(crate) fn answer_hint(front: Front, name: &str) -> String {
         Front::Cli => {
             format!("daemoneye factory answer {name} approve|reject|stop [--note <text>]")
         }
+        Front::Top => "a approve · r reject · s stop".to_string(),
         Front::Chat => format!("/factory answer {name} approve|reject|stop [note]"),
     }
 }

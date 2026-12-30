@@ -67,7 +67,7 @@ fn view() -> FactoryView {
 }
 
 fn page(view: &FactoryView, width: Option<usize>) -> String {
-    render_page(view, NOW, &chrono::Utc, width)
+    render_page(view, NOW, &chrono::Utc, Front::Cli, width)
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn the_page_has_the_question_before_the_history() {
 }
 
 #[test]
-fn prose_is_broken_to_the_width_and_code_is_not() {
+fn a_long_line_is_broken_to_the_width() {
     let mut view = view();
     let code = format!("+{}", "word ".repeat(20));
     view.ask.as_mut().expect("asks").evidence[0].text = code.clone();
@@ -107,7 +107,20 @@ fn prose_is_broken_to_the_width_and_code_is_not() {
         text.contains("  approve  the change stays; the\n           executor works on phase 1\n"),
         "{text}"
     );
-    assert!(text.contains(&code), "{text}");
+    // All of the line is there, in marked rows.
+    let rows = text.split("THE CHANGE\n").nth(1).expect("evidence");
+    let rows: Vec<&str> = rows.lines().take_while(|row| !row.is_empty()).collect();
+    assert!(
+        rows.iter()
+            .all(|row| unicode_width::UnicodeWidthStr::width(*row) <= 40)
+    );
+    assert!(rows.len() > 1 && rows[1..].iter().all(|row| row.starts_with("  ↪ ")));
+    let whole: String = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| &row[if i == 0 { 2 } else { "  ↪ ".len() }..])
+        .collect();
+    assert_eq!(whole, code);
 }
 
 #[test]

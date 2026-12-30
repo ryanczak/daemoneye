@@ -1146,3 +1146,148 @@ fn enter_on_a_project_opens_its_page() {
     press(&mut model, KeyCode::Esc);
     assert!(model.detail.is_none());
 }
+
+/// `top` with the page of a project open that asks something.
+fn asking() -> TopModel {
+    let project = crate::ipc::FactoryProject {
+        name: "shop".to_string(),
+        repo: "/src/shop".to_string(),
+        present: true,
+        run: Some(crate::ipc::FactoryRunSummary {
+            run: "r1".to_string(),
+            state_word: "parked".to_string(),
+            park: Some("park-3".to_string()),
+            ..Default::default()
+        }),
+    };
+    let mut snap = snapshot(vec![]);
+    snap.factory = vec![project.clone()];
+    let mut model = TopModel::new(snap);
+    model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, 100, 30)));
+    press(&mut model, KeyCode::Enter);
+    let view = crate::ipc::FactoryView {
+        project,
+        goal: None,
+        phases: Vec::new(),
+        history: Vec::new(),
+        ask: Some(crate::ipc::FactoryAsk {
+            evidence: Vec::new(),
+            approve: "the change stays".to_string(),
+            reject: "the change goes".to_string(),
+            stop: "the run ends".to_string(),
+        }),
+        others: Vec::new(),
+    };
+    model.apply_project("shop", Ok(Box::new(view)));
+    model
+}
+
+fn sent(model: &mut TopModel) -> Option<serde_json::Value> {
+    let request = model.to_send.take()?;
+    Some(serde_json::to_value(request).expect("json")["FactoryAnswer"].take())
+}
+
+#[test]
+fn an_answer_is_sent_only_after_its_effect_was_shown() {
+    for (key, word, effect) in [
+        ('a', "approve", "the change stays"),
+        ('r', "reject", "the change goes"),
+        ('s', "stop", "the run ends"),
+    ] {
+        let mut model = asking();
+        let footer = drawn_rows(&drawn(&model)).last().cloned().unwrap();
+        assert!(footer.contains("a approve · r reject · s stop"), "{footer}");
+        press(&mut model, KeyCode::Char(key));
+        assert!(sent(&mut model).is_none(), "one key sends nothing");
+        let rows = drawn_rows(&drawn(&model));
+        let at = rows
+            .iter()
+            .position(|row| row.contains(&format!(" {word}? ")));
+        let boxed = &rows[at.expect("the box")..];
+        assert!(boxed[1].contains(effect), "{boxed:?}");
+        for c in "use q".chars() {
+            press(&mut model, KeyCode::Char(c));
+        }
+        press(&mut model, KeyCode::Backspace);
+        assert!(!model.quit, "q is a letter of the note");
+        assert!(
+            drawn_rows(&drawn(&model))
+                .iter()
+                .any(|row| row.contains("note (optional): use"))
+        );
+        press(&mut model, KeyCode::Enter);
+        let request = sent(&mut model).expect("an answer");
+        assert_eq!(request["run"], "r1");
+        assert_eq!(request["park"], "park-3");
+        assert_eq!(request["answer"], word);
+        assert_eq!(request["note"], "use ");
+        assert!(model.answering.is_none() && model.detail.is_some());
+    }
+}
+
+#[test]
+fn an_answer_that_is_left_is_not_sent() {
+    let mut model = asking();
+    press(&mut model, KeyCode::Char('a'));
+    press(&mut model, KeyCode::Esc);
+    assert!(sent(&mut model).is_none() && model.answering.is_none());
+    assert!(model.detail.is_some(), "the page stays");
+    // Without a note there is none, and not an empty one.
+    press(&mut model, KeyCode::Char('a'));
+    press(&mut model, KeyCode::Enter);
+    assert!(sent(&mut model).expect("an answer")["note"].is_null());
+}
+
+#[test]
+fn pasted_text_is_no_key() {
+    let mut model = asking();
+    model.handle_paste("approve\n");
+    assert!(model.answering.is_none() && sent(&mut model).is_none());
+    press(&mut model, KeyCode::Char('r'));
+    model.handle_paste("one\ntwo");
+    model.handle_paste(&"x".repeat(3000));
+    assert!(sent(&mut model).is_none(), "a line break sends nothing");
+    press(&mut model, KeyCode::Enter);
+    let request = sent(&mut model).expect("an answer");
+    let note = request["note"].as_str().expect("a note");
+    assert!(note.starts_with("one two"), "{note}");
+    assert_eq!(note.chars().count(), 2000);
+}
+
+#[test]
+fn a_page_that_asks_nothing_takes_no_answer() {
+    let mut model = asking();
+    if let Some(OpenDetail::Project {
+        view: Some(Ok(view)),
+        ..
+    }) = &mut model.detail
+    {
+        view.ask = None;
+    }
+    for key in ['a', 'r', 's'] {
+        press(&mut model, KeyCode::Char(key));
+        assert!(model.answering.is_none());
+    }
+    assert!(
+        !drawn_rows(&drawn(&model))
+            .last()
+            .unwrap()
+            .contains("approve")
+    );
+}
+
+#[test]
+fn the_answers_box_draws_at_any_size() {
+    for width in 1..40 {
+        for height in 1..8 {
+            let mut model = asking();
+            press(&mut model, KeyCode::Char('a'));
+            model.handle_paste("日本語 a note that is longer than the row");
+            let size = ratatui::layout::Rect::new(0, 0, width, height);
+            model.after_refresh(Some(size));
+            let backend = ratatui::backend::TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).expect("a terminal");
+            terminal.draw(|frame| draw(frame, &model)).expect("drawn");
+        }
+    }
+}
