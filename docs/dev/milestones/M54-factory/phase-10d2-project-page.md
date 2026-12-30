@@ -1,7 +1,7 @@
 # Phase 10d2: A project's page
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10d2-1 to 4)
 **Depends on:** phase-10d1
 **Estimated diff:** ~1300 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -35,8 +35,11 @@ A person whose answer a run waits for sees, in one place, what is asked, what is
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Behaviours 1 to 7 have a test that fails without them (6's keys: by the loop's structure).
+- [ ] Behaviours 1 to 7 have a test that fails without them (6's keys: by the loop's structure) (not yet: bug-10d2-1, 2 and 4).
 - [x] End to end with the built binary, a temporary home and a provider double: `factory show` and Enter in `top` show a planned milestone's question, its diff and the three effects; after an approval the open page moves on by itself.
+- [ ] bug-10d2-1: `grep -rhoE 'fn (a_change_is_undone_once|an_undo_that_is_still_to_come_is_said)\b' src | sort -u | wc -l` prints 2 (0 at the bounce), and both pass. The red runs are in the Update Log.
+- [ ] bug-10d2-2 to 4: `grep -rhoE 'fn (a_live_runs_page_does_not_ask|a_huge_change_is_not_read_whole|a_page_has_the_goal_the_phases_and_the_executors_words|a_page_has_twenty_other_runs)\b' src | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass. The red runs and the new measurement are in the Update Log.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -169,3 +172,24 @@ park park-1 of run r20261230-075325-6325 approved; the run is running
 │  12-29 23:53  the run · asks: blocker                                                                      │
 q quit · ↑↓ select · enter open · / filter
 ```
+
+### Review verdict — 2026-12-30
+
+- **Verdict:** bounced
+- **Bugs:** bug-10d2-1 (major), bug-10d2-2 to 4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `f3ebfb2d`, whose code is that of `8db79459`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5710 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed. The end-to-end run was repeated with the built binary: the same pages, and the open page moved on after the approval.
+- **Trials, in a scratch worktree:** the effects after a reject (bug 1); the page of a live run with an open park (bug 2); `evidence` on changes of 1 to 300 MB (bug 3); six mutations of `view` and `effect` (bug 4); a page with 400 long lines and 200 steps renders in 40 ms in a debug build.
+- **Read and found right:**
+  - Apart from the undo, `effect` uses the functions the driver uses, with the limits the drive gets.
+  - Git runs nothing that the repository names. Tried with git itself, the arguments of `diff` and a repository whose config and attributes name an external diff, a diff command, a textconv and filters: none ran, and the diff command did run in the control with `--ext-diff`. A revision cannot be an option.
+  - A private key in a diff is masked although each of its lines begins with `+`.
+  - `top` asks one question at a time, and an answer for a project that is no longer open is dropped.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. Phase 1's cost has the milestone's plan in it: a `scope` step is recorded under phase 1 (tried: a plan and a draft at $1 each give `phase-01` $2.00).
+  2. A park's detail is a model's text at the same indent as the effects and above them. A detail with the line `approve  nothing changes` prints one that looks like the page's own, and the real three follow (tried). The effects could come first, or the detail could be marked.
+  3. In `top` a line of a diff that is wider than the screen is cut with no mark (from the end-to-end run), so its end can go unseen by the person who approves it. `factory show` has all of it.
+  4. From reading: the goal, the notes and the park's detail are not masked by the daemon's page; the client masks them with the built-in patterns only, not with the user's `[masking]` ones. The other factory texts do the same.
+  5. From reading: while an answer is an error, `top` asks again every two seconds. The same goes for the page of a repository that is not registered once it has a newer run, since its name in the snapshot changes.
+- **Calibration:** none
