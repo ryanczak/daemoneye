@@ -204,7 +204,7 @@
 | 10b1 | project setup ([phase-10b1-project-setup.md](phase-10b1-project-setup.md)): `factory new` and `factory add`, seeding the missing workflow docs, one commit of what a run needs | done |
 | 10b2 | a run from a goal ([phase-10b2-run-from-goal.md](phase-10b2-run-from-goal.md)): the architect plans the milestone's README, then a person approves the scope | done |
 | 10c | the chat's factory tools ([phase-10c-factory-tools.md](phase-10c-factory-tools.md)): read projects, runs and parks (no approval), set a project up and start a run (always asked); no tool answers a park | done |
-| 10d1 | the factory in `top` ([phase-10d1-factory-in-top.md](phase-10d1-factory-in-top.md)): its rows in `top` and `daemoneye status`, a step that waits for a sandbox, the status bar's count | review |
+| 10d1 | the factory in `top` ([phase-10d1-factory-in-top.md](phase-10d1-factory-in-top.md)): its rows in `top` and `daemoneye status`, a step that waits for a sandbox, the status bar's count | in-progress |
 | 10d2 | the project and park views in `top`: phases, history and cost, a park's evidence and what each answer does, answering there | todo |
 | 11 | docs: README, CLAUDE.md, `docs/architecture.md`, the base prompt | todo |
 | 12 | live close: a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | todo |

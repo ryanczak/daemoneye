@@ -1,7 +1,7 @@
 # Phase 10d1: The factory in `top`, `daemoneye status` and the status bar
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10d1-1 to 4)
 **Depends on:** phase-10c
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -35,9 +35,13 @@ A person who looks at `daemoneye top` or `daemoneye status` sees every factory p
 
 ## Acceptance criteria
 
-- [ ] The four gates pass.
-- [ ] Behaviours 1 to 8 have a test that fails without them.
-- [ ] End to end with the built binary, a temporary home and a provider double: a parked run in `top --once`, `status` and a chat's status bar, and gone from the bar after a stop.
+- [x] The four gates pass.
+- [ ] Behaviours 1 to 8 have a test that fails without them (not yet: bug-10d1-1, 2 and 4).
+- [x] End to end with the built binary, a temporary home and a provider double: a parked run in `top --once`, `status` and a chat's status bar, and gone from the bar after a stop.
+- [ ] bug-10d1-1: in the live `top`, open for two minutes, a parked project has the same age as in `top --once` at the same moment, and a test holds it. The transcript is in the Update Log.
+- [ ] bug-10d1-2 and 4: `grep -rhoE 'fn (an_idle_row_keeps_how_its_run_ended|a_long_path_does_not_take_the_other_parts_along|a_projects_name_is_masked|a_project_that_tries_again_says_what_happened|the_projects_come_after_unknown_alerts)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass. The red runs are in the Update Log.
+- [ ] bug-10d1-3: `grep -c spawn_blocking src/daemon/server/factory.rs` prints at least 1 (0 at the bounce).
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -134,3 +138,26 @@ after `daemoneye factory stop shop`:
 ```
 
 **Not covered by a unit test:** the one-second task's call of `push_counts` and the prompt's arm for the push (`chat_loop.rs`). The end-to-end run shows both.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-10d1-1 (major), bug-10d1-2 to 4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `a5e89739`, whose code is that of `6f78c1bf`: format, build and clippy clean; every test binary passed, each run once at the same time, the library in 8 processes (lib 5682 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **Trials:** the live `top` beside `top --once` with the built binary and a temporary home (bug 1); rows at seven widths (bug 2); the time of `overview` over 20 and 100 runs (bug 3); a ledger that cannot be read for a moment (note 1).
+- **Mutations, one build, each alone:** six that the log does not list. One made a named test fail (`waits` for a run that is not live). Five did not: three are bug-10d1-4, one is held by bug-10d1-2's second test (`gone` left out of the row), and one is of no weight (`LEAST_DETAIL` as 0).
+- **Read and found right:**
+  - The groups and the counts agree on who asks: a live run never does, and a quota or infra park does not.
+  - The counts' stamp is taken before the ledger is read, so an append in between is read at the next look. The lock around the push keeps an older count from following a newer one.
+  - The wait ends on every way out of `wait_for_place`.
+  - An older client skips the unknown `FactoryCounts` frame. An older daemon's refusal of `FactoryProjects` gives no section. `waits_for` has a default. `PROTOCOL_VERSION` needs no bump.
+- **Not checked:** the end-to-end run of the log was read and not repeated.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. A ledger that cannot be read for a moment counts as over until its file changes, and a parked run's file does not change. Tried: mode 000, one look, mode 600, and the counts stay `runs: 0, needs_you: 0`. A failed read could be left out of what is remembered.
+  2. A park whose detail begins with a line break gives a row that ends in ` · ` with nothing after it (tried).
+  3. From reading: `factory_panel` takes an error answer, such as a `projects.json` that does not parse, as no projects. `top` then shows nothing under `NEEDS YOU` for a run that the status bar still counts. Its comment says "None", and it returns an empty list.
+  4. With a project selected the footer still reads `enter open`, and Enter does nothing until 10d2.
+  5. The `top_screen.rs` row of `CLAUDE.md` lists the sections' targets without `Factory`.
+- **Calibration:** none
