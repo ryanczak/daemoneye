@@ -130,8 +130,10 @@ pub struct RunState {
     /// it runs again, after a park as after a crash.
     pub step_note: Option<String>,
     /// What the person wrote with their approvals, oldest first. Every role's
-    /// brief says it, until a role finishes a step without a park or an error.
+    /// brief says it, until the architect's work with it stands.
     pub approval_notes: Vec<String>,
+    /// The newest of them came after the newest reject.
+    pub approval_is_newer: bool,
     /// When the run started.
     pub started: Option<chrono::DateTime<Utc>>,
     /// When the newest step began.
@@ -163,6 +165,7 @@ impl Default for RunState {
             undo_to: None,
             step_note: None,
             approval_notes: Vec::new(),
+            approval_is_newer: false,
             started: None,
             step_started: None,
         }
@@ -327,7 +330,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             if open.kind.is_architects() {
                 state.architect_steps.push(step.clone());
             }
-            let by_a_role = open.kind.is_a_roles();
+            let by_architect = open.kind.is_architects();
             state.last_result = Some((open, result.clone()));
             if !matches!(
                 result,
@@ -346,7 +349,8 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 OutcomeResult::Park { .. } | OutcomeResult::Error { .. }
             ) {
                 state.undo_to = None;
-                if by_a_role {
+                // A proposed change may still be rejected.
+                if by_architect && !matches!(result, OutcomeResult::Proposed { .. }) {
                     state.approval_notes.clear();
                 }
             }
@@ -409,13 +413,17 @@ fn apply_answer(state: &mut RunState, open: OpenPark, answer: AnswerKind, note: 
                 None => keep_proposed(state, open.gate),
             }
             state.resumed = Some(open.resume.clone());
-            state.approval_notes.extend(note);
+            if let Some(note) = note {
+                state.approval_notes.push(note);
+                state.approval_is_newer = true;
+            }
         }
         AnswerKind::Reject => {
             // A second reject without a note does not take back the first's.
             let earlier = state.pending_note.take();
             state.pending_note = note.or(earlier);
             state.reject_pending = true;
+            state.approval_is_newer = false;
             if let Some((_, OutcomeResult::Proposed { start, .. })) = &state.last_result {
                 state.undo_to = Some(start.clone());
             }
@@ -450,6 +458,9 @@ fn keep_proposed(state: &mut RunState, gate: ParkGate) {
     };
     if let OutcomeResult::Drafted { phase_id, .. } = &kept {
         state.phase_id = Some(phase_id.clone());
+    }
+    if step.kind.is_architects() {
+        state.approval_notes.clear();
     }
     state.outcomes.insert(step.step.clone(), kept.clone());
     *result = kept;

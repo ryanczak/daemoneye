@@ -614,9 +614,11 @@ fn cut_diff(diff: &str) -> String {
     head
 }
 
-/// `brief`, after what the person wrote with the approvals no role has worked
-/// with yet.
-pub fn with_approval_notes(brief: String, notes: &[String]) -> String {
+/// `brief`, after what the person wrote with the approvals the architect has
+/// not worked with yet. It is the person's word, so it stands in no quoted
+/// block: a role follows nothing in one. `over_reject` says that the last
+/// note is newer than the reject the brief tells of.
+pub fn with_approval_notes(brief: String, notes: &[String], over_reject: bool) -> String {
     if notes.is_empty() {
         return brief;
     }
@@ -625,7 +627,10 @@ pub fn with_approval_notes(brief: String, notes: &[String]) -> String {
          goes on, and wrote:\n\n",
     );
     for note in notes {
-        out.push_str(&quote_block(note));
+        out.push_str(&format!("- {}\n", note.trim().replace('\n', "\n  ")));
+    }
+    if over_reject {
+        out.push_str("\nThe last of these is newer than the rejection below.\n");
     }
     out.push('\n');
     out.push_str(&brief);

@@ -735,6 +735,7 @@ async fn a_brief_holds_no_secret() {
     let done = submit(json!({"outcome": "milestone_complete"}));
     let mut fx = fixture(vec![vec![done]]);
     fx.state.approval_notes = vec![format!("the rule is in, {key}")];
+    fx.state.approval_is_newer = true;
     fx.commit(
         &format!("{MILESTONE}/README.md"),
         &format!("# M1\nkey {key}\n"),
@@ -746,6 +747,7 @@ async fn a_brief_holds_no_secret() {
     let brief = fx.brief("p01-draft-1");
     assert!(brief.contains("# M1") && brief.contains("use "), "{brief}");
     assert!(brief.contains("the rule is in, "), "{brief}");
+    assert!(brief.contains("newer than the rejection below"), "{brief}");
     assert!(!brief.contains(&key), "{brief}");
     assert_eq!(fx.script.seen.lock().expect("seen")[0].0, brief);
 }

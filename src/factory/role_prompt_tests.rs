@@ -106,6 +106,10 @@ fn the_step_section_names_the_place() {
             "the protected path {p} is in the section"
         );
     }
+    let allowed = "already allows such a change";
+    assert!(section.contains(allowed), "{section}");
+    let takeover = role_system_prompt("a", &place(Task::Takeover, root, &protected));
+    assert!(!takeover.contains(allowed), "no executor comes after it");
 
     let reviewer = role_system_prompt("r", &place(Task::Review, root, &protected));
     let section = reviewer

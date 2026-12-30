@@ -99,11 +99,6 @@ impl StepKind {
             StepKind::Scope | StepKind::Draft | StepKind::Escalate | StepKind::Takeover
         )
     }
-
-    /// Whether a role does it, from a brief.
-    pub fn is_a_roles(self) -> bool {
-        self.is_architects() || self == StepKind::Review
-    }
 }
 
 /// How a dispatched step ended.

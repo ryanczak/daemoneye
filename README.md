@@ -779,7 +779,7 @@ Critical alerts, failures and dead runs read red; warnings, stale runs, blocked 
 | `daemoneye factory check [project]` | Try each role's model with one small call, as a start does |
 | `daemoneye factory status [project]` | Every project by what it needs, or one project's runs |
 | `daemoneye factory show <project>` | A factory project's page, as `Enter` on it in `daemoneye top` shows it: what its run asks and what each answer does, its phases, history and cost |
-| `daemoneye factory answer <project> approve\|reject\|stop` | Answer what its run asks, with `--note "…"` for the architect |
+| `daemoneye factory answer <project> approve\|reject\|stop` | Answer what its run asks, with `--note "…"` for the architect; the reviewer reads the note of an approval too, the executor none |
 | `daemoneye factory stop <project>` | Stop its run; the work stays on the branch |
 | `daemoneye top --once` | One frame of the same page as plain text (width 100 into a pipe) |
 | `daemoneye top --once --filter ai_cost` | Keep only the RECENT rows whose event name contains the filter |

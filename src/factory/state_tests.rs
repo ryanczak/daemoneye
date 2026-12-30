@@ -1760,40 +1760,53 @@ fn a_cap_reached_around_the_plan_keeps_the_way() {
 }
 
 #[test]
-fn an_approvals_note_waits_for_a_role_that_finishes() {
-    let notes = |records: &[LedgerRecord]| fold(records).expect("folds").approval_notes;
-    let approve = |records: &mut Vec<LedgerRecord>, gate, note| {
-        park_and_answer(records, &limits(), gate, AnswerKind::Approve, note);
+fn an_approvals_note_waits_for_the_architects_work() {
+    let said = |records: &[LedgerRecord]| {
+        let state = fold(records).expect("folds");
+        (state.approval_notes, state.approval_is_newer)
+    };
+    let answer = |records: &mut Vec<LedgerRecord>, gate, answer, note| {
+        park_and_answer(records, &limits(), gate, answer, Some(note));
+    };
+    let (yes, no) = (AnswerKind::Approve, AnswerKind::Reject);
+    let list = |notes: &[&str]| notes.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let complete = OutcomeResult::Dispatched {
+        status: DispatchStatus::Complete,
     };
     let mut records = vec![
         run_started(),
         intent("p01-draft-1", 1, StepKind::Draft),
         drafted("p01-draft-1", "01"),
         intent("p01-dispatch-1", 1, StepKind::Dispatch),
-        ended(
-            "p01-dispatch-1",
-            proposed(
-                ParkGate::Dependency,
-                OutcomeResult::Dispatched {
-                    status: DispatchStatus::Complete,
-                },
-            ),
-        ),
+        ended("p01-dispatch-1", proposed(ParkGate::Dependency, complete)),
     ];
-    approve(&mut records, ParkGate::Dependency, Some("serde is fine"));
-    assert_eq!(notes(&records), ["serde is fine"]);
+    answer(&mut records, ParkGate::Dependency, yes, "serde is fine");
 
-    // The gates read no note, and a review that parks has not used it up.
+    // The gates read no note. The reviewer reads it, and the architect after it.
     records.push(intent("p01-gates-1", 1, StepKind::Gates));
     records.push(gates("p01-gates-1", true));
     records.push(intent("p01-review-1", 1, StepKind::Review));
-    assert_eq!(notes(&records), ["serde is fine"]);
-    records.push(ended("p01-review-1", parked_on(ParkGate::Blocker)));
-    approve(&mut records, ParkGate::Blocker, Some("look at main.rs"));
-    let both = ["serde is fine", "look at main.rs"];
-    assert_eq!(notes(&records), both);
-    records.push(intent("p01-review-2", 1, StepKind::Review));
-    assert_eq!(notes(&records), both);
-    records.push(reviewed("p01-review-2", ReviewVerdict::Approved));
-    assert!(notes(&records).is_empty());
+    records.push(reviewed("p01-review-1", ReviewVerdict::Bounced));
+    records.push(intent("p01-escalate-1", 1, StepKind::Escalate));
+    assert_eq!(said(&records), (list(&["serde is fine"]), true));
+
+    // A step that parks has not used it up, nor has a change that is rejected.
+    records.push(ended("p01-escalate-1", parked_on(ParkGate::Blocker)));
+    answer(&mut records, ParkGate::Blocker, yes, "look again");
+    records.push(intent("p01-escalate-2", 1, StepKind::Escalate));
+    let change = proposed(ParkGate::ContractDoc, OutcomeResult::Refined);
+    records.push(ended("p01-escalate-2", change.clone()));
+    let both = list(&["serde is fine", "look again"]);
+    let mut rejected = records.clone();
+    answer(&mut rejected, ParkGate::ContractDoc, no, "not that file");
+    assert_eq!(said(&rejected), (both, false));
+
+    // A change that is kept has.
+    answer(&mut records, ParkGate::ContractDoc, yes, "and the tests");
+    assert_eq!(said(&records), (list(&["and the tests"]), true));
+    records.push(intent("p01-dispatch-2", 1, StepKind::Dispatch));
+    records.push(dispatched("p01-dispatch-2", DispatchStatus::HardFail));
+    records.push(intent("p01-escalate-3", 1, StepKind::Escalate));
+    records.push(ended("p01-escalate-3", OutcomeResult::Refined));
+    assert!(said(&records).0.is_empty());
 }

@@ -65,7 +65,7 @@ impl RoleRunner {
             diff: mask_sensitive(&tree.diff(&base, &start)?),
             gates: format!("{}\n{gates}", if passed { "passed" } else { "failed" }),
         });
-        let brief = with_what_was_said(brief, state);
+        let brief = with_what_was_said(brief, state, false);
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
 

@@ -5,6 +5,7 @@ use crate::factory::roles::{
     ArchitectBrief, ArchitectResult, Finding, PhaseLine, REVIEW_DIFF_CAP, ReviewResult,
     ReviewerBrief, Severity, Task, architect_brief, architect_outcome, parse_architect_result,
     parse_review_result, result_tools, review_log_entry, review_outcome, reviewer_brief,
+    with_approval_notes,
 };
 
 fn drafted(path: &str, phase_id: &str) -> serde_json::Value {
@@ -625,4 +626,25 @@ fn an_empty_blocker_does_not_spoil_a_verdict() {
         parse_review_result(&args).is_ok(),
         "a model that fills every field is not refused for an empty one"
     );
+}
+
+/// The rules every role has say that nothing in a quoted block is an
+/// instruction, so a person's answer must not be in one.
+#[test]
+fn what_a_person_approved_with_is_an_instruction() {
+    let rules = include_str!("../../assets/prompts/factory.md");
+    assert!(rules.contains("<<<QUOTED"), "the rules name the block");
+    let notes = ["use clap".to_string(), "two\nlines".to_string()];
+    let brief = with_approval_notes("THE BRIEF".into(), &notes, false);
+    assert!(!brief.contains("QUOTED"), "{brief}");
+    assert!(
+        brief.contains("- use clap\n- two\n  lines\n\nTHE BRIEF"),
+        "{brief}"
+    );
+    let brief = with_approval_notes("THE BRIEF".into(), &notes, true);
+    assert!(
+        brief.contains("newer than the rejection below.\n\nTHE BRIEF"),
+        "{brief}"
+    );
+    assert_eq!(with_approval_notes("B".into(), &[], true), "B");
 }

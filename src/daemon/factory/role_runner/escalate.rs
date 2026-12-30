@@ -94,7 +94,7 @@ impl RoleRunner {
                 escalation_brief(&phase, &gates, assists_with(state, step), most)
             }
         };
-        let brief = with_what_was_said(brief, state);
+        let brief = with_what_was_said(brief, state, false);
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
 

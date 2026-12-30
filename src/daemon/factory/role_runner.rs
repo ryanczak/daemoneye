@@ -340,6 +340,7 @@ impl RoleRunner {
         let start = tree.begin(&place.branch)?;
 
         let session = earlier_session(state, &place.run_dir, &model.model);
+        let rejected = note.is_some();
         let (note, continues) = (note.as_deref().map(mask_sensitive), !session.is_empty());
         let brief = if step.kind == StepKind::Scope {
             let goal = state.facts.as_ref().and_then(|f| f.goal.clone());
@@ -363,7 +364,7 @@ impl RoleRunner {
                 continues,
             })
         };
-        let brief = with_what_was_said(brief, state);
+        let brief = with_what_was_said(brief, state, rejected);
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
         let home = fresh_home(dir.path());
@@ -406,14 +407,15 @@ impl RoleRunner {
     }
 }
 
-/// `brief` with the person's approval notes, their secrets masked.
-fn with_what_was_said(brief: String, state: &RunState) -> String {
+/// `brief` with the person's approval notes, their secrets masked. `rejected`:
+/// the brief tells of a reject.
+fn with_what_was_said(brief: String, state: &RunState, rejected: bool) -> String {
     let notes: Vec<String> = state
         .approval_notes
         .iter()
         .map(|note| mask_sensitive(note))
         .collect();
-    with_approval_notes(brief, &notes)
+    with_approval_notes(brief, &notes, rejected && state.approval_is_newer)
 }
 
 #[async_trait]
