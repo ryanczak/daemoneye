@@ -274,8 +274,8 @@ impl RoleRunner {
         }
     }
 
-    /// All a draft of a phase or a milestone needs before its model is called. An error says what a
-    /// person has to put right.
+    /// All a draft of a phase or a milestone needs before its model is called.
+    /// An error says what a person has to put right.
     fn set_up_draft(
         &self,
         config: &Config,

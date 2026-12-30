@@ -33,7 +33,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none; next to draft is M54 phase 10b2, a run from a goal.
+**Active phase:** M54 phase 10b2, a run from a goal ([phase-10b2-run-from-goal.md](milestones/M54-factory/phase-10b2-run-from-goal.md)): in review.
 M54 phase 10b1 project setup
 ([`phase-10b1-project-setup.md`](milestones/M54-factory/phase-10b1-project-setup.md))
 done 2026-12-29, escalated (written by the architect, no dispatch; one bounce, fixed by the architect).
