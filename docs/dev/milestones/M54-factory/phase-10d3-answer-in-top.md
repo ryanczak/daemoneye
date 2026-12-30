@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced a third time: bug-10d3-7)
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -42,6 +42,8 @@ A person who reads a run's question on the project's page in `top` answers it th
 - [x] The four gates pass again after the fixes.
 - [x] bug-10d3-5 and 6: `grep -rhoE 'fn (a_command_with_arabic_is_whole_in_the_panel|every_row_is_drawn_whole|a_line_of_marks_is_broken_in_time)\b' src | sort -u | wc -l` prints 3 (0 at the second bounce), and all three pass. The red runs are in the Update Log.
 - [x] The four gates pass after the fixes of bug-10d3-5 and 6.
+- [ ] bug-10d3-7: `grep -rhoE 'fn a_command_with_sound_marks_is_whole_in_the_panel\b' src | wc -l` prints 1 (0 at the third bounce), the test passes, and `every_row_is_drawn_whole` has a run of U+FF9E and passes. The red runs are in the Update Log.
+- [ ] The four gates pass after the fix of bug-10d3-7.
 
 ## Out of scope
 
@@ -275,3 +277,23 @@ waiting for the daemon to say that it took your answer…
 d/e2e/home.8oW9/.daemoneye/var/run/daemoneye.sock
 bash-5.3$
 ```
+
+### Review verdict — 2026-12-30 (third review)
+
+- **Verdict:** bounced
+- **Bugs:** bug-10d3-7 (major). It is older than the phase, but it breaks the rule of bug-10d3-5 in the function that was written anew for it.
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `c771319f`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5734 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **bug-10d3-5 is fixed for Arabic, Lisu and Tifinagh, and bug-10d3-6 is fixed.** The red runs were read in the log and not repeated.
+- **Trials:**
+  - `wrap_display` in a scratch worktree, 162000 random lines in 18 kinds of text, each row drawn by ratatui. No text was lost or put in another order, and no row was empty. From 6 columns on, only text with half-width sound marks has a part that is not drawn (bug 7). Below 6 columns there is also the character that is wider than the row.
+  - Cost of 64 KiB in one line, debug build, 13 kinds: 7 to 88 ms.
+  - The approval panel, the transcript viewer and the project's page with Arabic, emoji, katakana, jamo and conjuncts: whole in the panel, in the viewer's tool output and on the page.
+  - End to end in 80 columns: a refusal under the new title; `q` with the daemon held still says that it waits, and the answer is in the run's history once the daemon goes on; Ctrl-C in the wait. The main screen, the cursor and the paste mode are back each time.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The answer's box and the box of a refusal break their text with `wrap_words` alone, which adds up characters: of an unbroken run of 120 warning signs with a selector, 71 are drawn at 100 columns. The page puts `wrap_display` after it. The words in these boxes are the daemon's own, so this was not seen with a real one.
+  2. One grapheme of exactly 65536 cells (32768 leading jamo, 96 KiB) is not drawn: ratatui's width is a `u16` and comes to 0. The code before the phase drew it. What comes after it is drawn.
+  3. Older than the phase, and not its files: `wrap_line`, which breaks the diff in the file-edit approval, still adds up characters. Of a line of 124 characters with 60 warning signs, 64 are drawn at 60 columns. The viewer's prose (`wrap_words`) has the same. The diff deserves a fix of its own.
+  4. At 40 columns the new title is cut after "may not have been taken"; the part that matters is there.
+- **Calibration:** none
