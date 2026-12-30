@@ -105,3 +105,15 @@ Each is recorded in the Update Log with what was seen. A finding that breaks a s
 - **Fix 1:** `PACK_SCRIPT` notes the files that both sides had, not its own commit, and the way in notes the last commit that arrived. `what_did_not_come_back_can_be_ignored_from_then_on` and `a_file_that_came_back_once_is_known_from_then_on` each fail with their half taken out.
 - **Fix 2:** `a_factory_role_without_its_model_has_no_default`.
 - **Gates:** format, build and clippy clean; 5952 tests passed, 0 failed, 20 ignored; `cargo test --doc` ok; `factory_sandbox_live` passed in 107 s, `sbx ls` the same before and after.
+
+### Review of the first fixes — 2026-12-30
+
+Both fixes are right at `ec336358`. This is a review of a part: the phase stays open.
+
+- **Fix 1:** after a `dist/` that is too large and an ignore rule for it, the next command's other changes come back, also when it builds `dist/` again. The same holds after the refusal to replace an ignored file. The trials of bugs 11b-2, 6 and 7 end right. The walk against a plain directory, 160 walks, ends as at the fourth review of 11b, with the same four differences (empty directories) and the same four refusals. No name was found that is on one side's list only, in changes that were too large, a command that was killed, or a build that came back once and was then ignored and removed.
+- **Fix 2:** an error with `[factory]` configured and a warning else. The texts are true: `agent_model` refuses the start, and a ghost run falls back to the default model.
+- **Mutations:** the note of the last commit taken out, the pack's own commit noted again, and the error made a warning: each fails the one test that is for it.
+- **Gates:** format, build and clippy clean; `cargo test --doc` ok. The first full run had one failure, `program_status_surface_watch_ignores_a_record_already_blocked_at_the_start`, which waits for a shell host and has nothing to do with these files; other builds ran beside it. It passed five times alone, and a second full run passed: 5952 passed, 0 failed, 20 ignored. No sbx test was run.
+- **Notes, not blocking:**
+  1. A command that deletes the branch `factory-out` and prunes the checkout's objects stops the later commands of the step, and the model is told. From reading, the next edit mended it before this fix; now `share "$4"` needs the lost commit.
+  2. The error's text does not say that the agent's ghost runs use the default model, as the warning's does. The head of `workspace_check.rs` still says that a missing model is always a warning.
