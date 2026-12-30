@@ -139,7 +139,11 @@ impl Page {
 
     fn broken(&self, text: &str, indent: usize) -> Vec<String> {
         match self.width.map(|width| width.saturating_sub(indent)) {
-            Some(room) if room >= NARROWEST => wrap_words(text, room),
+            // The second for what the first takes to be narrower than it is.
+            Some(room) if room >= NARROWEST => wrap_words(text, room)
+                .iter()
+                .flat_map(|row| wrap_display(row, room))
+                .collect(),
             _ => vec![text.to_string()],
         }
     }

@@ -15,11 +15,23 @@ pub(crate) struct Answering {
     /// What it does, as the page said.
     pub effect: String,
     pub note: String,
+    /// The note had more than fits in one.
+    pub cut: bool,
+    /// The question: its gate and its park.
+    pub asked: String,
     run: String,
     park: String,
 }
 
 impl Answering {
+    /// The answer, as what is said of it names it.
+    pub(crate) fn name(request: &Request) -> String {
+        match request {
+            Request::FactoryAnswer { run, answer, .. } => format!("\"{answer}\" to run {run}"),
+            _ => "the answer".to_string(),
+        }
+    }
+
     pub(crate) fn request(self) -> Request {
         Request::FactoryAnswer {
             run: self.run,
@@ -32,6 +44,7 @@ impl Answering {
     fn type_in(&mut self, text: &str) {
         let room = NOTE_CAP.saturating_sub(self.note.chars().count());
         let typed = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+        self.cut = self.cut || text.chars().count() > room;
         self.note.extend(typed.take(room));
     }
 }
@@ -61,6 +74,12 @@ impl TopModel {
             word,
             effect: crate::cli::commands::factory_run::safe(effect),
             note: String::new(),
+            cut: false,
+            asked: crate::cli::commands::factory_run::safe(&format!(
+                "{}, {}",
+                run.park_gate.as_deref().unwrap_or("no gate"),
+                run.park.as_deref().unwrap_or_default()
+            )),
             run: run.run.clone(),
             park: run.park.clone()?,
         })
@@ -85,6 +104,7 @@ impl TopModel {
             KeyCode::Esc => self.answering = None,
             KeyCode::Backspace => {
                 answering.note.pop();
+                answering.cut = false;
             }
             KeyCode::Char(c) if plain => answering.type_in(c.encode_utf8(&mut [0; 4])),
             _ => {}
@@ -110,17 +130,31 @@ pub(super) fn draw_answering(
     answering: &Answering,
     body: ratatui::layout::Rect,
 ) {
+    let lead = match answering.cut {
+        true => "note (cut at 2000 characters): ",
+        false => "note (optional): ",
+    };
     let room = usize::from(body.width.saturating_sub(2)).max(1);
-    let mut rows = crate::cli::viewer::wrap_words(&answering.effect, room);
-    let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
-    let height = height.saturating_add(3).min(body.height);
-    let lead = "note (optional): ";
     let space = room.saturating_sub(lead.len() + 1);
-    rows.push(format!(
-        "{lead}{}\u{2588}",
-        last_columns(&answering.note, space)
-    ));
-    // The note stays on a low screen.
+    let note = format!("{lead}{}\u{2588}", last_columns(&answering.note, space));
+    let title = format!(" {}? · {} ", answering.word, answering.asked);
+    draw_box(frame, title, &answering.effect, Some(note), body);
+}
+
+/// A box at the end of `body`, as high as `text` needs, with `last` under it.
+fn draw_box(
+    frame: &mut ratatui::Frame<'_>,
+    title: String,
+    text: &str,
+    last: Option<String>,
+    body: ratatui::layout::Rect,
+) {
+    let room = usize::from(body.width.saturating_sub(2)).max(1);
+    let mut rows: Vec<String> = crate::cli::viewer::wrap_words(text, room);
+    rows.extend(last);
+    let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
+    let height = height.saturating_add(2).min(body.height);
+    // The last row stays on a low screen.
     let shown = usize::from(height.saturating_sub(2));
     let rows = rows.split_off(rows.len().saturating_sub(shown));
     let rect = ratatui::layout::Rect::new(body.x, body.bottom() - height, body.width, height);
@@ -128,7 +162,7 @@ pub(super) fn draw_answering(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(Line::styled(
-            format!(" {}? ", answering.word),
+            title,
             Style::default().add_modifier(Modifier::BOLD),
         ));
     ratatui::widgets::Clear.render(rect, frame.buffer_mut());
@@ -150,4 +184,113 @@ fn last_columns(text: &str, width: usize) -> &str {
         from = at;
     }
     &text[from..]
+}
+
+/// What became of an answer that was sent.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Told {
+    /// The daemon said that it took the answer.
+    pub taken: bool,
+    pub words: String,
+}
+
+/// How long a person who leaves waits for the answers that are on their way.
+pub(super) const LEAVE_WAIT: Duration = Duration::from_secs(5);
+
+/// The answers on their way to the daemon. They go beside the loop.
+#[derive(Default)]
+pub(super) struct Sending(tokio::task::JoinSet<Told>);
+
+impl Sending {
+    /// Sends the answer `what`, for which `reply` asks the daemon.
+    pub(super) fn send(
+        &mut self,
+        what: String,
+        reply: impl Future<Output = Result<Response>> + Send + 'static,
+    ) {
+        self.0.spawn(async move {
+            let (taken, words) = match reply.await {
+                Ok(Response::FactoryDone { message }) => (true, message),
+                Ok(Response::Error(e)) => (false, format!("{what} was refused: {e}")),
+                Ok(other) => (
+                    false,
+                    format!("{what}: unexpected reply from daemon ({})", other.kind()),
+                ),
+                Err(e) => (
+                    false,
+                    format!("{what} was not answered, so it may not have been taken: {e}"),
+                ),
+            };
+            let words = escape_controls(&words);
+            Told { taken, words }
+        });
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The next answer the daemon spoke of. Pending while none is on its way.
+    pub(super) async fn next(&mut self) -> Told {
+        match self.0.join_next().await {
+            Some(told) => told.unwrap_or_else(|e| unknown(&format!("it ended early: {e}"))),
+            None => std::future::pending().await,
+        }
+    }
+
+    /// What was said to every answer still on its way, `wait` long at most.
+    pub(super) async fn finish(mut self, wait: Duration) -> Vec<Told> {
+        let until = tokio::time::Instant::now() + wait;
+        let mut told = Vec::new();
+        while !self.is_empty() {
+            match tokio::time::timeout_at(until, self.next()).await {
+                Ok(next) => told.push(next),
+                Err(_) => {
+                    let late = || unknown("the daemon did not say in time");
+                    told.extend((0..self.0.len()).map(|_| late()));
+                    break;
+                }
+            }
+        }
+        told
+    }
+}
+
+fn unknown(why: &str) -> Told {
+    Told {
+        taken: false,
+        words: format!("an answer may not have been taken: {why}"),
+    }
+}
+
+impl TopModel {
+    /// Handles a key while the screen shows what became of an answer. That it
+    /// was taken goes with the next key; anything else stays until the person
+    /// closes it. True when the key did nothing but that.
+    pub(super) fn told_key(&mut self, key: KeyEvent) -> bool {
+        if self.told.is_empty() || self.answering.is_some() || self.editing {
+            return false;
+        }
+        let closes = matches!(key.code, KeyCode::Enter | KeyCode::Esc);
+        let all_taken = self.told.iter().all(|told| told.taken);
+        if closes || all_taken {
+            self.told.clear();
+        }
+        closes
+    }
+}
+
+/// The box that says what became of the person's answers.
+pub(super) fn draw_told(
+    frame: &mut ratatui::Frame<'_>,
+    told: &[Told],
+    body: ratatui::layout::Rect,
+) {
+    let taken = told.iter().all(|told| told.taken);
+    let title = match taken {
+        true => " your answer ",
+        false => " your answer · esc closes ",
+    };
+    let words: Vec<&str> = told.iter().map(|told| told.words.as_str()).collect();
+    draw_box(frame, title.to_string(), &words.join("\n"), None, body);
 }

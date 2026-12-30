@@ -19,13 +19,28 @@ pub fn wrap_display(text: &str, width: usize) -> Vec<String> {
         let mut used = 0usize;
         for ch in hard_line.chars() {
             let shown = visible_control(ch).unwrap_or_else(|| ch.to_string());
-            let w = UnicodeWidthStr::width(shown.as_str());
-            if !row.is_empty() && used + w > width {
-                rows.push(std::mem::take(&mut row));
-                used = 0;
-            }
+            // A mark can widen the character before it, as an emoji's selector
+            // does, so only the whole row tells its width.
             row.push_str(&shown);
-            used += w;
+            let with = match ch.is_ascii() {
+                true => used + UnicodeWidthStr::width(shown.as_str()),
+                false => UnicodeWidthStr::width(row.as_str()),
+            };
+            if with <= width || row.len() == shown.len() {
+                used = with;
+                continue;
+            }
+            let mut from = row.len() - shown.len();
+            // A mark goes to the next row together with its character.
+            if UnicodeWidthChar::width(ch) == Some(0)
+                && let Some((base, _)) = row[..from].char_indices().next_back()
+                && base > 0
+            {
+                from = base;
+            }
+            let next = row.split_off(from);
+            used = UnicodeWidthStr::width(next.as_str());
+            rows.push(std::mem::replace(&mut row, next));
         }
         rows.push(row);
     }

@@ -15,6 +15,17 @@ pub fn draw(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
 /// With a detail open, the page gives way to the detail view inside its
 /// border; with an attach view open, the view fills the screen.
 pub fn draw_at(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
+    draw_view(frame, model);
+    // Over whatever view is open. A box that is being filled in comes first.
+    if !model.told.is_empty() && model.answering.is_none() && model.attach.is_none() {
+        let area = frame.area();
+        let height = area.height.saturating_sub(1);
+        let body = ratatui::layout::Rect::new(area.x, area.y, area.width, height);
+        draw_told(frame, &model.told, body);
+    }
+}
+
+fn draw_view(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     if let Some(attach) = &model.attach {
         crate::cli::tail::render_tail(frame, &attach.view.tail);
         return;
@@ -131,6 +142,9 @@ fn render_footer(frame: &mut ratatui::Frame<'_>, model: &TopModel) {
     }
     if model.detail.is_some() || model.section.is_some() {
         hints.insert(0, "esc back".to_string());
+    }
+    if model.sending {
+        hints.push("sending your answer".to_string());
     }
     if let Some(note) = &model.attach_note {
         hints.push(note.clone());

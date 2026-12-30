@@ -1303,3 +1303,121 @@ fn the_answers_box_draws_at_any_size() {
         }
     }
 }
+
+fn told(taken: bool, words: &str) -> Told {
+    let words = words.to_string();
+    Told { taken, words }
+}
+
+fn drawn_at(model: &mut TopModel, width: u16, height: u16) -> Vec<String> {
+    model.after_refresh(Some(ratatui::layout::Rect::new(0, 0, width, height)));
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let mut terminal = ratatui::Terminal::new(backend).expect("a terminal");
+    terminal.draw(|frame| draw(frame, model)).expect("drawn");
+    drawn_rows(&terminal)
+}
+
+/// It has a box of its own there, over the page, broken to the width.
+#[test]
+fn a_refusal_is_in_the_footer_at_any_width() {
+    let refused = "\"approve\" to run r20261230-085102-0a31 was refused: park \"park-1\" is not \
+                   run r20261230-085102-0a31's open park (park-2) END";
+    let failed = "\"approve\" to run r20261230-085102-0a31 was not answered, so it may not have \
+                  been taken: Failed to connect to daemon at /home/me/.daemoneye/var/run/x.sock END";
+    for (width, filter) in [(80, ""), (40, ""), (100, "webhook_received")] {
+        for (words, must) in [(refused, "refused"), (failed, "not answered")] {
+            let mut model = asking();
+            model.filter = filter.to_string();
+            model.told = vec![told(false, words)];
+            let all = drawn_at(&mut model, width, 30).join(" ").replace('│', " ");
+            let all = all.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(all.contains(must) && all.contains("END"), "{width}: {all}");
+            // It stays for a key that was meant for the page, and goes with Esc,
+            // which leaves the page open.
+            press(&mut model, KeyCode::Down);
+            assert_eq!(model.told.len(), 1);
+            press(&mut model, KeyCode::Esc);
+            assert!(model.told.is_empty() && model.detail.is_some());
+        }
+    }
+}
+
+#[test]
+fn a_reply_that_comes_while_a_box_is_open_is_not_lost() {
+    for taken in [true, false] {
+        let mut model = asking();
+        press(&mut model, KeyCode::Char('r'));
+        model.told.push(told(taken, "the reply"));
+        press(&mut model, KeyCode::Char('x'));
+        assert_eq!(model.answering.as_ref().expect("the box").note, "x");
+        press(&mut model, KeyCode::Esc);
+        let rows = drawn_at(&mut model, 100, 30);
+        assert!(rows.iter().any(|row| row.contains("the reply")), "{rows:?}");
+        press(&mut model, KeyCode::Down);
+        assert_eq!(
+            model.told.is_empty(),
+            taken,
+            "only good news goes by itself"
+        );
+    }
+}
+
+#[test]
+fn every_answer_on_its_way_is_waited_for() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build();
+    rt.expect("a runtime").block_on(async {
+        let after = |secs, reply| async move {
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            reply
+        };
+        let message = "taken".to_string();
+        let mut sending = Sending::default();
+        sending.send("one".into(), after(2, Err(anyhow::anyhow!("no socket"))));
+        sending.send(
+            "two".into(),
+            after(1, Ok(Response::FactoryDone { message })),
+        );
+        sending.send("three".into(), after(3, Ok(Response::Error("late".into()))));
+        sending.send("four".into(), after(60, Ok(Response::Ok)));
+        let words = sending.finish(LEAVE_WAIT).await;
+        assert_eq!(words[0], told(true, "taken"));
+        assert!(words[1].words.starts_with("one was not answered") && !words[1].taken);
+        assert_eq!(words[2], told(false, "three was refused: late"));
+        assert!(words[3].words.contains("did not say in time") && !words[3].taken);
+        assert_eq!(words.len(), 4);
+    });
+}
+
+#[test]
+fn a_row_with_emoji_is_whole() {
+    let mut model = asking();
+    let line = format!("+{}END", "\u{26a0}\u{fe0f}".repeat(60));
+    if let Some(OpenDetail::Project {
+        view: Some(Ok(view)),
+        ..
+    }) = &mut model.detail
+    {
+        view.ask.as_mut().expect("asks").evidence = vec![crate::ipc::FactoryEvidence {
+            title: "the change".to_string(),
+            text: line,
+        }];
+    }
+    let all = drawn_at(&mut model, 100, 40).join("");
+    assert_eq!(all.matches('\u{26a0}').count(), 60);
+    assert!(all.contains("END"));
+}
+
+#[test]
+fn the_box_names_the_question_and_a_note_that_was_cut() {
+    let mut model = asking();
+    press(&mut model, KeyCode::Char('a'));
+    let title = |model: &TopModel| drawn_rows(&drawn(model)).join("\n");
+    assert!(title(&model).contains("approve? · no gate, park-3"));
+    model.handle_paste(&"x".repeat(2000));
+    assert!(title(&model).contains("optional"), "all of it fits");
+    model.handle_paste("y");
+    assert!(title(&model).contains("cut at 2000"));
+}

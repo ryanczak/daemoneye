@@ -13,12 +13,8 @@ async fn attach_frame(model: &mut TopModel) -> Option<Response> {
     model.attach.as_mut()?.view.frames.recv().await
 }
 
-enum PageAnswer {
-    /// The page of the project of that name.
-    Page(String, Result<Box<crate::ipc::FactoryView>, String>),
-    /// What the daemon said to an answer.
-    Said(String),
-}
+/// The page of the project of that name.
+type PageAnswer = (String, Result<Box<crate::ipc::FactoryView>, String>);
 
 /// The pages of factory projects, asked for beside the loop: the daemon runs
 /// git for one, and the keys must not wait for that.
@@ -27,8 +23,8 @@ struct ProjectPages {
     asked: bool,
     asker: tokio::sync::mpsc::UnboundedSender<PageAnswer>,
     answers: tokio::sync::mpsc::UnboundedReceiver<PageAnswer>,
-    /// The person's answer on its way.
-    sending: Option<tokio::task::JoinHandle<()>>,
+    /// The person's answers.
+    sending: Sending,
 }
 
 impl ProjectPages {
@@ -38,7 +34,7 @@ impl ProjectPages {
             asked: false,
             asker,
             answers,
-            sending: None,
+            sending: Sending::default(),
         }
     }
 
@@ -50,43 +46,25 @@ impl ProjectPages {
     }
 
     /// Show an answer. Another project may have been opened meanwhile.
-    fn show(&mut self, model: &mut TopModel, answer: PageAnswer) {
-        match answer {
-            PageAnswer::Page(name, view) => {
-                self.asked = false;
-                model.apply_project(&name, view);
-                self.ask_first(model);
-            }
-            PageAnswer::Said(words) => {
-                model.attach_note = Some(escape_controls(&words).replace('\n', " "));
-            }
-        }
+    fn show(&mut self, model: &mut TopModel, (name, view): PageAnswer) {
+        self.asked = false;
+        model.apply_project(&name, view);
+        self.ask_first(model);
     }
 
-    /// Send the answer the last key gave. It goes beside the loop as well.
+    /// Send the answer the last key gave.
     fn send(&mut self, model: &mut TopModel) {
-        let Some(request) = model.to_send.take() else {
-            return;
-        };
-        let asker = self.asker.clone();
-        self.sending = Some(tokio::spawn(async move {
-            let said = crate::cli::commands::ipc_client::request_once(request).await;
-            let words = match said {
-                Ok(Response::FactoryDone { message }) => message,
-                Ok(Response::Error(e)) => format!("refused: {e}"),
-                Ok(other) => format!("unexpected reply from daemon ({})", other.kind()),
-                Err(e) => format!("not answered: {e}"),
-            };
-            let _ = asker.send(PageAnswer::Said(words));
-        }));
+        if let Some(request) = model.to_send.take() {
+            let what = Answering::name(&request);
+            let reply = crate::cli::commands::ipc_client::request_once(request);
+            self.sending.send(what, reply);
+            model.sending = true;
+        }
     }
 
-    /// Wait, but not for ever, for an answer that is on its way: a person who
-    /// leaves right after it has given it.
-    async fn finish(self) {
-        if let Some(sending) = self.sending {
-            let _ = tokio::time::timeout(Duration::from_secs(5), sending).await;
-        }
+    fn tell(&mut self, model: &mut TopModel, told: Told) {
+        model.told.push(told);
+        model.sending = !self.sending.is_empty();
     }
 
     /// Ask for the open project's page when the one it shows is not current.
@@ -98,7 +76,7 @@ impl ProjectPages {
         let asker = self.asker.clone();
         tokio::spawn(async move {
             let view = crate::cli::commands::top::factory::project_view(&name).await;
-            let _ = asker.send(PageAnswer::Page(name, view));
+            let _ = asker.send((name, view));
         });
     }
 }
@@ -186,7 +164,7 @@ pub(crate) async fn run_tui(
     open_run: Option<crate::daemon::run::RunId>,
 ) -> Result<()> {
     let (enable_raw, enter_alt, restore) = real_top_steps();
-    let _guard = setup_top_terminal(enable_raw, enter_alt, restore)?;
+    let guard = setup_top_terminal(enable_raw, enter_alt, restore)?;
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
 
@@ -227,16 +205,7 @@ pub(crate) async fn run_tui(
         }
     });
 
-    let mut last_fp = None;
-    let mut since_disk = Duration::ZERO;
-    let mut since_shells = Duration::ZERO;
-    let mut disk_in_flight = false;
-    let (disk_tx, mut disk_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut pages = ProjectPages::new();
-    let mut tick = tokio::time::interval(TICK);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    let mut last_size = None;
     if let Some(id) = open_run {
         model.open_detail(id);
         model.after_refresh(Some(ratatui::layout::Rect::new(
@@ -246,7 +215,49 @@ pub(crate) async fn run_tui(
             terminal.size().map(|s| s.height).unwrap_or(24),
         )));
     }
-    let result = loop {
+    let result = watch(
+        &mut terminal,
+        &mut model,
+        &mut pages,
+        &mut event_rx,
+        run_cache,
+        config_cap,
+    )
+    .await;
+
+    running.store(false, Ordering::Relaxed);
+    let _ = reader.join();
+    // The person's own screen again: what became of an answer is said there,
+    // when they left before they saw it.
+    drop(guard);
+    let mut told = std::mem::take(&mut model.told);
+    told.extend(pages.sending.finish(LEAVE_WAIT).await);
+    for told in told {
+        eprintln!("{}", told.words);
+    }
+    result
+}
+
+/// The loop itself: the keys, the ticks and what was asked for, until the
+/// person leaves or a frame cannot be drawn.
+async fn watch(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    model: &mut TopModel,
+    pages: &mut ProjectPages,
+    event_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+    run_cache: Arc<std::sync::Mutex<crate::cli::commands::top::RunCache>>,
+    config_cap: f64,
+) -> Result<()> {
+    let mut last_fp = None;
+    let mut since_disk = Duration::ZERO;
+    let mut since_shells = Duration::ZERO;
+    let mut disk_in_flight = false;
+    let (disk_tx, mut disk_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let mut last_size = None;
+    loop {
         let size = terminal
             .size()
             .ok()
@@ -264,14 +275,14 @@ pub(crate) async fn run_tui(
                     None => break Ok(()),
                 }
                 if model.attach_requested && model.attach.is_none() {
-                    open_requested_attach(&mut model).await;
+                    open_requested_attach(model).await;
                 }
-                pages.send(&mut model);
+                pages.send(model);
                 if model.quit {
                     break Ok(());
                 }
-                pages.ask_first(&model);
-                terminal.draw(|f| draw(f, &model))?;
+                pages.ask_first(model);
+                terminal.draw(|f| draw(f, model))?;
             }
             _ = tick.tick() => {
                 since_disk += TICK;
@@ -297,35 +308,34 @@ pub(crate) async fn run_tui(
                     last_fp = Some(now_fp);
                 }
                 if plan.shells {
-                    shells_refresh(&mut model, &IpcFetcher).await;
-                    pages.ask(&model);
+                    shells_refresh(model, &IpcFetcher).await;
+                    pages.ask(model);
                     model.after_refresh(size);
                     since_shells = Duration::ZERO;
                 }
-                terminal.draw(|f| draw(f, &model))?;
+                terminal.draw(|f| draw(f, model))?;
             }
             Some(answer) = pages.answers.recv() => {
-                pages.show(&mut model, answer);
-                terminal.draw(|f| draw(f, &model))?;
+                pages.show(model, answer);
+                terminal.draw(|f| draw(f, model))?;
+            }
+            told = pages.sending.next() => {
+                pages.tell(model, told);
+                terminal.draw(|f| draw(f, model))?;
             }
             Some(disk) = disk_rx.recv() => {
                 disk_in_flight = false;
                 since_disk = Duration::ZERO;
                 model.apply_disk(disk);
                 model.after_refresh(size);
-                terminal.draw(|f| draw(f, &model))?;
+                terminal.draw(|f| draw(f, model))?;
             }
-            frame = attach_frame(&mut model), if model.attach.is_some() => {
+            frame = attach_frame(model), if model.attach.is_some() => {
                 model.apply_attach_frame(frame);
-                terminal.draw(|f| draw(f, &model))?;
+                terminal.draw(|f| draw(f, model))?;
             }
         }
-    };
-
-    running.store(false, Ordering::Relaxed);
-    let _ = reader.join();
-    pages.finish().await;
-    result
+    }
 }
 
 #[cfg(test)]

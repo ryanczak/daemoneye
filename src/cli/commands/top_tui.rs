@@ -95,13 +95,16 @@ pub struct TopModel {
     pub detail_top: usize,
     /// The open attach view on a shell, when one is.
     pub attach: Option<AttachBox>,
-    /// Why the last attach open failed, or what the daemon said to an answer;
-    /// cleared by the next key.
+    /// Why the last attach open failed; cleared by the next key.
     pub attach_note: Option<String>,
     /// The answer to a factory run that is being given (M54 10d3).
     pub(crate) answering: Option<Answering>,
     /// The answer the loop is to send.
     pub(crate) to_send: Option<crate::ipc::Request>,
+    /// What became of the answers, until the person has seen it.
+    pub(crate) told: Vec<Told>,
+    /// An answer is on its way.
+    pub(crate) sending: bool,
     /// Set while a key asked for the attach view to open; the loop opens it.
     pub attach_requested: bool,
     /// The section view Enter opened from a `… N more` row, when one is
@@ -225,6 +228,8 @@ impl TopModel {
             attach_note: None,
             answering: None,
             to_send: None,
+            told: Vec::new(),
+            sending: false,
             attach_requested: false,
             section: None,
         };
@@ -434,6 +439,9 @@ impl TopModel {
             self.quit = true;
             return;
         }
+        if self.attach.is_none() && self.told_key(key) {
+            return;
+        }
         if self.editing {
             match key.code {
                 KeyCode::Char(c) => self.filter.push(c),
@@ -453,7 +461,6 @@ impl TopModel {
             return;
         }
         if self.detail.is_some() {
-            self.attach_note = None;
             if self.answer_key(key) {
                 return;
             }
@@ -720,7 +727,7 @@ mod draw;
 pub use draw::draw;
 #[path = "top_tui_answer.rs"]
 mod answer;
-use answer::{Answering, draw_answering};
+use answer::{Answering, LEAVE_WAIT, Sending, Told, draw_answering, draw_told};
 
 #[path = "top_tui_attach.rs"]
 mod attach;

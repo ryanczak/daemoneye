@@ -319,3 +319,20 @@ fn display_wrap_visual_len_counts_columns() {
         "SGR-wrapped text counts its text only"
     );
 }
+
+/// A mark is on the row of the character it belongs to, and widens it there.
+#[test]
+fn wrap_display_counts_a_mark_with_its_character() {
+    let text = "a\u{26a0}\u{fe0f}\u{26a0}\u{fe0f}\u{26a0}\u{fe0f}b";
+    for width in 2..9 {
+        let rows = wrap_display(text, width);
+        assert_eq!(rows.concat(), text);
+        for row in rows {
+            assert!(
+                unicode_width::UnicodeWidthStr::width(row.as_str()) <= width,
+                "{row:?}"
+            );
+            assert!(!row.starts_with('\u{fe0f}'), "{row:?}");
+        }
+    }
+}
