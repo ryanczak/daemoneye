@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -326,3 +326,27 @@ thread 'cli::tests::every_row_is_drawn_whole' (848875) panicked at src/cli/tests
 assertion `left == right` failed: at 17
   left: "⚠\u{fe0f}1\u{fe0f}\u{20e3}👍🏽a⚠\u{fe0f}1\u{fe0f}\u{20e3}👍🏽a"
 ```
+
+### Review verdict — 2026-12-30 (fourth review)
+
+- **Verdict:** escalated
+- **Bounces:** 3 (bug-10d3-1 to 7, fixed by the architect in `dec3c594`, `7723d8bb` and `ef25f3ba`)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `59cbc42e`, whose code is that of `89da7129`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5736 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **bug-10d3-7's definition of done is met.** The red runs were read in the log and not repeated.
+- **Trials, in a scratch worktree:**
+  - `wrap_display` and `wrap_line` on 126000 random lines in 21 kinds of text, sound marks beside escape forms among them, at widths 0 to 69, each row drawn by ratatui. No panic, no text lost or put in another order, no empty row, and every character kept its style in `wrap_line`. From 2 columns on no ASCII character was out of sight. What was: see note 1, and at 1 column the characters that are wider.
+  - `drawn_pieces` with tabs, escapes, `\r\n` and C1 characters at the start, in the middle and at the end: its pieces joined are the text.
+  - `wrap_line` against the one before on 20000 lines of ordinary code, prose, Japanese and tabs in up to five styles: the same number of rows and the same cells and colours drawn, from 2 columns on. Markdown with a heading, a list, a table and code: each row fits by the old measure too.
+  - The diff of a file-edit approval with `; rm -rf ~/work; echo done` after 1 to 140 of seven kinds of text, at 80 columns: always whole.
+  - The box of a refusal with six kinds of text at 100, 40 and 20 columns: whole. The box of an answer at sizes down to one cell: no panic.
+  - Cost of 1 MiB in one line, debug build, 12 kinds: `wrap_display` 0.14 to 1.6 s, `wrap_line` 0.12 to 0.5 s (before: 0.02 to 0.06 s). It grows with the length.
+  - The end-to-end run in 80 columns again: the same outcomes.
+- **`89da7129` by itself:** right, and older than M54 as a fault. It belongs in the changelog of the release, as the approval's diff could hide a part of a line.
+- **Scope deviations:** `89da7129` is outside the phase; it is in a commit of its own and was named as such.
+- **Notes, none blocking:**
+  1. A grapheme wider than the row is measured by its characters, and an emoji with a selector is one cell more than those. A warning sign with 38 sound marks or more after it, in one grapheme, at 76 columns: the sign and 35 of the marks are not drawn. The words before and after it are. Older than the phase.
+  2. The comment about lam and alef in `src/cli/render_ratatui_tests.rs` now stands over the test of the sound marks, not over its own.
+  3. At 20 columns the lead `note (optional): ` leaves no room for the note, so it is typed unseen.
+  4. A tab in a diff is not drawn by ratatui and is not escaped, as before.
+- **Calibration:** none
