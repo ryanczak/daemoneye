@@ -1,7 +1,7 @@
 # Phase 10d2: A project's page
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10d1
 **Estimated diff:** ~1300 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -266,3 +266,25 @@ assertion `left == right` failed
 ```
 
 **Gates** at `7245d87b`: format, build and clippy clean; every test binary passed, the library in 8 processes: 5719 passed, 0 failed, 12 ignored; `cargo test --doc` ok. The end-to-end run was repeated at `10131b13`: the same pages, with the new wording. Nothing under the real `~/.daemoneye/etc` changed.
+
+### Review verdict — 2026-12-30 (second review)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10d2-1 to 4, fixed by the architect in `10131b13` and `7245d87b`)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `212175d7`, whose code is that of `7245d87b`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5719 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed. The end-to-end run was repeated with the built binary: the same pages, with the new wording and the `|`.
+- **Each bug's definition of done is met.** The red runs and the new measurement were read in the log and not repeated.
+- **Trials, in a scratch worktree:**
+  - The ledgers of bug 1 driven through the real `RoleRunner` with a scripted model, and the branch looked at after every answer: a rejected proposal, then a `blocker`, a person's commit and a second reject; the same change at the cost cap, then an approval and, in a second run, a stop; and an `undone.json` that does not parse, then taken away. Every sentence about the change, the next step and the next question was what the run then did.
+  - `masked_head` on six kinds of secret (a database URL, a `password =`, a GitHub token, a JWT, an AWS key, a GCP key of 2 KB), cut at up to 60 places each, by the end of what is read and by that of the sure part: 504 cuts, no part of a secret shown.
+  - `run_head` at its limit: one byte less is whole, exactly the limit is not. `bounded_output_head` ends an endless writer in 10 ms and still has its stderr.
+- **Read and found right:**
+  - `undo_rejected` does what it did: without an `undo_to` it reads nothing, and the set, the subset rule, the errors and what it writes are the same.
+  - `bounded_output_with` is `bounded_output_head` without a limit; its other callers get what they got.
+  - What `masked_head` shows is never longer than the sure part, so a secret of up to 64 KiB that begins in it is read whole and masked.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. With an `undone.json` that cannot be read, two true things are left out: that approving a cost cap raises it, and that a stop leaves the rejected change on the branch (both tried). Nothing false is said, and the question itself names the file once the run has gone on.
+  2. A diff whose first long line is longer than what is read, such as a minified file, shows its header and `… and more` only (tried).
+  3. Notes 3 and 5 of the first review stay: a wide diff line is cut in `top` without a mark, which matters more once a person can answer there (10d3), and `top` asks every two seconds while the answer is an error.
+- **Calibration:** none
