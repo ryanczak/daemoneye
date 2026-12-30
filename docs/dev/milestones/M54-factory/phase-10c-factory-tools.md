@@ -1,7 +1,7 @@
 # Phase 10c: The chat's factory tools
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10c-1 to 5)
 **Depends on:** phase-10b2
 **Estimated diff:** ~1000 lines, a third tests
 **Tags:** language=rust, kind=feature, size=m
@@ -36,8 +36,11 @@ The three are the deferred group `factory`.
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Behaviours 1 to 5 and 7 have a test that fails without them; for 6, a test holds the group's tools to the three.
+- [ ] Behaviours 1 to 5 and 7 have a test that fails without them (not yet: bug-10c-1 to 5); for 6, a test holds the group's tools to the three.
 - [x] End to end with the built binary, a temporary home and a provider double: a chat request, both panels, a no, an unattended turn, a run that starts, and its question in `factory_status`.
+- [ ] bug-10c-1 to 5: `grep -rhoE 'fn (a_goal_cannot_forge_a_line_of_the_panel|a_directory_cannot_forge_a_line_of_the_panel|a_yes_holds_for_the_repository_that_was_shown|a_start_that_changed_since_the_question_is_refused|a_link_in_a_repository_shows_no_secret|a_pipe_in_a_repository_holds_nothing_up|an_executor_without_a_model_is_refused_without_a_question|the_panel_names_the_executors_own_model|with_nobody_to_ask_both_are_refused|a_project_shows_its_newest_five_runs_and_their_phases|refusals_and_panels_are_masked_and_escaped|the_look_for_a_milestone_fetches_nothing)\b' src tests | sort -u | wc -l` prints 12 (0 at the bounce), and all twelve pass.
+- [ ] The Update Log pastes the red runs that the bug files ask for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -162,3 +165,21 @@ Only the user can answer, with /factory answer shop approve|reject|stop [note]. 
 - `daemoneye factory answer` in a shell answers a park. The `commands` gate asks for it, unless the person has YOLO on or `commands = "allow"`; then only the prompt keeps the model from it.
 - YOLO and `factory = "allow"` let both tools go without a question, as they do for the other gates that are not floors.
 - The chat is told when a run stops for the person, not when it finishes.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-10c-1 to 4 (major), bug-10c-5 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates, each run once at `7239eb6a`, whose code is that of `cc221350` (lib `5658 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No file under the real `~/.daemoneye` changed during the run, and its `config.toml` is the same.
+- **Mutations, in a scratch worktree, each alone:** nine that the log does not list. One made a named test fail (`factory_start` asked through the `commands` gate). Eight did not: bug-10c-5.
+- **Trials, as tests in the scratch worktree:** a line break in a goal and in a directory (bug 1), a link moved while the question is open (bug 2), a link to a secret and a pipe as the repository's files (bug 3), an executor with no model (bug 4), a turn with no person (refused, right).
+- **Read and found right:** a Ghost Shell is refused before anything is looked at; the gate takes no session grant; `factory_setup` carries out the plan it showed and looks at the place again; setup's git runs no hook, no fsmonitor and no fetch; a queued run, a run with no project and a park that ends by itself read right.
+- **Not checked:** the end-to-end run of the log was read and not repeated.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. `factory_status` for a project that has no run yet answers `Error: the project shop has no run yet`. That is the state right after `factory_setup`, and no error.
+  2. For a repository whose `factory.toml` is there and not committed, the setup panel says that it is kept and commits it, without its gates. A change to it while the question is open is committed too. The command line does the same.
+  3. Some refusals give the model advice for the command line: `daemoneye factory add`, `--goal`, `--preset`. The tools' own words are `new`, `goal` and `preset`.
+  4. An empty `goal` beside a milestone is refused as "not both", though an empty `milestone` beside a goal is taken as left out. Models do send empty strings for what they leave out.
+- **Calibration:** none
