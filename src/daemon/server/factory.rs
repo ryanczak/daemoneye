@@ -58,6 +58,11 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
             milestone,
             goal,
         } => match (milestone.as_str(), goal.as_deref()) {
+            ("", None) => Response::Error(
+                "a run starts from a milestone or a goal: name one, or say what you want with \
+                 --goal \"<text>\""
+                    .to_string(),
+            ),
             (milestone, None) => start_response(state, repo, Aim::Milestone(milestone)).await,
             ("", Some(goal)) => start_response(state, repo, Aim::Goal(goal)).await,
             _ => Response::Error("a run starts from a milestone or a goal, not both".to_string()),

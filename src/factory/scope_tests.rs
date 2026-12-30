@@ -88,3 +88,11 @@ fn a_plan_is_written_or_blocked() {
         assert!(parse(refused.clone()).is_err(), "{refused}");
     }
 }
+
+#[test]
+fn a_control_character_does_not_hide_a_secret_in_a_goal() {
+    let kept =
+        tidy_goal("use sk-ant-api03-abcdefghij\u{1b}klmnopqrstuvwxyz0123456789").expect("kept");
+    assert!(!kept.contains("abcdefghij"), "{kept}");
+    assert_eq!(tidy_goal("a\tpage").expect("kept"), "a page");
+}

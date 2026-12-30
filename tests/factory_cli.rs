@@ -174,6 +174,7 @@ fn a_run_starts_from_a_goal() {
     let home = tempfile::tempdir().expect("home");
     for args in [
         &["start", "shop"][..],
+        &["start", "shop", ""],
         &["start", "shop", "M1", "--goal", "x"],
     ] {
         let (done, said) = setup(home.path(), args);

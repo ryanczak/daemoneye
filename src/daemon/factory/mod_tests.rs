@@ -255,6 +255,14 @@ async fn a_start_needs_every_roles_model() {
     assert!(refused.expect_err("no README").contains("README"));
     assert_eq!(*bad.1.lock().expect("probes"), 0, "the cheap checks first");
 
+    let refused = start_proven(&fx.state, &repo, Aim::Goal(" ")).await;
+    assert!(refused.expect_err("no goal").contains("empty"));
+    assert_eq!(
+        *bad.1.lock().expect("probes"),
+        0,
+        "a goal is checked first too"
+    );
+
     let refused = start_proven(&fx.state, &repo, "milestones/M1".into()).await;
     let refused = refused.expect_err("a bad key");
     assert!(
@@ -694,5 +702,23 @@ async fn a_run_from_a_goal_has_a_milestone_of_its_own() {
     append(&ledger_path(fx.state.factory.root(), &first), &finished).expect("append");
     let second = run_of(&start(&fx.state, &repo, Aim::Goal("more")).expect("starts"));
     assert_eq!(facts_of(&second).milestone, "docs/dev/milestones/M5-more");
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn another_projects_runs_leave_the_number_free() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(2, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let (one, other) = (
+        repo(repos.path(), "one", true),
+        repo(repos.path(), "other", true),
+    );
+    std::fs::create_dir_all(one.join("docs/dev/milestones/M7-there")).expect("mkdir");
+    start(&fx.state, &one, Aim::Goal("a login")).expect("starts");
+    let run = run_of(&start(&fx.state, &other, Aim::Goal("a page")).expect("starts"));
+    let ledger = read_ledger(&ledger_path(fx.state.factory.root(), &run)).expect("ledger");
+    let facts = fold(&ledger).expect("folds").facts.expect("facts");
+    assert_eq!(facts.milestone, "docs/dev/milestones/M1-a-page");
     fx.state.factory.stop_all();
 }

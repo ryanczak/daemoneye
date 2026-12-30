@@ -17,7 +17,8 @@ const MAX_SLUG: usize = 40;
 /// The goal as the run keeps it: masked, with no control character but the
 /// line break.
 pub fn tidy_goal(goal: &str) -> Result<String, String> {
-    let goal = strip_controls(goal).trim().to_string();
+    let goal = strip_controls(&goal.replace('\t', " "));
+    let goal = goal.trim();
     if goal.is_empty() {
         return Err("the goal is empty".to_string());
     }
@@ -28,7 +29,7 @@ pub fn tidy_goal(goal: &str) -> Result<String, String> {
              put the detail in a doc of the repository and name it"
         ));
     }
-    Ok(mask_sensitive(&goal))
+    Ok(mask_sensitive(goal))
 }
 
 /// The directory name of the milestone a goal becomes: the number after the
@@ -74,8 +75,8 @@ pub fn scope_brief(brief: &ScopeBrief) -> String {
         out.insert_str(
             0,
             &format!(
-                "## The person's note\n\nThe person rejected the last plan, and it is undone: \
-                 {note}\n\n"
+                "## The person's note\n\nThe person sent this step back, and what it wrote is \
+                 undone: {note}\n\n"
             ),
         );
     }

@@ -122,7 +122,7 @@ fn fixture_with(
     key: &str,
 ) -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
-    let home = dir.path().join("person");
+    let home = dir.path().join("a person");
     let repo = home.join("app");
     put(
         &repo,
@@ -1015,7 +1015,7 @@ async fn a_reviewer_that_changes_a_file_is_parked() {
     }
 
     let (fx, commit) = reviewed_fixture(vec![]);
-    let change = format!("echo x > {}/stray.rs", fx.worktree.display());
+    let change = format!("echo x > '{}/stray.rs'", fx.worktree.display());
     *fx.script.replies.lock().expect("replies") =
         vec![vec![command(&change)], vec![verdict("approved")]];
     let report = fx.review().await;
@@ -1169,7 +1169,7 @@ async fn a_reviewer_that_moves_a_commit_is_parked() {
         ),
     ] {
         let (fx, commit) = reviewed_fixture(vec![]);
-        let change = change.replace("RUN", &fx.worktree.to_string_lossy());
+        let change = change.replace("RUN", &format!("'{}'", fx.worktree.display()));
         *fx.script.replies.lock().expect("replies") =
             vec![vec![command(&change)], vec![verdict("approved")]];
         let report = fx.review().await;
@@ -1364,7 +1364,7 @@ async fn a_goal_becomes_a_milestone_that_a_person_approves() {
     };
     assert_eq!((*gate, start), (ParkGate::Boundary, &fx.base));
     assert_eq!(**outcome, OutcomeResult::Scoped);
-    let read = format!("git -C {} show {BRANCH}:{readme}", fx.repo.display());
+    let read = format!("git -C '{}' show {BRANCH}:{readme}", fx.repo.display());
     assert!(detail.ends_with(&read), "{detail}");
     assert_eq!(fx.last_commit(), (vec![readme.clone()], fx.base.clone()));
     assert!(fx.brief("p01-scope-1").contains("a login page"));
@@ -1410,4 +1410,40 @@ async fn a_plan_that_is_not_written_is_no_plan() {
         assert!(blocker_of(&report).contains(PLAN), "{report:?}");
         fx.assert_untouched();
     }
+}
+
+#[tokio::test]
+async fn the_command_to_read_the_scope_works_in_a_directory_with_a_space() {
+    let (_guard, _home) = crate::test_home();
+    let readme = format!("{PLAN}/README.md");
+    let fx = goal_fixture(vec![vec![write_doc(&readme)], vec![submit_plan()]]);
+    assert!(fx.repo.to_string_lossy().contains(' '));
+    let step = a_step("p01-scope-1", StepKind::Scope);
+    let report = fx.runner.run(&fx.state, &step, None).await;
+    let OutcomeResult::Proposed { detail, .. } = &report.result else {
+        panic!("expected a proposal, got {:?}", report.result);
+    };
+    let (_, read) = detail.split_once("read it: ").expect("the command");
+    let shown = std::process::Command::new("sh").args(["-c", read]).output();
+    let shown = shown.expect("sh runs");
+    let written = std::fs::read(fx.worktree.join(&readme)).expect("the plan");
+    assert!(shown.status.success(), "{shown:?}");
+    assert_eq!(shown.stdout, written);
+}
+
+#[tokio::test]
+async fn a_plan_edits_only_the_docs() {
+    let (_guard, _home) = crate::test_home();
+    let readme = format!("{PLAN}/README.md");
+    let fx = goal_fixture(vec![
+        vec![write_doc(&readme), write_doc("src.rs")],
+        vec![submit_plan()],
+    ]);
+    let step = a_step("p01-scope-1", StepKind::Scope);
+    let report = fx.runner.run(&fx.state, &step, None).await;
+    assert!(
+        matches!(report.result, OutcomeResult::Proposed { .. }),
+        "{report:?}"
+    );
+    assert_eq!(fx.last_commit(), (vec![readme], fx.base.clone()));
 }

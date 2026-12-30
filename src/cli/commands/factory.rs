@@ -161,7 +161,8 @@ async fn run_start(
     milestone: Option<String>,
     goal: Option<String>,
 ) -> anyhow::Result<()> {
-    if milestone.is_none() && goal.is_none() {
+    let milestone = milestone.unwrap_or_default();
+    if milestone.trim().is_empty() && goal.is_none() {
         anyhow::bail!("name a milestone, or say what you want with --goal \"<text>\"");
     }
     let repo = project_or_repo(repo).map_err(|m| anyhow::anyhow!("{m}"))?;
@@ -169,7 +170,7 @@ async fn run_start(
         "start",
         Request::FactoryStart {
             repo,
-            milestone: milestone.unwrap_or_default(),
+            milestone,
             goal,
         },
         |response| match response {

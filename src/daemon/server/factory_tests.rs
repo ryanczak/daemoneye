@@ -246,3 +246,33 @@ async fn a_start_takes_a_milestone_or_a_goal() {
     );
     fx.state.factory.stop_all();
 }
+
+#[tokio::test]
+async fn a_start_without_a_milestone_or_a_goal_is_refused() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture();
+    let factory = &mut Arc::get_mut(&mut fx.state).expect("the only one").factory;
+    factory.replace(fx.dir.path().join("factory"), Arc::new(SlowKey));
+    let repo = repo(fx.dir.path(), "app", true);
+    std::fs::write(repo.join("README.md"), "# App\n").expect("write");
+    crate::daemon::factory::test_support::git(&repo, &["add", "."]);
+    crate::daemon::factory::test_support::git(&repo, &["commit", "-qm", "readme"]);
+    for (milestone, says) in [
+        ("", "--goal"),
+        (".", "no milestone"),
+        ("./", "no milestone"),
+    ] {
+        let start = Request::FactoryStart {
+            repo: repo.to_string_lossy().into_owned(),
+            milestone: milestone.into(),
+            goal: None,
+        };
+        let answer = ask(&fx.state, start).await;
+        fx.state.factory.stop_all();
+        let Response::Error(refused) = answer else {
+            panic!("{milestone:?} is no milestone: {answer:?}");
+        };
+        assert!(refused.contains(says), "{refused}");
+    }
+    assert!(!fx.dir.path().join("factory").exists(), "no run");
+}

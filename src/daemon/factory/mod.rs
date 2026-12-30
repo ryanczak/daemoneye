@@ -316,7 +316,12 @@ fn milestone_at(repo: &Path, docs_root: &str, word: &str) -> Result<String, Stri
             "{named} is not in the newest commit, which is what a run works from: commit it first"
         ));
     }
-    Ok(tidy_path(milestone))
+    match tidy_path(milestone) {
+        path if path.is_empty() || path == "." => {
+            Err("the repository itself is no milestone: name one in it".to_string())
+        }
+        path => Ok(path),
+    }
 }
 
 /// The path of a new milestone for `goal`. Its number is after those in the
@@ -702,7 +707,7 @@ pub(crate) mod test_support {
     /// tests (06a and 06b).
     use std::path::{Path, PathBuf};
 
-    pub(super) fn git(dir: &Path, args: &[&str]) {
+    pub(in crate::daemon) fn git(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
