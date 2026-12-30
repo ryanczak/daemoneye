@@ -136,36 +136,39 @@ pub fn terminal_width() -> usize {
 /// preserved row by row: a continuation row carries the style of the text it
 /// holds (a heading's second row is still bold, a code row keeps its
 /// highlighting). A wide character never splits across the edge and no
-/// character is dropped. Width is measured with `unicode-width`; spans are
+/// character is dropped. Width is what is drawn ([`drawn_pieces`]); spans are
 /// already parsed, so the visible-escape rule of `wrap_display` does not
 /// apply here.
 pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
-    if width == 0 || line.width() <= width {
+    let pieces = |span: &Span<'static>| -> Vec<(String, usize)> {
+        let pieces = drawn_pieces(&span.content, width).into_iter();
+        pieces
+            .map(|(text, cells)| (text.to_string(), cells))
+            .collect()
+    };
+    let pieces: Vec<_> = line.spans.iter().map(pieces).collect();
+    let cells: usize = pieces.iter().flatten().map(|(_, cells)| cells).sum();
+    if width == 0 || cells <= width {
         return vec![line];
     }
     let mut rows: Vec<Line<'static>> = Vec::new();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
-    let mut current = String::new();
-    for span in line.spans {
-        let style = span.style;
-        for ch in span.content.chars() {
-            let w = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used > 0 && used + w > width {
-                spans.push(Span::styled(std::mem::take(&mut current), style));
+    for (span, pieces) in line.spans.iter().zip(pieces) {
+        let mut current = String::new();
+        for (text, cells) in pieces {
+            if used > 0 && used + cells > width {
+                if !current.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut current), span.style));
+                }
                 rows.push(Line::from(std::mem::take(&mut spans)));
                 used = 0;
             }
-            current.push(ch);
-            used += w;
-            if w >= width {
-                spans.push(Span::styled(std::mem::take(&mut current), style));
-                rows.push(Line::from(std::mem::take(&mut spans)));
-                used = 0;
-            }
+            current.push_str(&text);
+            used += cells;
         }
         if !current.is_empty() {
-            spans.push(Span::styled(std::mem::take(&mut current), style));
+            spans.push(Span::styled(current, span.style));
         }
     }
     if !spans.is_empty() {

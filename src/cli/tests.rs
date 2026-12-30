@@ -360,8 +360,15 @@ fn every_row_is_drawn_whole() {
             .map(|c| crate::util::visible_control(c).unwrap_or_else(|| c.to_string()))
             .collect();
         for width in 16..50u16 {
-            let rows = wrap_display(&text, usize::from(width));
+            let mut rows = wrap_display(&text, usize::from(width));
             assert_eq!(rows.concat(), whole);
+            // The diff in an approval and the markdown go through this one.
+            let (one, two) = whole.split_at(whole.find(' ').unwrap_or(0));
+            let spans = vec![one.to_string().into(), two.to_string().into()];
+            let lines = wrap_line(ratatui::text::Line::from(spans), usize::from(width));
+            let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+            assert_eq!(lines.concat(), whole);
+            rows.extend(lines);
             for row in rows {
                 let area = ratatui::layout::Rect::new(0, 0, width, 1);
                 let mut buffer = ratatui::buffer::Buffer::empty(area);
