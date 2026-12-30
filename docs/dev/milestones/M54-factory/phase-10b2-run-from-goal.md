@@ -1,7 +1,7 @@
 # Phase 10b2: A run from a goal
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10b2-1 and 2)
+**Status:** review
 **Depends on:** phase-10b1
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -34,11 +34,11 @@ A person says what they want, the architect plans a milestone from it, and the p
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Each behaviour above has a test that fails without it (not yet: bug-10b2-1 and 2).
+- [x] Each behaviour above has a test that fails without it.
 - [x] End to end with the built binary, a temporary home and a provider double: a new project with a goal, the question, a reject with a note, an approval, and the draft of phase 1 that has the approved README.
-- [ ] bug-10b2-1 and 2: `grep -rhoE 'fn (a_start_without_a_milestone_or_a_goal_is_refused|another_projects_runs_leave_the_number_free|the_command_to_read_the_scope_works_in_a_directory_with_a_space|a_control_character_does_not_hide_a_secret_in_a_goal)\b' src tests | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
-- [ ] The Update Log pastes the red runs that the bug files ask for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10b2-1 and 2: `grep -rhoE 'fn (a_start_without_a_milestone_or_a_goal_is_refused|another_projects_runs_leave_the_number_free|the_command_to_read_the_scope_works_in_a_directory_with_a_space|a_control_character_does_not_hide_a_secret_in_a_goal)\b' src tests | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
+- [x] The Update Log pastes the red runs that the bug files ask for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -190,3 +190,51 @@ The last question but one comes from the double: its phase 1 draft says that the
   5. When the architect asks something with `blocked`, the person can answer only with a reject and its note, and the next brief then says that they rejected the last plan and that it is undone, though there was none. An approval drops its note. The drafts do the same.
   6. In the chat, `--goal "a" and "b"` loses its first and last quote, and a milestone beside `--goal` is refused as a milestone without a README.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-10b2-1 and 2 fixed by the architect; ready for review)
+
+Commits: `b43421c7` (the fix and the tests), `f78ad21b` (one test made stricter).
+
+- **A start with neither is refused** by the daemon, with `--goal` in the message, and by the command line before it asks the daemon. The repository itself is no milestone however it is called: `.` and `./` had the same effect as the empty word.
+- **The three rules have tests.** The role runner's fixture now lives in a directory with a space, so the test runs the command from the question with `sh`. Two older tests put that path in a shell command without quotes, and now quote it.
+- **From the notes:** `edit_file` in the scope step and the goal's check before the models have tests (part of 1); a tab becomes a space (2); the note's heading says that the step was sent back and what it wrote is undone, which holds after a `blocked` too (5, for the scope step). The others stand.
+
+**Gates** at `b43421c7`: format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5652 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 577.66s`. `f78ad21b` changes two lines of one test, which passes; format and clippy are clean there too. `daemoneye factory start shop ''` prints `Error: name a milestone, or say what you want with --goal "<text>"`.
+
+**Red runs.** Bug 1's test with both checks of the daemon taken out, as before the fix:
+
+```
+thread 'daemon::server::factory::tests::a_start_without_a_milestone_or_a_goal_is_refused' (1856160) panicked at src/daemon/server/factory_tests.rs:273:13:
+"" is no milestone: FactoryStarted { run: "r20261230-023619-3e94", queued: false }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5663 filtered out; finished in 0.42s
+```
+
+Each check alone, and the three changes of bug 2 (lines cut at 240 characters; the last was green until `f78ad21b`, since the first half of the key was long enough to be masked by itself):
+
+```
+a start with neither is taken:
+thread 'daemon::server::factory::tests::a_start_without_a_milestone_or_a_goal_is_refused' (1770674) panicked at src/daemon/server/factory_tests.rs:275:9:
+the repository itself is no milestone: name one in it
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 5656 filtered out; finished in 1.27s
+
+the repository is a milestone:
+thread 'daemon::server::factory::tests::a_start_without_a_milestone_or_a_goal_is_refused' (1771113) panicked at src/daemon/server/factory_tests.rs:273:13:
+"." is no milestone: FactoryStarted { run: "r20261230-021952-59ba", queued: false }
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 5656 filtered out; finished in 1.62s
+
+every repository's runs count:
+thread 'daemon::factory::tests::another_projects_runs_leave_the_number_free' (1771558) panicked at src/daemon/factory/mod_tests.rs:722:5:
+assertion `left == right` failed
+  left: "docs/dev/milestones/M9-a-page"
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 5646 filtered out; finished in 1.70s
+
+the path in the command is not quoted:
+thread 'daemon::factory::role_runner::tests::the_command_to_read_the_scope_works_in_a_directory_with_a_space' (1772298) panicked at src/daemon/factory/role_runner_tests.rs:1430:5:
+Output { status: ExitStatus(unix_wait_status(32768)), stdout: "", stderr: "fatal: cannot change to '/tmp/.tmpujatdU/a': No such file or directory\n" }
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 5662 filtered out; finished in 1.03s
+
+masked before the control characters go:
+thread 'factory::scope::tests::a_control_character_does_not_hide_a_secret_in_a_goal' (1855800) panicked at src/factory/scope_tests.rs:96:5:
+use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 5659 filtered out; finished in 0.12s
+```
