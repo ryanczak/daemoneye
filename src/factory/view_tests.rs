@@ -73,7 +73,22 @@ impl Run {
     }
 
     fn effect(&self, answer: AnswerKind) -> String {
-        effect(&self.0, &LIMITS, answer).expect("an open park")
+        self.effect_after(&[], answer)
+    }
+
+    /// The effect when the changes of the steps `undone` are undone already.
+    fn effect_after(&self, undone: &[&str], answer: AnswerKind) -> String {
+        let undone = undone.iter().map(|step| step.to_string()).collect();
+        effect(&self.0, &LIMITS, Some(&undone), answer).expect("an open park")
+    }
+
+    fn reject(&mut self) {
+        self.0.push(LedgerRecord::Answered {
+            ts: self.now(),
+            park: "park-1".into(),
+            answer: AnswerKind::Reject,
+            note: None,
+        });
     }
 }
 
@@ -112,6 +127,8 @@ fn proposed() -> Run {
 #[test]
 fn a_phase_has_the_cost_of_its_own_steps() {
     let mut run = Run::new();
+    // The plan is no phase's.
+    run.step("p01-scope-1", 1, StepKind::Scope, OutcomeResult::Scoped);
     run.step("p01-draft-1", 1, StepKind::Draft, drafted("phase-01"));
     run.step(
         "p01-review-1",
@@ -186,12 +203,66 @@ fn a_proposed_change_stays_or_is_undone() {
     );
     assert_eq!(
         run.effect(AnswerKind::Reject),
-        "the change is undone, and kept as a patch in the run's record; \
+        "the rejected change is undone, and kept as a patch in the run's record; \
          the architect writes phase 1 again, with your note"
     );
     assert_eq!(
         run.effect(AnswerKind::Stop),
+        "the run ends; its work, with this change, is on the branch factory/m2"
+    );
+}
+
+#[test]
+fn a_change_is_undone_once() {
+    let mut run = proposed();
+    run.reject();
+    let gate = ParkGate::Blocker;
+    let detail = "needs serde".into();
+    let blocked = OutcomeResult::Park { gate, detail };
+    run.step("p01-draft-2", 1, StepKind::Draft, blocked);
+    run.park();
+    let done = |answer| run.effect_after(&["p01-draft-1"], answer);
+    assert_eq!(done(AnswerKind::Approve), "the architect writes phase 1");
+    assert_eq!(
+        done(AnswerKind::Reject),
+        "the architect writes phase 1 again, with your note"
+    );
+    assert_eq!(
+        done(AnswerKind::Stop),
         "the run ends; its work is on the branch factory/m2"
+    );
+    // The draft stopped before it could undo: the next one does.
+    let said = run.effect(AnswerKind::Approve);
+    assert!(said.starts_with("the rejected change is undone"), "{said}");
+    // The run stops when it cannot tell, and says so.
+    let said = effect(&run.0, &LIMITS, None, AnswerKind::Approve).expect("a park");
+    assert!(said.starts_with("the run asks again: blocker"), "{said}");
+}
+
+#[test]
+fn an_undo_that_is_still_to_come_is_said() {
+    let mut run = proposed();
+    // The step that proposed the change reached the cost cap.
+    for record in &mut run.0 {
+        if let LedgerRecord::StepOutcome { cost_usd, .. } = record {
+            *cost_usd = 12.0;
+        }
+    }
+    run.0.pop();
+    run.park();
+    let again = "the change is on the branch until the run goes on; the run asks again: budget";
+    assert_eq!(run.effect(AnswerKind::Reject), again);
+    run.reject();
+    run.park();
+    assert_eq!(
+        run.effect(AnswerKind::Approve),
+        "the run may cost up to $20.00; the rejected change is undone, and kept as a patch in \
+         the run's record; the architect writes phase 1"
+    );
+    assert_eq!(run.effect(AnswerKind::Reject), again);
+    assert_eq!(
+        run.effect(AnswerKind::Stop),
+        "the run ends; its work, with this change, is on the branch factory/m2"
     );
 }
 
@@ -263,5 +334,8 @@ fn approving_spent_assists_gives_as_many_again() {
 
 #[test]
 fn no_question_has_no_effect_of_an_answer() {
-    assert_eq!(effect(&Run::new().0, &LIMITS, AnswerKind::Approve), None);
+    assert_eq!(
+        effect(&Run::new().0, &LIMITS, None, AnswerKind::Approve),
+        None
+    );
 }

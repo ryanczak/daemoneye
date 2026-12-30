@@ -56,6 +56,24 @@ pub(super) fn run(cmd: &mut Command, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
+/// [`run`], with no more than the first `most` bytes of what git prints, and
+/// whether that is all of it.
+pub(super) fn run_head(
+    cmd: &mut Command,
+    args: &[&str],
+    most: usize,
+) -> Result<(Vec<u8>, bool), String> {
+    let limit = u64::try_from(most).unwrap_or(u64::MAX);
+    let out = crate::process::bounded_output_head(cmd, GIT_TIMEOUT, limit)
+        .map_err(|e| format!("git failed: {e}"))?;
+    let whole = out.stdout.len() < most;
+    // Git is ended when the rest of its words is not read.
+    if whole && !out.status.success() {
+        return Err(failed(args, &out));
+    }
+    Ok((out.stdout, whole))
+}
+
 pub(super) fn failed(args: &[&str], out: &Output) -> String {
     let text = String::from_utf8_lossy(&out.stderr);
     let mut cut = text.len().min(2048);

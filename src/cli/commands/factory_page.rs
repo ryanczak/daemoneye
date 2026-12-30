@@ -48,18 +48,17 @@ where
         page.put("  goal        ", &safe(goal));
     }
 
-    if run.park.is_some() {
+    // Not by the run's park: a run that is still driven takes no answer to it.
+    if let Some(ask) = &view.ask {
         page.heading("IT ASKS");
         let detail = safe(run.park_detail.as_deref().unwrap_or_default());
         for text in detail.lines() {
-            page.put("  ", text);
+            page.quote(text);
         }
-        if let Some(ask) = &view.ask {
-            page.out.push('\n');
-            page.put("  approve  ", &safe(&ask.approve));
-            page.put("  reject   ", &safe(&ask.reject));
-            page.put("  stop     ", &safe(&ask.stop));
-        }
+        page.out.push('\n');
+        page.put("  approve  ", &safe(&ask.approve));
+        page.put("  reject   ", &safe(&ask.reject));
+        page.put("  stop     ", &safe(&ask.stop));
         page.put("  ", &answer_hint(Front::Cli, &safe(&project.name)));
     }
     if !view.phases.is_empty() {
@@ -113,14 +112,26 @@ impl Page {
         self.out.push_str(&format!("\n{text}\n"));
     }
 
+    /// What a model may have written, marked on every row, so that it cannot
+    /// pass for the page's own words.
+    fn quote(&mut self, text: &str) {
+        for row in self.broken(text, 4) {
+            self.out.push_str(format!("  | {row}").trim_end());
+            self.out.push('\n');
+        }
+    }
+
+    fn broken(&self, text: &str, indent: usize) -> Vec<String> {
+        match self.width.map(|width| width.saturating_sub(indent)) {
+            Some(room) if room >= NARROWEST => wrap_words(text, room),
+            _ => vec![text.to_string()],
+        }
+    }
+
     /// `text` after `lead`, its further lines under its first.
     fn put(&mut self, lead: &str, text: &str) {
         let indent = unicode_width::UnicodeWidthStr::width(lead);
-        let rows = match self.width.map(|width| width.saturating_sub(indent)) {
-            Some(room) if room >= NARROWEST => wrap_words(text, room),
-            _ => vec![text.to_string()],
-        };
-        for (i, row) in rows.iter().enumerate() {
+        for (i, row) in self.broken(text, indent).iter().enumerate() {
             match i {
                 0 => self.out.push_str(lead),
                 _ => self.out.push_str(&" ".repeat(indent)),

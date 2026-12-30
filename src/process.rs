@@ -68,6 +68,17 @@ pub fn bounded_output_with(
     cmd: &mut std::process::Command,
     timeout: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
+    bounded_output_head(cmd, timeout, u64::MAX)
+}
+
+/// [`bounded_output_with`], with no more of stdout than its first `most`
+/// bytes. The pipe is closed then, so a child that has more to say is ended by
+/// `SIGPIPE`, and its status says so.
+pub fn bounded_output_head(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+    most: u64,
+) -> std::io::Result<std::process::Output> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     let mut child = cmd
@@ -81,7 +92,7 @@ pub fn bounded_output_with(
     let out_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(p) = out_pipe.as_mut() {
-            let _ = p.read_to_end(&mut buf);
+            let _ = p.take(most).read_to_end(&mut buf);
         }
         buf
     });

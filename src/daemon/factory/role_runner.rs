@@ -7,7 +7,6 @@
 //! What stops a step before its model is called repeats until a person acts,
 //! so it parks as a blocker and never as an infra park, which retries itself.
 
-use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -489,25 +488,17 @@ fn open_dir(place: &Place) -> Result<StepDir, String> {
 /// Undoes the change a person rejected, unless an earlier step did. The undo
 /// is kept only once it is done, so one that a crash cut off runs again.
 fn undo_rejected(place: &Place, state: &RunState, tree: &StepTree<'_>) -> Result<(), String> {
-    let Some(undo_to) = &state.undo_to else {
-        return Ok(());
-    };
-    // Approving a change replaces its `Proposed`, so these are the rejected
-    // ones, of which every one but the last is undone already.
-    let rejected: BTreeSet<String> = state
-        .outcomes
-        .iter()
-        .filter(|(_, outcome)| matches!(outcome, OutcomeResult::Proposed { .. }))
-        .map(|(step, _)| step.clone())
-        .collect();
-    let undone = read_undone(&place.run_dir)
-        .map_err(|e| format!("cannot tell which changes are undone: {e}"))?;
-    if rejected.is_subset(&undone) {
+    if state.undo_to.is_none() {
         return Ok(());
     }
+    let undone = read_undone(&place.run_dir)
+        .map_err(|e| format!("cannot tell which changes are undone: {e}"))?;
+    let Some(undo_to) = state.undo_due(&undone) else {
+        return Ok(());
+    };
     tree.restore(&place.branch, undo_to)
         .map_err(|e| format!("the rejected change could not be undone: {e}"))?;
-    write_undone(&place.run_dir, &rejected)
+    write_undone(&place.run_dir, &state.rejected())
         .map_err(|e| format!("cannot keep that the change is undone: {e}"))
 }
 

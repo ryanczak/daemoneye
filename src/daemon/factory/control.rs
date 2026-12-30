@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{FactoryRuns, notices, publish, resume_eligible};
+use crate::ai::mask_sensitive;
 use crate::daemon::state::DaemonState;
 use crate::factory::evidence::evidence;
 use crate::factory::ledger::{AnswerKind, FinishReason, LedgerRecord, append, ledger_path};
@@ -121,11 +122,14 @@ pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String>
     let records = ledger_records(factory, &run)?;
     let folded = crate::factory::state::fold(&records)?;
     let limits = super::limits(&state.config.current().factory);
-    let effect = |answer| view::effect(&records, &limits, answer);
+    let dir = factory.ledger_root().join(&run);
+    let undone = crate::factory::step_dir::read_undone(&dir)
+        .inspect_err(|e| log::warn!("run {run}: cannot tell which changes are undone: {e}"))
+        .ok();
+    let effect = |answer| view::effect(&records, &limits, undone.as_ref(), answer);
     // A live run has its answer already.
     let ask = match (factory.is_live(&run), effect(AnswerKind::Approve)) {
         (false, Some(approve)) => {
-            let dir = factory.ledger_root().join(&run);
             let said = super::role_runner::escalate::executor_words(&folded, folded.phase, &dir);
             Some(FactoryAsk {
                 evidence: evidence(&folded, said),
@@ -139,10 +143,18 @@ pub fn view(state: &Arc<DaemonState>, word: &str) -> Result<FactoryView, String>
     let mut history = view::history(&records);
     let first = history.len().saturating_sub(MOST_STEPS);
     history.drain(..first);
+    // A person's own words, which may hold what they have masked elsewhere.
+    for step in &mut history {
+        step.end = step.end.take().map(|end| mask_sensitive(&end));
+    }
     runs.retain(|other| other.repo == project.repo && other.run != run);
     runs.truncate(MOST_OTHERS);
     Ok(FactoryView {
-        goal: folded.facts.as_ref().and_then(|facts| facts.goal.clone()),
+        goal: folded
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.goal.as_deref())
+            .map(mask_sensitive),
         phases: view::phases(&records, &folded),
         history,
         ask,

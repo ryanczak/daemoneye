@@ -6,7 +6,7 @@ use crate::factory::state::{Action, OpenPark, RunFacts, StepRef};
 fn git(repo: &Path, args: &[&str]) -> String {
     let mut cmd = base_git(repo);
     cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]);
-    lossy(&run(cmd.args(args), args).expect("git"))
+    lossy(&run_head(cmd.args(args), args, 1 << 20).expect("git").0)
         .trim()
         .to_string()
 }
@@ -88,7 +88,10 @@ fn a_long_change_says_how_much_is_left_out() {
     assert_eq!(lines.len(), MOST_LINES + 1);
     // Five lines come before the change, which is 1001 long.
     assert_eq!(lines[MOST_LINES], "… 606 more lines");
-    assert!(cut(&"x".repeat(MOST_BYTES)).len() < 100, "one long line");
+    assert!(
+        cut(&"x".repeat(MOST_BYTES), true).len() < 100,
+        "one long line"
+    );
 }
 
 #[test]
@@ -149,4 +152,30 @@ fn no_question_has_no_evidence() {
     let mut state = parked(dir.path(), &base, proposed(&base));
     state.open_park = None;
     assert_eq!(evidence(&state, None), []);
+}
+
+#[test]
+fn a_huge_change_is_not_read_whole() {
+    let (dir, base) = repo(&"a line of it\n".repeat(1_000_000));
+    let (read, whole) = diff(dir.path(), &base, "factory/x", "-p").expect("a diff");
+    assert_eq!((read.len(), whole), (MOST_READ, false));
+    let shown = only(&parked(dir.path(), &base, proposed(&base)));
+    assert!(shown.text.ends_with(NOT_COUNTED), "{}", shown.text);
+    assert_eq!(shown.text.lines().count(), MOST_LINES + 1);
+}
+
+/// Wherever the reading stops in or after a key, no part of the key is shown.
+#[test]
+fn a_secret_cut_by_the_reading_is_not_shown() {
+    let key = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n",
+        "c2VjcmV0\n".repeat(200)
+    );
+    let text = format!("first\n{key}{}", "word\n".repeat(UNSURE));
+    for end in (UNSURE + 10..UNSURE + key.len() + 100).step_by(50) {
+        let shown = masked_head(&text[..end]);
+        assert!(shown.starts_with("first"), "{end}: {shown}");
+        assert!(!shown.contains("c2Vj"), "{end}: {shown}");
+    }
+    assert_eq!(masked_head("é"), "");
 }

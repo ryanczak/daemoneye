@@ -2,7 +2,7 @@
 //! `next_action` what the driver does next. No I/O, task, shell, model or
 //! sandbox lives here, so restarts fold the ledger and ask again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -166,6 +166,25 @@ impl Default for RunState {
 }
 
 impl RunState {
+    /// The steps whose proposed change a person rejected, or was not asked
+    /// about yet: approving one replaces its `Proposed`.
+    pub fn rejected(&self) -> BTreeSet<String> {
+        self.outcomes
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, OutcomeResult::Proposed { .. }))
+            .map(|(step, _)| step.clone())
+            .collect()
+    }
+
+    /// The commit the next plan or draft undoes to, before it does anything
+    /// else. `undone` holds the changes that are undone already: one is undone
+    /// once.
+    pub fn undo_due(&self, undone: &BTreeSet<String>) -> Option<&str> {
+        self.undo_to
+            .as_deref()
+            .filter(|_| !self.rejected().is_subset(undone))
+    }
+
     /// Whether the step already has an outcome (the duplicate rule).
     fn has_outcome(&self, step: &str) -> bool {
         self.outcomes.contains_key(step)

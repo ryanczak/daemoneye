@@ -3,7 +3,7 @@
 //! ledger's records. An answer's effect is read from the state machine, by
 //! folding the answer in, so that it says what the run will do.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 
@@ -25,6 +25,11 @@ pub fn phases(records: &[LedgerRecord], state: &RunState) -> Vec<FactoryPhase> {
     let mut costs: BTreeMap<u32, f64> = BTreeMap::new();
     for record in records {
         match record {
+            // The plan is of the whole milestone.
+            LedgerRecord::StepIntent {
+                kind: StepKind::Scope,
+                ..
+            } => {}
             LedgerRecord::StepIntent { step, phase, .. } => {
                 of_step.insert(step, *phase);
             }
@@ -173,8 +178,15 @@ fn gate_word(gate: ParkGate) -> &'static str {
     }
 }
 
-/// What `answer` to the open park does. `None` when no park is open.
-pub fn effect(records: &[LedgerRecord], limits: &Limits, answer: AnswerKind) -> Option<String> {
+/// What `answer` to the open park does. `None` when no park is open. `undone`
+/// is what the run keeps of the rejected changes that are undone already, or
+/// `None` when that cannot be read.
+pub fn effect(
+    records: &[LedgerRecord],
+    limits: &Limits,
+    undone: Option<&BTreeSet<String>>,
+    answer: AnswerKind,
+) -> Option<String> {
     let before = fold(records).ok()?;
     let open = before.open_park.as_ref()?;
     let mut answered = records.to_vec();
@@ -189,22 +201,47 @@ pub fn effect(records: &[LedgerRecord], limits: &Limits, answer: AnswerKind) -> 
         before.last_result,
         Some((_, OutcomeResult::Proposed { gate, .. })) if gate == open.gate
     );
-    let first = match (answer, open.budget) {
-        (AnswerKind::Approve, Some(BudgetKind::Assists)) => Some(format!(
+    let next = next_action(&after, limits);
+    let mut said = Vec::new();
+    match (answer, open.budget) {
+        (AnswerKind::Approve, Some(BudgetKind::Assists)) => said.push(format!(
             "phase {} gets {} more assists",
             before.phase, limits.max_assists
         )),
-        (AnswerKind::Approve, Some(BudgetKind::CostCap)) => limits.cost_cap_usd.map(|cap| {
-            let raised = cap * (1.0 + f64::from(after.cap_approvals));
-            format!("the run may cost up to ${raised:.2}")
-        }),
-        (AnswerKind::Approve, None) if proposes => Some("the change stays".to_string()),
-        (AnswerKind::Reject, _) if after.undo_to.is_some() => {
-            Some("the change is undone, and kept as a patch in the run's record".to_string())
+        (AnswerKind::Approve, Some(BudgetKind::CostCap)) => {
+            if let Some(cap) = limits.cost_cap_usd {
+                let raised = cap * (1.0 + f64::from(after.cap_approvals));
+                said.push(format!("the run may cost up to ${raised:.2}"));
+            }
         }
-        _ => None,
-    };
-    let next = match next_action(&after, limits) {
+        (AnswerKind::Approve, None) if proposes => said.push("the change stays".to_string()),
+        _ => {}
+    }
+    // Only a plan or a draft undoes, and it does so before anything else.
+    let undoes = matches!(
+        next,
+        Action::Step {
+            kind: StepKind::Scope | StepKind::Draft,
+            ..
+        }
+    );
+    let due = undone.map(|undone| after.undo_due(undone).is_some());
+    match (due, undoes) {
+        (None, true) if after.undo_to.is_some() => {
+            return Some(format!(
+                "the run asks again: {}; it cannot tell which changes are undone",
+                gate_word(ParkGate::Blocker)
+            ));
+        }
+        (Some(true), true) => said.push(
+            "the rejected change is undone, and kept as a patch in the run's record".to_string(),
+        ),
+        (Some(true), false) if !matches!(next, Action::Finish { .. }) => {
+            said.push("the change is on the branch until the run goes on".to_string());
+        }
+        _ => {}
+    }
+    said.push(match next {
         Action::Step { phase, kind, .. } => {
             let step = work(kind, phase);
             match answer {
@@ -214,15 +251,14 @@ pub fn effect(records: &[LedgerRecord], limits: &Limits, answer: AnswerKind) -> 
         }
         Action::Finish { .. } | Action::Done => {
             let branch = before.facts.as_ref().map_or("", |facts| &facts.branch);
-            format!("the run ends; its work is on the branch {branch}")
+            let stays = undone.is_some_and(|undone| !after.rejected().is_subset(undone));
+            let with = if stays { ", with this change," } else { "" };
+            format!("the run ends; its work{with} is on the branch {branch}")
         }
         Action::Park { gate, .. } => format!("the run asks again: {}", gate_word(gate)),
         Action::Reconcile { .. } | Action::Wait { .. } => "the run goes on".to_string(),
-    };
-    Some(match first {
-        Some(first) => format!("{first}; {next}"),
-        None => next,
-    })
+    });
+    Some(said.join("; "))
 }
 
 /// A step, as a sentence.

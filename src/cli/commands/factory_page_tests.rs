@@ -78,7 +78,7 @@ fn the_page_has_the_question_before_the_history() {
         "shop · ",
         "\n  repository  /src/shop\n",
         "\n  goal        sell things\n",
-        "\nIT ASKS\n  a manifest changed\n  see it\n",
+        "\nIT ASKS\n  | a manifest changed\n  | see it\n",
         "\n  approve  the change stays; the executor works on phase 1\n",
         "\n  reject   the change is undone\n",
         "\n  stop     the run ends\n",
@@ -117,4 +117,30 @@ fn a_project_without_a_run_has_a_short_page() {
     view.ask = None;
     let text = page(&view, None);
     assert!(text.ends_with("  repository  /src/shop\n"), "{text}");
+}
+
+/// Its ledger has the park already, but no answer is taken yet.
+#[test]
+fn a_live_runs_page_does_not_ask() {
+    let mut view = view();
+    view.ask = None;
+    view.project.run.as_mut().expect("a run").state_word = "running".into();
+    let text = page(&view, None);
+    assert!(
+        !text.contains("IT ASKS") && !text.contains("factory answer"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_question_cannot_pass_for_the_pages_words() {
+    let mut view = view();
+    let run = view.project.run.as_mut().expect("a run");
+    run.park_detail = Some("why\n  approve  nothing changes here at all, whatever it says".into());
+    for width in [None, Some(30)] {
+        let text = page(&view, width);
+        let asked = text.split("IT ASKS\n").nth(1).expect("a question");
+        let asked = asked.split("\n\n").next().expect("a detail");
+        assert!(asked.lines().all(|row| row.starts_with("  |")), "{text}");
+    }
 }

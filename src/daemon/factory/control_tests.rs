@@ -897,3 +897,119 @@ async fn a_page_has_the_newest_steps_of_a_long_run() {
     assert_eq!(history.len(), 200);
     assert_eq!(history.last().map(|step| step.cost_usd), Some(250.0));
 }
+
+/// What the page says of a park follows what the run's directory holds.
+#[tokio::test]
+async fn a_page_has_the_goal_the_phases_and_the_executors_words() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(ParkingRunner));
+    let run = RunId::new(ts(), "aaaa");
+    let mut first = started(&run);
+    if let LedgerRecord::RunStarted { goal, .. } = &mut first {
+        *goal = Some("sell postgres://bob:hunter2pw@db/x".to_string());
+    }
+    let mut records = vec![first];
+    let mut step = |step: &str, kind, result| {
+        records.push(LedgerRecord::StepIntent {
+            ts: ts(),
+            step: step.to_string(),
+            phase: 1,
+            kind,
+        });
+        records.push(LedgerRecord::StepOutcome {
+            ts: ts(),
+            step: step.to_string(),
+            cost_usd: 1.0,
+            result,
+        });
+    };
+    let drafted = OutcomeResult::Drafted {
+        phase_id: "phase-01".to_string(),
+        doc: "docs/phase-01.md".to_string(),
+    };
+    step("p01-draft-1", StepKind::Draft, drafted);
+    let failed = OutcomeResult::Dispatched {
+        status: crate::factory::ledger::DispatchStatus::HardFail,
+    };
+    step("p01-dispatch-1", StepKind::Dispatch, failed);
+    records.push(parked("park-1", ParkGate::Blocker, "why"));
+    write_ledger(&fx.root, &run, &records);
+    let dir = fx.root.join(run.as_str()).join("steps/p01-dispatch-1");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let said = r#"{"status": "hard_fail", "briefing": "it broke"}"#;
+    std::fs::write(dir.join("executor.json"), said).expect("write");
+
+    let page = super::view(&fx.state, run.as_str()).expect("a page");
+    let goal = page.goal.expect("a goal");
+    assert!(
+        goal.starts_with("sell ") && !goal.contains("hunter2pw"),
+        "{goal}"
+    );
+    let phases: Vec<&str> = page.phases.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(phases, ["phase-01"]);
+    let evidence = page.ask.expect("a question").evidence;
+    assert!(evidence[0].text.contains("it broke"), "{evidence:?}");
+}
+
+#[tokio::test]
+async fn a_page_has_twenty_other_runs() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(ParkingRunner));
+    let repo = tempfile::tempdir().expect("repo");
+    let runs: Vec<RunId> = (0..25)
+        .map(|n| parked_in(&fx, &format!("aa{n:02}"), repo.path(), ParkGate::Blocker))
+        .collect();
+    let page = super::view(&fx.state, runs[24].as_str()).expect("a page");
+    let others: Vec<&str> = page.others.iter().map(|r| r.run.as_str()).collect();
+    let newest: Vec<&str> = runs[4..24].iter().rev().map(RunId::as_str).collect();
+    assert_eq!(others, newest);
+}
+
+/// A rejected change that a draft undid, and then stopped.
+#[tokio::test]
+async fn a_page_knows_which_changes_are_undone() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(Arc::new(ParkingRunner));
+    let run = RunId::new(ts(), "aaaa");
+    let proposed = OutcomeResult::Proposed {
+        gate: ParkGate::Dependency,
+        detail: "why".to_string(),
+        start: "abc".to_string(),
+        outcome: Box::new(OutcomeResult::Refined),
+    };
+    let step = "p01-draft-1".to_string();
+    let records = [
+        started(&run),
+        LedgerRecord::StepIntent {
+            ts: ts(),
+            step: step.clone(),
+            phase: 1,
+            kind: StepKind::Draft,
+        },
+        LedgerRecord::StepOutcome {
+            ts: ts(),
+            step,
+            cost_usd: 1.0,
+            result: proposed,
+        },
+        parked("park-1", ParkGate::Dependency, "why"),
+        LedgerRecord::Answered {
+            ts: ts(),
+            park: "park-1".to_string(),
+            answer: AnswerKind::Reject,
+            note: None,
+        },
+        parked("park-2", ParkGate::Blocker, "why"),
+    ];
+    write_ledger(&fx.root, &run, &records);
+    let approve = || {
+        let page = super::view(&fx.state, run.as_str()).expect("a page");
+        page.ask.expect("a question").approve
+    };
+    assert!(approve().contains("is undone"), "{}", approve());
+    let undone = fx.root.join(run.as_str()).join("undone.json");
+    std::fs::write(&undone, r#"["p01-draft-1"]"#).expect("write");
+    assert!(!approve().contains("undone"), "{}", approve());
+    std::fs::write(&undone, "[").expect("write");
+    assert!(approve().starts_with("the run asks again"), "{}", approve());
+}
