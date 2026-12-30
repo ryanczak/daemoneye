@@ -18,8 +18,9 @@ reads the terminal context around the user, and lets the user converse with an
 LLM that can *see* that context and *act* on it: it runs commands in
 daemon-owned PTY shells, on this host, on configured remote hosts and in
 sandboxes; it drives other programs in those shells, other agentic harnesses
-included; it edits files, schedules jobs, and delegates to autonomous "ghost
-shells." Skills and roles adapt it to the work in hand. The daemon reads no
+included; it edits files, schedules jobs, delegates to autonomous "ghost
+shells", and runs a software factory that builds a milestone and stops for a
+person at its gates. Skills and roles adapt it to the work in hand. The daemon reads no
 tmux state and runs nothing through tmux; a chat client inside tmux uses it
 only as its terminal.
 
@@ -663,6 +664,21 @@ and `scripts`.
   `search_repository`, from the configured skills directory only.
   Doctor's `skills` row warns, and never fails.
 
+### 2.9 The software factory
+
+A factory run builds a milestone of a repository: an architect plans it and designs each phase, an executor writes the code, the daemon runs the gates, and a reviewer judges the commit. The result is a branch, `factory/<run>`, that a person merges. The factory never merges or pushes.
+
+- **The loop is code, not a coordinating model.** `next_action` (`src/factory/state.rs`) is a pure function of the run's record: scope, draft, dispatch, gates, review, and escalate or takeover for a phase that came back.
+- **One append-only record per run,** `var/factory/<run>/ledger.jsonl`. The driver writes an intent before each step and an outcome after it. The state is a fold of the records, so a daemon restart folds again and goes on. A step may run twice, and finds what it already did in its own directory.
+- **Roles share nothing in memory.** The architect and the reviewer are named agents. Each step starts from a brief that the driver builds and ends through a result tool. The architect's earlier steps are read back from their transcripts. The reviewer always starts fresh, and is not given the executor's transcript. The executor is rexyMCP, over MCP.
+- **The driver checks, and takes no model's word.** It runs the gates itself. It compares files through a git directory of its own, which nothing in the repository can influence. An architect's step that leaves the docs, a changed contract document and a changed dependency manifest each park the run.
+- **A park is a record, not a waiting task.** A parked run holds no task, shell or sandbox. Only a person answers it: from the command line, the chat's `/factory`, or `top`. No tool of a model can. A provider's limit and a broken connection are the exception; they resume by themselves.
+- **Where steps run.** The model calls of the roles are made on the host. With `[sandbox] enabled`, commands run in `de-factory-*` sandboxes under limits of the factory's own (`[factory.sandboxes]`). A commit goes in and comes out as a git bundle; the repository is never mounted. The gates and the reviewer share one sandbox for each commit, local or cloud. The executor has another, always local. With the sandbox off, commands run on the host in a checkout of the run, with a throwaway `HOME` and a cleared environment, which is no isolation.
+- **Escalation.** For a phase that came back, the architect refines it, takes the code over, or asks the person. A takeover passes the same gates and the same reviewer.
+- **Models are proven first.** Each role's model answers one small call before a run starts. No role falls back to another model.
+
+The pure part is `src/factory/`; the tasks, sandboxes and model calls are `src/daemon/factory/`.
+
 ## 3. The Ghost Shell subsystem
 
 Ghost shells are autonomous, runbook-driven AI loops that act *without a human at
@@ -706,10 +722,11 @@ What DaemonEye explicitly does **not** do:
   - the status bar shows it while it is on;
   - it never reaches a ghost;
   - it stops at a fixed floor that no setting can lower.
+- **No merge and no push by the factory.** A run ends with a branch. What reaches the main branch is a person's decision.
 - **No long-running agents that own infrastructure.** Named agents are reusable
   *configuration identities* (prompt, model, tool policy, memory namespace),
-  not persistent processes. They are instantiated per ghost/session and exit
-  when the work does.
+  not persistent processes. They are instantiated per ghost, session
+  or factory step, and exit when the work does.
 - **No provider lock-in.** The three backends sit behind one trait; no provider's
   wire format leaks above `src/ai/backends/`.
 - **No secret exfiltration surface.** The masking filter runs on all captured
@@ -990,9 +1007,11 @@ retrospective.
 | 2.21.0 | 2026-12-15 | M49 Sandbox fitting |
 | 2.22.0 | 2026-12-17 | M50 Live sandboxes |
 | 2.23.0 | 2026-12-19 | M51 One approval gate |
+| 2.24.0 | 2026-12-25 | M52 UX and quality of life |
+| 2.25.0 | 2026-12-26 | M53 Hand-off |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M52 UX and quality of life** (2.24.0, scoped 2026-12-20): chat text in order with live command output, tools the agent knows it has, a built-in base prompt with editable roles, a readable `/help` with completion, and a redesigned `top`.
-- **DaemonEye as an MCP server** follows M52.
+- **M54 Factory foundations** (2.26.0, in progress): the software factory (§ 2.9).
+- **DaemonEye as an MCP server** follows M54.

@@ -26,10 +26,10 @@ A person who reads the README can set up the factory, start a run and answer it,
 
 ## Acceptance criteria
 
-- [ ] The four gates pass, `doc_truth` and the configuration reference's test included.
-- [ ] No link inside the README leads nowhere, and its `factory.toml` and `[factory]` examples load.
-- [ ] `grep -rn 'Nothing reads the section yet\|answer and stop (phase 06)' src` prints nothing.
-- [ ] `docs/architecture.md` has what the PE approved.
+- [x] The four gates pass, `doc_truth` and the configuration reference's test included.
+- [x] No link inside the README leads nowhere, and its `factory.toml` and `[factory]` examples load.
+- [x] `grep -rn 'Nothing reads the section yet\|answer and stop (phase 06)' src` prints nothing.
+- [x] `docs/architecture.md` has what the PE approved.
 
 ## Out of scope
 
@@ -43,3 +43,8 @@ A person who reads the README can set up the factory, start a run and answer it,
 - **Tried under a temporary home:** `factory new`, then `factory add` with the README's `factory.toml` in place; `config check` on its `[factory]` example (0 errors). No link inside the README leads nowhere.
 - **Gates:** format, build and clippy clean; every test binary passed, the library in 8 processes: 5736 passed, 0 failed, 12 ignored; `cargo test --doc` ok.
 - **Found, for phase 12:** the workspace check says of `factory-architect` and `factory-reviewer` that without their model "its runs use the default model". A factory run does not: it refuses to start.
+
+### Update — 2026-12-30 (the architecture change applied; ready for review)
+
+- **Approved:** the PE approved [architecture-proposal.md](architecture-proposal.md) as written. `docs/architecture.md` now has it: § 2.9, the non-goal and the named agents' wording in § 4, the introduction, and the table and "Next" in § 5.
+- **Checked:** `doc_truth`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets --all-features -- -D warnings` pass. Nothing under `src/` changed since the gates of the entry above.

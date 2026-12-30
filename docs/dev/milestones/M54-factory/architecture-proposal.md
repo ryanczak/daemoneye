@@ -1,6 +1,6 @@
 # Proposed change to `docs/architecture.md` (M54)
 
-`docs/architecture.md` is a contract document: it changes only with the PE's approval. This is the exact text proposed. Nothing of it is applied yet.
+`docs/architecture.md` is a contract document: it changes only with the PE's approval. This is the exact text proposed. The PE approved it on 2026-12-30, and it is applied.
 
 ## 1. New section, after § 2.8
 
