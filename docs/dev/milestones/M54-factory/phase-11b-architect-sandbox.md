@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced 2026-12-30: bug-11b-1 to 5)
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -36,6 +36,14 @@ With the sandbox on, no command of a factory run runs on the host. The review of
 - [x] The live factory sandbox contract passes, with an edit in and a change out through a real sandbox.
 - [x] The texts of behaviour 7 agree with the code.
 
+Added at the review of 2026-12-30; each fails on `de324f7f`:
+
+- [ ] A test has a takeover's change come back from a `de-cloud-factory-*` sandbox, over a fake `sbx` that refuses a call on one without `--cloud` ([bug-11b-1](bugs/bug-11b-1.md)).
+- [ ] A test has a tracked file that git ignores come back when one command removed it and the next made it again ([bug-11b-2](bugs/bug-11b-2.md)).
+- [ ] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, and the section says who can write the checks' cache ([bug-11b-3](bugs/bug-11b-3.md)).
+- [ ] A test has a file that only the person's ignore file covers stay in the sandbox and out of the worktree ([bug-11b-4](bugs/bug-11b-4.md)).
+- [ ] A test has the next command run after one that left an unreadable file or a read-only directory ([bug-11b-5](bugs/bug-11b-5.md)).
+
 ## Out of scope
 
 - The architect's `read_file` and `edit_file`, which stay on the host, held to the worktree.
@@ -51,3 +59,25 @@ With the sandbox on, no command of a factory run runs on the host. The review of
 - **Mutations:** 16 faults, each alone. 15 make a test fail. The one that does not makes the sandbox's own index anew each time, which gives the same files and only reads them again.
 - **Live:** `tests/factory_sandbox_live.rs` passed on the installed sbx. An edit in, a command and its changes out took 2.5 s; a command that changed nothing 0.9 s. The sandboxes before and after are the same.
 - **Known:** each architect step now opens a sandbox (about 40 s for the built-in profile), also one that runs no command. A sandbox that is lost in the middle of a step is an error to the model, as it is for the reviewer.
+
+### Review verdict — 2026-12-30
+
+- **Verdict:** bounced
+- **Bugs:** bug-11b-1 to 3 (major), bug-11b-4 and 5 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect, and so no telemetry record
+- **Verified at review:** the four gates at `de324f7f`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5748 passed, 0 failed, 12 ignored); `cargo test --doc` ok. `tests/factory_sandbox_live.rs` passed on sbx v0.57.0 in 95 s (in, run and out 1.8 s; a command that changed nothing 0.5 s), and `sbx ls` was the same before and after. No file under the real `~/.daemoneye/etc` changed. The mutations were read in the log, which names no failing run, and were not repeated.
+- **Trials,** in a scratch worktree over the fake `sbx`: a cloud sandbox (bug 1); a tracked file that is ignored (bug 2); the person's ignore file (bug 4); unreadable files and read-only directories (bug 5). These behaved: files and directories that swap places, on either side and over ignored ones; links, one to `/etc/passwd` among them; executable bits; names with a line break, a quote and a backslash; `eol=crlf` and `ident` attributes; a submodule, empty and with files in it; a commit, a stash, another branch and `git gc --prune=now` by a command; a clean filter set in the sandbox's `.git/config`.
+- **Read and found right:**
+  - Every command of a role step goes to its place when there is one, and a step without its sandbox does not call the model. No path leads back to the host.
+  - What comes out is a plain file under a size limit, and is read by the driver's own git directory with `fsckObjects`. No filter, hook or config of the sandbox has a part in it, and git writes no `.git` and through no link.
+  - The step's end compares the worktree with its start as before, so a protected path or a manifest that came back parks the run.
+  - The sandbox is released after the model loop however that ended, and at the end of the drive. A stop lets a step at work finish. A daemon that ends in between leaves it to the startup sweep.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. From reading: when `exec` itself fails (a command that kills its own parent, or a lost call), a takeover's changes are not looked at. The result says that the command did not run to its end, but not that what it changed is dropped.
+  2. From reading: when git on the host ends in the middle of `take` (its time limit, a full disk), the worktree can have a part of the changes, while the result says that they are dropped.
+  3. The size limit is of the bundle, which is compressed. A file of zeros far larger than it passes and is written out on the host. The executor's way out has the same.
+  4. A file that git ignores in the worktree is overwritten without a word when a command stops ignoring it and makes one of that name.
+  5. The prompt says that the checkout "has your edits". One to a file that git ignores is not there.
+  6. A command that adds to the sandbox's `.git/info/exclude` hides its new files from the way back.
+- **Calibration:** none
