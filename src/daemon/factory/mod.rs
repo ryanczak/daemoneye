@@ -283,6 +283,22 @@ impl<'a> From<&'a str> for Aim<'a> {
     }
 }
 
+impl<'a> Aim<'a> {
+    /// The one of the two that is given.
+    pub fn of(milestone: Option<&'a str>, goal: Option<&'a str>) -> Result<Aim<'a>, String> {
+        match (milestone.filter(|word| !word.is_empty()), goal) {
+            (Some(milestone), None) => Ok(Aim::Milestone(milestone)),
+            (None, Some(goal)) => Ok(Aim::Goal(goal)),
+            (None, None) => Err(
+                "a run starts from a milestone or a goal: name one, or say what \
+                                 you want with --goal \"<text>\""
+                    .to_string(),
+            ),
+            _ => Err("a run starts from a milestone or a goal, not both".to_string()),
+        }
+    }
+}
+
 /// The path of the milestone called `word`, which must be in the newest commit.
 fn milestone_at(repo: &Path, docs_root: &str, word: &str) -> Result<String, String> {
     let named = milestone_called(repo, docs_root, word)?;
@@ -344,15 +360,16 @@ fn milestone_for(repo: &Path, docs_root: &str, goal: &str, runs: &[(RunId, RunSt
 }
 
 /// What a run that can start works on.
-struct Startable {
+pub struct Startable {
     /// The repository's real path.
-    repo: PathBuf,
+    pub repo: PathBuf,
     /// The milestone's path in it.
-    milestone: String,
-    goal: Option<String>,
+    pub milestone: String,
+    pub goal: Option<String>,
 }
 
-fn startable(state: &Arc<DaemonState>, repo: &Path, aim: Aim<'_>) -> Result<Startable, String> {
+/// What a start would work on, or why there can be none. Nothing is written.
+pub fn startable(state: &Arc<DaemonState>, repo: &Path, aim: Aim<'_>) -> Result<Startable, String> {
     let layout = crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
     let known = match aim {
         Aim::Milestone(word) => (milestone_at(repo, &layout.docs_root, word)?, None),
@@ -688,6 +705,8 @@ fn in_newest_commit(repo: &Path, path: &str) -> Result<bool, String> {
             .arg("-C")
             .arg(repo)
             .args(["cat-file", "-e", &format!("HEAD:./{path}")])
+            // A fetch would run what the repository's own configuration names.
+            .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0"),
         std::time::Duration::from_secs(30),
     )
@@ -695,7 +714,7 @@ fn in_newest_commit(repo: &Path, path: &str) -> Result<bool, String> {
     Ok(out.status.success())
 }
 
-fn home_dir() -> PathBuf {
+pub(in crate::daemon) fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()

@@ -6,6 +6,7 @@ mod dispatch_artifacts;
 mod dispatch_background;
 mod dispatch_config;
 mod dispatch_context;
+mod dispatch_factory;
 mod dispatch_files;
 mod dispatch_fit;
 mod dispatch_fit_apply;
@@ -87,6 +88,8 @@ pub struct SessionCtx<'a> {
     /// A human is attached to this turn and can answer a gate prompt. False
     /// only for `daemoneye ask --raw` turns.
     pub human: bool,
+    /// The whole daemon, for the factory tools. `None` where a test has none.
+    pub daemon: Option<&'a Arc<crate::daemon::state::DaemonState>>,
 }
 
 /// Ghost shell policy context.
@@ -1057,6 +1060,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                daemon: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
                 human: true,
             },
@@ -1121,6 +1125,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                daemon: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
                 human: true,
             },
@@ -1221,6 +1226,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                daemon: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
                 human: true,
             },
@@ -1373,6 +1379,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                daemon: None,
                 runs: &crate::daemon::run::RunRegistry::default(),
                 human: true,
             },

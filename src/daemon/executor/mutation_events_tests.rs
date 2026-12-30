@@ -95,6 +95,11 @@ const TABLE: &[Row] = &[
         exemption: None,
     },
     Row {
+        tools: &["factory_setup"],
+        events: Some(&["factory_setup"]),
+        exemption: None,
+    },
+    Row {
         tools: &["restart_daemon"],
         events: None,
         exemption: Some(

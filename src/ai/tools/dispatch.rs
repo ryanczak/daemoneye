@@ -26,6 +26,15 @@ fn dispatch<T: ToolArgs>(id: &str, args: Value, ts: Option<String>) -> Option<Ai
     T::from_value(args).map(|a| a.to_event(id, ts))
 }
 
+fn factory_event(id: &str, name: &str, args: Value, ts: Option<String>) -> Option<AiEvent> {
+    let call = crate::ai::types::FactoryCall::parse(name, args)?;
+    Some(AiEvent::Tool(PendingCall {
+        id: id.to_string(),
+        thought_signature: ts,
+        kind: CallKind::Factory(call),
+    }))
+}
+
 /// Given a tool call ID, name, and parsed arguments, produce the corresponding
 /// [`AiEvent`].  Returns `None` for unrecognised tool names.
 pub fn dispatch_tool_event(
@@ -44,6 +53,7 @@ pub fn dispatch_tool_event(
             thought_signature: ts,
             kind: CallKind::Skill(SkillCall::List {}),
         })),
+        name if name.starts_with("factory_") => factory_event(id, name, args, ts),
         "install_skill" => dispatch::<InstallSkillArgs>(id, args, ts),
         "update_skill" => dispatch::<UpdateSkillArgs>(id, args, ts),
         "remove_skill" => dispatch::<RemoveSkillArgs>(id, args, ts),

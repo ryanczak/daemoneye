@@ -218,7 +218,7 @@ A call that edits shows its diff in the panel: green `+`, red `-`, cyan `@@` hun
 
 A command that hides `sudo` from a naive word scan therefore gets the `sudo` gate, not `commands`.
 
-**The gates.** There are 25, one per kind of action. Each one is a key in `[approvals]`:
+**The gates.** There are 26, one per kind of action. Each one is a key in `[approvals]`:
 
 | Gate | What it covers |
 |---|---|
@@ -236,6 +236,7 @@ A command that hides `sudo` from a naive word scan therefore gets the `sudo` gat
 | `skills`, `kits`, `config` | The skill, kit and config writers |
 | `restart` | `restart_daemon` (floor) |
 | `prompts` | The role prompts: `write_role` and `delete_role` |
+| `factory` | `factory_setup` and `factory_start`; asked every time, with no session grant |
 
 Each gate takes one mode:
 
@@ -840,7 +841,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **73 tools**. The 47 **core** tools are sent with every request; the 26 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time. The `config` and sandbox tools are core (always available); the `load_tools` catalog says when to load each remaining group.
+The model has **76 tools**. The 47 **core** tools are sent with every request; the 29 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time. The `config` and sandbox tools are core (always available); the `load_tools` catalog says when to load each remaining group.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -910,6 +911,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `skills` | `list_skills`, `install_skill` **⚠**, `update_skill` **⚠**, `remove_skill` **⚠**, `write_skill` **⚠** |
 | `fit` | `trial_sandbox` **⚠**, `apply_sandbox_fit` **⚠** |
 | `roles` | `list_roles`, `write_role` **⚠**, `delete_role` **⚠** |
+| `factory` | `factory_status`, `factory_setup` **⚠**, `factory_start` **⚠** |
 
 * `run_log_tail` reads the last N records of one run's turn log (`~/.daemoneye/var/log/runs/<run_id>.jsonl`); limit clamped inside the reader at 200, default 50 — the header says when a request was clamped.
 * `run_log_search` searches one run's turn log for records containing a substring, case-insensitively, under the same clamp.
@@ -1263,7 +1265,7 @@ The default analyze route runs the runbook analysis for webhook alerts at `warni
 
 ### `[approvals]` section
 
-One key per approval gate, 25 in all. § **Collaborative Execution & Safety** lists every gate, its default, the floor and the order in which a call is decided; `daemoneye config explain approvals.<gate>` explains one. A change applies on `daemoneye reload`, with no restart. Session grants, `/approvals` overrides and YOLO live in the daemon for the session and are never written here.
+One key per approval gate, 26 in all. § **Collaborative Execution & Safety** lists every gate, its default, the floor and the order in which a call is decided; `daemoneye config explain approvals.<gate>` explains one. A change applies on `daemoneye reload`, with no restart. Session grants, `/approvals` overrides and YOLO live in the daemon for the session and are never written here.
 
 | Key | Type | Default | Description |
 |---|---|---|---|

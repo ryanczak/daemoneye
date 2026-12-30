@@ -95,6 +95,7 @@ impl PendingCall {
                 "command": command,
                 "timeout_secs": timeout_secs,
             }),
+            CallKind::Factory(call) => call.arguments(),
             CallKind::Skill(SkillCall::List {}) => json!({}),
             CallKind::Skill(SkillCall::Install { source, name }) => match name {
                 Some(name) => json!({ "source": source, "name": name }),

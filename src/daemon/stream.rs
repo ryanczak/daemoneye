@@ -113,6 +113,7 @@ impl ConversationLoopCtx<'_> {
             &self.state.runs,
             self.human,
         )
+        .with_daemon(&self.state)
     }
 }
 

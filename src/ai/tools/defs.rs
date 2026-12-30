@@ -38,6 +38,8 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "delete_schedule",
     "delete_script",
     "edit_file",
+    "factory_setup",
+    "factory_start",
     "install_skill",
     "remove_skill",
     "publish_port",
@@ -682,6 +684,95 @@ pub static TOOLS: &[ToolDef] = &[
             required: true,
             description: "Name of the role to delete or reset, as list_roles prints it.",
         }],
+    },
+    ToolDef {
+        name: "factory_status",
+        deferred_group: Some("factory"),
+        category: Category::Read,
+        description: "Show the software factory's projects: each one's run, its milestone, phase, \
+                      step, cost, and what it waits on. With `project`, that project's newest \
+                      runs with the full question an open park asks and the phases so far. A \
+                      parked run waits for a person, who answers with /factory answer <project> \
+                      approve|reject|stop. You cannot answer it and must not try to: explain the \
+                      question and let the user decide.",
+        params: &[ParamDef {
+            name: "project",
+            ty: ParamTy::Str,
+            required: false,
+            description: "A project's name or a run's id. Omit it for every project.",
+        }],
+    },
+    ToolDef {
+        name: "factory_setup",
+        deferred_group: Some("factory"),
+        category: Category::Write,
+        description: "Set up a factory project on the daemon host and commit what a run needs: \
+                      .daemoneye/factory.toml with the toolchain's gates, and the workflow docs \
+                      it lacks. With `new: true` it makes a new git repository in a directory \
+                      that is not there or is empty; without it, it adds an existing repository \
+                      and overwrites nothing. The user is asked every time and sees the whole \
+                      plan.",
+        params: &[
+            ParamDef {
+                name: "directory",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The project's directory on the daemon host, absolute or from ~/.",
+            },
+            ParamDef {
+                name: "new",
+                ty: ParamTy::Bool,
+                required: false,
+                description: "true makes a new repository there. Default false.",
+            },
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: false,
+                description: "The project's name. Default: the directory's.",
+            },
+            ParamDef {
+                name: "preset",
+                ty: ParamTy::Str,
+                required: false,
+                description: "The toolchain: rust, go, python or typescript. Default: rust for a \
+                              new project, what is found for an existing one.",
+            },
+        ],
+    },
+    ToolDef {
+        name: "factory_start",
+        deferred_group: Some("factory"),
+        category: Category::Run,
+        description: "Start a factory run in a project: an architect, an executor and a reviewer \
+                      agent work through a milestone on a branch of their own and stop for a \
+                      person at each boundary. Give either `goal`, from which the architect plans \
+                      a milestone that the user approves first, or `milestone`, one that is \
+                      committed already. It spends money on model calls, so the user is asked \
+                      every time. It returns once the run has started, and the chat is told when \
+                      the run stops for the user, so do not poll.",
+        params: &[
+            ParamDef {
+                name: "project",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The project's name, as factory_status shows it, or the absolute \
+                              path of a repository.",
+            },
+            ParamDef {
+                name: "goal",
+                ty: ParamTy::Str,
+                required: false,
+                description: "What the user wants, in their words with the detail they gave. At \
+                              most 4000 characters.",
+            },
+            ParamDef {
+                name: "milestone",
+                ty: ParamTy::Str,
+                required: false,
+                description: "A milestone in the repository, such as M2 or its path.",
+            },
+        ],
     },
     ToolDef {
         name: "run_log_tail",

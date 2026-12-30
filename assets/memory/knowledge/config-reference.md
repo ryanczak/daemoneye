@@ -66,6 +66,7 @@ takes only `"ask"` or `"deny"`.
 | `approvals.commands` | `GateSetting` | `safe` | reload | `run_terminal_command` on the daemon host, non-sudo (foreground and `wait: false`). |
 | `approvals.config` | `GateSetting` | `ask` | reload | `set_config`, `unset_config`, `set_config_secret`'s file plan, config edits. |
 | `approvals.deletes` | `GateSetting` | `ask` | reload | `delete_script`, `delete_runbook`, `delete_agent`. |
+| `approvals.factory` | `GateSetting` | `ask` | reload | `factory_setup`, `factory_start`. Never grantable: each start spends money on model calls. |
 | `approvals.file_edits` | `GateSetting` | `ask` | reload | `edit_file` (every operation, local or `host`), not sudo, not config. |
 | `approvals.fit` | `GateSetting` | `ask` | reload | `trial_sandbox` (first trial of a target), `apply_sandbox_fit`. |
 | `approvals.ghost_commands` | boolean | `false` | reload | Ghost shells: allow non-sudo commands without requiring the script to be listed in `auto_approve_scripts`.  Can also be set per-runbook via the `auto_approve_commands: true` frontmatter field.  Default: `false`. |

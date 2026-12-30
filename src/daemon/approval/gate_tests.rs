@@ -36,6 +36,7 @@ fn cfg_with(gate: Gate, mode: ApprovalMode) -> ApprovalsConfig {
         Gate::Config => cfg.config = GateSetting::new(mode),
         Gate::Restart => cfg.restart = GateSetting::new(mode),
         Gate::Prompts => cfg.prompts = GateSetting::new(mode),
+        Gate::Factory => cfg.factory = GateSetting::new(mode),
     }
     cfg
 }
@@ -83,6 +84,7 @@ fn every_gate_is_named_by_its_config_key() {
             "config",
             "restart",
             "prompts",
+            "factory",
         ]
     );
 

@@ -10,6 +10,8 @@ use super::{FactoryRuns, notices, publish, resume_eligible};
 use crate::daemon::state::DaemonState;
 use crate::factory::ledger::{AnswerKind, FinishReason, LedgerRecord, append, ledger_path};
 use crate::factory::projects::{self, Project};
+use crate::factory::roles::PhaseLine;
+use crate::factory::run_facts::phase_lines;
 use crate::factory::state::{RunState, auto_resume_delay};
 use crate::factory::{RunId, StepKind};
 use crate::ipc::{FactoryProject, FactoryRunSummary};
@@ -100,6 +102,13 @@ fn run_called(state: &Arc<DaemonState>, word: &str) -> Result<String, String> {
     found
         .map(|(id, _)| id.as_str().to_string())
         .ok_or_else(|| format!("the project {} has no unfinished run", project.name))
+}
+
+/// The phases of a run so far. None when its ledger does not read.
+pub fn phases(state: &Arc<DaemonState>, run: &str) -> Vec<PhaseLine> {
+    let records = ledger_records(&state.factory, run).unwrap_or_default();
+    let folded = crate::factory::state::fold(&records);
+    folded.map_or_else(|_| Vec::new(), |folded| phase_lines(&folded))
 }
 
 /// The repository a person means by `word`: a project's name or an absolute

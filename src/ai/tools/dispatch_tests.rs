@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn tool_table_counts_are_current() {
-    assert_eq!(TOOLS.len(), 73, "total tools");
+    assert_eq!(TOOLS.len(), 76, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
         47,
@@ -19,7 +19,7 @@ fn tool_table_counts_are_current() {
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        26,
+        29,
         "deferred tools"
     );
 }
@@ -260,6 +260,8 @@ fn minimal_args(name: &str) -> Value {
             json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
         }
         "load_tools" => json!({"groups": ["agents"]}),
+        "factory_setup" => json!({"directory": "/srv/shop"}),
+        "factory_start" => json!({"project": "shop", "goal": "Sell"}),
         "activate_skill" => json!({"name": "probe"}),
         "list_skills" => json!({}),
         "install_skill" => json!({"source": "/tmp/skills/probe"}),
@@ -766,6 +768,9 @@ fn deferred_group_split_is_total() {
         ("list_roles", "roles"),
         ("write_role", "roles"),
         ("delete_role", "roles"),
+        ("factory_status", "factory"),
+        ("factory_setup", "factory"),
+        ("factory_start", "factory"),
     ];
     for (name, group) in expected {
         let t = TOOLS
@@ -950,8 +955,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        73,
-        "tool count should match the 47 core + 26 deferred claim"
+        76,
+        "tool count should match the 47 core + 29 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -968,10 +973,10 @@ fn category_counts_match_the_assignment() {
     for t in TOOLS {
         *counts.entry(t.category).or_insert(0) += 1;
     }
-    assert_eq!(counts.get(&Category::Read), Some(&29), "Read count");
-    assert_eq!(counts.get(&Category::Write), Some(&32), "Write count");
+    assert_eq!(counts.get(&Category::Read), Some(&30), "Read count");
+    assert_eq!(counts.get(&Category::Write), Some(&33), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
-    assert_eq!(counts.get(&Category::Run), Some(&7), "Run count");
+    assert_eq!(counts.get(&Category::Run), Some(&8), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");
     assert_eq!(counts.values().sum::<usize>(), TOOLS.len());
 }

@@ -27,7 +27,13 @@ impl<'a> SessionCtx<'a> {
             cancel: None,
             runs,
             human,
+            daemon: None,
         }
+    }
+
+    pub fn with_daemon(mut self, daemon: &'a Arc<crate::daemon::state::DaemonState>) -> Self {
+        self.daemon = Some(daemon);
+        self
     }
 
     /// Attaches the run's cancel signal so cancellable arms (the MCP call)
@@ -195,6 +201,7 @@ where
             )
             .await
         }
+        CallKind::Factory(c) => dispatch_factory::run(c, &call.id, client, ctx, is_ghost).await,
         CallKind::Foreground { .. } => {
             dispatch_foreground::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }

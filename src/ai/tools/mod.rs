@@ -7,6 +7,7 @@ mod dispatch;
 mod dynamic;
 pub(crate) mod schema;
 
+pub(crate) use args::lenient_flag;
 pub use defs::{APPROVAL_GATED_TOOLS, TOOLS};
 pub use dispatch::{
     dispatch_tool_event, invalid_args_event, invalid_args_log_line, malformed_args_event,

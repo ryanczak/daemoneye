@@ -254,6 +254,7 @@ mod tests {
                     sandboxes: &super::super::ghost_sandbox::SandboxState::default(),
                     mcp: &crate::mcp::McpSupervisor::new(),
                     cancel: None,
+                    daemon: None,
                     runs: &crate::daemon::run::RunRegistry::default(),
                     human: true,
                 },

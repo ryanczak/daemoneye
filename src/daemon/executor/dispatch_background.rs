@@ -397,6 +397,7 @@ mod tests {
             sandboxes: &sandboxes,
             mcp: &crate::mcp::McpSupervisor::new(),
             cancel: None,
+            daemon: None,
             runs: &RunRegistry::default(),
             human: true,
         };
@@ -498,6 +499,7 @@ mod tests {
                 sandboxes: &sandboxes,
                 mcp: &mcp,
                 cancel: None,
+                daemon: None,
                 runs: &runs,
                 human: true,
             };

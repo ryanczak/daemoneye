@@ -63,14 +63,16 @@ test src/daemon/executor/sbx_tests.rs 2862
 # M52 phase-06a — the core-group, use-when catalog and config/sandbox-core tests.
 # M54 phase-07b — only_renders_just_the_chosen_tools and
 # a_result_tool_call_reaches_the_caller join the render/dispatch tests here.
-test src/ai/tools/dispatch_tests.rs 2229
+# M54 phase-10c — the factory tools (two minimal_args arms, three group entries).
+test src/ai/tools/dispatch_tests.rs 2234
 
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.
 # M49 phase-09b3 — apply_sandbox_fit (one more arm each).
 # M50 phase-04b — run_sandbox (one more arm in the wire arguments).
 # M52 phase-08a — the three role tools add one arm each (list, write, delete).
-fn src/ai/types/pending_wire.rs PendingCall::arguments_value 169
+# M54 phase-10c — the factory tools (one arm).
+fn src/ai/types/pending_wire.rs PendingCall::arguments_value 170
 # M49 phase-09b3 — the pass-record block in trial_sandbox.
 # M49 phase-10e0 — the pass-record block moved out into record_verdict,
 # bringing trial_sandbox back under the line cap; line removed.
@@ -90,7 +92,8 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 169
 # M52 phase-07b1 — the list_sandboxes arm adds one CallKind arm.
 # M52 phase-07b2 — the stop_sandbox / remove_sandbox arms add two more
 # CallKind arms, each routing to its own dispatch fn.
-fn src/daemon/executor/route.rs route 228
+# M54 phase-10c — the factory arm.
+fn src/daemon/executor/route.rs route 229
 # M50 phase-03b — the two new `open_shell` arguments (`sandbox`, `agent`)
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
 # args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`

@@ -101,6 +101,10 @@ pub struct ApprovalsConfig {
     /// no session grant covers a role write.
     #[serde(default = "default_gate_ask")]
     pub prompts: GateSetting,
+    /// `factory_setup`, `factory_start`. Never grantable: each start spends
+    /// money on model calls.
+    #[serde(default = "default_gate_ask")]
+    pub factory: GateSetting,
     /// Approve every call that would otherwise be asked, without prompting,
     /// in every chat session (the floor gates and credential prompts stay
     /// asked, and `deny` still refuses). One session turns it on with
@@ -119,8 +123,8 @@ pub struct ApprovalsConfig {
     pub ghost_commands: bool,
 }
 
-/// The 25 gate keys, in the README's gate-table order.
-pub const GATE_NAMES: [&str; 25] = [
+/// The 26 gate keys, in the README's gate-table order.
+pub const GATE_NAMES: [&str; 26] = [
     "commands",
     "sudo",
     "remote_commands",
@@ -146,6 +150,7 @@ pub const GATE_NAMES: [&str; 25] = [
     "config",
     "restart",
     "prompts",
+    "factory",
 ];
 
 /// The gates that also take `"safe"`.
@@ -190,6 +195,7 @@ impl Default for ApprovalsConfig {
             config: default_gate_ask(),
             restart: default_gate_ask(),
             prompts: default_gate_ask(),
+            factory: default_gate_ask(),
             yolo: false,
             safe_commands: SafeCommandsConfig::default(),
             ghost_commands: false,
@@ -383,6 +389,7 @@ impl ApprovalsConfig {
             config,
             restart,
             prompts,
+            factory,
             ..
         } = self;
         vec![
@@ -411,6 +418,7 @@ impl ApprovalsConfig {
             ("config", config),
             ("restart", restart),
             ("prompts", prompts),
+            ("factory", factory),
         ]
     }
 

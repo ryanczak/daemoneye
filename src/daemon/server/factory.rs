@@ -57,15 +57,9 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
             repo,
             milestone,
             goal,
-        } => match (milestone.as_str(), goal.as_deref()) {
-            ("", None) => Response::Error(
-                "a run starts from a milestone or a goal: name one, or say what you want with \
-                 --goal \"<text>\""
-                    .to_string(),
-            ),
-            (milestone, None) => start_response(state, repo, Aim::Milestone(milestone)).await,
-            ("", Some(goal)) => start_response(state, repo, Aim::Goal(goal)).await,
-            _ => Response::Error("a run starts from a milestone or a goal, not both".to_string()),
+        } => match Aim::of(Some(milestone), goal.as_deref()) {
+            Ok(aim) => start_response(state, repo, aim).await,
+            Err(e) => Response::Error(e),
         },
         Request::FactoryProjects => match control::overview(state) {
             Ok(projects) => Response::FactoryProjects { projects },

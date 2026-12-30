@@ -402,6 +402,8 @@ pub enum CallKind {
     ApplySandboxFit {
         target: String,
     },
+    /// The factory tools.
+    Factory(super::FactoryCall),
     /// The skills tools — see [`SkillCall`].
     Skill(SkillCall),
     Foreground {
@@ -562,6 +564,7 @@ impl PendingCall {
             CallKind::TrialSandbox { .. } => "trial_sandbox",
             CallKind::RunSandbox { .. } => "run_sandbox",
             CallKind::ApplySandboxFit { .. } => "apply_sandbox_fit",
+            CallKind::Factory(call) => call.tool_name(),
             CallKind::Skill(SkillCall::List {}) => "list_skills",
             CallKind::Skill(SkillCall::Install { .. }) => "install_skill",
             CallKind::Skill(SkillCall::Update { .. }) => "update_skill",

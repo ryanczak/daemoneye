@@ -504,7 +504,8 @@ pub(super) async fn execute_ghost_tool_batch(
                 &state.runs,
                 true,
             )
-            .with_cancel(cancel),
+            .with_cancel(cancel)
+            .with_daemon(state),
             &state.schedules,
         )
         .await?;

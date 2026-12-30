@@ -39,11 +39,12 @@ pub enum Gate {
     Config,
     Restart,
     Prompts,
+    Factory,
 }
 
 impl Gate {
     /// Every gate, in table order.
-    pub const ALL: [Gate; 25] = [
+    pub const ALL: [Gate; 26] = [
         Gate::Commands,
         Gate::Sudo,
         Gate::RemoteCommands,
@@ -69,6 +70,7 @@ impl Gate {
         Gate::Config,
         Gate::Restart,
         Gate::Prompts,
+        Gate::Factory,
     ];
 
     /// The config key this gate is stored under (equal to `GATE_NAMES`).
@@ -99,6 +101,7 @@ impl Gate {
             Gate::Config => "config",
             Gate::Restart => "restart",
             Gate::Prompts => "prompts",
+            Gate::Factory => "factory",
         }
     }
 
@@ -130,6 +133,7 @@ impl Gate {
             Gate::Config => cfg.config.clone(),
             Gate::Restart => cfg.restart.clone(),
             Gate::Prompts => cfg.prompts.clone(),
+            Gate::Factory => cfg.factory.clone(),
         }
     }
 
@@ -168,6 +172,7 @@ impl Gate {
                     | Gate::Config
                     | Gate::Restart
                     | Gate::Prompts
+                    | Gate::Factory
             )
     }
 }

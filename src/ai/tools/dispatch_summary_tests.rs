@@ -64,6 +64,9 @@ fn minimal_args_for(name: &str) -> serde_json::Value {
             json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
         }
         "load_tools" => json!({"groups": ["agents"]}),
+        "factory_status" => json!({"project": "shop"}),
+        "factory_setup" => json!({"directory": "/srv/shop"}),
+        "factory_start" => json!({"project": "shop", "goal": "Sell"}),
         "activate_skill" => json!({"name": "probe"}),
         "install_skill" => json!({"source": "/tmp/skills/probe"}),
         "update_skill" | "remove_skill" => json!({"name": "probe"}),

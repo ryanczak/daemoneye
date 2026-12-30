@@ -65,6 +65,7 @@ fn ctx<'a>(sessions: &'a SessionStore, human: bool, held: &'a Held) -> SessionCt
         sandboxes: &held.sandboxes,
         mcp: &held.mcp,
         cancel: None,
+        daemon: None,
         runs: &held.runs,
         human,
     }

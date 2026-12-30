@@ -253,6 +253,11 @@ pub(crate) const GROUP_USE_WHEN: &[(&str, &str)] = &[
         "use when asked to trial or apply a sandbox profile fit for a workload",
     ),
     (
+        "factory",
+        "use when asked to build software with the factory: set up a project, start a run, \
+         or say how the projects are doing",
+    ),
+    (
         "history",
         "use when asked to read the recorded command log of a past shell",
     ),

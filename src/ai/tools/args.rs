@@ -16,7 +16,7 @@ pub(super) trait ToolArgs: serde::de::DeserializeOwned {
 }
 
 /// [`lenient_bool`] for a flag whose absence means false.
-pub(super) fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+pub(crate) fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
