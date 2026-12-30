@@ -1,7 +1,7 @@
 # Phase 10b2: A run from a goal
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10b2-1 and 2)
 **Depends on:** phase-10b1
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -34,8 +34,11 @@ A person says what they want, the architect plans a milestone from it, and the p
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Each behaviour above has a test that fails without it.
+- [ ] Each behaviour above has a test that fails without it (not yet: bug-10b2-1 and 2).
 - [x] End to end with the built binary, a temporary home and a provider double: a new project with a goal, the question, a reject with a note, an approval, and the draft of phase 1 that has the approved README.
+- [ ] bug-10b2-1 and 2: `grep -rhoE 'fn (a_start_without_a_milestone_or_a_goal_is_refused|another_projects_runs_leave_the_number_free|the_command_to_read_the_scope_works_in_a_directory_with_a_space|a_control_character_does_not_hide_a_secret_in_a_goal)\b' src tests | sort -u | wc -l` prints 4 (0 at the bounce), and all four pass.
+- [ ] The Update Log pastes the red runs that the bug files ask for.
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -162,3 +165,28 @@ Error: name a milestone, or say what you want with --goal "<text>"
 The last question but one comes from the double: its phase 1 draft says that the approved README is in the brief.
 
 **Known limits:** a goal is checked at the start, so `new --goal` with one that is too long makes the project and then says so; a goal with no Latin letter or digit gives a milestone called `goal`; a second run works from the newest commit of the checked-out branch, so it does not have the first one's milestone until that is merged; an agent file seeded before this phase keeps its old prompt, and gets the planning text from the step's brief only.
+
+### Review verdict — 2026-12-29
+
+- **Verdict:** bounced
+- **Bugs:** bug-10b2-1 (major), bug-10b2-2 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `f4d019be`, each run once (lib `5647 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No test wrote to the real `~/.daemoneye` outside `var/`, there is no `var/factory` in it, and its `config.toml` is unchanged.
+- **Mutations, in a scratch worktree, each alone:** 10 that the log does not list. Four made a named test fail: the checkout's numbers free, a blocked plan's reject going to a draft, a README that is a link, the person's note not masked. Six did not: three are bug-10b2-2, three are note 1.
+- **End to end, the built binary with a temporary home and a provider double:**
+  - A goal with quotes, `$( )`, a line break and a key starts a run, with the key masked in the ledger. One of symbols only gives `M3-goal`.
+  - The question names the changes beside the README and the rule they broke. Its command works in a directory with a space.
+  - After a reject the branch has one plan, the second one.
+  - The daemon was killed and the ledger cut back to the scope step's intent, once with the step's result kept and once without it. The run came back to the same question with one plan on the branch, and in the second case the brief still had the person's note. A daemon killed during the step's model call came back the same way.
+  - A reject after the approval drafts the phase again.
+  - `new --goal` without a daemon or with a goal that is too long leaves the project and says why no run started. `add --goal` starts a run, and a second one is refused as unfinished.
+- **Read and found right:** the state machine for a reject of an infra, quota or budget park before, during and after the plan; the undo, which the scope shares with the drafts; an old ledger, whose missing goal reads as none.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. No test holds that `edit_file` stays in the docs during the scope step, that a goal is checked before the models are tried, or that the overview calls the step `scope`. The code is right in all three.
+  2. A control character in a goal is taken out and not replaced, so a tab joins the words beside it: `a<TAB>tab` is kept as `atab`, in the brief and in the milestone's name.
+  3. A README with only a line break in it is taken as a plan.
+  4. `--goal "- a list"` is refused as an unknown argument, and the tip that comes with it does not help. `--goal="- a list"` works.
+  5. When the architect asks something with `blocked`, the person can answer only with a reject and its note, and the next brief then says that they rejected the last plan and that it is undone, though there was none. An approval drops its note. The drafts do the same.
+  6. In the chat, `--goal "a" and "b"` loses its first and last quote, and a milestone beside `--goal` is refused as a milestone without a README.
+- **Calibration:** none
