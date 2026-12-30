@@ -1,7 +1,7 @@
 # Phase 10d3: Answering in `top`
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced: bug-10d3-1 to 4)
 **Depends on:** phase-10d2
 **Estimated diff:** ~450 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -33,8 +33,13 @@ A person who reads a run's question on the project's page in `top` answers it th
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [x] Behaviours 1, 2, 3, 5 and 6 have a test that fails without them; 4 is held by the end-to-end run.
+- [ ] Behaviours 1, 2, 3, 5 and 6 have a test that fails without them; 4 is held by the end-to-end run (not yet: bug-10d3-1 and 2 for 4, bug-10d3-3 for 6).
 - [x] End to end with the built binary, a temporary home and a provider double, in a real terminal: an approval with a note, a reject with a pasted note of two lines, and a stop followed at once by `q` are each in the run's history.
+- [ ] bug-10d3-1 and 3: `grep -rhoE 'fn (a_refusal_is_in_the_footer_at_any_width|a_reply_that_comes_while_a_box_is_open_is_not_lost|a_row_with_emoji_is_whole)\b' src | sort -u | wc -l` prints 3 (0 at the bounce), and all three pass. The red runs are in the Update Log.
+- [ ] bug-10d3-1 and 2, end to end with the daemon stopped before Enter: in 80 columns the screen says that the run was not answered, and after Enter and `q` at once the terminal says it once `top` has left (at the bounce neither says anything).
+- [ ] bug-10d3-2: a test holds that every answer on its way is waited for and what was said to it comes back.
+- [ ] bug-10d3-4: `grep -c 'The screen is read-only: stopping' README.md` prints 0 (1 at the bounce).
+- [ ] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -119,3 +124,24 @@ HISTORY
   12-30 00:51  the run · stopped
 (exit 0)
 ```
+
+### Review verdict — 2026-12-30
+
+- **Verdict:** bounced
+- **Bugs:** bug-10d3-1 and 2 (major), bug-10d3-3 and 4 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `a51fbccc`, whose code is that of `4b56b70b`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5725 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed. The mutations were read in the log and not repeated.
+- **Trials:**
+  - End to end with the built binary, in 80 and 100 columns: a paste with line breaks on the page, with no box open, did nothing; a question answered from another terminal while the box was open was refused, and the run's history has the other answer only; an Enter with the daemon stopped, and one followed at once by `q` (bugs 1 and 2). After `top` left, the alternate screen was gone and the cursor was back.
+  - In a scratch worktree: the footer with the daemon's own messages at 80 and 100 columns, with and without a filter, and a reply with a box open (bug 1); evidence of emoji, Japanese text and joined emoji (bug 3).
+- **Read and found right:**
+  - The answer has the run and the park from the page at the moment the box opened. A page that is replaced behind the box does not change it, and the daemon refuses a park that is not the open one. When the daemon's page mixes two reads, the park is the older one, so the answer is refused.
+  - Only Enter in the box makes a request. Ctrl-C in the box quits and sends nothing.
+  - Bracketed paste is given back by the guard, and by the panic hook.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The box says what the answer does and not what it answers. If the page moves on to a new question just before the key, the box is for the new one. The gate or the park in its title would show that.
+  2. A pasted note of over 2000 characters loses its end without a word (`pasted_text_is_no_key` holds the cut). The box shows the end of what was kept. `factory answer` refuses such a note.
+  3. From reading: when the daemon takes the answer and goes away before it replies, `top` says `not answered`, which it cannot know.
+  4. On a screen too low for the box, its first rows go first, which are what the answer does.
+- **Calibration:** none
