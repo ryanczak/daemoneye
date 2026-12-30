@@ -671,7 +671,7 @@ A factory run builds a milestone of a repository: an architect plans it and desi
 - **The loop is code, not a coordinating model.** `next_action` (`src/factory/state.rs`) is a pure function of the run's record: scope, draft, dispatch, gates, review, and escalate or takeover for a phase that came back.
 - **One append-only record per run,** `var/factory/<run>/ledger.jsonl`. The driver writes an intent before each step and an outcome after it. The state is a fold of the records, so a daemon restart folds again and goes on. A step may run twice, and finds what it already did in its own directory.
 - **Roles share nothing in memory.** The architect and the reviewer are named agents. Each step starts from a brief that the driver builds and ends through a result tool. The architect's earlier steps are read back from their transcripts. The reviewer always starts fresh, and is not given the executor's transcript. The executor is rexyMCP, over MCP.
-- **The driver checks, and takes no model's word.** It runs the gates itself. It compares files through a git directory of its own, which nothing in the repository can influence. An architect's step that leaves the docs, a changed contract document and a changed dependency manifest each park the run.
+- **The driver checks, and takes no model's word.** It runs the gates itself. It compares files through a git directory of its own, which nothing in the repository can influence. An architect's step that leaves the docs, a changed contract document and a changed dependency manifest each park the run. A new `Cargo.toml` or `Cargo.lock` does so only when it names a dependency or a path outside its directory.
 - **A park is a record, not a waiting task.** A parked run holds no task, shell or sandbox. Only a person answers it: from the command line, the chat's `/factory`, or `top`. No tool made for a model can. `daemoneye factory answer` is still a shell command, so where the chat agent's commands run unasked (YOLO, `commands = "allow"`, a session's approval), it could run that one. A provider's limit and a broken connection are the exception; they resume by themselves.
 - **Where steps run.** The model calls of the roles are made on the host. With `[sandbox] enabled`, commands run in `de-factory-*` sandboxes under limits of the factory's own (`[factory.sandboxes]`). A commit goes in and comes out as a git bundle; the repository is never mounted. The gates and the reviewer share one sandbox for each commit, local or cloud. An architect's step has one of the same kind, whose checkout is made the same as the worktree before each command; what a command changes comes back in a takeover alone. The executor has another, always local. With the sandbox off, commands run on the host in a checkout of the run, with a throwaway `HOME` and a cleared environment, which is no isolation.
 - **Escalation.** For a phase that came back, the architect refines it, takes the code over, or asks the person. A takeover passes the same gates and the same reviewer.
@@ -1009,9 +1009,9 @@ retrospective.
 | 2.23.0 | 2026-12-19 | M51 One approval gate |
 | 2.24.0 | 2026-12-25 | M52 UX and quality of life |
 | 2.25.0 | 2026-12-26 | M53 Hand-off |
+| 2.26.0 | 2026-12-30 | M54 Factory foundations |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M54 Factory foundations** (2.26.0, in progress): the software factory (§ 2.9).
-- **DaemonEye as an MCP server** follows M54.
+- **DaemonEye as an MCP server.**
