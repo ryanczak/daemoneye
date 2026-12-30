@@ -6,6 +6,13 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [Unreleased]
+
+### Fixed
+- `daemoneye stop` returns once the daemon has exited. It said "Daemon
+  stopped." while the daemon was still writing, so `daemoneye stop &&
+  daemoneye daemon` could fail with "another daemon is already running".
+
 ## [2.26.0] — 2026-12-30 — M54 Factory foundations
 
 DaemonEye runs a software development loop itself. You name a project and a

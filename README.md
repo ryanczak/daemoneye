@@ -729,7 +729,7 @@ Critical alerts, failures and dead runs read red; warnings, stale runs, blocked 
 | `daemoneye daemon --console` | Log to the console instead of a file (troubleshooting; required for `Type=simple` systemd) |
 | `daemoneye daemon --log-file FILE` | Write the daemon log to `FILE` instead of `~/.daemoneye/var/log/daemon.log` |
 | `daemoneye daemon --session NAME` | Ignored (deprecated): the daemon no longer observes tmux |
-| `daemoneye stop` | Stop the daemon gracefully |
+| `daemoneye stop` | Stop the daemon gracefully; returns once it has exited |
 | `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable), the daemon's own sandboxes, and secret names and scopes (never values) |
 | `daemoneye mcp list` | List every configured `[mcp.servers.<name>]` entry with its state (`connected`, `connecting`, `restarting`, `disabled`, `invalid`), its transport and — when connected — its tools; asks the running daemon, and exits non-zero with `daemon not running` when it is down |
 | `daemoneye skill list` | List every installed skill: name, lock status (`tracked`, `modified`, `untracked`), validity, readiness on this host and a short description |

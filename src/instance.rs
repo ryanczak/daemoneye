@@ -138,6 +138,30 @@ fn open_lock_file(path: &Path) -> Result<File, AcquireError> {
         .map_err(AcquireError::Io)
 }
 
+/// Waits until no process holds the lock on `path`, for at most `timeout`: the
+/// daemon that held it has then exited. False when it is still held. Nothing is
+/// written to the file, and a file that is not there is held by nobody.
+pub fn wait_until_free(path: &Path, timeout: std::time::Duration) -> std::io::Result<bool> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+    };
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        // Let go at once, when `file` is dropped.
+        match file.try_lock_shared() {
+            Ok(()) => return Ok(true),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Reads the PID payload without taking the lock. Returns `None` if the file is
 /// absent, unreadable, empty, or not a bare integer.
 pub fn read_pid(path: &Path) -> Option<u32> {
@@ -182,6 +206,21 @@ mod tests {
             other => panic!("expected Held, got {other:?}"),
         }
         drop(first);
+    }
+
+    #[test]
+    fn a_held_lock_is_waited_for() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.pid");
+        let short = std::time::Duration::from_millis(120);
+        assert!(wait_until_free(&path, short).unwrap(), "no file");
+        assert!(!path.exists(), "none is made");
+        let lock = InstanceLock::acquire(&path).unwrap();
+        assert!(!wait_until_free(&path, short).unwrap(), "held");
+        drop(lock);
+        let long = std::time::Duration::from_secs(5);
+        assert!(wait_until_free(&path, long).unwrap(), "free");
+        assert_eq!(read_pid(&path), Some(std::process::id()), "not written to");
     }
 
     #[test]

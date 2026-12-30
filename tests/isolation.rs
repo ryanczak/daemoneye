@@ -1460,3 +1460,16 @@ fn restart_with_cancel_running_hands_over_when_nothing_is_in_flight() {
 
     env.stop_daemon();
 }
+
+/// `daemoneye stop` returns once the daemon is gone, not when it has agreed to
+/// go: what it writes on its way out is there, and another can start.
+#[test]
+fn stop_returns_when_the_daemon_is_gone() {
+    let mut env = IsolatedEnv::new();
+    env.start_daemon("de-test-stop");
+    let stop = env.daemoneye(&["stop"]).output().expect("run stop");
+    assert!(stop.status.success(), "{stop:?}");
+    let lock = env.root().join(".daemoneye/var/run/daemoneye.pid");
+    let lock = std::fs::File::open(lock).expect("the lock file");
+    assert!(lock.try_lock().is_ok(), "the daemon still holds its lock");
+}

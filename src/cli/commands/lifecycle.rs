@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use tokio::io::BufReader;
 
 use crate::config::default_pid_path;
-use crate::daemon::instance::read_pid;
+use crate::daemon::instance::{read_pid, wait_until_free};
+use crate::daemon::restart::SUCCESSOR_LOCK_WAIT;
 use crate::daemon::{DaemonLiveness, daemon_liveness};
 use crate::ipc::{Request, Response};
 
@@ -50,6 +51,8 @@ pub fn run_logs(path: PathBuf) -> Result<()> {
     anyhow::bail!("Failed to exec tail: {}", err)
 }
 
+/// `daemoneye stop` — ask the daemon to stop, and wait until it has: it still
+/// writes for a while after it has agreed, and until then no other can start.
 pub async fn run_stop() -> Result<()> {
     match connect().await {
         Err(_) => {
@@ -63,12 +66,22 @@ pub async fn run_stop() -> Result<()> {
             let mut rx = BufReader::new(rx);
             send_request(&mut tx, Request::Shutdown).await?;
             match recv(&mut rx).await {
-                Ok(Response::Ok) => println!("Daemon stopped."),
+                Ok(Response::Ok) => {}
                 _ => {
                     println!("Daemon did not respond to shutdown.");
                     std::process::exit(1);
                 }
             }
+            drop((rx, tx));
+            if !wait_until_free(&default_pid_path(), SUCCESSOR_LOCK_WAIT)? {
+                eprintln!(
+                    "The daemon is still shutting down after {} s. \
+                     Check ~/.daemoneye/var/log/daemon.log.",
+                    SUCCESSOR_LOCK_WAIT.as_secs()
+                );
+                std::process::exit(1);
+            }
+            println!("Daemon stopped.");
         }
     }
     Ok(())
