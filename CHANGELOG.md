@@ -6,6 +6,62 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [2.26.0] — 2026-12-30 — M54 Factory foundations
+
+DaemonEye runs a software development loop itself. You name a project and a
+goal, or a milestone that you wrote. An architect plans it in phases, an
+executor writes the code, the daemon runs the gates, and a reviewer judges
+each commit. The run goes on in the background, stops for you where a person
+has to decide, and leaves reviewed commits on a branch of its own. It never
+merges or pushes. See the README's "Software factory" and, for what it
+protects against and what not, `docs/security.md`. The retrospective is in
+`docs/dev/milestones/M54-factory/README.md`.
+
+### Added
+- **`daemoneye factory`** and the chat's `/factory`: `new`, `add`,
+  `start`, `status`, `show`, `answer`, `stop` and `check`. A project has a
+  name, and no command needs a path or a run id.
+- **The chat's `factory` tools:** `factory_status`, `factory_setup` and
+  `factory_start`. Setup and start are asked every time, through the new
+  `factory` approval gate. No tool answers a run's question.
+- **Runs that ask.** A run parks for a scope, a protected document, a
+  dependency, a blocker or a spent budget. The question reaches every chat,
+  `daemoneye top` and the status bar. The project's page shows the evidence
+  and what each answer does, and `top` takes the answer. A rate limit or a
+  broken connection resumes by itself.
+- **Restarts.** A run goes on after a daemon restart and repeats no finished
+  step.
+- **Sandboxes.** With `[sandbox] enabled`, every command of a run is in a
+  Docker sandbox, with limits of the factory's own (`[factory.sandboxes]`) and
+  a build cache for each repository. The checks can use cloud sandboxes. The
+  built-in profile `factory` needs no setup. With the sandbox off, commands
+  run on this host with a throwaway `HOME`.
+- **`[factory]`** in `config.toml`, and `.daemoneye/factory.toml` in a
+  repository, with presets for Rust, Go, Python and TypeScript.
+- **A cost cap for each run:** `[factory] cost_cap_usd`, $5 by default, `0`
+  for none.
+- **Keys are tried before a start.** `daemoneye factory check` does the same
+  on demand, and `doctor` has a `factory` row.
+- `[[notifications.route]]` takes the source `factory`.
+
+### Changed (behaviour)
+- **Anthropic requests are cached:** tools, system prompt and history. Cache
+  reads and writes are counted in `daemoneye costs`.
+- **`api.openai.com` is spoken to through the Responses API,** which its newer
+  models need for tools. Other OpenAI-compatible endpoints keep
+  `/chat/completions`.
+
+### Fixed
+- A line of a diff in an approval panel, or of markdown, that has wide
+  characters is broken by what the terminal draws, so none of it is out of
+  sight.
+- `daemoneye reload` names the changed keys of every section. It said
+  "nothing changed" when only `[factory]` or `[skills]` had.
+
+### Known issues
+- The executor needs a local sandbox: it does not run in the cloud.
+- #43 and #44 are still open (see 2.25.0).
+
 ## [2.25.0] — 2026-12-26 — M53 Hand-off
 
 A chat is no longer held up by a long command. Quick commands still answer

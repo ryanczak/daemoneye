@@ -1,7 +1,7 @@
 # Phase 12: Live close and the 2.26.0 release
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** done
 **Depends on:** phase-11b
 **Executor:** Claude Code (direct): it needs a terminal, paid calls and the PE
 **Tags:** kind=release, size=l
@@ -87,8 +87,8 @@ Each is recorded in the Update Log with what was seen. A finding that breaks a s
 - [x] Every exit criterion of the milestone has a line in the Update Log: seen, or not checked and why.
 - [x] The daemon was restarted during a step, and the ledger has no finished step twice.
 - [x] The marker shows no change under the real `~/.daemoneye/etc`, and the PE's sandboxes are the same before and after.
-- [ ] The spend stayed within what the PE allowed, and the default of the cost cap is set from the measured runs.
-- [ ] The four gates pass on the release commit, and `git tag -l v2.26.0` names the tag.
+- [x] The spend stayed within what the PE allowed, and the default of the cost cap is set from the measured runs.
+- [x] The four gates pass on the release commit, and `git tag -l v2.26.0` names the tag.
 
 ## Out of scope
 
@@ -175,3 +175,17 @@ Together $1.98, and a few tenths of a cent for `factory check`. By kind of step,
 **Teardown.** The daemon, the chat, tmux and the watchers are stopped, the home is deleted, and there is no sandbox and no sbx secret, here or in the cloud.
 
 **The cost cap.** A run of one or two small phases cost $0.22 to $0.58 with these models. Proposed default: **$5**. That is about ten times the dearest run, so real milestones have room, and a run that goes round in circles stops. It is open until the PE sets it.
+
+### Update — 2026-12-30 (step 9: the cap, the small findings, the close)
+
+- **The PE's decisions:** the default cost cap is $5, the small findings are fixed before the release, and M54 is closed.
+- **The cap:** `[factory] cost_cap_usd` is 5 unless set; `0` is no cap.
+- **The four findings above are fixed** (`8393c4f4`): a new `Cargo.toml` or `Cargo.lock` asks only when it names a dependency; a wait says when `[sandbox] max_memory` is used up; the page names the run's worktree; an approval's note has the doc's phase id.
+- **Bounced once by the independent reviewer:** a `Cargo.toml` that is a link hid its dependencies, since git has only where it leads. `4d21bc1a` reads regular files alone, and also asks when a new manifest has a path that leads outside. Tests hold the link in a dispatch and in a takeover.
+- **For the PE:** `docs/architecture.md` § 2.9 says that every changed manifest parks a run, and its roadmap has M54 in progress. It is a contract document, so the change is proposed and not made.
+
+### Review Verdict — 2026-12-30
+
+- **Verdict:** escalated (done by the architect, no dispatch; the last fixes bounced once, fixed by the architect).
+- **Approved by the independent reviewer** at `4d21bc1a`: the link is closed in a dispatch and in a takeover, and each of five mutations fails a test.
+- **Left:** a workspace member that is a link to a directory outside does not park the run; carried in the retrospective.

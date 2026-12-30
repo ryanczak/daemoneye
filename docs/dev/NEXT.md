@@ -1,6 +1,8 @@
-**Active milestone:** M54 Factory foundations
-([`README.md`](milestones/M54-factory/README.md)), approved by the PE
-2026-12-26 (release 2.26.0).
+**Active milestone:** none. DaemonEye as an MCP server is next, to be scoped
+with the PE.
+M54 Factory foundations
+([`README.md`](milestones/M54-factory/README.md)) closed 2026-12-30 as
+`2.26.0`.
 M53 Hand-off
 ([`README.md`](milestones/M53-handoff/README.md)) closed 2026-12-26 as
 `2.25.0`.
@@ -33,9 +35,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M54 phase 12, the live close
-([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md)),
-in progress: steps 1 to 8 are done. The default of the cost cap, the PE's sign-off and the release are open.
+**Active phase:** none.
+M54 phase 12 the live close
+([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md))
+done 2026-12-30, escalated (done by the architect, no dispatch).
 M54 phase 11b the architect's commands in a sandbox
 ([`phase-11b-architect-sandbox.md`](milestones/M54-factory/phase-11b-architect-sandbox.md))
 done 2026-12-30, escalated (written by the architect, no dispatch; three bounces, fixed by the architect).

@@ -2,7 +2,7 @@
 
 **Goal:** DaemonEye runs the software development loop itself. Given a milestone (or a goal it turns into one), a factory run drafts each phase, dispatches it to an executor, has the gates run and the work reviewed, and escalates or moves on. It stops for a person at every gate that matters. The run keeps going in the background while you use the chat, survives a daemon restart, works with sandboxes on or off, and builds in whatever toolchain the target repo needs (Rust by default). The output is reviewed commits on a branch, parked for you to merge.
 
-**Status:** in progress. Behaviour approved by the PE 2026-12-26. Scoped 2026-12-26 against `b8c5682a` (2.25.0).
+**Status:** done 2026-12-30. Behaviour approved by the PE 2026-12-26. Scoped 2026-12-26 against `b8c5682a` (2.25.0).
 
 **Release:** 2.26.0
 
@@ -210,7 +210,7 @@
 | 10d3 | answering in `top` ([phase-10d3-answer-in-top.md](phase-10d3-answer-in-top.md)): approve, reject or stop from the project's page, with a note | done |
 | 11 | docs ([phase-11-docs.md](phase-11-docs.md)): README, CLAUDE.md, `docs/security.md`, `docs/architecture.md` ([proposal](architecture-proposal.md)), the base prompt | done |
 | 11b | the architect's commands in a sandbox ([phase-11b-architect-sandbox.md](phase-11b-architect-sandbox.md)): with the sandbox on, no command of a run is on the host; edits go in before each command, and a takeover's changes come out as a bundle | done |
-| 12 | live close ([phase-12-live-close.md](phase-12-live-close.md)): a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | in-progress |
+| 12 | live close ([phase-12-live-close.md](phase-12-live-close.md)): a throwaway Rust repo, once with the sandbox off and once on (cloud for the gates), a park answered, a restart mid-run, the cost cap default set; then the 2.26.0 release | done |
 
 Phases will be split further at drafting where a phase is too large for one dispatch.
 
@@ -240,3 +240,40 @@ Phases will be split further at drafting where a phase is too large for one disp
   - DaemonEye as an MCP server, which comes after this milestone.
 - **Ghost rules.** Factory roles are not ghosts, so ghost runs keep `ghost-shell.txt`; the factory roles get their own prompt. #44 (`await_agent_result` on a ghost with no agent) stays with the ghost backlog.
 - **M55 candidates:** a cloud executor on a model the cloud can reach, Docker AI Models as an executor engine, a native executor, calibration memory across runs, and the Claude Code and Codex runners.
+
+## Retrospective (2026-12-30)
+
+**Outcome.** A factory run works from a request in the chat to reviewed commits on a branch. The live close (phase 12) ran five of them with real models: with the sandbox off, on, and with the checks in the cloud. The PE signed the milestone off on 2026-12-30.
+- Every exit criterion was seen live except one part of one: an architect's edit outside the docs. Only a takeover can make one, and no live run had a takeover. Tests cover it.
+- Also not seen live: an escalation or a takeover over a cloud sandbox. `sbx_cloud_live` was not run at the close.
+- A run of one or two small phases cost $0.22 to $0.58 in model calls, with the executor free. The default cost cap is $5 (PE).
+
+**Phases.** There were 42, against about 12 at scoping.
+- Six were approved first try: 02a, 02c, 02d, 02e, 02f and 07b. 02b took one bounce.
+- 33 were escalated. That word covers two things: phases taken over from the executor, and phases that the architect wrote directly, as agreed with the PE on 2026-12-28.
+- Phase 01 was a spike, and 12 the live close.
+- The reviews filed 131 bugs. 27 of them were in one phase, 07e2 (a step's git).
+
+**What went well.**
+- The spike came first. It found that the reviewer's model needs the Responses API, that caching was missing, and that `--clone` shows a sandbox too much. Each would have broken a later design.
+- The ledger as the only truth. A restart, a crash and a page all read the same fold, and no live run did a finished step twice.
+- An independent reviewer that tries to break the work. Most of the 131 bugs passed every gate.
+- A page says what an answer does by asking the state machine, so its words cannot drift from what the run will do.
+
+**What did not.**
+- The executor did not get through wiring or stateful phases. It stalled on small side items before the main work, or wrote more than a hundred debug tests for one function.
+- Trust boundaries took many rounds. In 07e2, 05b4 and 11b each fix opened the next case: ignore rules, links, nested repositories, files that both sides have.
+- The live test found four faults that 5952 green tests had not, all where two parts meet. A note given with an approval was stored and read by nobody. A person's leave to change a protected file was not followed. A reload said that nothing had changed. A protected directory did not protect what is in it.
+
+**Calibration to carry.**
+- For everything a person can type, one test that follows it to where it is used. The lost note had tests for the storing alone.
+- When the driver takes files back from a place that a model controls, write the list of odd files first (links, ignored, nested repositories, too large, gone) and test each in both directions.
+- Commit a skeleton before a dispatch; the architect writes the wiring.
+- A live run with real models belongs before the docs, not after them: it changed what the docs had to say.
+
+**Carried forward.**
+- The factory with a cloud sandbox at a takeover, to be watched the first time it happens.
+- The seeded factory agents name the models `opus` and `openai`: a config with other names needs its own.
+- A local model that has a price in `[models]` counts toward the cap.
+- A new workspace manifest whose member is a link to a directory outside the repository does not park the run (found at the last review). The outside crate has to be on the machine already, and a build script reaches as far without a manifest.
+- #43 and #44 stay open. The M55 candidates are in the notes above.

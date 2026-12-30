@@ -204,7 +204,7 @@ daemoneye factory answer shop approve        # or: reject --note "…", stop
 | It asks because | Approve means |
 |---|---|
 | the milestone's scope is planned, or the milestone is done (`boundary`) | the work starts, or the run ends with its branch ready to merge |
-| a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`; a new `Cargo.toml` or `Cargo.lock` asks only when it names a dependency) | the change stays and the run goes on |
+| a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`; a new `Cargo.toml` or `Cargo.lock` asks only when it names a dependency or a path outside its directory) | the change stays and the run goes on |
 | a role cannot go on without a person (`blocker`) | the run tries again |
 | the phase used up its fix rounds, or the run its cost cap (`budget`) | the phase gets as many again, or the cap is raised by the same amount |
 | a step of the architect or the reviewer ran out of turns (`budget`) | the step runs again, with a fresh turn budget |
