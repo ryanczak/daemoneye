@@ -1,7 +1,7 @@
 # Phase 10b1: Project setup
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced: bug-10b1-1 to 4)
+**Status:** review
 **Depends on:** phase-10a
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -19,8 +19,8 @@ Phase 10b was split: 10b2 starts a run from a goal.
 3. **Nothing that is there is overwritten.** A `factory.toml` that is there is kept, and must load; `--preset` is then refused. A file that is there, a link included, is not a missing one.
 4. **The workflow docs** are `STANDARDS.md`, `WORKFLOW.md`, `NEXT.md` and `milestones/` under the docs root. The texts fit any toolchain and name the gates by `.daemoneye/factory.toml`. The phase doc layout in them is the one the executor reads its tasks from.
 5. **What a run needs is committed,** since it works from the newest commit. Of the files above, each one that the newest commit does not have goes into one commit, on the branch that is checked out. Nothing else goes in, staged or not. The driver's rules for git hold: no hooks, no signing.
-6. **One plan is shown first:** the place, the project's name, the `factory.toml` text or that it is kept, the files to be written, and those to be committed. Off a terminal it needs `--yes`. A refusal comes before anything is written: a bad or taken name, an unknown toolchain, a file that git ignores, a directory on the way that is a link.
-7. **A setup that breaks off can be finished** with `factory add`: it writes what is missing and commits what is not committed. The error says so.
+6. **One plan is shown first:** the place, the project's name, the `factory.toml` text or that it is kept, the files to be written, and those to be committed. Off a terminal it needs `--yes`. A refusal comes before anything is written: a bad or taken name, an unknown toolchain, a file that git ignores, a directory on the way that is a link, a repository with no branch checked out or in the middle of a merge, a cherry-pick, a revert or a conflict.
+7. **A setup that fails leaves nothing or can be finished.** When a file cannot be written or the project cannot be registered, what was made is taken back, and the error says that nothing is left. When only the commit fails, the files stay, and the error names the `factory add` command that does the rest.
 8. **A start refuses a milestone whose README is not in the newest commit,** and says to commit it.
 9. **The hints name the two commands:** the empty overview, and a repository without a configuration.
 
@@ -38,11 +38,11 @@ Phase 10b was split: 10b2 starts a run from a goal.
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Each behaviour above has a test that fails without it (not yet: bug-10b1-4).
+- [x] Each behaviour above has a test that fails without it.
 - [x] End to end with the built binary and a temporary home: `new`, `add`, and a start in the new project that gets as far as the architect's step.
-- [ ] bug-10b1-1 to 4: `grep -rhoE 'fn (a_new_project_that_git_ignores_is_refused_before_writing|a_repository_on_no_branch_or_in_a_merge_is_left_alone|the_advice_after_a_broken_off_setup_works|a_link_in_a_files_place_is_kept|a_milestone_that_is_only_staged_is_refused|a_preset_given_wins_over_the_toolchain_found|a_new_project_ignores_its_build_output)\b' src tests | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
-- [ ] The Update Log pastes the red runs that the bug files ask for.
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10b1-1 to 4: `grep -rhoE 'fn (a_new_project_that_git_ignores_is_refused_before_writing|a_repository_on_no_branch_or_in_a_merge_is_left_alone|the_advice_after_a_broken_off_setup_works|a_link_in_a_files_place_is_kept|a_milestone_that_is_only_staged_is_refused|a_preset_given_wins_over_the_toolchain_found|a_new_project_ignores_its_build_output)\b' src tests | sort -u | wc -l` prints 7 (0 at the bounce), and all seven pass.
+- [x] The Update Log pastes the red runs that the bug files ask for.
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -181,3 +181,156 @@ NEEDS YOU
   5. A milestone below a committed link in the repository is refused as not in the newest commit, though it is: git does not follow the link.
   6. The seeded `WORKFLOW.md` does not say who changes a phase's `**Status:**` or its row in the README.
 - **Calibration:** none
+
+### Update — 2026-12-29 (bug-10b1-1 to 4 fixed by the architect; ready for review)
+
+Commits: `0aedbcbd` (the fix and its tests), `4b1d0bde`, `b4fa13f3`.
+
+- **Git is asked first** (`can_commit`): a branch is checked out, no merge, cherry-pick or revert is open, no conflict is unresolved, and no file of the commit is ignored. The plan asks, and the execution asks again before it writes. A new project has no repository yet, so its plan asks in an empty one in the temporary directory, which is removed at once.
+- **What cannot be finished is taken back** (`take_back`): only the files and directories that this setup made, and the `.git` of a new one. The project is now registered after the files are written, so a failure leaves no entry either.
+- **Only a failed commit leaves the files,** with the `factory add` command to finish. The path in it is quoted when it needs to be (note 4).
+- **A broken `rexymcp.toml`** has a test (part of note 1).
+- **The rule in the test of bug 1** is one file and not `docs/`, in a fixture that stays. The first version put the file in the temporary home, and a test running beside it, `a_restore_cut_off_in_the_patch_check_runs_again`, failed once when the file went away.
+
+**Gates** at `b4fa13f3`: format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5636 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 584.28s`. The count of the seven tests prints 7.
+
+**The bugs' tests on the setup code of `fab4c647`** (lines cut at 220 characters; bug 1's test was made stricter afterwards, and now wants the refusal from the plan itself):
+
+```
+failures:
+---- factory::setup::tests::a_file_that_came_after_the_plan_is_kept stdout ----
+thread 'factory::setup::tests::a_file_that_came_after_the_plan_is_kept' (556754) panicked at src/factory/setup_tests.rs:288:5:
+assertion `left == right` failed: the rest is taken back
+  left: "?? .daemoneye/factory.toml\n?? docs/dev/STANDARDS.md\n?? docs/dev/WORKFLOW.md\n"
+ right: "?? docs/dev/WORKFLOW.md\n"
+---- factory::setup::tests::a_new_project_that_git_ignores_is_refused_before_writing stdout ----
+thread 'factory::setup::tests::a_new_project_that_git_ignores_is_refused_before_writing' (556760) panicked at src/factory/setup_tests.rs:313:5:
+git add failed: The following paths are ignored by one of your .gitignore files:
+docs
+The setup is not complete: `daemoneye factory add /tmp/.tmpDvOACY/shop` does the rest
+---- factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone stdout ----
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (556762) panicked at src/factory/setup_tests.rs:352:35:
+detached: SetupPlan { repo: "/tmp/.tmp62zUbo/detached", name: "detached", new: false, files: [(".daemoneye/factory.toml", "# .daemoneye/factory.toml — written by `daemoneye factory`.\n# What is left out has the preset's 
+---- factory::setup::tests::the_advice_after_a_broken_off_setup_works stdout ----
+thread 'factory::setup::tests::the_advice_after_a_broken_off_setup_works' (556767) panicked at src/factory/setup_tests.rs:372:5:
+the project shop is already /tmp/.tmpd1CejY/other
+The setup is not complete: `daemoneye factory add /tmp/.tmpd1CejY/my shop` does the rest
+failures:
+    factory::setup::tests::a_file_that_came_after_the_plan_is_kept
+    factory::setup::tests::a_new_project_that_git_ignores_is_refused_before_writing
+    factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone
+    factory::setup::tests::the_advice_after_a_broken_off_setup_works
+test result: FAILED. 13 passed; 4 failed; 0 ignored; 0 measured; 5631 filtered out; finished in 2.30s
+error: test failed, to rerun pass `--lib`
+[exit 101]
+```
+
+**Mutations** (each alone, then undone; lines cut). The one for the open merge was green at first, since the test looked for "merge" and the directory had that name. The test now looks for the whole reason, and has a merge with nothing left to resolve.
+
+```
+a new project is planned without asking git:
+thread 'factory::setup::tests::a_new_project_that_git_ignores_is_refused_before_writing' (778395) panicked at src/factory/setup_tests.rs:322:31:
+ignored: ()
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 7.73s
+
+no check when carried out:
+thread 'factory::setup::tests::a_new_project_that_git_ignores_is_refused_before_writing' (780806) panicked at src/factory/setup_tests.rs:323:9:
+git add failed: The following paths are ignored by one of your .gitignore files:
+docs/dev/WORKFLOW.md
+test result: FAILED. 14 passed; 2 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 4.60s
+
+no branch is fine:
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (568654) panicked at src/factory/setup_tests.rs:361:35:
+detached: SetupPlan { repo: "/tmp/.tmpbGZO4c/detached", name: "detached", new: false, files: [(".daemoneye/factory.toml", "# .daemoneye/factory.toml — written by `daemoneye factory`.\n# What is left o
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 6.48s
+
+an open merge is fine:
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (591823) panicked at src/factory/setup_tests.rs:372:13:
+merge: /tmp/.tmpBiU4NQ/merge has unresolved conflicts: resolve them
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 6.98s
+
+an open cherry-pick is fine:
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (594009) panicked at src/factory/setup_tests.rs:372:13:
+pick: /tmp/.tmpkUDIsN/pick has unresolved conflicts: resolve them
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.10s
+
+an open revert is fine:
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (596515) panicked at src/factory/setup_tests.rs:372:13:
+revert: /tmp/.tmpFmAVIE/revert has unresolved conflicts: resolve them
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.51s
+
+conflicts are fine:
+thread 'factory::setup::tests::a_repository_on_no_branch_or_in_a_merge_is_left_alone' (573219) panicked at src/factory/setup_tests.rs:361:35:
+squash: SetupPlan { repo: "/tmp/.tmpkmJNxd/squash", name: "squash", new: false, files: [(".daemoneye/factory.toml", "# .daemoneye/factory.toml — written by `daemoneye factory`.\n# What is left out has
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 7.51s
+
+nothing is taken back:
+thread 'factory::setup::tests::a_file_that_came_after_the_plan_is_kept' (575537) panicked at src/factory/setup_tests.rs:293:5:
+assertion `left == right` failed: the rest is taken back
+  left: "?? .daemoneye/factory.toml\n?? docs/dev/STANDARDS.md\n?? docs/dev/WORKFLOW.md\n"
+test result: FAILED. 13 passed; 3 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.07s
+
+the path is not quoted:
+thread 'factory::setup::tests::the_advice_after_a_broken_off_setup_works' (578060) panicked at src/factory/setup_tests.rs:391:5:
+git commit failed: Author identity unknown
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.40s
+
+a link to nowhere is missing:
+thread 'factory::setup::tests::a_link_in_a_files_place_is_kept' (580618) panicked at src/factory/setup_tests.rs:408:5:
+assertion failed: plan.files.iter().all(|(path, _)| path != "docs/dev/NEXT.md")
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.60s
+
+the toolchain found wins:
+thread 'factory::setup::tests::a_preset_given_wins_over_the_toolchain_found' (583245) panicked at src/factory/setup_tests.rs:429:5:
+assertion `left == right` failed
+  left: Rust
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 8.73s
+
+no build output in .gitignore:
+thread 'factory::setup::tests::a_new_project_ignores_its_build_output' (585905) panicked at src/factory/setup_tests.rs:449:9:
+assertion `left == right` failed
+  left: None
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 7.80s
+
+a staged milestone is taken:
+thread 'daemon::factory::tests::a_milestone_that_is_only_staged_is_refused' (588298) panicked at src/daemon/factory/mod_tests.rs:660:60:
+only staged: Running(RunId("r20261229-234935-b922"))
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 1.56s
+
+a broken rexymcp.toml is passed over:
+thread 'factory::setup::tests::a_rexymcp_toml_is_imported' (782378) panicked at src/factory/setup_tests.rs:200:24:
+it does not parse: Project { name: "broken", repo: "/tmp/.tmpWkolwa/broken", added: 2026-12-30T00:07:43.020336927Z }
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 5632 filtered out; finished in 9.41s
+```
+
+**(end-to-end verification)** The built binary with a temporary home; output cut to the lines that matter:
+
+```
+$ daemoneye factory new shop --yes
+Error: factory setup refused: git ignores docs/dev/STANDARDS.md in $HOME/shop, and a run needs it committed: change the ignore rule
+ls: cannot access 'shop': No such file or directory
+ls: cannot access 'var': No such file or directory
+ls: cannot access '.daemoneye/var/factory': No such file or directory
+$ daemoneye factory add det --yes
+Error: factory setup refused: $HOME/det has no branch checked out, so the setup would be committed on none: check a branch out, or finish the rebase that is open
+UU Cargo.toml
+$ daemoneye factory add mrg --yes
+Error: factory setup refused: a merge is open in $HOME/mrg: finish or abort it
+UU Cargo.toml
+ls: cannot access '.daemoneye/var/factory': No such file or directory
+$ daemoneye factory new my shop --preset go --yes
+commits: .daemoneye/factory.toml, .gitignore, docs/dev/STANDARDS.md, docs/dev/WORKFLOW.md, docs/dev/NEXT.md, docs/dev/milestones/.gitkeep
+Error: factory setup failed: git commit failed: Author identity unknown
+The files are written and not committed. When that is solved, `daemoneye factory add '$HOME/my shop'` does the rest
+The project my-shop is ready: `daemoneye factory start my-shop <milestone>` starts a run
+chore: set up the DaemonEye factory
+
+.daemoneye/factory.toml
+.gitignore
+docs/dev/NEXT.md
+docs/dev/STANDARDS.md
+docs/dev/WORKFLOW.md
+docs/dev/milestones/.gitkeep
+```
+
+**Known limits:** a repository with a sparse checkout that leaves the docs out still fails at `git add` (note 3); a tracked file that the person deleted is written again (note 2).
