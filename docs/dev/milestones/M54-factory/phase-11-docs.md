@@ -1,7 +1,7 @@
 # Phase 11: Docs
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress
+**Status:** in-progress (bounced 2026-12-30: bug-11-1 to 5)
 **Depends on:** phase-10d3
 **Estimated diff:** ~250 lines, nearly all text
 **Tags:** kind=docs, size=s
@@ -31,6 +31,14 @@ A person who reads the README can set up the factory, start a run and answer it,
 - [x] `grep -rn 'Nothing reads the section yet\|answer and stop (phase 06)' src` prints nothing.
 - [x] `docs/architecture.md` has what the PE approved.
 
+Added at the review of 2026-12-30; each fails on `9c267b30`:
+
+- [ ] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ci architect` prints 1 or more (bug-11-1).
+- [ ] `sed -n '/^\*\*Where the work runs/,/^\*\*What it costs/p' README.md | grep -ci architect` prints 1 or more (bug-11-1).
+- [ ] `grep '^\*\*What it costs' README.md | grep -c 'rexymcp.toml'` prints 1 (bug-11-2).
+- [ ] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ciE 'yolo|shell'` prints 1 or more (bug-11-3).
+- [ ] The definitions of done of [bug-11-4](bugs/bug-11-4.md) and [bug-11-5](bugs/bug-11-5.md) are met.
+
 ## Out of scope
 
 - The CHANGELOG entry, which is written at the release (phase 12).
@@ -48,3 +56,23 @@ A person who reads the README can set up the factory, start a run and answer it,
 
 - **Approved:** the PE approved [architecture-proposal.md](architecture-proposal.md) as written. `docs/architecture.md` now has it: § 2.9, the non-goal and the named agents' wording in § 4, the introduction, and the table and "Next" in § 5.
 - **Checked:** `doc_truth`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets --all-features -- -D warnings` pass. Nothing under `src/` changed since the gates of the entry above.
+
+### Review verdict — 2026-12-30
+
+- **Verdict:** bounced
+- **Bugs:** bug-11-1 to 3 (major), bug-11-4 and 5 (minor)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `9c267b30`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5736 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **`docs/architecture.md`:** § 2.9 is the proposal's text to the character, and the other changes are the proposal's too, but for line breaks. Nothing else in the file changed.
+- **For the PE,** since only the PE can change § 2.9. Two of its sentences are not true of the code:
+  1. "With `[sandbox] enabled`, commands run in `de-factory-*` sandboxes": the architect's run on the host (bug-11-1). The other way out is to change the code.
+  2. "No tool of a model can": a shell command can, with YOLO, with `commands = "allow"`, or from a factory role on the host (bug-11-3).
+- **Read against the code and found true:** the commands and their arguments, the defaults of `[factory]`, the presets, what `new` and `add` write, the other parks and answers, the retry times, the default routes, the paths, the ghost refusals, the driver's own git directory, and the reworded comments and help.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The status line still said `in-progress` when the phase came to review.
+  2. § 2.9 says that an architect's step that leaves the docs parks the run. A takeover does not (`src/factory/diffcheck.rs`); the bullet on escalation implies it.
+  3. The daily spend cap parks as `quota` as well. The README names only a provider's limit.
+  4. A `quota` or `infra` park is not under NEEDS YOU, and only the first of a streak reaches the chat. "A park reaches every chat, … NEEDS YOU" comes right after those two and reads as if it held for them.
+  5. `cache_max` is looked at before a sandbox opens, so a cache can grow past it while one is open.
+- **Calibration:** none
