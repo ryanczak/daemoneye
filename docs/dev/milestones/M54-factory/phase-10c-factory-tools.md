@@ -1,7 +1,7 @@
 # Phase 10c: The chat's factory tools
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10b2
 **Estimated diff:** ~1000 lines, a third tests
 **Tags:** language=rust, kind=feature, size=m
@@ -331,3 +331,28 @@ PANEL factory | Start factory run | <home>/shop | offer None
    goal:
      | a page that says hello
 ```
+
+### Review verdict — 2026-12-29 (second review)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10c-1 to 5, fixed by the architect in `22dabbbc`)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `06330261`, whose code is that of `22dabbbc`, each run once (lib `5671 passed; 0 failed; 12 ignored`, every other binary ok, in one `--no-fail-fast` run). No file under the real `~/.daemoneye` changed during the tests, and its `config.toml` is the same.
+- **The first review's trials again, in a scratch worktree, all right now:**
+  - The false lines of a goal stand behind the bar and after the true ones. A directory with a line break is refused with no panel.
+  - Another executor model after the question, none any more, and the shown directory replaced by a link to another repository each start nothing. The first and the last name what it is now.
+  - No secret comes out through a link as `factory.toml`, as `rexymcp.toml` or as the whole `.daemoneye` directory. A link to `/dev/zero` and a pipe as `rexymcp.toml` are refused at once.
+- **Mutations, each alone:** 19.
+  - The eight that no test noticed in the first review each make a named test fail now, at its own assertion.
+  - Four more on the fixes do too: an executor with no model is asked about, a directory may break lines, the regular-file checks go, the yes is used on the typed path.
+  - Of the last seven, three made a test fail: the second look never differs, `read_inside` lets a link out, the bar goes. Four did not: note 3.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The bar is on the frame's line and not on the rows it wraps to. In a pane of known width a goal padded with spaces puts `cost: up to $1.00, then it asks` on a row of its own with no bar. It comes after the true lines, and every tool's panel wraps this way.
+  2. The panel names the model of a repository's `rexymcp.toml` and not its `base_url`, which is where the code goes. A change of only the `base_url` while the question is open is not noticed, and the run starts. From reading: a change inside a `[models]` entry whose name stays is not noticed either.
+  3. No test in the modules tried holds the comparison under the lock (`start_alone`), the cap of `read_inside`, a blank goal beside a milestone, or that the look runs off the runtime. From reading, the code is right in all four.
+  4. A configuration that is not committed and changes while the setup's question is open is committed as it then is, though the panel now shows its text (tried: `rust` shown, `go` committed). The log names this.
+  5. From reading, not tried: `setup`'s panel is masked line by line, so a secret of several lines in a configuration, such as a PEM key, is not masked in it.
+  6. The `factory_start` row of `CLAUDE.md` still names `start_proven`; the tool uses `prove` and `start_shown` now.
+  7. From reading: after the yes, `start_shown` makes the worktree on the runtime's thread, as the command line's start does.
+- **Calibration:** none
