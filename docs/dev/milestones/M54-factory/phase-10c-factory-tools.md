@@ -1,0 +1,164 @@
+# Phase 10c: The chat's factory tools
+
+**Milestone:** M54 Factory foundations
+**Status:** review
+**Depends on:** phase-10b2
+**Estimated diff:** ~1000 lines, a third tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+A person asks for software in the chat, and the chat agent sets the project up, starts the run and explains what it waits for. It never answers for the person (README behaviours 16 and 23).
+
+## Behaviour
+
+1. **`factory_status`** asks nothing. Without a project it lists every project with its run. With a project's name or a run's id it shows the newest five runs: the phases so far, and for a parked run the whole question and the command that the person answers with. A Ghost Shell may use it.
+2. **`factory_setup`** does what `daemoneye factory new` and `add` do, through the same plan. The panel shows the plan. The directory is absolute or starts with `~/`, and is not inside `~/.daemoneye`. A project that is set up already is said to be so, with no question.
+3. **`factory_start`** starts a run from a goal or for a milestone. The panel shows the goal or the milestone, each role's model and the cost cap. The models are tried after the yes, and a failed one starts nothing.
+4. **What cannot be done is refused before the question,** a role with no usable model included.
+5. **A gate of their own, `factory`,** asks for both by default. It takes no session grant, so each start is asked. With no person to answer, both are refused. Ghost Shells are refused both.
+6. **No tool answers a park.** The tool descriptions, the status text and the base prompt say that only the person does, and not to use a shell for it.
+7. **What the tools say is masked,** and its control characters are made visible: it can quote a repository or an agent.
+
+The three are the deferred group `factory`.
+
+## Scope
+
+`src/daemon/executor/dispatch_factory.rs` and `src/ai/types/factory_call.rs` (new); the tool table, schema and dispatch in `src/ai/`; `src/config/approvals.rs`, `src/daemon/approval/gate.rs`; `src/daemon/executor/{mod,route}.rs`, `src/daemon/{stream,ghost/turn_helpers}.rs` (a tool call reaches the daemon's state); `src/daemon/factory/{mod,control}.rs`; `assets/prompts/base.md`, `README.md`, `CLAUDE.md`, the generated config reference.
+
+## Spec
+
+1. **Gate** — the `factory` approval gate.
+2. **Tools** — the three definitions, their arguments and their group.
+3. **Executor** — what each does, its refusals and its panel.
+4. **Evidence** — gates, mutations, end to end.
+
+## Acceptance criteria
+
+- [x] The four gates pass.
+- [x] Behaviours 1 to 5 and 7 have a test that fails without them; for 6, a test holds the group's tools to the three.
+- [x] End to end with the built binary, a temporary home and a provider double: a chat request, both panels, a no, an unattended turn, a run that starts, and its question in `factory_status`.
+
+## Out of scope
+
+- `top`, the status bar and `daemoneye status` (10d).
+- The rest of the factory's documentation (11).
+
+## Update Log
+
+### Update — 2026-12-30 (implemented by the architect; ready for review)
+
+Commit: `cc221350`.
+
+- **A tool call now reaches the daemon's state:** `SessionCtx.daemon`, set for a chat turn and a ghost's turn.
+- **`Aim::of`** is the one place that says a run starts from a milestone or a goal and not both. The request handler uses it too.
+- **The check for a milestone in the newest commit fetches nothing now** (`GIT_NO_LAZY_FETCH`): it runs before the person is asked, and a fetch would run what the repository's own configuration names.
+
+**Gates** at `cc221350`: format, build and clippy clean; `cargo test --no-fail-fast` exit 0; library `test result: ok. 5658 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 573.10s`.
+
+**Mutations** (each alone, then undone; lines cut at 240 characters):
+
+```
+ghost gate:
+thread 'daemon::executor::dispatch_factory::tests::a_ghost_reads_and_changes_nothing' (2099779) panicked at src/daemon/executor/dispatch_factory_tests.rs:310:9:
+The project shop is ready in /tmp/.tmprFypIw/shop. factory_start with a goal, or with a milestone that is committed there, starts a run.
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 1.19s
+
+own dir:
+thread 'daemon::executor::dispatch_factory::tests::what_cannot_be_done_is_refused_without_a_question' (2100397) panicked at src/daemon/executor/dispatch_factory_tests.rs:261:9:
+Setup { directory: "~/.daemoneye/shop", new: true, name: None, preset: None }: The project shop is ready in /tmp/.tmpqVKWrg/.daemoneye/shop. factory_start with a goal, or with a milestone that is committed there, starts a run.
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 1.01s
+
+relative:
+thread 'daemon::executor::dispatch_factory::tests::what_cannot_be_done_is_refused_without_a_question' (2100965) panicked at src/daemon/executor/dispatch_factory_tests.rs:261:9:
+Setup { directory: "shop", new: true, name: None, preset: None }: The project shop is ready in /home/matt/src/daemoneye/shop. factory_start with a goal, or with a milestone that is committed there, starts a run.
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 1.01s
+
+known:
+thread 'daemon::executor::dispatch_factory::tests::a_chat_goes_from_a_request_to_a_parked_run' (2101587) panicked at src/daemon/executor/dispatch_factory_tests.rs:111:10:
+the call returns: client closed while the approval prompt was open
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.80s
+
+mask:
+thread 'daemon::executor::dispatch_factory::tests::a_chat_goes_from_a_request_to_a_parked_run' (2102111) panicked at src/daemon/executor/dispatch_factory_tests.rs:208:5:
+the password is masked: run r20261230-033105-caea
+  repository: /tmp/.tmpS2ZjAb/shop
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.83s
+
+escape:
+thread 'daemon::executor::dispatch_factory::tests::a_chat_goes_from_a_request_to_a_parked_run' (2102637) panicked at src/daemon/executor/dispatch_factory_tests.rs:212:5:
+no raw escape: "run r20261230-033122-9859\n  repository: /tmp/.tmph7Kkha/shop\n  branch: factory/r20261230-033122-9859\n  parked (docs/dev/milestones/M1-sell-hats) · waits at the gate infra for 0s · goes on by itself in 1m · $1.50 · assists
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.87s
+
+proven:
+thread 'daemon::executor::dispatch_factory::tests::a_key_that_fails_starts_nothing' (2103183) panicked at src/daemon/executor/dispatch_factory_tests.rs:290:5:
+The run r20261230-033214-5a92 has started. The chat is told when it stops for the user, so do not wait for it. factory_status shows how it stands.
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.90s
+
+startable first:
+thread 'daemon::executor::dispatch_factory::tests::what_cannot_be_done_is_refused_without_a_question' (2103737) panicked at src/daemon/executor/dispatch_factory_tests.rs:265:9:
+Start { project: "/tmp/.tmpRaN7h8/app", milestone: Some("M9"), goal: None }: [ApprovalPromptFrame { id: "t-1", gate: "factory", tool: "factory_start", title: "Start factory run", where_label: Some("/tmp/.tmpRaN7h8/app"), lines: ["milestone:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.85s
+
+role model:
+thread 'daemon::executor::dispatch_factory::tests::what_cannot_be_done_is_refused_without_a_question' (2104269) panicked at src/daemon/executor/dispatch_factory_tests.rs:275:5:
+The run r20261230-033352-207c has started. The chat is told when it stops for the user, so do not wait for it. factory_status shows how it stands.
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.92s
+
+cap:
+thread 'daemon::executor::dispatch_factory::tests::a_chat_goes_from_a_request_to_a_parked_run' (2104814) panicked at src/daemon/executor/dispatch_factory_tests.rs:193:9:
+no "$12.50": goal: Sell hats
+planned as: docs/dev/milestones/M1-sell-hats
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.84s
+
+grantable:
+thread 'daemon::approval::gate::tests::every_gate_is_named_by_its_config_key' (2033086) panicked at src/daemon/approval/gate_tests.rs:73:5:
+assertion `left == right` failed
+  left: ["user_shell", "new_hosts", "sudo_file_edits", "sandbox_runs", "sandbox_changes", "fit", "skills", "kits", "config", "restart", "prompts"]
+test result: FAILED. 194 passed; 1 failed; 0 ignored; 0 measured; 5475 filtered out; finished in 8.89s
+
+status hint:
+thread 'daemon::executor::dispatch_factory::tests::a_chat_goes_from_a_request_to_a_parked_run' (2105355) panicked at src/daemon/executor/dispatch_factory_tests.rs:205:9:
+no "Approve M1?": run r20261230-033530-7c43
+  repository: /tmp/.tmpq7uTOq/shop
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.86s
+
+both aims:
+thread 'daemon::executor::dispatch_factory::tests::what_cannot_be_done_is_refused_without_a_question' (2105910) panicked at src/daemon/executor/dispatch_factory_tests.rs:261:9:
+Start { project: "/tmp/.tmpyv1D8T/app", milestone: Some("M1"), goal: Some("Sell") }: Error: the milestone has no README: /tmp/.tmpyv1D8T/app/M1/README.md
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 5664 filtered out; finished in 0.85s
+```
+
+### Update — 2026-12-30 (end-to-end verification)
+
+The built binary with a temporary home, a provider double and a client that answers the panels.
+
+- **Unattended:** `factory_setup is refused because the factory gate asks and nobody is there to answer`. No directory was made.
+- **A no:** `factory_setup was denied by the user`, and no directory was made. The model's `factory_start` after it was refused with no question: `"shop" is neither a factory project nor an absolute path`.
+- **A yes to both:** the second panel read
+
+```
+PANEL factory | Start factory run | <home>/shop | offer None
+   goal: a page that says hello
+   planned as: docs/dev/milestones/M1-a-page-that-says-hello
+   architect: opus
+   reviewer: openai
+   executor: glm
+   cost: no cap is set (factory.cost_cap_usd)
+```
+
+- **The run** started after three model probes, planned its milestone and stopped. `factory_status` for the project then gave the model
+
+```
+  parked (docs/dev/milestones/M1-a-page-that-says-hello) · waits at the gate boundary for 0s · $0.00 · assists 0
+It asks:
+approve the scope in docs/dev/milestones/M1-a-page-that-says-hello/README.md
+read it: git -C <home>/shop show factory/<run>:docs/dev/milestones/M1-a-page-that-says-hello/README.md
+Only the user can answer, with /factory answer shop approve|reject|stop [note]. Explain the question; do not answer it for them, in a shell or otherwise.
+```
+
+**Known limits**
+
+- `daemoneye factory answer` in a shell answers a park. The `commands` gate asks for it, unless the person has YOLO on or `commands = "allow"`; then only the prompt keeps the model from it.
+- YOLO and `factory = "allow"` let both tools go without a question, as they do for the other gates that are not floors.
+- The chat is told when a run stops for the person, not when it finishes.
