@@ -1277,6 +1277,18 @@ fn a_page_that_asks_nothing_takes_no_answer() {
 }
 
 #[test]
+fn the_end_of_a_long_note_stays_in_sight() {
+    let mut model = asking();
+    press(&mut model, KeyCode::Char('a'));
+    model.handle_paste(&format!("{}END", "x".repeat(200)));
+    let rows = drawn_rows(&drawn(&model));
+    assert!(
+        rows.iter().any(|row| row.contains("xEND\u{2588}")),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn the_answers_box_draws_at_any_size() {
     for width in 1..40 {
         for height in 1..8 {
