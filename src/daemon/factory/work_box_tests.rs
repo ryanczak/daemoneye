@@ -350,10 +350,17 @@ async fn the_persons_own_ignore_rules_hold_there() {
     let theirs = "echo newer > ~/x; git config --global core.excludesFile ~/x; touch newer";
     fx.run(theirs).await;
     assert!(fx.tree.join("newer").exists());
-    let odd = "rm .git/info/exclude; mkdir .git/info/exclude; touch newest";
-    let (_, said) = fx.run(odd).await;
-    assert_eq!(said, "");
-    assert!(fx.tree.join("newest").exists());
+    let odd = [
+        (
+            "file",
+            "rm .git/info/exclude; mkdir .git/info/exclude; touch file",
+        ),
+        ("other", "rm -r .git/info; touch .git/info; touch other"),
+    ];
+    for (name, command) in odd {
+        assert_eq!(fx.run(command).await.1, "");
+        assert!(fx.tree.join(name).exists(), "{name}");
+    }
 }
 
 #[tokio::test]
@@ -374,11 +381,116 @@ async fn what_nothing_can_read_or_remove_stops_no_command() {
             let (code, said) = fx.run("cat one new; test ! -e d").await;
             let changed = comes_back && command.contains("ONE");
             let one = if changed { "ONE" } else { "one" };
-            // Git passes over a new directory that it cannot open, here as well
-            // as on the host.
-            let kept = command.contains(" d") && !command.ends_with("000 d");
-            let gone = Some(i32::from(comes_back && kept));
+            let gone = Some(i32::from(comes_back && command.contains(" d")));
             assert_eq!((code, said), (gone, format!("{one}\nnew\n")), "{command}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_git_passes_over_is_not_a_removed_one() {
+    let (_guard, _home) = crate::test_home();
+    for hide in ["echo lib/ >> .gitignore", "chmod 000 lib"] {
+        let fx = fixture(true).await;
+        std::fs::create_dir(fx.tree.join("lib")).expect("mkdir");
+        fx.write("lib/code", "code\n");
+        assert_eq!(fx.run(hide).await, (Some(0), String::new()));
+        assert_eq!(fx.read("lib/code").as_deref(), Some("code\n"), "{hide}");
+        // Nor is it one at the next command, or once git sees it again.
+        fx.write("new", "new\n");
+        assert_eq!(fx.run("cat lib/code new").await.1, "code\nnew\n");
+        fx.write(".gitignore", "junk\n");
+        assert_eq!(fx.run("cat lib/code; echo > x").await.1, "code\n");
+        assert_eq!(fx.read("lib/code").as_deref(), Some("code\n"), "{hide}");
+        // One that is removed is.
+        fx.run("rm -r lib").await;
+        assert_eq!(fx.read("lib/code"), None, "{hide}");
+    }
+}
+
+/// The files that git would keep of a step in `tree`, as the end of a step
+/// has them.
+fn would_keep(tree: &Path, start: &str) -> String {
+    let index = tree.parent().expect("a parent").join("look-index");
+    let _ = std::fs::remove_file(&index);
+    let look = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        git.arg("-C").arg(tree).env("GIT_INDEX_FILE", &index);
+        let out = git.args(args).output().expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    look(&["read-tree", start]);
+    look(&["add", "-A"]);
+    look(&["ls-files", "-s"])
+}
+
+/// A step's edits and commands leave the same as with the sandbox off, where
+/// both work in one directory.
+#[tokio::test]
+async fn a_takeover_leaves_what_it_leaves_without_a_sandbox() {
+    let (_guard, _home) = crate::test_home();
+    let tracked = |repo: &Path| {
+        std::fs::write(repo.join("junk"), "old\n").expect("write");
+        git(repo, &["add", "-f", "junk"]);
+        git(repo, &["commit", "-q", "-m", "junk"]);
+    };
+    let names = ["one", "two", "junk", "new", "a b", "d", "d/x", "d/y/z"];
+    let rules = ["new", "d/", "one", "*.log"];
+    let seeds = std::env::var("DE_WALKS").ok().and_then(|n| n.parse().ok());
+    for seed in 1..=seeds.unwrap_or(3_u64) {
+        let fake = FakeSbx::new();
+        let runner = fake.runner();
+        let fx = fixture_of(fake, runner, true, tracked).await;
+        let plain = tempfile::tempdir().expect("tempdir");
+        let plain = plain.path().join("tree");
+        let to = plain.to_string_lossy();
+        git(&fx.tree, &["clone", "-q", ".", &to]);
+        let mut state = seed;
+        let mut next = |most: usize| {
+            // Knuth's MMIX generator; its high bits are the good ones.
+            state = state.wrapping_mul(6_364_136_223_846_793_005);
+            state = state.wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 33).expect("fits") % most
+        };
+        let mut done = Vec::new();
+        for n in 0..20 {
+            let name = names[next(names.len())];
+            let what = match next(8) {
+                0..=3 => format!("rm -rf '{name}'"),
+                4 => format!("echo '{}' >> .gitignore", rules[next(rules.len())]),
+                5 => format!("chmod +x '{name}'"),
+                _ => String::new(),
+            };
+            // A file takes the place of a directory, and the other way round.
+            let make = format!(
+                "p='{name}'; mkdir -p \"$(dirname \"$p\")\" && rm -rf \"$p\" && echo {n} > \"$p\""
+            );
+            let what = if what.is_empty() { make } else { what };
+            let by_hand = next(3) == 0;
+            done.push(format!(
+                "{}: {what}",
+                if by_hand { "edit" } else { "command" }
+            ));
+            let bash = |dir: &Path| {
+                let mut bash = std::process::Command::new("bash");
+                bash.args(["-c", &what])
+                    .current_dir(dir)
+                    .output()
+                    .expect("runs")
+            };
+            bash(&plain);
+            if by_hand {
+                bash(&fx.tree);
+            } else {
+                let (_, said) = fx.run(&what).await;
+                assert!(!said.contains("[factory"), "{done:#?}: {said}");
+            }
+            let (ours, theirs) = (
+                would_keep(&fx.tree, &fx.start),
+                would_keep(&plain, &fx.start),
+            );
+            assert_eq!(ours, theirs, "seed {seed}: {done:#?}");
         }
     }
 }

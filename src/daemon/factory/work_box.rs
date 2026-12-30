@@ -31,32 +31,42 @@ const SYNC_SECS: &str = "600";
 /// command has a limit.
 const RULES_BYTES: usize = 100_000;
 
-/// What both ways begin with, in the checkout `$1`. `index` makes an index of
-/// its own, for the files as they are. It begins at the step's start `$2`
-/// each time, as the worktree's does, so that both sides keep the same files
-/// that git ignores; what it knows of a file that did not change stays, so
-/// only what differs is read and written. `$3` has the person's own ignore
-/// rules. `again` tries once more with the files opened to their owner: a
-/// command can leave one that nothing can read or remove.
-const SYNC_SCRIPT: &str = r#"set -e
+/// What both ways begin with, in the checkout `$1` of a step that started at
+/// `$2`. `$3` has the person's own ignore rules, and what a command left beside
+/// them goes. `files` puts the files as they are into an index of its own,
+/// which begins as the commit it is given. What the index knows of a file that
+/// did not change stays, so only what differs is read and written. `again`
+/// tries once more with the files opened to their owner: a command can leave
+/// one that nothing can read or remove. Git only warns of a directory that it
+/// cannot open, so the first try takes that for an error.
+const SYNC_SCRIPT: &str = r#"set -eo pipefail
+export LC_ALL=C
 cd "$HOME/$1"
 start=$2
-rm -rf .git/info/exclude
-mkdir -p .git/info
+rm -rf .git/info
+mkdir .git/info
 printf '%s' "$3" >.git/info/exclude
 shift 3
 export GIT_INDEX_FILE="$PWD/.git/factory-index"
 g() { git -c core.excludesFile=/dev/null "$@"; }
-index() {
+files() {
     rm -f "$GIT_INDEX_FILE.lock" .git/index.lock
-    g read-tree --reset "$start" || {
+    g read-tree --reset "$1" || {
         rm -f "$GIT_INDEX_FILE"
-        g read-tree "$start"
-    }
+        g read-tree "$1"
+    } || return
+    said=$(g add -A -- . 2>&1) && added=0 || added=$?
+    printf '%s\n' "$said" >&2
+    case $said in
+    *"could not open directory"*) [ -n "$opened" ] || return 1 ;;
+    esac
+    return "$added"
 }
+opened=
 again() {
     "$@" 2>/dev/null || {
         chmod -R u+rwX . || true
+        opened=yes
         "$@"
     }
 }
@@ -71,10 +81,9 @@ const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
     git fetch -q --no-tags "$2" "+$3:$3"
 }
 bring() {
-    index || return
     # A git repository that a command left there may be refused. The next line
     # has what is then not up to date, and the clean has the rest.
-    g add -A -- . || true
+    files "$start" || [ -n "$opened" ] || return
     g read-tree --reset -u "$1" && g clean -q -f -f -d
 }
 again bring "$1"
@@ -83,8 +92,20 @@ git reset -q "$start""#;
 
 /// Packs what differs from the commit `$1` as one commit on `$3` into the
 /// bundle `$2`, of `$4` bytes at most. Prints `same` when nothing does.
-const PACK_SCRIPT: &str = r#"all() { index && g add -A -- .; }
-again all
+///
+/// A file that is missing from the pack is removed from the worktree, so one
+/// that is still there must be in it, also when git ignores it by now. The
+/// index has all files of `$1` for that. The ones that only the step's start
+/// had are looked for: the worktree's git knows them still.
+const PACK_SCRIPT: &str = r#"all() {
+    files "$1" || return
+    g diff-tree -r -z --name-only --no-renames --diff-filter=D "$start" "$1" |
+        sort -z >.git/factory-gone
+    [ -s .git/factory-gone ] || return 0
+    g ls-files -o -z | sort -z | comm -z -12 - .git/factory-gone |
+        g update-index -z --add --stdin
+}
+again all "$1"
 tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
     echo same

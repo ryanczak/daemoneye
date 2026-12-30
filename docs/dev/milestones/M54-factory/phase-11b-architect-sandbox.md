@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced a second time 2026-12-30: bug-11b-6)
+**Status:** review
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -46,7 +46,7 @@ Added at the review of 2026-12-30; each fails on `de324f7f`:
 
 Added at the second review of 2026-12-30; it fails on `cb3125b6`:
 
-- [ ] A test has the architect's own new file stay in the worktree, and come back to the sandbox, after a takeover's command made git pass over it: by an ignore rule, and by a closed directory ([bug-11b-6](bugs/bug-11b-6.md)).
+- [x] A test has the architect's own new file stay in the worktree, and come back to the sandbox, after a takeover's command made git pass over it: by an ignore rule, and by a closed directory ([bug-11b-6](bugs/bug-11b-6.md)).
 
 ## Out of scope
 
@@ -116,3 +116,12 @@ Added at the second review of 2026-12-30; it fails on `cb3125b6`:
   2. From reading: a NUL in the person's ignore file cannot be in an argument, so no command would run.
   3. When the ignore rules are too many, only the daemon's log says that the sandbox has none.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-11b-6 fixed; ready for its third review)
+
+- **Cause:** a file missing from the pack is removed from the worktree, and the pack left out a file that git passed over. The pack's index now begins as the worktree's files from before the command, so a file that is still there stays in it, ignored or not. The tracked files that only the step's start had are looked for by name (bug-11b-2).
+- **Closed directories:** git only warns of one that it cannot open. The scripts take the warning for an error on the first try, so the retry opens it.
+- **A test against the sandbox being off:** `a_takeover_leaves_what_it_leaves_without_a_sandbox` does the same random edits and commands in a plain directory and through the sandbox, and compares what git would keep after each. 3 seeds of 20 steps in the suite; `DE_WALKS=40` was run once by hand and passed.
+- **Notes taken up:** 1 (a file in place of `.git/info`) and 2 (a NUL in the ignore file, with no test of its own). Note 3 stays: only the daemon's log says that there were too many rules.
+- **Mutations:** nine on the shared part and both scripts, each caught by at least one test.
+- **Gates:** format, build and clippy clean; 5946 tests passed, 0 failed, 20 ignored; `cargo test --doc` ok; `factory_sandbox_live` passed in 106 s, `sbx ls` the same before and after.

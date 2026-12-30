@@ -59,7 +59,7 @@ impl StepTree<'_> {
         let exclude = self.own.join("info/exclude");
         let files = self.excludes.iter().chain([&exclude]);
         let read = files.filter_map(|file| std::fs::read(file).ok());
-        read.map(|text| String::from_utf8_lossy(&text).into_owned() + "\n")
+        read.map(|text| String::from_utf8_lossy(&text).replace('\0', "") + "\n")
             .collect()
     }
 

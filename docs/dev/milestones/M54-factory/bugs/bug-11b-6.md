@@ -1,7 +1,7 @@
 # Bug 6 on phase-11b: a takeover's command can remove the architect's own new files from the worktree, without a word
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -40,7 +40,7 @@ Behaviour 3: what a command *changes* comes back. A file that no command removed
 
 ## Definition of done
 
-- [ ] A test in `work_box_tests.rs` has a new file from the worktree, and a takeover's command that adds it to `.gitignore`. The file is still in the worktree. When the rule is taken out in the worktree, the next command sees the file. (At review it is on neither side.)
-- [ ] The same for a command that leaves the file's directory with mode 000, followed by an edit of another file. (At review it is on neither side.)
-- [ ] A file that a command did remove is removed in the worktree, new and ignored ones included.
-- [ ] `a_tracked_file_that_git_ignores_is_kept` and `what_nothing_can_read_or_remove_stops_no_command` still hold what bugs 11b-2 and 11b-5 ask for.
+- [x] A test in `work_box_tests.rs` has a new file from the worktree, and a takeover's command that adds it to `.gitignore`. The file is still in the worktree. When the rule is taken out in the worktree, the next command sees the file. (At review it is on neither side.)
+- [x] The same for a command that leaves the file's directory with mode 000, followed by an edit of another file. (At review it is on neither side.)
+- [x] A file that a command did remove is removed in the worktree, new and ignored ones included.
+- [x] `a_tracked_file_that_git_ignores_is_kept` and `what_nothing_can_read_or_remove_stops_no_command` still hold what bugs 11b-2 and 11b-5 ask for.
