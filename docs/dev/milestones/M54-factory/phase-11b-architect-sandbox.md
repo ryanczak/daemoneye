@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** in-progress (bounced a second time 2026-12-30: bug-11b-6)
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -43,6 +43,10 @@ Added at the review of 2026-12-30; each fails on `de324f7f`:
 - [x] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, and the section says who can write the checks' cache ([bug-11b-3](bugs/bug-11b-3.md)).
 - [x] A test has a file that only the person's ignore file covers stay in the sandbox and out of the worktree ([bug-11b-4](bugs/bug-11b-4.md)).
 - [x] A test has the next command run after one that left an unreadable file or a read-only directory ([bug-11b-5](bugs/bug-11b-5.md)).
+
+Added at the second review of 2026-12-30; it fails on `cb3125b6`:
+
+- [ ] A test has the architect's own new file stay in the worktree, and come back to the sandbox, after a takeover's command made git pass over it: by an ignore rule, and by a closed directory ([bug-11b-6](bugs/bug-11b-6.md)).
 
 ## Out of scope
 
@@ -92,3 +96,23 @@ Added at the review of 2026-12-30; each fails on `de324f7f`:
 - **Notes taken up:** 1 and 2 (what the result says when changes did not all come back), 5 (the prompt on ignored files).
 - **Left as they are:** the size limit counts the compressed bundle, and an ignored file in the worktree is overwritten when a command makes a tracked one of its name; the executor's way out has both. Git passes over a new directory that it cannot open, on the host as well.
 - **Mutations** on the fixes, by the test that fails: the index kept from before, `a_tracked_file_that_git_ignores_is_kept`; no `chmod`, `what_nothing_can_read_or_remove_stops_no_command`; no rules, the command's own rules, a directory in their place, or no ignore file, `the_persons_own_ignore_rules_hold_there`; no `--cloud`, `a_takeover_works_in_a_cloud_sandbox`; a silent lost command, `a_command_that_did_not_end_says_that_its_changes_stay_there`. A `git add -u` that no test missed was not needed, and is gone.
+
+### Review verdict — 2026-12-30 (second review)
+
+- **Verdict:** bounced
+- **Bugs:** bug-11b-6 (major), from the fix of bug-11b-2
+- **Executor:** Claude Code (direct); there was no executor run to inspect, and so no telemetry record
+- **Verified at review:** the four gates at `cb3125b6`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5753 passed, 0 failed, 12 ignored); `cargo test --doc` ok. `tests/factory_sandbox_live.rs` passed on sbx v0.57.0 in 95 s, and `sbx ls` was the same before and after. No file under the real `~/.daemoneye/etc` changed. The mutations were read in the log and not repeated.
+- **bug-11b-1 to 5 are fixed:** each definition of done is met. The trials of the first review for 2, 4 and 5 were repeated in a scratch worktree and now end as they should. For 1 the new test does what the trial did, over a fake `sbx` that refuses a cloud name without `--cloud`; no cloud sandbox was made.
+- **Trials of the fixes,** in a scratch worktree over the fake `sbx`:
+  - A random walk of edits on the host and commands in the sandbox (removed, made, closed, linked and executable files, directories in a file's place, ignore rules), 120 steps for each of 8 seeds. After each step the files on both sides were compared by an index of their own. This found bug 6 (2 seeds). Where a command took an ignore rule away, a file that the worktree had all along showed up on the host only until the next command.
+  - Files that did not change keep their time, new ones and tracked ones that git ignores included.
+  - The retry's `chmod` goes through no link: a file with mode 400 outside kept it.
+  - Ignore rules with a `%s`, a quote, a `\r`, an escaped `!` and an anchor, 98 KB of them, and too many.
+- **Read and found right:** `bring_out` for the executor is as before, since its sandbox is local. The sentences in `docs/security.md`, `cache.rs` and `role_prompt.rs` are true of the code.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. When a command puts a file in the place of `.git/info`, no later command of the step runs (`mkdir: Already exists`). The model is told.
+  2. From reading: a NUL in the person's ignore file cannot be in an argument, so no command would run.
+  3. When the ignore rules are too many, only the daemon's log says that the sandbox has none.
+- **Calibration:** none
