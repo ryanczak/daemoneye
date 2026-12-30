@@ -79,6 +79,8 @@ pub fn ledger_path(root: &Path, run: &RunId) -> PathBuf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
+    /// The architect turns the run's goal into a milestone.
+    Scope,
     Draft,
     Dispatch,
     Gates,
@@ -94,7 +96,7 @@ impl StepKind {
     pub fn is_architects(self) -> bool {
         matches!(
             self,
-            StepKind::Draft | StepKind::Escalate | StepKind::Takeover
+            StepKind::Scope | StepKind::Draft | StepKind::Escalate | StepKind::Takeover
         )
     }
 }
@@ -152,6 +154,8 @@ pub enum AnswerKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum OutcomeResult {
+    /// The milestone's README is written, from the run's goal.
+    Scoped,
     Drafted {
         phase_id: String,
         doc: String,
@@ -203,6 +207,10 @@ pub enum LedgerRecord {
         milestone: String,
         branch: String,
         base_sha: String,
+        /// What the run makes its milestone from. Without one the milestone
+        /// was there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
     },
     StepIntent {
         ts: DateTime<Utc>,

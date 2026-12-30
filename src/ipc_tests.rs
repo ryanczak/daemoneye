@@ -1603,6 +1603,7 @@ fn factory_requests_round_trip() {
     let start = Request::FactoryStart {
         repo: "/repo".to_string(),
         milestone: "milestones/M1".to_string(),
+        goal: None,
     };
     assert!(matches!(
         roundtrip_req(&start),

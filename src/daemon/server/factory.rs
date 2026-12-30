@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::io::AsyncBufReadExt;
 
 use crate::ai::mask_sensitive;
-use crate::daemon::factory::StartOutcome;
 use crate::daemon::factory::control;
+use crate::daemon::factory::{Aim, StartOutcome};
 use crate::daemon::state::DaemonState;
 use crate::daemon::utils::send_response_split;
 use crate::factory::ledger::AnswerKind;
@@ -53,7 +53,15 @@ async fn gone<R: tokio::io::AsyncBufRead + Unpin>(rx: &mut R) {
 
 async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
     match request {
-        Request::FactoryStart { repo, milestone } => start_response(state, repo, milestone).await,
+        Request::FactoryStart {
+            repo,
+            milestone,
+            goal,
+        } => match (milestone.as_str(), goal.as_deref()) {
+            (milestone, None) => start_response(state, repo, Aim::Milestone(milestone)).await,
+            ("", Some(goal)) => start_response(state, repo, Aim::Goal(goal)).await,
+            _ => Response::Error("a run starts from a milestone or a goal, not both".to_string()),
+        },
         Request::FactoryProjects => match control::overview(state) {
             Ok(projects) => Response::FactoryProjects { projects },
             Err(e) => Response::Error(e),
@@ -91,12 +99,12 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
     }
 }
 
-async fn start_response(state: &Arc<DaemonState>, repo: &str, milestone: &str) -> Response {
+async fn start_response(state: &Arc<DaemonState>, repo: &str, aim: Aim<'_>) -> Response {
     let path = match control::repo_called(state, repo) {
         Ok(path) => path,
         Err(e) => return Response::Error(e),
     };
-    match crate::daemon::factory::start_proven(state, &path, milestone).await {
+    match crate::daemon::factory::start_proven(state, &path, aim).await {
         Ok(StartOutcome::Running(run)) => Response::FactoryStarted {
             run: run.as_str().to_string(),
             queued: false,

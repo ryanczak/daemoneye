@@ -240,9 +240,9 @@ fn take_back(made: &[PathBuf]) -> Result<(), String> {
 }
 
 /// A path as a person can paste it into a shell.
-fn quoted(path: &Path) -> String {
+pub fn quoted(path: &Path) -> String {
     let text = path.display().to_string();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,@%".contains(c);
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,@%:".contains(c);
     match text.chars().all(plain) {
         true => text,
         false => format!("'{}'", text.replace('\'', r"'\''")),

@@ -88,6 +88,8 @@ pub struct RunFacts {
     pub milestone: String,
     pub branch: String,
     pub base_sha: String,
+    /// What the run makes its milestone from, when it started from a goal.
+    pub goal: Option<String>,
 }
 
 /// The fold of one run's ledger.
@@ -249,8 +251,8 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
             milestone,
             branch,
             base_sha,
+            goal,
             ts,
-            ..
         } => {
             if state.facts.is_some() {
                 return Err("second run_started".to_string());
@@ -262,6 +264,7 @@ fn apply(state: &mut RunState, record: &LedgerRecord) -> Result<(), String> {
                 milestone: milestone.clone(),
                 branch: branch.clone(),
                 base_sha: base_sha.clone(),
+                goal: goal.clone(),
             });
             state.phase = 1;
         }
@@ -535,16 +538,30 @@ fn uncapped_action(state: &RunState, limits: &Limits) -> Action {
     }
     if state.reject_pending {
         let note = state.pending_note.clone();
-        return step_action(state, state.phase, StepKind::Draft, note);
+        return step_action(state, state.phase, planning_kind(state), note);
     }
     next_step_action(state, limits)
+}
+
+/// The architect's step that plans what comes next: the milestone while the
+/// run has a goal and no approved scope, else the phase.
+fn planning_kind(state: &RunState) -> StepKind {
+    let scoping = match &state.last_result {
+        None => state.facts.as_ref().is_some_and(|f| f.goal.is_some()),
+        Some((last, result)) => last.kind == StepKind::Scope && *result != OutcomeResult::Scoped,
+    };
+    match scoping {
+        true => StepKind::Scope,
+        false => StepKind::Draft,
+    }
 }
 
 fn next_step_action(state: &RunState, limits: &Limits) -> Action {
     let phase = state.phase;
     match &state.last_result {
-        None => step_action(state, 1, StepKind::Draft, None),
+        None => step_action(state, 1, planning_kind(state), None),
         Some((last, result)) => match result {
+            OutcomeResult::Scoped => step_action(state, phase, StepKind::Draft, None),
             OutcomeResult::Drafted { .. } => step_action(state, phase, StepKind::Dispatch, None),
             OutcomeResult::MilestoneComplete => Action::Park {
                 gate: ParkGate::Boundary,
@@ -658,6 +675,7 @@ pub fn step_id(phase: u32, kind: StepKind, n: u32) -> String {
 
 fn kind_name(kind: StepKind) -> &'static str {
     match kind {
+        StepKind::Scope => "scope",
         StepKind::Draft => "draft",
         StepKind::Dispatch => "dispatch",
         StepKind::Gates => "gates",

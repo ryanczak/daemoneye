@@ -36,6 +36,7 @@ fn a_started_notice_names_the_run_and_the_milestone() {
         milestone: "M1".to_string(),
         branch: "factory/20261227-1200-abcd".to_string(),
         base_sha: "abc".to_string(),
+        goal: None,
     };
     let n = started_notice("20261227-1200-abcd", &facts);
     assert_eq!(n.severity, Severity::Info, "severity");

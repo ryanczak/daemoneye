@@ -35,6 +35,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             milestone: "M54".into(),
             branch: "factory/m54".into(),
             base_sha: "abc123".into(),
+            goal: None,
         },
         LedgerRecord::StepIntent {
             ts,

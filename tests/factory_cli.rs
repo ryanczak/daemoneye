@@ -12,6 +12,8 @@ fn factory(args: &[&str], answer: &'static str) -> (Option<i32>, String, String)
     for directory in ["app", "shop"] {
         std::fs::create_dir(home.path().join(directory)).expect("mkdir");
     }
+    let identity = "[user]\nname = t\nemail = t@example.invalid\n";
+    std::fs::write(home.path().join(".gitconfig"), identity).expect("write");
     let factory = home.path().join(".daemoneye/var/factory");
     std::fs::create_dir_all(&factory).expect("mkdir");
     let shop = r#"[{"name":"shop","repo":"/src/shop","added":"2027-01-01T00:00:00Z"}]"#;
@@ -146,4 +148,35 @@ fn factory_init_registers_the_project() {
         "{said}"
     );
     assert_eq!(names(), ["shop", "api"]);
+}
+
+#[test]
+fn a_run_starts_from_a_goal() {
+    let started = r#"{"FactoryStarted":{"run":"r1","queued":false}}"#;
+    let goal = r#""milestone":"","goal":"a login page""#;
+    let (code, _, request) = factory(&["start", "shop", "--goal", "a login page"], started);
+    assert_eq!(code, Some(0));
+    assert!(request.contains(goal), "{request}");
+
+    // A new project goes straight on to its first run.
+    let new = ["new", "web", "--yes", "--goal", "a login page"];
+    let (code, shown, request) = factory(&new, started);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.ends_with("The project web is ready\nstarted r1\n"),
+        "{shown}"
+    );
+    assert!(
+        request.contains(r#""repo":"web""#) && request.contains(goal),
+        "{request}"
+    );
+
+    let home = tempfile::tempdir().expect("home");
+    for args in [
+        &["start", "shop"][..],
+        &["start", "shop", "M1", "--goal", "x"],
+    ] {
+        let (done, said) = setup(home.path(), args);
+        assert!(!done && said.contains("--goal"), "{said}");
+    }
 }

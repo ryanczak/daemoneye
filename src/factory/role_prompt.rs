@@ -23,7 +23,7 @@ const REVIEWER_TOOLS: &[&str] = &["read_file", "run_terminal_command"];
 
 fn base_tool_names(task: Task) -> &'static [&'static str] {
     match task {
-        Task::Draft | Task::Escalate | Task::Takeover => ARCHITECT_TOOLS,
+        Task::Scope | Task::Draft | Task::Escalate | Task::Takeover => ARCHITECT_TOOLS,
         Task::Review => REVIEWER_TOOLS,
     }
 }
@@ -92,6 +92,10 @@ asks and nothing else. You do not judge your own work; a reviewer does.";
 fn step_section(place: &RolePlace) -> String {
     let role_name = place.task.agent_name();
     let work = match place.task {
+        Task::Scope => {
+            "You turn a person's goal into a milestone and write its README; \
+             you write no phase doc and no product code."
+        }
         Task::Draft => {
             "You design the next phase of the milestone and write its phase doc; \
              you write no product code."

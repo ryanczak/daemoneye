@@ -22,6 +22,7 @@ use crate::factory::roles::{
     ArchitectResult, ReviewerResult, Task, parse_architect_result, parse_review_result,
     result_tools,
 };
+use crate::factory::scope::parse_milestone_result;
 
 #[cfg(test)]
 #[path = "role_loop_tests.rs"]
@@ -373,6 +374,7 @@ async fn run_calls(
                 _ => serde_json::Value::Null,
             };
             let parsed = match step.task {
+                Task::Scope => parse_milestone_result(&arguments).map(StepEnd::Architect),
                 Task::Draft => {
                     parse_architect_result(&arguments, &step.milestone_dir).map(StepEnd::Architect)
                 }

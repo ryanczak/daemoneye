@@ -84,6 +84,7 @@ impl FakeRunner {
 
 fn step_kind_name(kind: StepKind) -> &'static str {
     match kind {
+        StepKind::Scope => "scope",
         StepKind::Draft => "draft",
         StepKind::Dispatch => "dispatch",
         StepKind::Gates => "gates",
@@ -178,6 +179,7 @@ fn facts() -> crate::factory::driver::RunFacts {
         milestone: "M54".into(),
         branch: "factory/m54".into(),
         base_sha: "abc123".into(),
+        goal: None,
     }
 }
 
@@ -616,6 +618,7 @@ async fn start_run_refuses_an_existing_directory() {
             milestone,
             branch,
             base_sha,
+            goal: None,
             ..
         } => {
             assert_eq!(repo, "M54-repo");

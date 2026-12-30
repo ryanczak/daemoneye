@@ -116,6 +116,7 @@ pub fn repo_called(state: &Arc<DaemonState>, word: &str) -> Result<PathBuf, Stri
 
 fn step_word(kind: StepKind) -> &'static str {
     match kind {
+        StepKind::Scope => "scope",
         StepKind::Draft => "draft",
         StepKind::Dispatch => "dispatch",
         StepKind::Gates => "gates",

@@ -29,6 +29,7 @@ use crate::factory::driver::{DriveControl, DriveEnd, RunFacts, StepRunner, drive
 use crate::factory::ledger::{FinishReason, LedgerRecord, append};
 use crate::factory::projects;
 use crate::factory::roles::tidy_path;
+use crate::factory::scope::{milestone_name, tidy_goal};
 use crate::factory::state::{Limits, RunState, auto_resume_delay, fold};
 use crate::factory::workspace::{create_run_worktree, remove_worktree, run_worktree_path};
 use crate::factory::{RunId, factory_root, ledger_path, read_ledger};
@@ -215,9 +216,9 @@ impl FactoryRuns {
 pub async fn start_proven(
     state: &Arc<DaemonState>,
     repo: &Path,
-    milestone: &str,
+    aim: Aim<'_>,
 ) -> Result<StartOutcome, String> {
-    startable(state, repo, milestone)?;
+    startable(state, repo, aim)?;
     let probes = state.factory.probe(Some(repo)).await;
     let failed: Vec<String> = probes
         .iter()
@@ -229,7 +230,7 @@ pub async fn start_proven(
             failed.join("; ")
         ));
     }
-    start(state, repo, milestone)
+    start(state, repo, aim)
 }
 
 /// The milestone a person calls `word`: its path in the repository, its
@@ -267,15 +268,24 @@ fn milestone_called(repo: &Path, docs_root: &str, word: &str) -> Result<String, 
     }
 }
 
-/// The repository's real path and the milestone's path in it, when a run for
-/// `milestone` can start there.
-fn startable(
-    state: &Arc<DaemonState>,
-    repo: &Path,
-    milestone: &str,
-) -> Result<(PathBuf, String), String> {
-    let layout = crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
-    let named = milestone_called(repo, &layout.docs_root, milestone)?;
+/// What a run starts from.
+#[derive(Debug, Clone, Copy)]
+pub enum Aim<'a> {
+    /// A milestone that is there, as a person calls it.
+    Milestone(&'a str),
+    /// A goal the architect makes a milestone from.
+    Goal(&'a str),
+}
+
+impl<'a> From<&'a str> for Aim<'a> {
+    fn from(milestone: &'a str) -> Aim<'a> {
+        Aim::Milestone(milestone)
+    }
+}
+
+/// The path of the milestone called `word`, which must be in the newest commit.
+fn milestone_at(repo: &Path, docs_root: &str, word: &str) -> Result<String, String> {
+    let named = milestone_called(repo, docs_root, word)?;
     let milestone = named.as_str();
     let relative = Path::new(milestone);
     if relative.is_absolute()
@@ -306,13 +316,49 @@ fn startable(
             "{named} is not in the newest commit, which is what a run works from: commit it first"
         ));
     }
+    Ok(tidy_path(milestone))
+}
+
+/// The path of a new milestone for `goal`. Its number is after those in the
+/// checkout and those of the repository's runs, which can be on a branch still.
+fn milestone_for(repo: &Path, docs_root: &str, goal: &str, runs: &[(RunId, RunState)]) -> String {
+    let all = format!("{docs_root}/milestones");
+    let there = std::fs::read_dir(repo.join(&all))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok());
+    let repo_text = repo.to_string_lossy();
+    let planned = runs
+        .iter()
+        .filter_map(|(_, state)| state.facts.as_ref())
+        .filter(|facts| facts.repo == repo_text)
+        .filter_map(|facts| Some(facts.milestone.rsplit('/').next()?.to_string()));
+    let taken: Vec<String> = there.chain(planned).collect();
+    tidy_path(&format!("{all}/{}", milestone_name(goal, &taken)))
+}
+
+/// What a run that can start works on.
+struct Startable {
+    /// The repository's real path.
+    repo: PathBuf,
+    /// The milestone's path in it.
+    milestone: String,
+    goal: Option<String>,
+}
+
+fn startable(state: &Arc<DaemonState>, repo: &Path, aim: Aim<'_>) -> Result<Startable, String> {
+    let layout = crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
+    let known = match aim {
+        Aim::Milestone(word) => (milestone_at(repo, &layout.docs_root, word)?, None),
+        Aim::Goal(goal) => (String::new(), Some(tidy_goal(goal)?)),
+    };
     let canonical = std::fs::canonicalize(repo)
         .map_err(|e| format!("cannot resolve {}: {e}", repo.display()))?;
     let repo_text = canonical.to_string_lossy().into_owned();
-    let runs = &state.factory;
+    let runs = state.factory.scan();
     if let Some((run, _)) = runs
-        .scan()
-        .into_iter()
+        .iter()
         .find(|(_, s)| !s.finished && s.facts.as_ref().is_some_and(|f| f.repo == repo_text))
     {
         return Err(format!(
@@ -321,28 +367,43 @@ fn startable(
             run.as_str()
         ));
     }
-    Ok((canonical, tidy_path(milestone)))
+    let (milestone, goal) = match known {
+        (_, Some(goal)) => {
+            let milestone = milestone_for(&canonical, &layout.docs_root, &goal, &runs);
+            (milestone, Some(goal))
+        }
+        known => known,
+    };
+    Ok(Startable {
+        repo: canonical,
+        milestone,
+        goal,
+    })
 }
 
-/// Starts a run for `milestone` in `repo`, which becomes a project if it is
+/// Starts a run for `aim` in `repo`, which becomes a project if it is
 /// none. Each refusal writes nothing, except that a repository stays a project
 /// when its worktree or its ledger cannot be made.
-pub fn start(
+pub fn start<'a>(
     state: &Arc<DaemonState>,
     repo: &Path,
-    milestone: &str,
+    aim: impl Into<Aim<'a>>,
 ) -> Result<StartOutcome, String> {
     let _starting = state.factory.starting.lock().unwrap_or_log();
-    start_alone(state, repo, milestone)
+    start_alone(state, repo, aim.into())
 }
 
 /// [`start`], by the holder of the `starting` lock.
 fn start_alone(
     state: &Arc<DaemonState>,
     repo: &Path,
-    milestone: &str,
+    aim: Aim<'_>,
 ) -> Result<StartOutcome, String> {
-    let (canonical, milestone) = startable(state, repo, milestone)?;
+    let Startable {
+        repo: canonical,
+        milestone,
+        goal,
+    } = startable(state, repo, aim)?;
     let repo_text = canonical.to_string_lossy().into_owned();
     let config = state.config.current();
     let runs = &state.factory;
@@ -360,6 +421,7 @@ fn start_alone(
         milestone,
         branch,
         base_sha: base,
+        goal,
     };
     if let Err(e) = start_run_at(&runs.root, &facts, now, &suffix) {
         let _ = remove_worktree(&canonical, &worktree);

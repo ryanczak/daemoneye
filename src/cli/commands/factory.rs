@@ -24,6 +24,9 @@ pub struct SetupArgs {
     /// The project's name; the directory's when omitted
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
+    /// Start a run from this goal once the project is set up
+    #[arg(long, value_name = "TEXT")]
+    goal: Option<String>,
     /// Write without asking
     #[arg(long)]
     yes: bool,
@@ -48,14 +51,18 @@ pub enum FactoryCommands {
         #[command(flatten)]
         setup: SetupArgs,
     },
-    /// Start a factory run for `<milestone>` in `<project>`.
+    /// Start a factory run in `<project>`, for a milestone or from a goal.
     Start {
         /// The project's name, or the path to a repository
         #[arg(value_name = "PROJECT")]
         repo: String,
         /// The milestone to drive, e.g. `M2`, `M2-chat` or its path in the
         /// repository
-        milestone: String,
+        milestone: Option<String>,
+        /// What you want: the architect plans a milestone from it, and you
+        /// approve its scope before any work starts
+        #[arg(long, value_name = "TEXT", conflicts_with = "milestone")]
+        goal: Option<String>,
     },
     /// Try each role's model with one small call, as a start does.
     Check {
@@ -96,12 +103,16 @@ pub enum FactoryCommands {
 pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
     match cmd {
         FactoryCommands::New { directory, setup } => {
-            run_setup(setup::plan_new, Path::new(&directory), &setup)
+            run_setup(setup::plan_new, Path::new(&directory), &setup).await
         }
         FactoryCommands::Add { repo, setup } => {
-            run_setup(setup::plan_add, Path::new(&repo), &setup)
+            run_setup(setup::plan_add, Path::new(&repo), &setup).await
         }
-        FactoryCommands::Start { repo, milestone } => run_start(&repo, &milestone).await,
+        FactoryCommands::Start {
+            repo,
+            milestone,
+            goal,
+        } => run_start(&repo, milestone, goal).await,
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
         FactoryCommands::Answer {
@@ -144,14 +155,22 @@ where
     Ok(())
 }
 
-/// `daemoneye factory start <repo> <milestone>`.
-async fn run_start(repo: &str, milestone: &str) -> anyhow::Result<()> {
+/// `daemoneye factory start <repo> <milestone>`, or with a goal.
+async fn run_start(
+    repo: &str,
+    milestone: Option<String>,
+    goal: Option<String>,
+) -> anyhow::Result<()> {
+    if milestone.is_none() && goal.is_none() {
+        anyhow::bail!("name a milestone, or say what you want with --goal \"<text>\"");
+    }
     let repo = project_or_repo(repo).map_err(|m| anyhow::anyhow!("{m}"))?;
     factory_request(
         "start",
         Request::FactoryStart {
             repo,
-            milestone: milestone.to_string(),
+            milestone: milestone.unwrap_or_default(),
+            goal,
         },
         |response| match response {
             Response::FactoryStarted { run, queued: true } => {
@@ -248,8 +267,9 @@ async fn run_stop(run: &str) -> anyhow::Result<()> {
     .await
 }
 
-/// `daemoneye factory new` and `add`: the plan, the question, the work.
-fn run_setup(
+/// `daemoneye factory new` and `add`: the plan, the question, the work, and
+/// the start of a run when a goal was given.
+async fn run_setup(
     plan: impl Fn(&Path, &Path, Choice) -> Result<SetupPlan, String>,
     place: &Path,
     args: &SetupArgs,
@@ -273,8 +293,13 @@ fn run_setup(
     }
     let project = setup::carry_out(&root, &plan)
         .map_err(|e| anyhow::anyhow!("factory setup failed: {}", escape_controls(&e)))?;
+    if args.goal.is_some() {
+        println!("The project {} is ready", project.name);
+        return run_start(&project.name, None, args.goal.clone()).await;
+    }
     println!(
-        "The project {} is ready: `daemoneye factory start {} <milestone>` starts a run",
+        "The project {} is ready: `daemoneye factory start {} --goal \"<what you want>\"` \
+         starts a run, and so does a milestone's name in place of the goal",
         project.name, project.name
     );
     Ok(())

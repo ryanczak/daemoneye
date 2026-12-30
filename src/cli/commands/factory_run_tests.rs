@@ -35,7 +35,8 @@ fn render_runs_names_the_park_and_how_to_answer() {
     parked.park_detail = Some("first line\nsecond line".to_string());
     let out = render_runs(&[parked], Front::Cli);
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 4, "one parked run, four lines: {out}");
+    assert_eq!(lines.len(), 5, "{out}");
+    assert_eq!(lines[3], "    second line");
     assert_eq!(
         lines[0],
         "r20261227-000000-abcd  parked  milestones/M2-chat  phase 2 (02b-openai-responses)  $1.50  assists 4",
@@ -50,7 +51,7 @@ fn render_runs_names_the_park_and_how_to_answer() {
         "the park line names the id, the gate and only the detail's first line: {out}"
     );
     assert_eq!(
-        lines[3],
+        lines[4],
         "  answer: daemoneye factory answer r20261227-000000-abcd approve|reject|stop [--note <text>]",
         "the answer line tells how to answer: {out}"
     );
@@ -83,7 +84,8 @@ fn render_runs_masks_and_escapes_outside_text() {
     parked.park = Some("gate-1".to_string());
     parked.park_gate = Some("blocker".to_string());
     parked.park_detail = Some(
-        "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 then \x1b[31mred\nsecond line"
+        "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 then \x1b[31mred\n\
+         sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 \x1b[31m\n3\n4\nline 5\nline 6"
             .to_string(),
     );
     let out = render_runs(&[parked], Front::Cli);
@@ -93,8 +95,8 @@ fn render_runs_masks_and_escapes_outside_text() {
     );
     assert!(!out.contains('\x1b'), "the escape byte is gone: {out:?}");
     assert!(
-        !out.contains("second line"),
-        "only the detail's first line shows: {out}"
+        out.contains("line 5") && !out.contains("line 6"),
+        "a long detail is cut: {out}"
     );
 }
 

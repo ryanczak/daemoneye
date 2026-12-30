@@ -23,6 +23,7 @@ fn run_started() -> LedgerRecord {
         milestone: "M54".into(),
         branch: "factory/m54".into(),
         base_sha: "abc123".into(),
+        goal: None,
     }
 }
 
@@ -1634,4 +1635,126 @@ fn the_time_shown_is_the_newest_steps() {
     assert_eq!(fold(&first).expect("folds").step_started, Some(ts()));
     let both = [&first[..], &[second]].concat();
     assert_eq!(fold(&both).expect("folds").step_started, Some(later));
+}
+
+/// A run from a goal, whose planning step ended with `result`.
+fn planned(result: OutcomeResult) -> Vec<LedgerRecord> {
+    let mut first = run_started();
+    if let LedgerRecord::RunStarted { goal, .. } = &mut first {
+        *goal = Some("a login page".into());
+    }
+    let begun = intent("p01-scope-1", 1, StepKind::Scope);
+    vec![first, begun, ended("p01-scope-1", result)]
+}
+
+fn a_scope() -> OutcomeResult {
+    OutcomeResult::Proposed {
+        gate: ParkGate::Boundary,
+        detail: "approve the scope".into(),
+        start: "abc123".into(),
+        outcome: Box::new(OutcomeResult::Scoped),
+    }
+}
+
+/// `records`, parked as the machine says and answered.
+fn answered(mut records: Vec<LedgerRecord>, answer: AnswerKind) -> Vec<LedgerRecord> {
+    let Action::Park {
+        gate,
+        detail,
+        resume,
+        budget,
+    } = after(&records).0
+    else {
+        panic!("expected a park");
+    };
+    let park = format!("k{}", records.len());
+    records.push(LedgerRecord::Parked {
+        ts: ts(),
+        park: park.clone(),
+        gate,
+        detail,
+        resume: *resume,
+        budget,
+    });
+    records.push(LedgerRecord::Answered {
+        ts: ts(),
+        park,
+        answer,
+        note: Some("smaller".into()),
+    });
+    records
+}
+
+#[test]
+fn a_goal_is_planned_and_approved_before_the_first_draft() {
+    let records = planned(a_scope());
+    assert_step(&after(&records[..1]).0, "p01-scope-1", StepKind::Scope);
+    let Action::Park { gate, .. } = after(&records).0 else {
+        panic!("a scope waits for a person");
+    };
+    assert_eq!(gate, ParkGate::Boundary);
+    let mut approved = answered(records, AnswerKind::Approve);
+    let state = fold(&approved).expect("folds");
+    assert_eq!(state.outcomes["p01-scope-1"], OutcomeResult::Scoped);
+    assert_eq!(state.architect_steps, ["p01-scope-1"]);
+    assert_step(&after(&approved).0, "p01-draft-1", StepKind::Draft);
+
+    // From here on a reject is about the phase.
+    approved.push(intent("p01-draft-1", 1, StepKind::Draft));
+    let detail = "why".to_string();
+    let gate = ParkGate::Blocker;
+    approved.push(ended("p01-draft-1", OutcomeResult::Park { gate, detail }));
+    let rejected = answered(approved, AnswerKind::Reject);
+    assert_step(&after(&rejected).0, "p01-draft-2", StepKind::Draft);
+}
+
+#[test]
+fn a_rejected_scope_is_undone_and_planned_again() {
+    let rejected = answered(planned(a_scope()), AnswerKind::Reject);
+    let state = fold(&rejected).expect("folds");
+    assert_eq!(state.undo_to.as_deref(), Some("abc123"));
+    let Action::Step { step, note, .. } = after(&rejected).0 else {
+        panic!("expected a step");
+    };
+    assert_eq!(step, "p01-scope-2");
+    assert_eq!(note.as_deref(), Some("smaller"));
+
+    // One that found no plan is asked for one again too.
+    let gate = ParkGate::Blocker;
+    let detail = "what page?".to_string();
+    let stuck = planned(OutcomeResult::Park { gate, detail });
+    let rejected = answered(stuck, AnswerKind::Reject);
+    assert_step(&after(&rejected).0, "p01-scope-2", StepKind::Scope);
+}
+
+#[test]
+fn a_cap_reached_around_the_plan_keeps_the_way() {
+    let cap = Limits {
+        cost_cap_usd: Some(0.0),
+        ..limits()
+    };
+    let rejected = |mut records: Vec<LedgerRecord>| {
+        records.push(LedgerRecord::Parked {
+            ts: ts(),
+            park: "cap".into(),
+            gate: ParkGate::Budget,
+            detail: "cap".into(),
+            resume: match next_action(&fold(&records).expect("folds"), &cap) {
+                Action::Park { resume, .. } => *resume,
+                other => panic!("expected the cap, got {other:?}"),
+            },
+            budget: Some(BudgetKind::CostCap),
+        });
+        records.push(LedgerRecord::Answered {
+            ts: ts(),
+            park: "cap".into(),
+            answer: AnswerKind::Reject,
+            note: None,
+        });
+        after(&records).0
+    };
+    let first = planned(a_scope())[..1].to_vec();
+    assert_step(&rejected(first), "p01-scope-1", StepKind::Scope);
+    let approved = answered(planned(a_scope()), AnswerKind::Approve);
+    assert_step(&rejected(approved), "p01-draft-1", StepKind::Draft);
 }

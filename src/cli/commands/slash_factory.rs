@@ -21,8 +21,13 @@ pub(crate) enum FactoryAction {
     Stop(String),
     /// `/factory check [project]`.
     Check(Option<String>),
-    /// `/factory start <project> <milestone>`.
-    Start { repo: String, milestone: String },
+    /// `/factory start <project> <milestone>`, or `--goal <text>` for the
+    /// milestone.
+    Start {
+        repo: String,
+        milestone: String,
+        goal: Option<String>,
+    },
 }
 
 /// Parse a `/factory` line's arguments. `None` is a usage error.
@@ -63,9 +68,23 @@ pub(crate) fn factory_action(rest: &str) -> Option<FactoryAction> {
             if repo.is_empty() || milestone.is_empty() {
                 return None;
             }
+            let (milestone, goal) = match milestone.strip_prefix("--goal") {
+                None => (milestone, None),
+                Some(goal) => {
+                    // Quotes are no part of it: a person types them by habit.
+                    let text = goal.trim();
+                    let inner = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+                    let text = inner.unwrap_or(text).trim();
+                    if text.is_empty() || !goal.starts_with(char::is_whitespace) {
+                        return None;
+                    }
+                    ("", Some(text.to_string()))
+                }
+            };
             Some(FactoryAction::Start {
                 repo: repo.to_string(),
                 milestone: milestone.to_string(),
+                goal,
             })
         }
         run => match tail.is_empty() {
@@ -139,9 +158,14 @@ fn request_for(action: FactoryAction) -> Result<Request, String> {
         FactoryAction::Check(repo) => Request::FactoryCheck {
             repo: repo.as_deref().map(project_or_repo).transpose()?,
         },
-        FactoryAction::Start { repo, milestone } => Request::FactoryStart {
+        FactoryAction::Start {
+            repo,
+            milestone,
+            goal,
+        } => Request::FactoryStart {
             repo: project_or_repo(&repo)?,
             milestone,
+            goal,
         },
     })
 }
@@ -198,7 +222,7 @@ mod tests {
         crate::factory::projects::register(&root, &repo, None).expect("registered");
         assert!(matches!(
             ask("start shop M1"),
-            Ok(Request::FactoryStart { repo, milestone }) if repo == "shop" && milestone == "M1"
+            Ok(Request::FactoryStart { repo, milestone, goal: None }) if repo == "shop" && milestone == "M1"
         ));
         assert!(matches!(
             ask(&format!("check {path}")),
@@ -249,8 +273,29 @@ mod tests {
             Some(FactoryAction::Start {
                 repo: "/repo".to_string(),
                 milestone: "milestones/M2-chat".to_string(),
+                goal: None,
             })
         );
+        for line in [
+            "start app --goal a login page",
+            "start app --goal \"a login page\"",
+        ] {
+            assert_eq!(
+                factory_action(line),
+                Some(FactoryAction::Start {
+                    repo: "app".to_string(),
+                    milestone: String::new(),
+                    goal: Some("a login page".to_string()),
+                })
+            );
+        }
+        for line in [
+            "start app --goal",
+            "start app --goal \"\"",
+            "start app --goals x",
+        ] {
+            assert_eq!(factory_action(line), None, "{line}");
+        }
         assert_eq!(factory_action("answer r1"), None, "a missing word refuses");
         assert_eq!(factory_action("stop"), None, "stop needs a run");
         assert_eq!(factory_action("start /repo"), None, "start needs two words");

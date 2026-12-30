@@ -90,6 +90,7 @@ fn started(run: &RunId) -> LedgerRecord {
         milestone: "milestones/M1".to_string(),
         branch: format!("factory/{}", run.as_str()),
         base_sha: "abc".to_string(),
+        goal: None,
     }
 }
 

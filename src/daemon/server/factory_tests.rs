@@ -66,6 +66,7 @@ async fn a_start_request_with_a_bad_key_starts_nothing() {
     let start = Request::FactoryStart {
         repo: repo.to_string_lossy().into_owned(),
         milestone: "milestones/M1".into(),
+        goal: None,
     };
     let Response::Error(error) = ask(&fx.state, start).await else {
         panic!("a bad key starts nothing");
@@ -118,6 +119,7 @@ async fn a_client_that_has_gone_starts_nothing() {
         let start = Request::FactoryStart {
             repo: repo.to_string_lossy().into_owned(),
             milestone: "milestones/M1".into(),
+            goal: None,
         };
         let (client, daemons) = tokio::io::duplex(64);
         let client = stays.then_some(client);
@@ -144,6 +146,7 @@ async fn a_request_takes_a_projects_name_for_its_path() {
     let start = Request::FactoryStart {
         repo: "app".into(),
         milestone: "M1".into(),
+        goal: None,
     };
     let refused = ask(&fx.state, start).await;
     assert!(
@@ -175,6 +178,7 @@ async fn a_refusal_shows_no_control_characters() {
     let start = || Request::FactoryStart {
         repo: app.to_string_lossy().into_owned(),
         milestone: "M3".into(),
+        goal: None,
     };
     let Response::Error(refused) = ask(&fx.state, start()).await else {
         panic!("two milestones");
@@ -205,6 +209,7 @@ async fn a_client_that_only_says_more_still_gets_its_start() {
     let start = Request::FactoryStart {
         repo: app.to_string_lossy().into_owned(),
         milestone: "milestones/M1".into(),
+        goal: None,
     };
     let (mut client, daemons) = tokio::io::duplex(64);
     let more = tokio::io::AsyncWriteExt::write_all(&mut client, b"more\n");
@@ -215,5 +220,29 @@ async fn a_client_that_only_says_more_still_gets_its_start() {
     done.expect("no error");
     let sent: Response = serde_json::from_slice(&sent).expect("one response");
     assert!(matches!(sent, Response::FactoryStarted { .. }));
+    fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn a_start_takes_a_milestone_or_a_goal() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture();
+    let factory = &mut Arc::get_mut(&mut fx.state).expect("the only one").factory;
+    factory.replace(fx.dir.path().join("factory"), Arc::new(SlowKey));
+    let repo = repo(fx.dir.path(), "app", true);
+    let start = |milestone: &str| Request::FactoryStart {
+        repo: repo.to_string_lossy().into_owned(),
+        milestone: milestone.into(),
+        goal: Some("a login page".into()),
+    };
+    let Response::Error(refused) = ask(&fx.state, start("milestones/M1")).await else {
+        panic!("both at once");
+    };
+    assert!(refused.contains("not both"), "{refused}");
+    let answer = ask(&fx.state, start("")).await;
+    assert!(
+        matches!(answer, Response::FactoryStarted { .. }),
+        "{answer:?}"
+    );
     fx.state.factory.stop_all();
 }

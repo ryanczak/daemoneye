@@ -453,6 +453,10 @@ pub static TABLE: [Row; 24] = [
                 "start a run; a path to a repository does too",
             ),
             (
+                "/factory start <project> --goal <text>",
+                "have a milestone planned from a goal first",
+            ),
+            (
                 "/factory check [project]",
                 "try each role's model with a small call",
             ),

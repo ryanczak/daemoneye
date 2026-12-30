@@ -18,6 +18,7 @@ pub mod role_prompt;
 pub mod role_tools;
 pub mod roles;
 pub mod run_facts;
+pub mod scope;
 pub mod session;
 pub mod setup;
 pub mod state;

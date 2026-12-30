@@ -23,6 +23,9 @@ pub(crate) fn answer_hint(front: Front, name: &str) -> String {
     }
 }
 
+/// How many lines of a park's detail follow its first.
+const MORE_DETAIL_LINES: usize = 4;
+
 /// The runs, one block per run, in the order given (the daemon sends newest
 /// first). Every piece of outside text goes through `mask_sensitive` then
 /// `escape_controls`.
@@ -60,6 +63,9 @@ pub(crate) fn render_runs(runs: &[FactoryRunSummary], front: Front) -> String {
                 "  park {park} ({gate}): {}\n",
                 safe(detail.lines().next().unwrap_or_default())
             ));
+            for line in detail.lines().skip(1).take(MORE_DETAIL_LINES) {
+                out.push_str(&format!("    {}\n", safe(line)));
+            }
             let name = match r.project.as_str() {
                 "" => r.run.clone(),
                 project => safe(project),

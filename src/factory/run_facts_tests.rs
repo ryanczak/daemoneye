@@ -21,6 +21,7 @@ impl Run {
             milestone: "M54".into(),
             branch: "factory/m54".into(),
             base_sha: "abc123".into(),
+            goal: None,
         }])
     }
 

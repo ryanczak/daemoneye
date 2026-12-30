@@ -251,11 +251,11 @@ async fn a_start_needs_every_roles_model() {
     let repo = repo(repos.path(), "app", true);
     let bad = Arc::new(ProbedRunner(Some("401 no such key"), Mutex::new(0)));
     let fx = fixture(1, Arc::clone(&bad) as _);
-    let refused = start_proven(&fx.state, &repo, "milestones/M2").await;
+    let refused = start_proven(&fx.state, &repo, "milestones/M2".into()).await;
     assert!(refused.expect_err("no README").contains("README"));
     assert_eq!(*bad.1.lock().expect("probes"), 0, "the cheap checks first");
 
-    let refused = start_proven(&fx.state, &repo, "milestones/M1").await;
+    let refused = start_proven(&fx.state, &repo, "milestones/M1".into()).await;
     let refused = refused.expect_err("a bad key");
     assert!(
         refused.contains("reviewer (some-model): 401 no such key"),
@@ -267,7 +267,7 @@ async fn a_start_needs_every_roles_model() {
     assert_eq!(runs.count(), 0, "no worktree");
 
     let fx = fixture(1, Arc::new(ProbedRunner(None, Mutex::new(0))));
-    let started = start_proven(&fx.state, &repo, "milestones/M1").await;
+    let started = start_proven(&fx.state, &repo, "milestones/M1".into()).await;
     assert!(matches!(started, Ok(StartOutcome::Running(_))));
     fx.state.factory.stop_all();
 }
@@ -334,6 +334,7 @@ async fn an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not() {
         milestone: "milestones/M1".to_string(),
         branch: format!("factory/{}", run.as_str()),
         base_sha: "abc".to_string(),
+        goal: None,
     };
     let intent = LedgerRecord::StepIntent {
         ts,
@@ -446,7 +447,7 @@ async fn a_milestone_name_holds_one_line() {
         let milestone = format!("milestones/{name}");
         std::fs::create_dir_all(repo.join(&milestone)).expect("mkdir");
         std::fs::write(repo.join(&milestone).join("README.md"), "# M\n").expect("readme");
-        let refused = start(&fx.state, &repo, &milestone).expect_err("refused");
+        let refused = start(&fx.state, &repo, milestone.as_str()).expect_err("refused");
         assert!(refused.contains("one line"), "{refused}");
     }
     assert!(
@@ -597,7 +598,7 @@ async fn two_starts_at_one_instant_make_one_run() {
         scope.spawn(|| tx.send(start(&fx.state, &repo, "milestones/M1")));
         let waited = rx.recv_timeout(Duration::from_millis(300));
         assert!(waited.is_err(), "the second start waits: {waited:?}");
-        start_alone(&fx.state, &repo, "milestones/M1").expect("the first");
+        start_alone(&fx.state, &repo, "milestones/M1".into()).expect("the first");
         drop(held);
         let second = rx.recv_timeout(Duration::from_secs(10)).expect("an end");
         assert!(second.expect_err("refused").contains("unfinished run"));
@@ -660,4 +661,38 @@ async fn a_milestone_that_is_only_staged_is_refused() {
     let refused = start(&fx.state, &repo, "milestones/M2").expect_err("only staged");
     assert!(refused.contains("commit it first"), "{refused}");
     assert!(fx.state.factory.scan().is_empty(), "no run");
+}
+
+#[tokio::test]
+async fn a_run_from_a_goal_has_a_milestone_of_its_own() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(1, Arc::new(HangingRunner));
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let refused = start(&fx.state, &repo, Aim::Goal(" ")).expect_err("no goal");
+    assert!(refused.contains("empty"), "{refused}");
+    assert!(fx.state.factory.scan().is_empty(), "no run");
+
+    let facts_of = |run: &RunId| {
+        let ledger = ledger_path(fx.state.factory.root(), run);
+        let state = fold(&read_ledger(&ledger).expect("ledger")).expect("folds");
+        state.facts.expect("facts")
+    };
+    std::fs::create_dir_all(repo.join("docs/dev/milestones/M3-there")).expect("mkdir");
+    let first = run_of(&start(&fx.state, &repo, Aim::Goal("Add a login")).expect("starts"));
+    let facts = facts_of(&first);
+    assert_eq!(facts.goal.as_deref(), Some("Add a login"));
+    assert_eq!(facts.milestone, "docs/dev/milestones/M4-add-a-login");
+    let refused = start(&fx.state, &repo, Aim::Goal("more")).expect_err("one at a time");
+    assert!(refused.contains("unfinished"), "{refused}");
+
+    // That milestone is on the run's branch only, and keeps its number.
+    let finished = LedgerRecord::RunFinished {
+        ts: chrono::Utc::now(),
+        reason: FinishReason::Stopped,
+    };
+    append(&ledger_path(fx.state.factory.root(), &first), &finished).expect("append");
+    let second = run_of(&start(&fx.state, &repo, Aim::Goal("more")).expect("starts"));
+    assert_eq!(facts_of(&second).milestone, "docs/dev/milestones/M5-more");
+    fx.state.factory.stop_all();
 }

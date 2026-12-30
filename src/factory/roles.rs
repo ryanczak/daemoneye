@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::ai::DynamicTool;
 use crate::factory::escalation;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
+use crate::factory::scope;
 
 #[cfg(test)]
 #[path = "roles_tests.rs"]
@@ -15,10 +16,11 @@ mod tests;
 /// The cap on the diff shown to the reviewer, in bytes.
 pub const REVIEW_DIFF_CAP: usize = 200_000;
 
-/// What one step asks of a DaemonEye agent. The first three are the
+/// What one step asks of a DaemonEye agent. All but the last are the
 /// architect's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
+    Scope,
     Draft,
     Escalate,
     Takeover,
@@ -29,7 +31,7 @@ impl Task {
     /// The agent the step's cost is recorded under.
     pub fn agent_name(self) -> &'static str {
         match self {
-            Task::Draft | Task::Escalate | Task::Takeover => "factory-architect",
+            Task::Scope | Task::Draft | Task::Escalate | Task::Takeover => "factory-architect",
             Task::Review => "factory-reviewer",
         }
     }
@@ -37,6 +39,7 @@ impl Task {
     /// The tool that ends the step.
     pub fn result_tool(self) -> &'static str {
         match self {
+            Task::Scope => "submit_milestone",
             Task::Draft => "submit_phase_doc",
             Task::Escalate => "submit_escalation",
             Task::Takeover => "submit_takeover",
@@ -48,9 +51,16 @@ impl Task {
 /// The result the architect submits, ending its step.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArchitectResult {
-    Drafted { path: String, phase_id: String },
+    /// The milestone's README is written.
+    Scoped,
+    Drafted {
+        path: String,
+        phase_id: String,
+    },
     MilestoneComplete,
-    Blocked { blocker: String },
+    Blocked {
+        blocker: String,
+    },
 }
 
 /// One finding in a review.
@@ -137,6 +147,7 @@ impl std::fmt::Display for Severity {
 /// The tools one task renders.
 pub fn result_tools(task: Task) -> Vec<DynamicTool> {
     let (description, schema) = match task {
+        Task::Scope => scope::milestone_schema(),
         Task::Escalate => escalation::escalation_schema(),
         Task::Takeover => escalation::takeover_schema(),
         Task::Draft => (
@@ -457,6 +468,7 @@ pub fn parse_review_result(args: &serde_json::Value) -> Result<ReviewerResult, S
 /// Map an architect result to the ledger.
 pub fn architect_outcome(result: &ArchitectResult) -> OutcomeResult {
     match result {
+        ArchitectResult::Scoped => OutcomeResult::Scoped,
         ArchitectResult::Drafted { path, phase_id } => OutcomeResult::Drafted {
             phase_id: phase_id.clone(),
             doc: path.clone(),

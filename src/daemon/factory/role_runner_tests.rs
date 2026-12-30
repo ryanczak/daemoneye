@@ -194,6 +194,7 @@ fn fixture_with(
             milestone: MILESTONE.into(),
             branch: BRANCH.into(),
             base_sha: base.clone(),
+            goal: None,
         }),
         ..RunState::default()
     };
@@ -1316,4 +1317,97 @@ async fn a_cut_off_draft_that_cannot_start_is_put_back() {
     assert!(blocker_of(&report).contains("no such agent"), "{report:?}");
     fx.assert_untouched();
     assert!(fx.step_dir("p01-draft-1").join("dropped-1.patch").is_file());
+}
+
+const PLAN: &str = "docs/dev/milestones/M2-a-login-page";
+
+/// `fixture` for a run from a goal, whose milestone is not there yet.
+fn goal_fixture(replies: Vec<Vec<AiEvent>>) -> Fixture {
+    let mut fx = fixture(replies);
+    let facts = fx.state.facts.as_mut().expect("facts");
+    facts.goal = Some("a login page".into());
+    facts.milestone = PLAN.into();
+    fx
+}
+
+fn submit_plan() -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: "submit".into(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "submit_milestone".into(),
+            arguments: json!({"outcome": "written"}),
+        },
+    })
+}
+
+#[tokio::test]
+async fn a_goal_becomes_a_milestone_that_a_person_approves() {
+    let (_guard, _home) = crate::test_home();
+    let readme = format!("{PLAN}/README.md");
+    let mut fx = goal_fixture(vec![
+        vec![write_doc(&readme)],
+        vec![submit_plan()],
+        vec![write_doc(&readme), command("echo x > src.rs")],
+        vec![submit_plan()],
+    ]);
+    let step = a_step("p01-scope-1", StepKind::Scope);
+    let report = fx.runner.run(&fx.state, &step, None).await;
+    let OutcomeResult::Proposed {
+        gate,
+        detail,
+        start,
+        outcome,
+    } = &report.result
+    else {
+        panic!("expected a proposal, got {:?}", report.result);
+    };
+    assert_eq!((*gate, start), (ParkGate::Boundary, &fx.base));
+    assert_eq!(**outcome, OutcomeResult::Scoped);
+    let read = format!("git -C {} show {BRANCH}:{readme}", fx.repo.display());
+    assert!(detail.ends_with(&read), "{detail}");
+    assert_eq!(fx.last_commit(), (vec![readme.clone()], fx.base.clone()));
+    assert!(fx.brief("p01-scope-1").contains("a login page"));
+    {
+        let seen = fx.script.seen.lock().expect("seen");
+        assert_eq!(
+            seen[0].1.last().map(String::as_str),
+            Some("submit_milestone")
+        );
+        let systems = fx.script.systems.lock().expect("systems");
+        assert!(systems[0].contains("goal into a milestone"));
+    }
+
+    // Rejected: the plan is undone, and the next one knows of it.
+    fx.state
+        .outcomes
+        .insert(step.step.clone(), report.result.clone());
+    fx.state.architect_steps.push(step.step);
+    fx.state.undo_to = Some(fx.base.clone());
+    let again = a_step("p01-scope-2", StepKind::Scope);
+    let report = fx.runner.run(&fx.state, &again, Some("smaller")).await;
+    let OutcomeResult::Proposed { gate, detail, .. } = &report.result else {
+        panic!("expected a proposal, got {:?}", report.result);
+    };
+    assert_eq!(*gate, ParkGate::Boundary);
+    assert!(detail.contains("also changed src.rs"), "{detail}");
+    assert!(detail.contains("left the docs"), "{detail}");
+    assert_eq!(fx.last_commit().1, fx.base, "the first plan is undone");
+    let sent = fx.script.sent.lock().expect("sent");
+    let last = sent.last().expect("a call");
+    let told = |text: &str| last.iter().any(|m| m.content.contains(text));
+    assert!(told("undone: smaller") && told("messages above"));
+}
+
+#[tokio::test]
+async fn a_plan_that_is_not_written_is_no_plan() {
+    let (_guard, _home) = crate::test_home();
+    let empty = format!("mkdir -p {PLAN} && touch {PLAN}/README.md");
+    for first in ["true", empty.as_str()] {
+        let fx = goal_fixture(vec![vec![command(first)], vec![submit_plan()]]);
+        let step = a_step("p01-scope-1", StepKind::Scope);
+        let report = fx.runner.run(&fx.state, &step, None).await;
+        assert!(blocker_of(&report).contains(PLAN), "{report:?}");
+        fx.assert_untouched();
+    }
 }

@@ -705,6 +705,7 @@ impl Fixture {
             milestone: facts.milestone,
             branch: facts.branch,
             base_sha: facts.base_sha,
+            goal: None,
         };
         append(&ledger, &first).expect("the ledger");
         let limits = crate::factory::state::Limits {

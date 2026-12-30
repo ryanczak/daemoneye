@@ -285,6 +285,7 @@ pub fn start_run_at(
             milestone: facts.milestone.clone(),
             branch: facts.branch.clone(),
             base_sha: facts.base_sha.clone(),
+            goal: facts.goal.clone(),
         },
     )
     .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -305,4 +306,5 @@ pub struct RunFacts {
     pub milestone: String,
     pub branch: String,
     pub base_sha: String,
+    pub goal: Option<String>,
 }

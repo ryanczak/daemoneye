@@ -23,13 +23,15 @@ use crate::daemon::factory::pool::{InCheckout, RunSandboxes};
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::{make_step_home, text_env};
-use crate::factory::ledger::{OutcomeResult, StepKind};
+use crate::factory::ledger::{OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::{self, RoleCost, RoleStep, StepEnd, run_role_step};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
 use crate::factory::role_tools::{EditScope, HostTools};
 use crate::factory::roles::{ArchitectBrief, ArchitectResult, Task, architect_brief};
 use crate::factory::run_facts::phase_lines;
+use crate::factory::scope::{ScopeBrief, scope_brief};
 use crate::factory::session::{SESSION_CAP, Transcript, carried};
+use crate::factory::setup::quoted;
 use crate::factory::state::{RunState, StepRef};
 use crate::factory::step_dir::{
     StepDir, StepRecord, clear_unsettled, read_undone, read_unsettled, start_of, transcript_of,
@@ -159,7 +161,7 @@ impl RoleRunner {
             let (state, step) = (state.clone(), step.clone());
             let note = note.map(str::to_string);
             blocking(move || match task {
-                Task::Draft => runner.set_up_draft(&config, &state, &step, note),
+                Task::Scope | Task::Draft => runner.set_up_draft(&config, &state, &step, note),
                 Task::Escalate | Task::Takeover => {
                     runner.set_up_phase_work(&config, &state, &step, task)
                 }
@@ -272,7 +274,7 @@ impl RoleRunner {
         }
     }
 
-    /// All a draft needs before its model is called. An error says what a
+    /// All a draft of a phase or a milestone needs before its model is called. An error says what a
     /// person has to put right.
     fn set_up_draft(
         &self,
@@ -293,18 +295,29 @@ impl RoleRunner {
         let start = tree.begin(&place.branch)?;
 
         let session = earlier_session(state, &place.run_dir, &model.model);
-        let readme = Path::new(&place.milestone).join("README.md");
-        let brief = architect_brief(&ArchitectBrief {
-            milestone_dir: place.milestone.clone(),
-            readme: mask_sensitive(
-                &read_checkout_file(&place.worktree, &readme)
-                    .map_err(|e| format!("the milestone's README: {e}"))?,
-            ),
-            phases: phase_lines(state),
-            next_phase: step.phase,
-            note: note.as_deref().map(mask_sensitive),
-            continues: !session.is_empty(),
-        });
+        let (note, continues) = (note.as_deref().map(mask_sensitive), !session.is_empty());
+        let brief = if step.kind == StepKind::Scope {
+            let goal = state.facts.as_ref().and_then(|f| f.goal.clone());
+            scope_brief(&ScopeBrief {
+                goal: goal.ok_or("the run's record has no goal to plan a milestone from")?,
+                milestone_dir: place.milestone.clone(),
+                note,
+                continues,
+            })
+        } else {
+            let readme = Path::new(&place.milestone).join("README.md");
+            architect_brief(&ArchitectBrief {
+                milestone_dir: place.milestone.clone(),
+                readme: mask_sensitive(
+                    &read_checkout_file(&place.worktree, &readme)
+                        .map_err(|e| format!("the milestone's README: {e}"))?,
+                ),
+                phases: phase_lines(state),
+                next_phase: step.phase,
+                note,
+                continues,
+            })
+        };
         dir.write_brief(&brief)
             .map_err(|e| format!("cannot keep the brief: {e}"))?;
         let home = fresh_home(dir.path());
@@ -361,6 +374,7 @@ impl StepRunner for RoleRunner {
             };
         }
         match step.kind {
+            StepKind::Scope => self.step(Task::Scope, state, step, note).await,
             StepKind::Draft => self.step(Task::Draft, state, step, note).await,
             StepKind::Review => self.step(Task::Review, state, step, note).await,
             StepKind::Dispatch => self.dispatch(state, step).await,
@@ -546,8 +560,12 @@ fn commit_draft(
     repo_config: &RepoConfig,
 ) -> Result<OutcomeResult, OutcomeResult> {
     let (doc, message) = match end {
+        StepEnd::Architect(ArchitectResult::Scoped) => (
+            Some(format!("{}/README.md", place.milestone)),
+            "docs: plan the milestone".to_string(),
+        ),
         StepEnd::Architect(ArchitectResult::Drafted { path, phase_id }) => {
-            (Some(path), format!("docs: draft phase {phase_id}"))
+            (Some(path.clone()), format!("docs: draft phase {phase_id}"))
         }
         StepEnd::Architect(ArchitectResult::MilestoneComplete) => {
             (None, "docs: close the milestone".to_string())
@@ -559,23 +577,56 @@ fn commit_draft(
     tree.commit(&place.branch, start, &message)
         .map_err(or_blocked)?;
     let changed = tree.changed_files(start).map_err(or_blocked)?;
-    if let Some(doc) = doc {
+    if let Some(doc) = &doc {
         let written = changed.iter().any(|c| Path::new(c) == Path::new(doc))
-            && std::fs::symlink_metadata(place.worktree.join(doc)).is_ok_and(|m| m.is_file());
+            && std::fs::symlink_metadata(place.worktree.join(doc))
+                .is_ok_and(|m| m.is_file() && m.len() > 0);
         if !written {
             return Err(blocked(&format!(
                 "the step submitted {doc}, but its commit has no such change: \
-                 the file was not written, is as before, or is ignored by git"
+                 the file was not written, is empty, is as before, or is ignored by git"
             )));
         }
     }
     let outcome = step_outcome(end, None);
+    if let (OutcomeResult::Scoped, Some(readme)) = (&outcome, &doc) {
+        let detail = scope_detail(place, readme, &changed, repo_config);
+        return Ok(proposed(outcome, ParkGate::Boundary, &detail, start));
+    }
     Ok(
         match diffcheck::check(StepKind::Draft, &changed, repo_config) {
             None => outcome,
             Some((gate, detail)) => proposed(outcome, gate, &detail, start),
         },
     )
+}
+
+/// What a person is asked about a planned milestone, whose README is `readme`:
+/// one answer covers all the step changed.
+fn scope_detail(
+    place: &Place,
+    readme: &str,
+    changed: &[String],
+    repo_config: &RepoConfig,
+) -> String {
+    let mut detail = format!(
+        "approve the scope in {readme}\nread it: git -C {} show {}",
+        quoted(&place.repo),
+        quoted(Path::new(&format!("{}:{readme}", place.branch))),
+    );
+    let others: Vec<&str> = changed
+        .iter()
+        .map(String::as_str)
+        .filter(|path| *path != readme)
+        .collect();
+    if !others.is_empty() {
+        let others = diffcheck::name_up_to_three(&others);
+        detail.push_str(&format!("\nthe step also changed {others}"));
+    }
+    if let Some((_, crossed)) = diffcheck::check(StepKind::Scope, changed, repo_config) {
+        detail.push_str(&format!("\n{crossed}"));
+    }
+    detail
 }
 
 /// What the architect said in the run's earlier steps. A transcript that is not

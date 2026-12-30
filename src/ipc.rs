@@ -248,8 +248,15 @@ pub enum Request {
     TopState,
     /// Start a factory run for `milestone` in `repo` (M54 06b). The client
     /// resolves `repo` to an absolute path; a relative path is refused.
-    /// Answered with `Response::FactoryStarted`, or `Response::Error`.
-    FactoryStart { repo: String, milestone: String },
+    /// With a `goal`, `milestone` is empty and the architect plans one (M54
+    /// 10b2). Answered with `Response::FactoryStarted`, or `Response::Error`.
+    FactoryStart {
+        repo: String,
+        #[serde(default)]
+        milestone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
+    },
     /// Try each factory role's model with one small call (M54 09). `repo`, an
     /// absolute path, is the repository whose `rexymcp.toml` names the
     /// executor's model when the configuration does not. Answered with
