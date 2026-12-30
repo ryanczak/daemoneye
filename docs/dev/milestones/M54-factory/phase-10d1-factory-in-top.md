@@ -1,7 +1,7 @@
 # Phase 10d1: The factory in `top`, `daemoneye status` and the status bar
 
 **Milestone:** M54 Factory foundations
-**Status:** review
+**Status:** done
 **Depends on:** phase-10c
 **Estimated diff:** ~900 lines, half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -36,12 +36,12 @@ A person who looks at `daemoneye top` or `daemoneye status` sees every factory p
 ## Acceptance criteria
 
 - [x] The four gates pass.
-- [ ] Behaviours 1 to 8 have a test that fails without them (not yet: bug-10d1-1, 2 and 4).
+- [x] Behaviours 1 to 8 have a test that fails without them.
 - [x] End to end with the built binary, a temporary home and a provider double: a parked run in `top --once`, `status` and a chat's status bar, and gone from the bar after a stop.
-- [ ] bug-10d1-1: in the live `top`, open for two minutes, a parked project has the same age as in `top --once` at the same moment, and a test holds it. The transcript is in the Update Log.
-- [ ] bug-10d1-2 and 4: `grep -rhoE 'fn (an_idle_row_keeps_how_its_run_ended|a_long_path_does_not_take_the_other_parts_along|a_projects_name_is_masked|a_project_that_tries_again_says_what_happened|the_projects_come_after_unknown_alerts)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass. The red runs are in the Update Log.
-- [ ] bug-10d1-3: `grep -c spawn_blocking src/daemon/server/factory.rs` prints at least 1 (0 at the bounce).
-- [ ] The four gates pass again after the fixes.
+- [x] bug-10d1-1: in the live `top`, open for two minutes, a parked project has the same age as in `top --once` at the same moment, and a test holds it. The transcript is in the Update Log.
+- [x] bug-10d1-2 and 4: `grep -rhoE 'fn (an_idle_row_keeps_how_its_run_ended|a_long_path_does_not_take_the_other_parts_along|a_projects_name_is_masked|a_project_that_tries_again_says_what_happened|the_projects_come_after_unknown_alerts)\b' src | sort -u | wc -l` prints 5 (0 at the bounce), and all five pass. The red runs are in the Update Log.
+- [x] bug-10d1-3: `grep -c spawn_blocking src/daemon/server/factory.rs` prints at least 1 (0 at the bounce).
+- [x] The four gates pass again after the fixes.
 
 ## Out of scope
 
@@ -200,3 +200,22 @@ an unread ledger is remembered:         factory::control::tests::a_ledger_that_c
 == top --once at the same moment
   ⚠ · r20261230-072944-bbbb · M1 · phase 1 · blocker 2m · $0.00 · question b
 ```
+
+### Review verdict — 2026-12-29 (second review)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10d1-1 to 4, fixed by the architect in `cdceafc5`)
+- **Executor:** Claude Code (direct); there was no executor run to inspect
+- **Verified at review:** the four gates at `8789fabb`, whose code is that of `cdceafc5`: format, build and clippy clean; every test binary passed, the library in 8 processes (lib 5688 passed, 0 failed, 12 ignored); `cargo test --doc` ok. No file under the real `~/.daemoneye/etc` changed.
+- **Each bug's definition of done is met.** The red runs of the fixes and the live `top` were read in the log and not repeated.
+- **Trials, in a scratch worktree:**
+  - The rows at the seven widths of the first review. An idle project says `last run finished` down to 24 columns, and at 98 the row of a repository that is gone says so and keeps its other parts.
+  - `read_ledger` beside its old last-line rule over 1023 small ledgers (records, blank lines, torn lines and blanks in every order up to four lines, with no line end, `\n` and `\r\n`): the same records, or an error at the same line.
+- **Read and found right:** nothing relied on `taken_at` standing still; an open detail and the chats' burn rate count from it and now move too. `off_runtime` turns a panic into an error answer. An unread ledger is in neither count and is logged once.
+- **Scope deviations:** none.
+- **Notes, none blocking:**
+  1. The path of a repository that is gone goes into its row without `one_line`, so a line break in the path breaks the row (tried with `/src/x\nNEEDS YOU`). Before the fix the row was cut at the break. The path is one that the person gave.
+  2. From reading: a job that comes due while `top` is open can read `overdue` in yellow until the schedules are read again, at most 5 s. Before, the clock stood still and it never did.
+  3. From reading: the chat's `factory_status` tool still reads the ledgers on the runtime. It is asked once, not every two seconds.
+  4. Still open from the first review: an error answer looks like no projects (its note 3), and Enter on a project does nothing until 10d2 (its note 4).
+- **Calibration:** none
