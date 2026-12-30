@@ -197,7 +197,7 @@ daemoneye factory show shop                  # what it asks, the evidence, what 
 daemoneye factory answer shop approve        # or: reject --note "…", stop
 ```
 
-**What a run does.** For each phase the architect writes a phase doc, the executor implements it, the daemon runs the gates (setup, format, build, lint, test), and the reviewer judges the commit against the doc. A phase that fails its gates or its review goes back; the architect then refines the doc, takes the code over itself, or asks you. The run goes on in the daemon when you close the chat, and resumes after a daemon restart without repeating a finished step.
+**What a run does.** For each phase the architect writes a phase doc, the executor implements it, the daemon runs the gates (setup, format, build, lint, test), and the reviewer judges the commit against the doc. A phase whose gates fail goes straight back to the executor the first time. After that, and after a failed review or a failed executor run, the architect decides: it refines the doc, takes the code over itself, or asks you. The run goes on in the daemon when you close the chat, and resumes after a daemon restart without repeating a finished step.
 
 **When it asks you.** A run *parks* and waits, holding no shell or sandbox:
 
@@ -207,8 +207,13 @@ daemoneye factory answer shop approve        # or: reject --note "…", stop
 | a step changed a protected document (`contract-doc`) or a dependency manifest (`dependency`) | the change stays and the run goes on |
 | a role cannot go on without a person (`blocker`) | the run tries again |
 | the phase used up its fix rounds, or the run its cost cap (`budget`) | the phase gets as many again, or the cap is raised by the same amount |
+| a step of the architect or the reviewer ran out of turns (`budget`) | the step runs again, with a fresh turn budget |
 
-`reject` sends your note to the architect and undoes the change in question, keeping it as a patch in the run's record; `stop` ends the run and leaves its work on the branch. A provider's rate limit or a broken connection (`quota`, `infra`) parks too, and resumes by itself after a minute, then two, and so on up to an hour. A park reaches every chat, [`daemoneye top`](#command-reference) under NEEDS YOU, and the status bar. **Only a person answers:** the agent can explain the question, but has no tool to answer it.
+`reject` sends your note to the architect and undoes the change in question, keeping it as a patch in the run's record; `stop` ends the run and leaves its work on the branch. Each of these reaches every chat, [`daemoneye top`](#command-reference) under NEEDS YOU, and the status bar.
+
+What can pass without you parks too, and resumes by itself after a minute, then two, and so on up to an hour: a provider's rate limit or the daily spend cap (`quota`), a broken connection or a sandbox that does not start (`infra`).
+
+**The answer is meant to be yours:** the agent can explain the question, but has no tool to answer it. `daemoneye factory answer` is still a shell command, so with YOLO on or `commands = "allow"` an agent could run it without asking you ([security model](docs/security.md#the-software-factory)).
 
 **What you need.**
 
@@ -232,10 +237,10 @@ manifests = ["Cargo.toml", "Cargo.lock"]
 
 **Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout.
 
-- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the reviewer's commands run in Docker Sandboxes. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the reviewer can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
-- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
+- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the reviewer's commands run in Docker Sandboxes. The architect's commands do not: they run on this host, as you, and when it escalates or takes over a phase it builds and tests the executor's code there. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the reviewer can use cloud sandboxes; the executor needs a local one. When none is free, the step waits and `top` says so.
+- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier. For code you would never run yourself, the sandbox is not enough either, because of the architect's commands.
 
-**What it costs.** Every model call of a run is in `daemoneye costs`, and the run's total is on its page. Set `[factory] cost_cap_usd` for a cap per run. See [`[factory]`](#factory-section) for all settings.
+**What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it. An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
 
 ### 📡 Webhook Alert Ingestion
 
@@ -1558,7 +1563,7 @@ The [software factory](#-software-factory). All of it is optional.
 |---|---|---|---|
 | `workspace_root` | string | `"~/src/daemoneye-factory"` | Where the runs' worktrees go: `<workspace_root>/<repo>/<run>`. |
 | `max_concurrent_runs` | integer | `1` | How many runs work at once. Others wait. |
-| `cost_cap_usd` | number | *(none)* | A run that has cost this much parks. Each approval raises its cap by the same amount. |
+| `cost_cap_usd` | number | *(none)* | A run that has cost this much parks. Each approval raises its cap by the same amount. It counts only models whose `[models]` entry has a price, and the executor only when `roles.executor_model` is set. |
 | `max_assists` | integer | `3` | How many times a phase may go back before the run parks. |
 | `max_step_turns` | integer | `200` | Model turns one step of the architect or the reviewer may take. |
 | `roles.architect` | string | `"factory-architect"` | The agent that plans, designs and takes over. |

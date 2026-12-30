@@ -1,7 +1,7 @@
 # Phase 11: Docs
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced 2026-12-30: bug-11-1 to 5)
+**Status:** in-progress (bug-11-1 to 5 fixed; blocked on the PE)
 **Depends on:** phase-10d3
 **Estimated diff:** ~250 lines, nearly all text
 **Tags:** kind=docs, size=s
@@ -33,11 +33,11 @@ A person who reads the README can set up the factory, start a run and answer it,
 
 Added at the review of 2026-12-30; each fails on `9c267b30`:
 
-- [ ] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ci architect` prints 1 or more (bug-11-1).
-- [ ] `sed -n '/^\*\*Where the work runs/,/^\*\*What it costs/p' README.md | grep -ci architect` prints 1 or more (bug-11-1).
-- [ ] `grep '^\*\*What it costs' README.md | grep -c 'rexymcp.toml'` prints 1 (bug-11-2).
-- [ ] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ciE 'yolo|shell'` prints 1 or more (bug-11-3).
-- [ ] The definitions of done of [bug-11-4](bugs/bug-11-4.md) and [bug-11-5](bugs/bug-11-5.md) are met.
+- [x] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ci architect` prints 1 or more (bug-11-1).
+- [x] `sed -n '/^\*\*Where the work runs/,/^\*\*What it costs/p' README.md | grep -ci architect` prints 1 or more (bug-11-1).
+- [x] `grep '^\*\*What it costs' README.md | grep -c 'rexymcp.toml'` prints 1 (bug-11-2).
+- [x] `sed -n '/^## The software factory/,/^---/p' docs/security.md | grep -ciE 'yolo|shell'` prints 1 or more (bug-11-3).
+- [x] The definitions of done of [bug-11-4](bugs/bug-11-4.md) and [bug-11-5](bugs/bug-11-5.md) are met.
 
 ## Out of scope
 
@@ -76,3 +76,9 @@ Added at the review of 2026-12-30; each fails on `9c267b30`:
   4. A `quota` or `infra` park is not under NEEDS YOU, and only the first of a streak reaches the chat. "A park reaches every chat, … NEEDS YOU" comes right after those two and reads as if it held for them.
   5. `cache_max` is looked at before a sandbox opens, so a cache can grow past it while one is open.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bugs 11-1 to 11-5 fixed in the texts; blocked on the PE)
+
+- **Fixed:** the README, `docs/security.md`, CLAUDE.md and two comments in `role_runner.rs` now say what the code does: the architect's commands run on the host, which costs are counted, when a shell can answer a park, what parks as `infra`, and what a turn budget and a first gate failure lead to.
+- **Blocker, for the PE:** two sentences of the approved § 2.9 of `docs/architecture.md` are false. "With `[sandbox] enabled`, commands run in `de-factory-*` sandboxes" leaves out the architect's, and "No tool of a model can" answer a park leaves out a shell command.
+- **The first is more than wording.** An exit criterion of the milestone says that with the sandbox on "no step sees `~/.daemoneye` or the user's secrets". The architect's commands on the host can read both. Either they move into a sandbox, or the criterion changes.

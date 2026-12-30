@@ -4,8 +4,9 @@
 //! `review`, the executor's in `dispatch` and the gates' in `gates`. A step's outcome is kept in its directory, so a
 //! step that ended before a crash is not run again.
 //!
-//! What stops a step before its model is called repeats until a person acts,
-//! so it parks as a blocker and never as an infra park, which retries itself.
+//! What only a person can put right parks as a blocker, since an infra park
+//! retries itself. A sandbox or an executor that does not start can work
+//! later, so it parks as infra.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -59,8 +60,9 @@ pub type LoadAgent = dyn Fn(&str) -> Result<AgentConfig, String> + Send + Sync;
 /// Makes the client that talks to a model.
 pub type MakeClient = dyn Fn(&ModelEntry) -> Box<dyn AiClient> + Send + Sync;
 
-/// Runs every step of a factory run. With the sandbox on, the gates and the
-/// reviewer's commands run in one; all else is on the host.
+/// Runs every step of a factory run. With the sandbox on, the
+/// executor, the gates and the reviewer's commands run in one; all else, the
+/// architect's commands included, is on the host.
 #[derive(Clone)]
 pub struct RoleRunner {
     /// Where the runs' directories are.

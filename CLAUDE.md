@@ -341,7 +341,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 ### Factory conventions
 
 - **The ledger is the only truth.** The driver writes an intent before a step and an outcome after it; the state is a fold of the records. A step may run twice, so each finds its own earlier result in its directory first. Never keep run state anywhere else.
-- **Only a person answers a park.** No AI tool, ghost or timer does; only `quota` and `infra` parks resume by themselves (`auto_resume_delay`). What stops a step before its model is called parks as `blocker`, never as `infra`, which would retry for ever.
+- **Only a person answers a park.** Never add an AI tool, a ghost path or a timer that does; only `quota` and `infra` parks resume by themselves (`auto_resume_delay`). (A shell can still run `daemoneye factory answer`: `docs/security.md` says when nobody is asked.) What only a person can put right parks as `blocker`, since `infra` would retry it for ever; what can work later, such as a sandbox or an executor that does not start, parks as `infra`.
 - **No model's word counts for a check.** The driver runs the gates and reads what changed itself.
 - **What a page says an answer does comes from the state machine** (`view::effect`), never from text of its own.
 - **Nothing falls back to another model.** A role whose model is missing or refuses the probe stops the start.
