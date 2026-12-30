@@ -27,45 +27,75 @@ mod tests;
 /// The most seconds that each way may take.
 const SYNC_SECS: &str = "600";
 
-/// Makes the files of the checkout `$1` those of the commit `$3`, which the
-/// bundle `$2` has when it is named, on its branch `$5`. `HEAD` is the step's
-/// start `$4`, so git there says what it says in the worktree. An index of its
-/// own knows the files as they are, so only what differs is written and a build
-/// stays warm. Files that git ignores stay: they are the build's.
-const BRING_SCRIPT: &str = r#"set -e
-[ -z "$2" ] || trap 'rm -f "$2"' EXIT
-cd "$HOME/$1"
-[ -z "$2" ] || git fetch -q --no-tags "$2" "+$5:$5"
-export GIT_INDEX_FILE="$PWD/.git/factory-index"
-rm -f "$GIT_INDEX_FILE.lock" .git/index.lock
-[ -f "$GIT_INDEX_FILE" ] || git read-tree "$4"
-git add -u -- .
-# A git repository that a command left there may be refused. The clean has it.
-git add -A -- . 2>/dev/null || true
-git read-tree --reset -u "$3"
-git clean -q -f -f -d
-unset GIT_INDEX_FILE
-git reset -q "$4""#;
+/// The most bytes of the person's ignore rules that go in: one argument of a
+/// command has a limit.
+const RULES_BYTES: usize = 100_000;
 
-/// Packs what differs in the checkout `$1` from the commit `$2` as one commit
-/// on `$4` into the bundle `$3`, of `$5` bytes at most. Prints `same` when
-/// nothing does.
-const PACK_SCRIPT: &str = r#"set -e
+/// What both ways begin with, in the checkout `$1`. `index` makes an index of
+/// its own, for the files as they are. It begins at the step's start `$2`
+/// each time, as the worktree's does, so that both sides keep the same files
+/// that git ignores; what it knows of a file that did not change stays, so
+/// only what differs is read and written. `$3` has the person's own ignore
+/// rules. `again` tries once more with the files opened to their owner: a
+/// command can leave one that nothing can read or remove.
+const SYNC_SCRIPT: &str = r#"set -e
 cd "$HOME/$1"
+start=$2
+rm -rf .git/info/exclude
+mkdir -p .git/info
+printf '%s' "$3" >.git/info/exclude
+shift 3
 export GIT_INDEX_FILE="$PWD/.git/factory-index"
-rm -f "$GIT_INDEX_FILE.lock"
-git add -A -- .
+g() { git -c core.excludesFile=/dev/null "$@"; }
+index() {
+    rm -f "$GIT_INDEX_FILE.lock" .git/index.lock
+    g read-tree --reset "$start" || {
+        rm -f "$GIT_INDEX_FILE"
+        g read-tree "$start"
+    }
+}
+again() {
+    "$@" 2>/dev/null || {
+        chmod -R u+rwX . || true
+        "$@"
+    }
+}
+"#;
+
+/// Makes the files those of the commit `$1`, which the bundle `$2` has when it
+/// is named, on its branch `$3`. `HEAD` is the step's start, so git there says
+/// what it says in the worktree. Files that git ignores stay: they are the
+/// build's.
+const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
+    trap 'rm -f "$2"' EXIT
+    git fetch -q --no-tags "$2" "+$3:$3"
+}
+bring() {
+    index || return
+    # A git repository that a command left there may be refused. The next line
+    # has what is then not up to date, and the clean has the rest.
+    g add -A -- . || true
+    g read-tree --reset -u "$1" && g clean -q -f -f -d
+}
+again bring "$1"
+unset GIT_INDEX_FILE
+git reset -q "$start""#;
+
+/// Packs what differs from the commit `$1` as one commit on `$3` into the
+/// bundle `$2`, of `$4` bytes at most. Prints `same` when nothing does.
+const PACK_SCRIPT: &str = r#"all() { index && g add -A -- .; }
+again all
 tree=$(git write-tree)
-if [ "$tree" = "$(git rev-parse "$2^{tree}")" ]; then
+if [ "$tree" = "$(git rev-parse "$1^{tree}")" ]; then
     echo same
     exit 0
 fi
 work=$(git -c user.name=factory -c user.email=factory@factory.invalid \
-    commit-tree "$tree" -p "$2" -m work)
-git update-ref "$4" "$work"
-git bundle create -q "$3" "$2..$4"
-[ "$(stat -c %s "$3")" -le "$5" ] || {
-    rm -f "$3"
+    commit-tree "$tree" -p "$1" -m work)
+git update-ref "$3" "$work"
+git bundle create -q "$2" "$1..$3"
+[ "$(stat -c %s "$2")" -le "$4" ] || {
+    rm -f "$2"
     echo "the changes are too large to bring back" >&2
     exit 1
 }
@@ -100,6 +130,7 @@ pub struct FollowsWorktree {
     /// Whether what a command changes comes back.
     comes_back: bool,
     known: tokio::sync::Mutex<Known>,
+    rules: tokio::sync::OnceCell<String>,
 }
 
 impl FollowsWorktree {
@@ -109,6 +140,7 @@ impl FollowsWorktree {
             worktree,
             comes_back,
             known: tokio::sync::Mutex::default(),
+            rules: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -140,8 +172,7 @@ impl FollowsWorktree {
             remove(&bundle);
             copied?;
         }
-        let start = &self.worktree.start;
-        let args = [CHECKOUT, &inside, &files.commit, start, NOW_BRANCH];
+        let args = [&files.commit, &inside, NOW_BRANCH];
         self.script(BRING_SCRIPT, &args).await?;
         *known = Known {
             has: Some(files.clone()),
@@ -154,7 +185,7 @@ impl FollowsWorktree {
     async fn take_back(&self, known: &mut Known, base: &Files) -> Result<(), String> {
         let inside = format!("/tmp/{}.bundle", uuid::Uuid::new_v4());
         let most = FILE_BYTES.to_string();
-        let args = [CHECKOUT, &base.commit, &inside, WORK_BRANCH, &most];
+        let args = [&base.commit, &inside, WORK_BRANCH, &most];
         let said = self.script(PACK_SCRIPT, &args).await?;
         if said.trim() == "same" {
             known.is_at = true;
@@ -181,10 +212,27 @@ impl FollowsWorktree {
     }
 
     async fn script(&self, script: &str, args: &[&str]) -> Result<String, String> {
-        let argv = [&["timeout", SYNC_SECS, "bash", "-c", script, "bash"], args].concat();
+        let rules = self.rules().await?;
+        let script = format!("{SYNC_SCRIPT}{script}");
+        let start = &self.worktree.start;
+        let call = ["timeout", SYNC_SECS, "bash", "-c", &script, "bash"];
+        let argv = [&call, &[CHECKOUT, start, rules][..], args].concat();
         let argv = command_exec_args(self.sandbox.name(), &argv, self.sandbox.opts());
         let ran = self.sandbox.sbx(argv).await;
         succeeded(&ran).map(|()| ran.stdout)
+    }
+
+    /// The person's own ignore rules, read once for the step.
+    async fn rules(&self) -> Result<&str, String> {
+        let read = || async {
+            let mut rules = self.on_tree(|tree, _| Ok(tree.own_rules())).await?;
+            if rules.len() > RULES_BYTES {
+                log::warn!("the sandbox gets none of the person's ignore rules: too many");
+                rules.clear();
+            }
+            Ok(rules)
+        };
+        self.rules.get_or_try_init(read).await.map(String::as_str)
     }
 
     /// Runs `work` on the worktree's git, off the runtime.
@@ -218,15 +266,19 @@ impl CommandPlace for FollowsWorktree {
         })?;
         known.is_at = false;
         let command = format!("exec bash -c {}", sh_single_quote(command));
-        let ran = self.sandbox.exec(CHECKOUT, &command, limit).await?;
+        let ran = self.sandbox.exec(CHECKOUT, &command, limit).await;
+        let ran = ran.map_err(|e| match self.comes_back {
+            true => format!("{e}\nWhat it changed did not come back into the worktree."),
+            false => e,
+        })?;
         let mut output = ran.output;
         if self.comes_back
             && let Err(e) = self.take_back(&mut known, &base).await
         {
             let said = mask_sensitive(&e);
             output.push_str(&format!(
-                "\n[factory: what this command changed did not come back into the worktree, and \
-                 is dropped before the next one: {said}]\n"
+                "\n[factory: what this command changed did not all come back into the worktree: \
+                 {said}. The next command starts from the worktree as it is.]\n"
             ));
         }
         Ok((ran.code, output))

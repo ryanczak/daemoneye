@@ -1,7 +1,7 @@
 # Bug 1 on phase-11b: in a cloud sandbox a takeover's changes never come back
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -31,5 +31,5 @@ Every other argv that names a sandbox comes from a builder in `src/shell/`, whic
 
 ## Definition of done
 
-- [ ] A test runs a takeover's command in a sandbox `de-cloud-factory-*` over a fake `sbx` that refuses a call that names one without `--cloud`. The change is in the worktree afterwards. (At review it is not, as above.)
-- [ ] No call of a whole takeover step in a cloud sandbox names it without `--cloud`.
+- [x] A test runs a takeover's command in a sandbox `de-cloud-factory-*` over a fake `sbx` that refuses a call that names one without `--cloud`. The change is in the worktree afterwards. (At review it is not, as above.)
+- [x] No call of a whole takeover step in a cloud sandbox names it without `--cloud`.

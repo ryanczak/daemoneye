@@ -53,6 +53,16 @@ impl StepTree<'_> {
         Ok((files(&commit), true))
     }
 
+    /// The person's own ignore rules, which no file of the repository has: those
+    /// of their ignore file, then those of `.git/info/exclude`, which win.
+    pub fn own_rules(&self) -> String {
+        let exclude = self.own.join("info/exclude");
+        let files = self.excludes.iter().chain([&exclude]);
+        let read = files.filter_map(|file| std::fs::read(file).ok());
+        read.map(|text| String::from_utf8_lossy(&text).into_owned() + "\n")
+            .collect()
+    }
+
     /// The files that the last [`take`](Self::take) brought in.
     pub fn taken(&self) -> Result<Files, String> {
         Ok(Files {

@@ -79,6 +79,11 @@ fn make(sandbox: &Path) {
 fn answer(argv: &[String], dir: &Path) -> VmRun {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     let words = words.strip_prefix(&["--cloud"]).unwrap_or(&words);
+    // As sbx: a cloud sandbox is not there for a call that does not say so.
+    let is_cloud = |arg: &String| arg.starts_with("de-cloud-");
+    if words.len() == argv.len() && argv.iter().any(is_cloud) {
+        return vm_run(Some(1), "", "ERROR: sandbox not found");
+    }
     let is_name = |word: &&str| word.starts_with("de-") && !word.contains([':', '/']);
     let named = words.iter().position(is_name);
     let sandbox = named.map(|at| dir.join(words[at]));

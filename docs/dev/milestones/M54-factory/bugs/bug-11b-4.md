@@ -1,7 +1,7 @@
 # Bug 4 on phase-11b: the sandbox does not know the ignore rules that the host goes by
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -25,4 +25,4 @@ A bundle carries commits and no ignore rules other than the `.gitignore` files i
 
 ## Definition of done
 
-- [ ] A test in `work_box_tests.rs` has a file that only the person's ignore file covers, and one that only `.git/info/exclude` covers. After a takeover's command makes them, neither is in the worktree, and both are still in the sandbox at the next command. (At review the first is in the worktree and gone from the sandbox; the second was not tried.)
+- [x] A test in `work_box_tests.rs` has a file that only the person's ignore file covers, and one that only `.git/info/exclude` covers. After a takeover's command makes them, neither is in the worktree, and both are still in the sandbox at the next command. (At review the first is in the worktree and gone from the sandbox; the second was not tried.)

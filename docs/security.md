@@ -299,8 +299,11 @@ A factory run works for hours with nobody watching, on text that models wrote.
   executor, the gates, and the architect's and the reviewer's commands run
   there, so no command of a run is on this host. The two agents' model calls,
   file reads and file edits are, held to the run's checkout. A repository's
-  runs share its build caches. The checks have one of their own, so who writes
-  the code cannot change what the gates build with.
+  runs share its build caches. The checks have one of their own, which no
+  command of the executor or the architect reaches. The gates and the reviewer
+  run the code under review with it, though, so a build script or a test can
+  write what later gates build with. `cache_max = "0B"` under
+  `[factory.sandboxes]` keeps no cache.
 - **With the sandbox off, there is no barrier.** The executor, the gates and the
   roles' commands run as you, on this host, with the network open. A throwaway
   `HOME` and a cleared environment stop accidents, not an attacker.

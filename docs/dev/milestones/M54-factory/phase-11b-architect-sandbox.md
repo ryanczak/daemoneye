@@ -1,7 +1,7 @@
 # Phase 11b: The architect's commands in a sandbox
 
 **Milestone:** M54 Factory foundations
-**Status:** in-progress (bounced 2026-12-30: bug-11b-1 to 5)
+**Status:** review
 **Depends on:** phase-11
 **Estimated diff:** ~350 lines of code, ~450 of tests
 **Tags:** kind=feature, size=m
@@ -38,11 +38,11 @@ With the sandbox on, no command of a factory run runs on the host. The review of
 
 Added at the review of 2026-12-30; each fails on `de324f7f`:
 
-- [ ] A test has a takeover's change come back from a `de-cloud-factory-*` sandbox, over a fake `sbx` that refuses a call on one without `--cloud` ([bug-11b-1](bugs/bug-11b-1.md)).
-- [ ] A test has a tracked file that git ignores come back when one command removed it and the next made it again ([bug-11b-2](bugs/bug-11b-2.md)).
-- [ ] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, and the section says who can write the checks' cache ([bug-11b-3](bugs/bug-11b-3.md)).
-- [ ] A test has a file that only the person's ignore file covers stay in the sandbox and out of the worktree ([bug-11b-4](bugs/bug-11b-4.md)).
-- [ ] A test has the next command run after one that left an unreadable file or a read-only directory ([bug-11b-5](bugs/bug-11b-5.md)).
+- [x] A test has a takeover's change come back from a `de-cloud-factory-*` sandbox, over a fake `sbx` that refuses a call on one without `--cloud` ([bug-11b-1](bugs/bug-11b-1.md)).
+- [x] A test has a tracked file that git ignores come back when one command removed it and the next made it again ([bug-11b-2](bugs/bug-11b-2.md)).
+- [x] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, and the section says who can write the checks' cache ([bug-11b-3](bugs/bug-11b-3.md)).
+- [x] A test has a file that only the person's ignore file covers stay in the sandbox and out of the worktree ([bug-11b-4](bugs/bug-11b-4.md)).
+- [x] A test has the next command run after one that left an unreadable file or a read-only directory ([bug-11b-5](bugs/bug-11b-5.md)).
 
 ## Out of scope
 
@@ -81,3 +81,14 @@ Added at the review of 2026-12-30; each fails on `de324f7f`:
   5. The prompt says that the checkout "has your edits". One to a file that git ignores is not there.
   6. A command that adds to the sandbox's `.git/info/exclude` hides its new files from the way back.
 - **Calibration:** none
+
+### Update — 2026-12-30 (bug-11b-1 to 5 fixed; ready for its second review)
+
+- **1, cloud:** the way out names a cloud sandbox with `--cloud`. The fake `sbx` now refuses a call without it, for every test.
+- **2, ignored but tracked:** both scripts begin their index at the step's start, as the worktree's own does.
+- **3, the promise:** `docs/security.md` and `cache.rs` say that the code under review can write the checks' cache when the gates or the reviewer run it.
+- **4, own ignore rules:** the person's ignore file and `.git/info/exclude` hold in the sandbox too. They are written before each way, so a command cannot hide a file with rules of its own (note 6 of the review).
+- **5, closed files:** a way that fails is tried once more with the files opened to their owner.
+- **Notes taken up:** 1 and 2 (what the result says when changes did not all come back), 5 (the prompt on ignored files).
+- **Left as they are:** the size limit counts the compressed bundle, and an ignored file in the worktree is overwritten when a command makes a tracked one of its name; the executor's way out has both. Git passes over a new directory that it cannot open, on the host as well.
+- **Mutations** on the fixes, by the test that fails: the index kept from before, `a_tracked_file_that_git_ignores_is_kept`; no `chmod`, `what_nothing_can_read_or_remove_stops_no_command`; no rules, the command's own rules, a directory in their place, or no ignore file, `the_persons_own_ignore_rules_hold_there`; no `--cloud`, `a_takeover_works_in_a_cloud_sandbox`; a silent lost command, `a_command_that_did_not_end_says_that_its_changes_stay_there`. A `git add -u` that no test missed was not needed, and is gone.

@@ -1,7 +1,7 @@
 # Bug 2 on phase-11b: a tracked file that git ignores is lost without a word when one command removes it and a later one makes it again
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -29,6 +29,6 @@ Behaviours 3 and 4: what a command changes in a takeover comes back, or the resu
 
 ## Definition of done
 
-- [ ] A test in `work_box_tests.rs` has a tracked file that `.gitignore` covers. A takeover's command removes it, and the next makes it with other text. The worktree has the new text. (At review it has no such file.)
-- [ ] The same when the file was removed in the worktree, between two commands.
-- [ ] `a_file_that_is_the_same_is_not_written_again` still passes.
+- [x] A test in `work_box_tests.rs` has a tracked file that `.gitignore` covers. A takeover's command removes it, and the next makes it with other text. The worktree has the new text. (At review it has no such file.)
+- [x] The same when the file was removed in the worktree, between two commands.
+- [x] `a_file_that_is_the_same_is_not_written_again` still passes.

@@ -1,7 +1,7 @@
 # Bug 3 on phase-11b: the security model says that who writes the code cannot change what the gates build with, and that code can
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -26,6 +26,6 @@ The text takes a separate directory for a separate trust. What writes the cache 
 
 ## Definition of done
 
-- [ ] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, or the code makes it true. (At review: 1.)
-- [ ] The section says that code under review can write the checks' cache when the gates or the reviewer run it, and that later gates use it.
-- [ ] The comment of `src/daemon/factory/cache.rs` does not contradict itself.
+- [x] `grep -c 'cannot change what the gates build with' docs/security.md` prints 0, or the code makes it true. (At review: 1.)
+- [x] The section says that code under review can write the checks' cache when the gates or the reviewer run it, and that later gates use it.
+- [x] The comment of `src/daemon/factory/cache.rs` does not contradict itself.

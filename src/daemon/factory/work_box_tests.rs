@@ -38,6 +38,16 @@ async fn fixture(comes_back: bool) -> Fixture {
 }
 
 async fn fixture_over(fake: FakeSbx, runner: SbxRunner, comes_back: bool) -> Fixture {
+    fixture_of(fake, runner, comes_back, |_| {}).await
+}
+
+/// `prepare` changes the repository before its worktree is made.
+async fn fixture_of(
+    fake: FakeSbx,
+    runner: SbxRunner,
+    comes_back: bool,
+    prepare: impl Fn(&Path),
+) -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let at = |name: &str| dir.path().join(name);
     let repo = at("repo");
@@ -48,6 +58,7 @@ async fn fixture_over(fake: FakeSbx, runner: SbxRunner, comes_back: bool) -> Fix
     }
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "one"]);
+    prepare(&repo);
     let start = git(&repo, &["rev-parse", "HEAD"]);
     let tree = at("runs/tree");
     create_run_worktree(&repo, &tree, BRANCH, &start).expect("the worktree");
@@ -190,6 +201,11 @@ async fn what_another_steps_command_changes_is_dropped() {
     assert_eq!(fx.read("one").as_deref(), Some("one\n"));
     let (_, said) = fx.run("git status --porcelain; ls; cat one").await;
     assert_eq!(said, "?? new\njunk\nnew\none\ntwo\none\n");
+    // Git adds nothing beside a repository that has no commit.
+    fx.run("git init -q sub; echo x > sub/x; echo ONE > one")
+        .await;
+    let (_, said) = fx.run("ls; cat one").await;
+    assert_eq!(said, "junk\nnew\none\ntwo\none\n");
 }
 
 #[tokio::test]
@@ -253,7 +269,7 @@ async fn only_plain_files_come_out_and_nothing_goes_through_a_link() {
     let nested = "git init -q sub; echo x > sub/x; git -C sub add x; \
                   git -C sub -c user.name=t -c user.email=t@t commit -q -m x";
     let (_, said) = fx.run(nested).await;
-    assert!(said.contains("did not come back"), "{said}");
+    assert!(said.contains("did not all come back"), "{said}");
     assert!(!fx.tree.join("sub").exists());
     assert_eq!(fx.run("ls").await.1, "one\ntwo\nway\n");
 }
@@ -279,6 +295,107 @@ async fn a_bundle_that_is_a_link_is_refused() {
     assert!(said.contains("not a plain file"), "{said}");
     assert_eq!(fx.read("one").as_deref(), Some("one\n"));
     fx.assert_tidy();
+}
+
+#[tokio::test]
+async fn a_tracked_file_that_git_ignores_is_kept() {
+    let (_guard, _home) = crate::test_home();
+    let tracked = |repo: &Path| {
+        std::fs::write(repo.join("junk"), "old\n").expect("write");
+        git(repo, &["add", "-f", "junk"]);
+        git(repo, &["commit", "-q", "-m", "junk"]);
+    };
+    for by_hand in [false, true] {
+        let fake = FakeSbx::new();
+        let runner = fake.runner();
+        let fx = fixture_of(fake, runner, true, tracked).await;
+        if by_hand {
+            fx.run("true").await;
+            std::fs::remove_file(fx.tree.join("junk")).expect("remove");
+        } else {
+            fx.run("rm junk").await;
+        }
+        assert_eq!(fx.read("junk"), None);
+        assert_eq!(fx.run("ls").await.1, "one\ntwo\n");
+        fx.run("echo new > junk").await;
+        assert_eq!(fx.read("junk").as_deref(), Some("new\n"));
+        assert_eq!(fx.run("cat junk").await.1, "new\n");
+        assert_eq!(git(&fx.tree, &["status", "--porcelain"]), "M junk");
+    }
+}
+
+#[tokio::test]
+async fn the_persons_own_ignore_rules_hold_there() {
+    let (_guard, home) = crate::test_home();
+    let ignore = home.path().join("their ignores");
+    std::fs::write(&ignore, "mine\n!both\n").expect("write");
+    let config = format!("[core]\n\texcludesFile = \"{}\"\n", ignore.display());
+    std::fs::write(home.path().join(".gitconfig"), config).expect("write");
+    let excluded = |repo: &Path| {
+        std::fs::write(repo.join(".git/info/exclude"), "local\nboth").expect("write");
+    };
+    for comes_back in [false, true] {
+        let fake = FakeSbx::new();
+        let runner = fake.runner();
+        let fx = fixture_of(fake, runner, comes_back, excluded).await;
+        fx.run("touch mine local both").await;
+        assert_eq!(std::fs::read_dir(&fx.tree).expect("dir").count(), 4);
+        let (_, said) = fx.run("ls; git status --porcelain").await;
+        assert_eq!(said, "both\nlocal\nmine\none\ntwo\n");
+    }
+    // A command cannot hide a file from the way back with rules of its own.
+    let fx = fixture(true).await;
+    fx.run("echo new >> .git/info/exclude; touch new").await;
+    assert!(fx.tree.join("new").exists());
+    let theirs = "echo newer > ~/x; git config --global core.excludesFile ~/x; touch newer";
+    fx.run(theirs).await;
+    assert!(fx.tree.join("newer").exists());
+    let odd = "rm .git/info/exclude; mkdir .git/info/exclude; touch newest";
+    let (_, said) = fx.run(odd).await;
+    assert_eq!(said, "");
+    assert!(fx.tree.join("newest").exists());
+}
+
+#[tokio::test]
+async fn what_nothing_can_read_or_remove_stops_no_command() {
+    let (_guard, _home) = crate::test_home();
+    let closed = [
+        "chmod 000 one",
+        "mkdir d; echo x > d/x; chmod 555 d",
+        "mkdir d; echo x > d/x; chmod 000 d",
+        "echo x > d; chmod 000 d; echo ONE > one; chmod 555 .",
+    ];
+    for command in closed {
+        for comes_back in [false, true] {
+            let fx = fixture(comes_back).await;
+            let (code, said) = fx.run(command).await;
+            assert_eq!((code, said.as_str()), (Some(0), ""), "{command}");
+            fx.write("new", "new\n");
+            let (code, said) = fx.run("cat one new; test ! -e d").await;
+            let changed = comes_back && command.contains("ONE");
+            let one = if changed { "ONE" } else { "one" };
+            // Git passes over a new directory that it cannot open, here as well
+            // as on the host.
+            let kept = command.contains(" d") && !command.ends_with("000 d");
+            let gone = Some(i32::from(comes_back && kept));
+            assert_eq!((code, said), (gone, format!("{one}\nnew\n")), "{command}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_did_not_end_says_that_its_changes_stay_there() {
+    let (_guard, _home) = crate::test_home();
+    for comes_back in [false, true] {
+        let fx = fixture(comes_back).await;
+        // It takes the shell that would say how it ended along.
+        let kills = "echo ONE > one; kill -KILL -- $(ps -o ppid= -p $PPID)";
+        let ran = fx.place.run(kills, Duration::from_secs(5)).await;
+        let error = ran.expect_err("no end");
+        assert_eq!(error.contains("did not come back"), comes_back, "{error}");
+        assert_eq!(fx.read("one").as_deref(), Some("one\n"));
+        assert_eq!(fx.run("cat one").await.1, "one\n");
+    }
 }
 
 #[tokio::test]

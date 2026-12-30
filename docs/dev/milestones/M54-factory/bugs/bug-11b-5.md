@@ -1,7 +1,7 @@
 # Bug 5 on phase-11b: a file that a command made unreadable ends every later command of the step
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-30
 
 ## What's wrong
@@ -33,4 +33,4 @@ Behaviour 4: "the next command starts from the worktree again." The sandbox is t
 
 ## Definition of done
 
-- [ ] A test in `work_box_tests.rs` leaves a tracked file with mode 000 and, in another case, a new file in a directory with mode 555. The next command runs and sees the worktree's files, with `comes_back` on and off. (At review it does not run, but for the directory with `comes_back` on.)
+- [x] A test in `work_box_tests.rs` leaves a tracked file with mode 000 and, in another case, a new file in a directory with mode 555. The next command runs and sees the worktree's files, with `comes_back` on and off. (At review it does not run, but for the directory with `comes_back` on.)

@@ -10,7 +10,7 @@ use crate::config::{ConfigDuration, McpServerEntry, McpServerTransport, StdioSer
 use crate::daemon::factory::sandbox::{FactorySandbox, succeeded};
 use crate::factory::executor::last_usage;
 use crate::factory::step_git::WORK_BRANCH;
-use crate::shell::sbx::{command_exec_args, stage_cp_args};
+use crate::shell::sbx::{cloud_first, command_exec_args, stage_cp_args};
 
 #[cfg(test)]
 #[path = "executor_box_tests.rs"]
@@ -255,11 +255,12 @@ impl FactorySandbox {
         to: &Path,
         what: &str,
     ) -> Result<(), NotPacked> {
+        let mut copy = cloud_first(self.name());
         let from = format!("{}:{inside}", self.name());
-        let copy = ["cp", &from, &to.to_string_lossy()].map(String::from);
+        copy.extend(["cp".to_string(), from, to.to_string_lossy().into_owned()]);
         // One of an earlier try, which a copy could go into.
         let _ = std::fs::remove_file(to);
-        succeeded(&self.sbx(copy.to_vec()).await).map_err(NotPacked::Lost)?;
+        succeeded(&self.sbx(copy).await).map_err(NotPacked::Lost)?;
         let meta =
             std::fs::symlink_metadata(to).map_err(|e| NotPacked::Lost(format!("{what}: {e}")))?;
         if !meta.is_file() || meta.len() > FILE_BYTES {

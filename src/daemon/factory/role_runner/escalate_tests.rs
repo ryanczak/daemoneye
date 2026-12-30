@@ -650,6 +650,33 @@ async fn an_architects_commands_run_in_a_sandbox() {
 }
 
 #[tokio::test]
+async fn a_takeover_works_in_a_cloud_sandbox() {
+    let (_guard, _home) = crate::test_home();
+    let done = take_over(json!({"outcome": "done", "summary": "It is done."}));
+    let replies = vec![vec![command("cat half.rs; echo x > made.rs")], vec![done]];
+    let (mut fx, fake) = super::gates::sandboxed(failed_fixture(replies).await);
+    let mut config = (*fx.runner.config.current()).clone();
+    let sky = crate::config::SandboxProfile {
+        cloud: Some(Default::default()),
+        ..Default::default()
+    };
+    config.sandbox.profile.insert("sky".into(), sky);
+    config.factory.sandboxes.local = 0;
+    config.factory.sandboxes.cloud = 1;
+    config.factory.sandboxes.cloud_profile = Some("sky".into());
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    let report = fx.takes_over(TAKEOVER).await;
+    assert_eq!(report.result, OutcomeResult::TakenOver, "{report:?}");
+    assert_eq!(first_result(&fx), "exit 0\nfn\n");
+    assert_eq!(fx.last_commit().0, [DOC, "made.rs"]);
+    let calls = fake.calls.lock().expect("calls").clone();
+    let names = |argv: &&Vec<String>| argv.iter().any(|arg| arg.starts_with("de-cloud-factory-"));
+    let named: Vec<_> = calls.iter().filter(names).collect();
+    assert!(named.len() > 4, "{calls:?}");
+    assert!(named.iter().all(|argv| argv[0] == "--cloud"), "{named:?}");
+}
+
+#[tokio::test]
 async fn an_architect_without_a_sandbox_is_not_called() {
     let (_guard, _home) = crate::test_home();
     for (step, kind) in [

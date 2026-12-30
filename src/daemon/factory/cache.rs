@@ -5,7 +5,8 @@
 //!
 //! The code under review writes here, and a sandbox that could not be removed
 //! may still do so. So nothing on this host follows a link in it or runs
-//! anything from it, and who writes the code cannot reach the one of the checks.
+//! anything from it, and no command of the executor or the architect reaches the one of the
+//! checks. The code they wrote does, when the gates run it.
 
 use std::collections::HashSet;
 use std::fs::{OpenOptions, Permissions};
