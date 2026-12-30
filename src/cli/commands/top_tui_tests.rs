@@ -1349,6 +1349,18 @@ fn a_refusal_is_in_the_footer_at_any_width() {
 }
 
 #[test]
+fn a_reply_with_emoji_is_whole() {
+    let mut model = asking();
+    model.told = vec![told(
+        false,
+        &format!("{}END", "\u{26a0}\u{fe0f}".repeat(120)),
+    )];
+    let all = drawn_at(&mut model, 100, 40).join("");
+    assert_eq!(all.matches('\u{26a0}').count(), 120);
+    assert!(all.contains("END"));
+}
+
+#[test]
 fn a_reply_that_comes_while_a_box_is_open_is_not_lost() {
     for taken in [true, false] {
         let mut model = asking();

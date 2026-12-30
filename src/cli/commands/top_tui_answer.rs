@@ -150,7 +150,10 @@ fn draw_box(
     body: ratatui::layout::Rect,
 ) {
     let room = usize::from(body.width.saturating_sub(2)).max(1);
-    let mut rows: Vec<String> = crate::cli::viewer::wrap_words(text, room);
+    let mut rows: Vec<String> = crate::cli::viewer::wrap_words(text, room)
+        .iter()
+        .flat_map(|row| crate::cli::render::wrap_display(row, room))
+        .collect();
     rows.extend(last);
     let height = u16::try_from(rows.len()).unwrap_or(u16::MAX);
     let height = height.saturating_add(2).min(body.height);
@@ -176,13 +179,13 @@ fn draw_box(
 fn last_columns(text: &str, width: usize) -> &str {
     let mut used = 0;
     let mut from = text.len();
-    let graphemes = crate::cli::render::drawn_graphemes(text);
-    for (grapheme, cells) in graphemes.into_iter().rev() {
+    let pieces = crate::cli::render::drawn_pieces(text, width);
+    for (piece, cells) in pieces.into_iter().rev() {
         used += cells;
         if used > width {
             break;
         }
-        from -= grapheme.len();
+        from -= piece.len();
     }
     &text[from..]
 }

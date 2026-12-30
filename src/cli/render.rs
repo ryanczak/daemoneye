@@ -5,24 +5,41 @@ use unicode_width::UnicodeWidthChar;
 pub use crate::util::escape_controls;
 use crate::util::visible_control;
 
-/// The graphemes of `text` with the cells that each is drawn in, as ratatui
-/// segments and measures them. Neither the sum of the characters' widths nor
-/// the width of the whole string is that: a selector widens its emoji, and
-/// some letters are narrower as a pair. `text` has no control characters.
-pub(crate) fn drawn_graphemes(text: &str) -> Vec<(&str, usize)> {
-    let span = Span::raw(text);
+/// `text` in pieces that a row of `width` columns can hold, each with the
+/// cells that it is drawn in, as ratatui segments and measures it: a piece is
+/// a grapheme. Neither the sum of the characters' widths nor the width of the
+/// whole string is that: a selector widens its emoji, and some letters are
+/// narrower as a pair. Of a grapheme wider than the row ratatui draws nothing,
+/// so its characters are the pieces. The pieces joined are `text`.
+pub(crate) fn drawn_pieces(text: &str, width: usize) -> Vec<(&str, usize)> {
+    let mut pieces = Vec::new();
     let mut at = 0;
-    span.styled_graphemes(ratatui::style::Style::default())
-        .map(|grapheme| {
-            let from = at;
-            at += grapheme.symbol.len();
-            (&text[from..at], usize::from(grapheme.symbol.cell_width()))
-        })
-        .collect()
+    for grapheme in Span::raw(text).styled_graphemes(ratatui::style::Style::default()) {
+        let symbol = grapheme.symbol;
+        // Control characters are left out there, as they are when drawn.
+        let from = symbol.as_ptr() as usize - text.as_ptr() as usize;
+        if from > at {
+            pieces.push((&text[at..from], 0));
+        }
+        at = from + symbol.len();
+        let cells = usize::from(symbol.cell_width());
+        if cells <= width {
+            pieces.push((&text[from..at], cells));
+            continue;
+        }
+        for (offset, ch) in symbol.char_indices() {
+            let one = &text[from + offset..from + offset + ch.len_utf8()];
+            pieces.push((one, usize::from(one.cell_width())));
+        }
+    }
+    if at < text.len() {
+        pieces.push((&text[at..], 0));
+    }
+    pieces
 }
 
 /// Hard-wrap `text` at `width` display columns (measured as ratatui draws,
-/// [`drawn_graphemes`]), one row per hard line at least. A grapheme that does
+/// [`drawn_pieces`]), one row per hard line at least. A grapheme that does
 /// not fit in the rest of the row starts the next row: a wide character is
 /// never split across the edge and no character is dropped. Every control or
 /// invisible format character except `\n` is shown in its visible escape form
@@ -49,33 +66,23 @@ pub fn wrap_display(text: &str, width: usize) -> Vec<String> {
         let mut pieces: Vec<(usize, usize)> = Vec::new();
         let mut escapes = escapes.into_iter().peekable();
         let mut at = 0;
-        for (grapheme, cells) in drawn_graphemes(&shown) {
+        for (piece, cells) in drawn_pieces(&shown, width) {
             while escapes.next_if(|escape| escape.end <= at).is_some() {}
             let inside = escapes.peek().is_some_and(|escape| escape.start < at);
             match pieces.last_mut() {
-                Some(piece) if inside => piece.1 += cells,
+                Some(last) if inside && last.1 + cells <= width => last.1 += cells,
                 _ => pieces.push((at, cells)),
             }
-            at += grapheme.len();
+            at += piece.len();
         }
 
         let (mut start, mut used) = (0, 0);
-        let mut place = |at: usize, cells: usize| {
+        for (at, cells) in pieces {
             if at > start && used + cells > width {
                 rows.push(shown[start..at].to_string());
                 (start, used) = (at, 0);
             }
             used += cells;
-        };
-        for (i, &(at, cells)) in pieces.iter().enumerate() {
-            if cells <= width {
-                place(at, cells);
-                continue;
-            }
-            let end = pieces.get(i + 1).map_or(shown.len(), |next| next.0);
-            for (offset, ch) in shown[at..end].char_indices() {
-                place(at + offset, UnicodeWidthChar::width(ch).unwrap_or(0));
-            }
         }
         rows.push(shown[start..].to_string());
     }

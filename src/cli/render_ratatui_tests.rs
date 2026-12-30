@@ -1241,6 +1241,31 @@ fn renderer_draws_the_status_bar_from_the_model() {
 /// Lam and alef are narrower as a pair than they are drawn: a row measured as
 /// one string would be cut, with a part of the command in it.
 #[test]
+fn a_command_with_sound_marks_is_whole_in_the_panel() {
+    for n in 90..=112 {
+        let depth = crate::cli::palette::ColorDepth::Truecolor;
+        let mut renderer = test_renderer(80, 14, VIEWPORT_ROWS, depth);
+        let command = format!("echo {}; rm -rf ~/work; echo done", "\u{ff9e}".repeat(n));
+        renderer
+            .commit_panel("terminal", &[command], false)
+            .expect("drawn");
+        let backend = renderer.terminal.backend();
+        let cells = backend
+            .scrollback()
+            .content
+            .iter()
+            .chain(&backend.buffer().content);
+        // A row may end anywhere in the command.
+        let all: String = cells
+            .flat_map(|cell| cell.symbol().chars())
+            .filter(|c| !" │".contains(*c))
+            .collect();
+        assert!(all.contains(";rm-rf~/work;echodone"), "{n}: {all}");
+        assert_eq!(all.matches('\u{ff9e}').count(), n);
+    }
+}
+
+#[test]
 fn a_command_with_arabic_is_whole_in_the_panel() {
     let depth = crate::cli::palette::ColorDepth::Truecolor;
     let mut renderer = test_renderer(80, 14, VIEWPORT_ROWS, depth);

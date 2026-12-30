@@ -349,6 +349,8 @@ fn every_row_is_drawn_whole() {
         "e\u{301}\u{200d}\u{1b}x".repeat(20),
         // One grapheme each, wider than any row here.
         "\u{1112}".repeat(60),
+        "\u{ff9e}".repeat(120),
+        "\u{ff76}\u{ff9f}\u{ff9e}".repeat(50),
         "\u{915}\u{94d}".repeat(120),
     ];
     let letters = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
