@@ -296,14 +296,17 @@ fn a_file_that_came_after_the_plan_is_kept() {
     assert!(known.is_empty(), "{known:?}");
 }
 
-/// Puts `rule` in the person's own ignore file.
-fn ignore_everywhere(place: &Place, rule: &str) {
-    let file = place.real().join("ignored-everywhere");
-    std::fs::write(&file, rule).expect("write");
-    let path = file.to_str().expect("UTF-8");
+/// Gives the person an ignore file of their own. Tests that run beside this
+/// one can see its home, so the file is one that stays, with a rule that is no
+/// matter to them.
+fn ignore_everywhere(place: &Place) {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/factory/persons-ignore"
+    );
     git(
         &place.real(),
-        &["config", "--global", "core.excludesFile", path],
+        &["config", "--global", "core.excludesFile", file],
     );
 }
 
@@ -312,12 +315,15 @@ fn a_new_project_that_git_ignores_is_refused_before_writing() {
     let place = Place::new();
     let shop = place.real().join("shop");
     let before = plan_new(&place.root(), &shop, Choice::default()).expect("a plan");
-    ignore_everywhere(&place, "docs/\n");
+    ignore_everywhere(&place);
     let planned = plan_new(&place.root(), &shop, Choice::default()).map(|_| ());
     let late = carry_out(&place.root(), &before).map(|_| ());
     for refused in [planned, late] {
         let refused = refused.expect_err("ignored");
-        assert!(refused.contains("git ignores docs/dev/"), "{refused}");
+        assert!(
+            refused.contains("git ignores docs/dev/WORKFLOW.md"),
+            "{refused}"
+        );
     }
     assert!(!shop.exists() && !place.root().exists(), "nothing written");
 }
