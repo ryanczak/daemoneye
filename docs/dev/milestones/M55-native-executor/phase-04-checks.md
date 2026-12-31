@@ -18,7 +18,7 @@ The executor learns what is wrong while it works, and no check runs twice on the
 - A failed gate stops the ones after it, except `format`.
 - A short output is shown whole. A long one is shown without the lines of what went well, from its first failure and at its end. All of it is in `~/checks/<gate>.log`, and the result says so.
 - A test gate that passed shows how many tests ran, so a filter that no test has is seen.
-- When nothing changed since a gate ran, its result comes from then, and the text says so. A gate that was ended or did not run is not remembered.
+- When nothing changed since a gate passed, its result comes from then, and the text says so. A failure is kept only until the executor's next command, since its cause can be what git does not see, and it never refuses `submit_work` without a new run. A gate that was ended or did not run is not remembered.
 
 **2. After a reply that changed a file,** by an edit or a command, `fix` runs and then `check`, once for the whole reply. What they say comes with the reply's last result.
 - The files that the fix changed are named.
@@ -52,3 +52,7 @@ Checks at `submit_work` (phase 05). The architect's and the reviewer's steps sta
 - Written with the tests named above.
 - **A real model:** GLM-5.3-Flash did the small phase of `a_real_model_does_a_phase_in_a_sandbox` in 75 s and seven replies. It made its three files in one reply, was told once that they compile, and ran all gates with one call. Then it ran `cargo test` by hand to see how many tests there are. That is why a passed test gate now shows its counts.
 - The README does not have the three new keys yet, since rexyMCP ignores them. They go in with the switch, in phase 11.
+
+### Update — 2026-12-31 (review and fixes)
+
+- An independent review bounced it: [bug 1](bugs/bug-04-1.md). The architect fixed it.

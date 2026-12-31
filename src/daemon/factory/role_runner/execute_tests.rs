@@ -687,3 +687,71 @@ async fn a_stuck_executor_goes_to_the_architect() {
         assert!(words.contains(part), "{part}: {words}");
     }
 }
+
+/// From the doc to the step's end, and from there to the reviewer.
+#[tokio::test]
+async fn the_docs_criteria_reach_the_executor_and_the_reviewer() {
+    let (_guard, _home) = crate::test_home();
+    let easier = "# Phase 1\n\n## Acceptance criteria\n\n- [x] All. Check: gates\n";
+    let easier = command(&format!("printf '{easier}' > {DOC}; touch made.rs"));
+    let mut fx = native(vec![
+        finish(),
+        vec![command("touch there")],
+        vec![easier],
+        finish(),
+    ]);
+    let list = "- [ ] It is there. Check: run `test -f there`\n\
+                - [ ] It reads well. Check: reviewer\n- [ ] It is old.\n";
+    fx.commit(
+        DOC,
+        &format!("# Phase 1\n\n## Acceptance criteria\n\n{list}"),
+    );
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let refused = format!("{:?}", fx.script.sent.lock().expect("sent")[1].last());
+    for part in ["do not hold", "It is there.", "test -f there"] {
+        assert!(refused.contains(part), "{part} in {refused}");
+    }
+    let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
+    assert!(doc.contains(list), "they are not its to change: {doc}");
+    assert!(doc.contains("### Executor — "), "{doc}");
+
+    fx.records(1, report);
+    fx.state.outcomes.insert(
+        "p01-gates-1".into(),
+        OutcomeResult::Gates {
+            passed: true,
+            summary: "all".into(),
+        },
+    );
+    fx.state.finished_steps.push("p01-gates-1".into());
+    fx.says(vec![vec![verdict("approved")]]);
+    let step = a_step("p01-review-1", StepKind::Review);
+    fx.runner.run(&fx.state, &step, None).await;
+    let brief = fx.brief("p01-review-1");
+    let (_, left) = brief.split_once("that no check covered").expect("the list");
+    let (left, _) = left.split_once("## Diff").expect("its end");
+    for part in ["It reads well.", "It is old."] {
+        assert!(left.contains(part), "{part} in {left}");
+    }
+    assert!(!left.contains("It is there."), "{left}");
+}
+
+#[tokio::test]
+async fn a_setup_that_failed_is_told_at_the_start() {
+    let (_guard, _home) = crate::test_home();
+    let fx = native(vec![finish()]);
+    put(
+        &fx.repo,
+        ".daemoneye/factory.toml",
+        "preset = \"custom\"\n[gates]\nsetup = [\"test -f made.rs || { echo no net; exit 3; }\"]\n\
+         format = \"true\"\nbuild = \"true\"\nlint = \"true\"\ntest = \"true\"\n",
+    );
+    fx.says(vec![vec![write_doc("made.rs")], finish()]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let told = fx.script.sent.lock().expect("sent")[0][0].content.clone();
+    for part in ["setup failed before you began", "no net"] {
+        assert!(told.contains(part), "{part} in {told}");
+    }
+}

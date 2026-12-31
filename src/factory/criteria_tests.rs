@@ -30,6 +30,19 @@ fn each_criterion_names_its_check_at_its_end() {
         ("It is so. Check: run ` `", None),
         ("It is so. Check: somehow `x`", None),
         ("Test `a_b` passes.", None),
+        // What would be passed over is not taken for looked at.
+        ("Check: test `gone`. Check: run `true`", None),
+        ("a. Check: test `gone` - b. Check: test `there`", None),
+        ("Check: run `true` and `false`", None),
+        ("Check: test `it_works` in `src/lib.rs`", None),
+        ("Check: test `it_works` and run `true`", None),
+        ("Check: gates and `true`", None),
+        (
+            "Check: run `grep -q 'Check: gates' docs/x`",
+            run("grep -q 'Check: gates' docs/x"),
+        ),
+        ("Check: test `it_works()`", tests(&["it_works"])),
+        ("Check: tests `a`, `b`, and `c`.", tests(&["a", "b", "c"])),
     ] {
         assert_eq!(proof_of(item), proof, "{item}");
     }
@@ -82,6 +95,7 @@ fn a_draft_without_its_checks_goes_back() {
     write("## Acceptance criteria\n\n- [ ] Good. Check: reviewer\n- [ ] It works.\n");
     let said = problem().expect("one names none");
     assert!(said.contains("- It works.\n"), "{said}");
+    assert!(said.contains("one check, at its end"), "{said}");
     assert!(!said.contains("- Good."), "{said}");
     assert!(said.contains("Check: test `<name>`"), "{said}");
     write("## Acceptance criteria\n\n- [ ] Good. Check: reviewer\n");
@@ -111,5 +125,41 @@ fn a_test_is_found_by_its_name_alone() {
     }
     for name in ["works", "it_works_too", "it_said", "Test", "nope"] {
         assert_eq!(named_in(log, name), Named::Missing, "{name}");
+    }
+}
+
+#[test]
+fn the_code_has_a_test_without_what_a_tool_puts_before_it() {
+    for (name, in_code) in [
+        ("it_works", "it_works"),
+        ("a::tests::it_works", "it_works"),
+        ("tests/test_a.py::TestA::test_b", "test_b"),
+        ("test_c[1-2]", "test_c"),
+        ("TestX/empty_text", "TestX"),
+        ("reads a/b", "reads a/b"),
+    ] {
+        assert_eq!(name_in_code(name), in_code, "{name}");
+    }
+}
+
+/// Only then is a test that the log does not name one that did not run.
+#[test]
+fn some_tools_name_all_tests_that_passed() {
+    let names = Regex::new(NAMES_A_TEST).expect("a pattern");
+    let is = |log: &str| log.lines().any(|line| names.is_match(line));
+    for log in [
+        "test a::b ... ok",
+        "--- PASS: TestX (0.00s)",
+        "a.py::test_b PASSED [ 50%]",
+    ] {
+        assert!(is(log), "{log}");
+    }
+    for log in [
+        "ok  \tx\t0.1s",
+        "SKIPPED [1] test_a.py:9: no disk\n1 passed, 1 skipped in 0.1s",
+        " \u{2713} src/a.test.ts (3 tests) 5ms",
+        "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed",
+    ] {
+        assert!(!is(log), "{log}");
     }
 }

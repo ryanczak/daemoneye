@@ -6,19 +6,20 @@
 //! each acceptance criterion that names a check holds.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ai::{CallKind, PendingCall};
 use crate::config::RepoConfig;
-use crate::factory::criteria::{Criterion, NAMES_A_TEST, Named, Proof, named_in};
+use crate::factory::criteria::{Criterion, NAMES_A_TEST, Named, Proof, name_in_code, named_in};
 use crate::factory::execute::WorkResult;
 use crate::factory::role_loop::{RoleTools, StepEnd};
+
+mod output;
+use output::{counts, excerpt, failures};
 
 #[cfg(test)]
 #[path = "checks_tests.rs"]
@@ -30,18 +31,8 @@ pub const RUN_CHECKS: &str = "run_checks";
 /// The most seconds that a check may take: what a gate has.
 const LIMIT_SECS: u64 = 30 * 60;
 
-/// An output of at most so many lines and bytes is shown whole. Of a longer
-/// one, so many lines from its first error and from its end.
-const WHOLE_LINES: usize = 120;
-const WHOLE_BYTES: usize = 8_000;
-const FIRST_LINES: usize = 60;
-const LAST_LINES: usize = 40;
 /// So much of its log is read of a check that was ended.
 const ENDED_BYTES: usize = 40_000;
-/// The most lines of a passed test gate.
-const COUNT_LINES: usize = 20;
-/// The most characters of a line.
-const LINE_CHARS: usize = 400;
 
 /// How a command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +73,7 @@ pub fn run_checks_schema() -> (&'static str, Value) {
     (
         "Run the repository's gates on the files as they are now, and get what failed. The driver \
          runs the same gates when the step ends. Without arguments it runs all of them. When \
-         nothing changed since a gate ran, you get its result from then.",
+         nothing changed since a gate passed, it does not run again.",
         json!({
             "type": "object",
             "additionalProperties": false,
@@ -205,6 +196,8 @@ struct Said {
 
 /// What a check said, and on which files.
 struct Known {
+    /// The check that ran. Another one can have the same command.
+    check: Check,
     files: String,
     said: Said,
 }
@@ -352,7 +345,10 @@ impl<'a> WithChecks<'a> {
         if let Some(known) = state.known.get(&check.command)
             && before.as_ref() == Some(&known.files)
         {
-            let said = known.said.clone();
+            let mut said = known.said.clone();
+            if let Some(rest) = said.text.strip_prefix(&known.check.name) {
+                said.text = format!("{}{rest}", check.name);
+            }
             self.note_good(state, check, &said, before).await;
             return (said, true);
         }
@@ -367,8 +363,10 @@ impl<'a> WithChecks<'a> {
         match after {
             Some(files) if said.whole => {
                 let said = said.clone();
-                let known = Known { files, said };
-                state.known.insert(check.command.clone(), known);
+                let command = check.command.clone();
+                let check = check.clone();
+                let known = Known { check, files, said };
+                state.known.insert(command, known);
             }
             _ => {
                 state.known.remove(&check.command);
@@ -472,9 +470,16 @@ impl<'a> WithChecks<'a> {
         (all_passed, text)
     }
 
+    /// Forgets the checks that failed. The cause can be what git does not see: a
+    /// tool that was not installed, a file that git ignores, or chance.
+    fn forget_failures(state: &mut State) {
+        state.known.retain(|_, known| known.said.passed);
+    }
+
     /// What of the phase does not hold: a gate, or a criterion that names its
     /// check.
     async fn what_is_open(&self, state: &mut State) -> Option<String> {
+        Self::forget_failures(state);
         let gates: Vec<Check> = self
             .config
             .gates()
@@ -503,7 +508,7 @@ impl<'a> WithChecks<'a> {
             }
         }
         let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
-        for ((name, text), problem) in tests.iter().zip(self.look_for(&names).await) {
+        for ((name, text), problem) in tests.iter().zip(self.look_for(state, &names).await) {
             if let Some(problem) = problem {
                 open.push_str(&format!("- {text}\n  `{name}`: {problem}\n"));
             }
@@ -512,19 +517,26 @@ impl<'a> WithChecks<'a> {
     }
 
     /// What is wrong with each of the named tests, after the test gate passed.
-    async fn look_for(&self, names: &[&str]) -> Vec<Option<String>> {
+    async fn look_for(&self, state: &State, names: &[&str]) -> Vec<Option<String>> {
         if names.is_empty() {
             return Vec::new();
         }
         let words: String = names.iter().map(|n| format!(" -e {}", quoted(n))).collect();
+        // Another check with the gate's command can have run in its place.
+        let ran = state.known.get(&self.config.test);
+        let log = format!("{}.log", ran.map_or("test", |known| &known.check.log));
         // The count of the lines that name a test comes first: a tool that
         // names none says nothing of these.
         let look = format!(
-            "grep -cE {} ~/checks/test.log; grep -wF{words} ~/checks/test.log; true",
+            "cd ~/checks && {{ grep -acE {} {log}; grep -awF{words} {log}; true; }}",
             quoted(NAMES_A_TEST)
         );
         let log = match self.shell.command(&look, 60).await {
-            Ok(ran) => ran.output,
+            Ok(ran) if ran.code == Some(0) => ran.output,
+            Ok(ran) => {
+                let why = format!("the test gate's log cannot be read: {}", ran.output.trim());
+                return names.iter().map(|_| Some(why.clone())).collect();
+            }
             Err(e) => return names.iter().map(|_| Some(e.clone())).collect(),
         };
         let (count, log) = log.split_once('\n').unwrap_or((&log, ""));
@@ -543,12 +555,13 @@ impl<'a> WithChecks<'a> {
         problems
     }
 
-    /// Whether a file beside the docs has the name of the test.
+    /// Whether a file beside the docs has the name of the test, without the path
+    /// that a tool puts before it.
     async fn is_in_code(&self, name: &str) -> Result<(), String> {
         let docs = quoted(&format!(":(top,exclude){}", self.config.docs_root));
         let look = format!(
             "git --no-pager grep -qwF --untracked -e {} -- ':(top)' {docs}",
-            quoted(name)
+            quoted(name_in_code(name))
         );
         match self.shell.command(&look, 60).await?.code {
             Some(0) => Ok(()),
@@ -651,8 +664,13 @@ impl RoleTools for WithChecks<'_> {
             return self.run_checks(arguments).await;
         }
         let said = self.inner.run(call).await;
-        if matches!(call.wire_name(), "edit_file" | "run_terminal_command") {
-            self.state.lock().await.touched = true;
+        let is_command = call.wire_name() == "run_terminal_command";
+        if is_command || call.wire_name() == "edit_file" {
+            let mut state = self.state.lock().await;
+            state.touched = true;
+            if is_command {
+                Self::forget_failures(&mut state);
+            }
         }
         said
     }
@@ -703,97 +721,5 @@ fn some_of(names: &[String]) -> String {
         0 => "some files".to_string(),
         n if n > 3 => format!("{} and {} more", shown.join(", "), n - 3),
         _ => shown.join(", "),
-    }
-}
-
-/// A line that tells of a failure, in the words of the usual tools.
-static FAILURE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i:\b(errors?|fail|failed|failures?|panicked|fatal|undefined|traceback)\b)|\b[A-Z]\w*(Error|Exception)\b",
-    )
-    .ok()
-});
-
-/// A line that tells of something that went well: a test that passed, a
-/// package that was built. A long output is mostly these.
-static WELL: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"(\.\.\. (ok|ignored)|\bPASSED( +\[ *\d+%\])?)$|^\s*(--- PASS|=== RUN|ok  \t|Compiling |Checking |Downloaded |Downloading |Fresh )|\b(0 failed|0 errors|0 failures|no errors)\b",
-    )
-    .ok()
-});
-
-fn is_like(line: &str, pattern: &LazyLock<Option<Regex>>) -> bool {
-    pattern.as_ref().is_some_and(|p| p.is_match(line))
-}
-
-fn failures(output: &str) -> usize {
-    let tells = |line: &&str| is_like(line, &FAILURE) && !is_like(line, &WELL);
-    output.lines().filter(tells).count()
-}
-
-/// A line that says how many tests ran.
-static COUNT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\b\d+ (passed|passing|tests?)\b").ok());
-
-/// The last lines in which passed tests are counted, or else the end of what
-/// they said. A filter that no test has is seen in it.
-fn counts(output: &str) -> String {
-    let lines = || output.lines().rev().filter(|line| !line.trim().is_empty());
-    let mut told: Vec<&str> = lines().filter(|line| is_like(line, &COUNT)).collect();
-    told.truncate(COUNT_LINES);
-    if told.is_empty() {
-        told = lines().take(3).collect();
-    }
-    told.iter()
-        .rev()
-        .map(|line| format!("  {}\n", line.chars().take(LINE_CHARS).collect::<String>()))
-        .collect()
-}
-
-struct Excerpt {
-    text: String,
-    is_cut: bool,
-}
-
-/// What is shown of a failed check: all of a short output. Of a long one what
-/// went well is left out, and when it is still long, what follows its first
-/// failure and its end are shown.
-fn excerpt(output: &str) -> Excerpt {
-    let lines: Vec<&str> = output.lines().collect();
-    if lines.len() <= WHOLE_LINES && output.len() <= WHOLE_BYTES {
-        return Excerpt {
-            text: output.to_string(),
-            is_cut: false,
-        };
-    }
-    let telling: Vec<String> = lines
-        .iter()
-        .filter(|line| !is_like(line, &WELL))
-        .map(|line| match line.char_indices().nth(LINE_CHARS) {
-            Some((end, _)) => format!("{}…", &line[..end]),
-            None => line.to_string(),
-        })
-        .collect();
-    let last = telling.len().saturating_sub(LAST_LINES);
-    let first = telling.iter().position(|line| is_like(line, &FAILURE));
-    let first = first.unwrap_or(last).min(last);
-    let until = (first + FIRST_LINES).min(last);
-    let mut parts = Vec::new();
-    if telling.len() < lines.len() {
-        let well = lines.len() - telling.len();
-        parts.push(format!("[{well} lines of what went well are left out]"));
-    }
-    if first > 0 {
-        parts.push(format!("[… {first} lines …]"));
-    }
-    parts.extend_from_slice(&telling[first..until]);
-    if until < last {
-        parts.push(format!("[… {} lines …]", last - until));
-    }
-    parts.extend_from_slice(&telling[last..]);
-    Excerpt {
-        text: parts.join("\n"),
-        is_cut: true,
     }
 }

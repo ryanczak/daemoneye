@@ -77,26 +77,41 @@ pub fn criteria_of(doc: &str) -> Vec<Criterion> {
         .collect()
 }
 
-/// What stands after the last `Check:` of a criterion.
+/// The check that a criterion names after its one `Check:`. What does not say it
+/// in exactly one of the forms names none: a part that was passed over would
+/// count as looked at.
 fn proof_of(text: &str) -> Option<Proof> {
-    let (_, check) = text.rsplit_once("Check:")?;
-    let check = check.trim();
-    let kind: String = check.chars().take_while(|c| c.is_alphabetic()).collect();
-    match kind.to_lowercase().as_str() {
-        "test" | "tests" => {
-            let names = code_in(check);
-            (!names.is_empty()).then_some(Proof::Tests(names))
+    let (words, mut codes) = apart(text);
+    let mut parts = words.split("Check:");
+    let (Some(before), Some(check), None) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    codes.drain(..before.matches(CODE).count());
+    let words = check.replace(CODE, " ").to_lowercase();
+    let words: Vec<&str> = words
+        .split(|c: char| !(c.is_alphanumeric() || c == '`'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    match (words.as_slice(), codes.len()) {
+        (["test" | "tests", rest @ ..], 1..) if rest.iter().all(|word| *word == "and") => {
+            let names = codes
+                .iter()
+                .map(|name| name.trim_end_matches("()").to_string());
+            Some(Proof::Tests(names.collect()))
         }
-        "run" | "command" => code_in(check).into_iter().next().map(Proof::Command),
-        "gate" | "gates" => Some(Proof::Gates),
-        "reviewer" => Some(Proof::Reviewer),
+        (["run" | "command"], 1) => codes.pop().map(Proof::Command),
+        (["gate" | "gates"], 0) => Some(Proof::Gates),
+        (["reviewer", ..], _) => Some(Proof::Reviewer),
         _ => None,
     }
 }
 
-/// The pieces of code in a line, each between two runs of as many backticks.
-fn code_in(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
+/// Stands for a piece of code among the words.
+const CODE: char = '\u{1}';
+
+/// The words of a line, with [`CODE`] for each piece of code, and those pieces.
+fn apart(text: &str) -> (String, Vec<String>) {
+    let (mut words, mut codes) = (String::new(), Vec::new());
     let mut rest = text;
     while let Some(at) = rest.find('`') {
         let from = &rest[at..];
@@ -105,13 +120,16 @@ fn code_in(text: &str) -> Vec<String> {
         let Some(end) = closing(inside, ticks) else {
             break;
         };
+        words.push_str(&rest[..at]);
         let code = inside[..end].trim();
         if !code.is_empty() {
-            found.push(code.to_string());
+            words.push(CODE);
+            codes.push(code.to_string());
         }
         rest = &inside[end + ticks..];
     }
-    found
+    words.push_str(rest);
+    (words, codes)
 }
 
 /// Where the first run of exactly `ticks` backticks begins.
@@ -149,8 +167,9 @@ pub fn problem_with_draft(checkout: &Path, path: &str) -> Option<String> {
         .collect();
     (!open.is_empty()).then(|| {
         format!(
-            "these acceptance criteria of `{path}` name no check:\n{}\nEach ends in one of these \
-             ways:\n{HOW_TO_WRITE}",
+            "these acceptance criteria of `{path}` do not say how they are checked:\n{}\nEach has \
+             one check, at its end, and nothing else after `Check:` than in one of these ways. \
+             Make several items of one that needs several checks:\n{HOW_TO_WRITE}",
             open.concat()
         )
     })
@@ -171,8 +190,21 @@ static PASSED: LazyLock<Option<Regex>> =
 static SKIPPED: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\.\.\. ignored\b|\bSKIPPED\b|--- SKIP\b").ok());
 
-/// The same for `grep -E`: a line that names one test.
-pub(crate) const NAMES_A_TEST: &str = r"^test .+ \.\.\. |--- (PASS|SKIP)|PASSED|SKIPPED|^ *[✓√] ";
+/// The same for `grep -E`, of the tools that name each test which passed when
+/// they name one: `cargo test`, `go test -v`, `pytest -v`. Vitest names files
+/// in the same way as tests, and a quiet pytest only those it passed over.
+pub(crate) const NAMES_A_TEST: &str = r"^test .+ \.\.\. |--- PASS|PASSED";
+
+/// How the code has the test `name`: without its module, file and class, and
+/// without the case after `TestX/`.
+pub(crate) fn name_in_code(name: &str) -> &str {
+    let name = name.rsplit("::").next().unwrap_or(name);
+    let name = name.split('[').next().unwrap_or(name);
+    match name.split_once('/') {
+        Some((test, _)) if test.starts_with("Test") && !test.contains(' ') => test,
+        _ => name,
+    }
+}
 
 /// What the lines of the test gate's log say of the test `name`.
 pub fn named_in(log: &str, name: &str) -> Named {

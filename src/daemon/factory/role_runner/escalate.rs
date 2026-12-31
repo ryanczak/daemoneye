@@ -11,6 +11,7 @@ use super::{not_put_back, open_dir, put_back, with_what_was_said};
 use crate::ai::filter::{mask_json_value, mask_sensitive};
 use crate::config::{Config, ModelEntry, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
+use crate::factory::criteria::criteria_of;
 use crate::factory::diffcheck;
 use crate::factory::escalation::{
     EscalationResult, PhaseInHand, TakeoverResult, escalation_brief, escalation_log_entry,
@@ -260,6 +261,28 @@ impl PhaseWork {
         })
     }
 
+    /// The next try and the reviewer go by the doc's criteria, which are not the
+    /// executor's to change.
+    fn keep_criteria(&self, tree: &StepTree<'_>, place: &Place, start: &str) -> Result<(), String> {
+        let asked = criteria_of(&tree.text_at(start, &self.doc)?);
+        let now = read_checkout_file(&place.worktree, &self.doc);
+        if now.is_ok_and(|now| criteria_of(&now) == asked) {
+            return Ok(());
+        }
+        log::warn!(
+            "step {}: the executor changed the acceptance criteria, so {} is as before",
+            place.step,
+            self.doc.display()
+        );
+        // It is written as a new file.
+        let there = place.worktree.join(&self.doc);
+        if there.symlink_metadata().is_ok() {
+            std::fs::remove_file(&there)
+                .map_err(|e| format!("cannot replace {}: {e}", self.doc.display()))?;
+        }
+        tree.bring_back(start, &self.doc)
+    }
+
     fn commit(
         &self,
         place: &Place,
@@ -273,6 +296,9 @@ impl PhaseWork {
         // that was moved.
         if place.worktree.join(&self.doc).symlink_metadata().is_err() {
             tree.bring_back(start, &self.doc)?;
+        }
+        if self.kind == StepKind::Dispatch {
+            self.keep_criteria(&tree, place, start)?;
         }
         if let Some(entry) = &leaves.entry {
             append_checkout_file(&place.worktree, &self.doc, &mask_sensitive(entry))

@@ -504,7 +504,7 @@ async fn a_draft_that_cannot_be_checked_goes_back_to_the_architect() {
     let report = fx.draft("p01-draft-1").await;
     assert_eq!(report.result, the_draft());
     let sent = fx.script.sent.lock().expect("sent").clone();
-    for (reply, part) in [(1, DOC), (2, "name no check:\n- It works.")] {
+    for (reply, part) in [(1, DOC), (2, "how they are checked:\n- It works.")] {
         let results = sent[reply].last().and_then(|m| m.tool_results.clone());
         let results = results.expect("results");
         let said = &results.last().expect("the refusal").content;
@@ -1230,7 +1230,7 @@ const GOES_ON: &str = "The messages above are from your own earlier steps of thi
 
 /// A fixture whose architect has made one draft, with the replies of a second.
 async fn after_a_draft() -> Fixture {
-    let more = format!("echo more >> {DOC}");
+    let more = format!("printf '\\nmore\\n' >> {DOC}");
     let mut fx = fixture(vec![
         vec![write_doc(DOC)],
         vec![submit_doc()],
@@ -1295,7 +1295,7 @@ fn first_outcome(messages: &[Message]) -> String {
 #[tokio::test]
 async fn a_rejected_change_is_not_called_committed() {
     let (_guard, _home) = crate::test_home();
-    let more = format!("echo more >> {DOC}");
+    let more = format!("printf '\\nmore\\n' >> {DOC}");
     for approved in [false, true] {
         let mut fx = fixture(vec![
             vec![write_doc(DOC), command("mkdir src && echo x > src/x.rs")],

@@ -613,7 +613,8 @@ pub fn reviewer_brief(brief: &ReviewerBrief) -> String {
         out.push_str(
             "## Acceptance criteria that no check covered\n\n\
              Look at each of these yourself. The driver saw the others hold when the executor \
-             ended its step.\n\n",
+             ended its step. Of a test that the test tool does not name in its output, it saw \
+             only that the code has it.\n\n",
         );
         let list: Vec<String> = brief.unchecked.iter().map(|c| format!("- {c}\n")).collect();
         out.push_str(&quote_block(&list.concat()));

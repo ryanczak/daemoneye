@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+use super::output::{COUNT_LINES, FAILURE, LINE_CHARS, WELL, is_like};
 use super::*;
 use crate::ai::FileCall;
 use crate::config::resolve_factory_repo;
@@ -512,7 +513,7 @@ async fn each_criterion_with_a_check_has_to_hold() {
                 - Three. Check: run `ls docs/x`\n- Four. Check: run `true`\n\
                 - Five. Check: reviewer\n- Six\n";
     let log = "3\ntest a::there ... ok\ntest a::slow ... ignored\n";
-    world.does("grep -cE", "", Some(0), log);
+    world.does("grep -acE", "", Some(0), log);
     world.does("ls docs/x", "", Some(2), "no such file");
     let checks = WithChecks::new(&repo, &world, &world, &world).that_need(criteria(list));
     let said = checks.refuse_end(&done()).await.expect("three do not hold");
@@ -666,4 +667,67 @@ async fn the_files_go_back_to_where_the_check_last_passed() {
     // A model that fills in every field.
     let all = run_checks(json!({"go_back": false, "filter": "", "checks": []}));
     assert!(checks.run(&all).await.contains("test (`"));
+}
+
+fn by_command() -> PendingCall {
+    call(CallKind::Foreground {
+        cmd: "npm install".into(),
+        shell: None,
+        host: None,
+        timeout_secs: None,
+        interactive: false,
+    })
+}
+
+/// The cause can be one that git does not see.
+#[tokio::test]
+async fn a_failure_is_not_held_against_the_files() {
+    let (world, repo) = (World::at("a"), repo(""));
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    checks.begin().await;
+    let lint = run_checks(json!({"checks": ["lint"]}));
+    world.does("cargo clippy", "", Some(127), "not found");
+    assert!(checks.run(&lint).await.contains("exit 127"));
+    assert!(checks.run(&lint).await.contains("Nothing changed since"));
+    assert_eq!(world.ran(), ["lint"], "it says the same for now");
+    checks.run(&by_command()).await;
+    assert!(checks.run(&lint).await.contains("passed"));
+
+    // One that failed by chance does not keep the work from its end.
+    world.does("cargo test", "", Some(1), "it hung");
+    let test = run_checks(json!({"checks": ["test"]}));
+    assert!(checks.run(&test).await.contains("it hung"));
+    world.ran();
+    assert_eq!(checks.refuse_end(&done()).await, None);
+    assert_eq!(world.ran(), ["format", "build", "test"], "a pass counts");
+}
+
+#[tokio::test]
+async fn a_change_by_a_command_is_checked_too() {
+    let (world, repo) = (World::at("a"), repo(""));
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    checks.begin().await;
+    world.edits.lock().unwrap().push_back("b");
+    checks.run(&by_command()).await;
+    let said = checks.after_reply().await.expect("the check ran");
+    assert!(said.contains("cargo check"), "{said}");
+}
+
+/// Two gates can be one command. Each has its name, and the log is found.
+#[tokio::test]
+async fn gates_with_the_same_command_run_once() {
+    let mut own = repo("");
+    own.build = own.test.clone();
+    let world = World::at("a");
+    let list = "- One. Check: test `there`\n";
+    let checks = WithChecks::new(&own, &world, &world, &world).that_need(criteria(list));
+    let said = checks.run(&run_checks(Value::Null)).await;
+    for name in ["format (`", "build (`", "lint (`", "test (`"] {
+        assert_eq!(said.matches(name).count(), 1, "{name} in {said}");
+    }
+    world.does("build.log", "", Some(0), "1\ntest there ... ok\n");
+    assert_eq!(checks.refuse_end(&done()).await, None);
+    world.does("build.log", "", Some(1), "no such file");
+    let said = checks.refuse_end(&done()).await.expect("no log");
+    assert!(said.contains("cannot be read: no such file"), "{said}");
 }

@@ -20,17 +20,19 @@ The executor cannot say that a phase is done when it is not. Of the reviews that
 - `Check: gates`
 - `Check: reviewer` — only a reader can judge it.
 
+An item has one check. What is not in exactly one of these forms counts as no check, so nothing is passed over without a word.
+
 **2. The architect's draft** goes back to it when the doc has no criteria, or one that names no check. The prompt, the workflow doc of a new project and the refusal show the form.
 
 **3. `submit_work` with `done`** is accepted only when all of this holds, in the checkout where the step's commands run:
 - every task of the list is done;
 - the format fix ran, and all gates pass on the files as they are;
 - each command of a criterion ends with 0;
-- each named test ran in the test gate and was not passed over. A test tool that prints no names cannot show that, and then the name has to be in the code outside the docs.
+- each named test ran in the test gate and was not passed over. A test tool that does not name the tests that passed cannot show that. Then the name, without its path, has to be in the code outside the docs, and the reviewer is told that this is all that was seen.
 
 What does not hold comes back as the call's error, all of it at once, and the step goes on. This is no invalid result, so it does not count toward the two that end a step. The turns and the cost cap limit it. `blocked` is never checked.
 
-The criteria are those of the doc as it was when the step began: the executor cannot make them easier.
+The criteria are those of the doc as it was when the step began. If the executor changed them in the doc, the doc is committed as it was, with the executor's entry: it cannot make them easier for the next try or for the reviewer.
 
 **4. The reviewer** gets the list of the criteria that no check covered. It gets none after a takeover or from rexyMCP, since nothing is checked there.
 
@@ -55,3 +57,7 @@ Rules for an executor that is stuck (phase 06). Checks at the end of a takeover.
 
 - Written with the tests named above.
 - **A real model:** GLM-5.3-Flash did `a_real_model_does_a_phase_in_a_sandbox` in 79 s. Its doc has a named test, a command and one item for the reviewer. It marked its tasks, ran all gates once and its `done` was accepted the first time, with no gate run again.
+
+### Update — 2026-12-31 (review and fixes)
+
+- An independent review bounced it: [bug 1](bugs/bug-05-1.md), [bug 2](bugs/bug-05-2.md), [bug 3](bugs/bug-05-3.md). Not changed: a doc that the architect rewrites in an escalation is not looked at for its form. The architect fixed it.
