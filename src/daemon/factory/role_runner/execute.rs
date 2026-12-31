@@ -20,7 +20,7 @@ use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::factory::work_box::Worktree;
 use crate::factory::checkout_file::{check_plain_file, read_checkout_file};
 use crate::factory::checks::{Files, WithChecks};
-use crate::factory::conversation::{Conversation, SoFar};
+use crate::factory::conversation::{Conversation, SoFar, so_far};
 use crate::factory::criteria::{Criterion, criteria_of};
 use crate::factory::escalation::PhaseInHand;
 use crate::factory::execute::{Standards, execute_brief};
@@ -48,17 +48,23 @@ pub(super) struct Work {
 }
 
 /// What the step had said, and where its conversation goes. The step of another
-/// role begins again after a restart, so its conversation is only for a person
-/// to follow.
+/// role begins again after a restart: of what it did before, only the counts
+/// are left.
 pub(super) fn said(work: Option<&mut Work>, place: &Place) -> (Option<SoFar>, Conversation) {
     if let Some(work) = work {
         return (work.so_far.take(), std::mem::take(&mut work.log));
     }
+    let mut before = None;
     let log = open_dir(place).and_then(|dir| {
+        before = so_far(dir.path()).ok().flatten();
         Conversation::begin(dir.path()).map_err(|e| format!("cannot keep the conversation: {e}"))
     });
     let log = log.inspect_err(|e| log::warn!("nobody can follow step {}: {e}", place.step));
-    (None, log.unwrap_or_default())
+    let before = before.map(|so_far| SoFar {
+        messages: Vec::new(),
+        ..so_far
+    });
+    (before, log.unwrap_or_default())
 }
 
 /// What a step that was cut off is told when it goes on.

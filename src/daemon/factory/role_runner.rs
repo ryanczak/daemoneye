@@ -340,7 +340,6 @@ impl RoleRunner {
                 keep_tasks(&place, &tasks);
             }
             keep_result(&place, &outcome, cost_usd, kept);
-            forget_conversation(&place);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
             }
@@ -761,14 +760,6 @@ fn keep_tasks(place: &Place, tasks: &TaskList) {
     let kept = open_dir(place).and_then(|dir| dir.write_tasks(tasks).map_err(|e| e.to_string()));
     if let Err(e) = kept {
         log::warn!("the task list of step {} is not kept: {e}", place.step);
-    }
-}
-
-/// The transcript has it by now, and the step's result is kept.
-fn forget_conversation(place: &Place) {
-    match open_dir(place) {
-        Ok(dir) => crate::factory::conversation::forget(dir.path()),
-        Err(e) => log::warn!("{e}"),
     }
 }
 

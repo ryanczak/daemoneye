@@ -24,7 +24,7 @@ A person sees what the executor does while it works, and can read what it said.
 - Long texts are cut in their middle, since a command says at its end what failed. `--full` shows all, and the calls' arguments.
 - Secrets are masked and control characters shown as text.
 
-**4. Every role's step** keeps its conversation as it grows. For the executor it is also what a restart goes on from; the others begin again as before.
+**4. Every role's step** keeps its conversation as it grows. For the executor it is also what a restart goes on from; the others begin again as before, with what they used until then. It stays when the step ended.
 
 ## Out of scope
 
@@ -43,3 +43,8 @@ The conversation in `top`. A step of rexyMCP, which keeps none here.
 
 - Written with the tests named above.
 - `top` reads no more than the last mebibyte of a conversation, since it asks again and again.
+
+### Update — 2026-12-31 (architect, after the review)
+
+- `bugs/bug-09-1.md` is fixed.
+- A reply without a call is kept in the conversation now, for the model too.

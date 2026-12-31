@@ -164,12 +164,12 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 02 | [the role](phase-02-role.md): `Task::Execute`, the agent, the prompt, the brief, the task list, `submit_work` | done |
 | 03 | [the step](phase-03-step.md): the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | done |
 | 04 | [checks while it works](phase-04-checks.md): `run_checks`, the format fix and the check after an edit | done |
-| 05 | [done means that it holds](phase-05-done.md): the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | in-progress |
-| 06 | [when it is stuck](phase-06-stuck.md): the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | in-progress |
-| 07 | [long runs](phase-07-long-runs.md): a state to go back to, going on after a restart, waiting out the network, stop | in-progress |
+| 05 | [done means that it holds](phase-05-done.md): the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | done |
+| 06 | [when it is stuck](phase-06-stuck.md): the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | done |
+| 07 | [long runs](phase-07-long-runs.md): a state to go back to, going on after a restart, waiting out the network, stop | done |
 | 08 | [results](phase-08-results.md): the ledger's fields, the kinds of finding, `factory results`, the brief's hints | in-progress |
 | 09 | [what a person sees](phase-09-what-a-person-sees.md): the page, `top`, `factory log` | in-progress |
-| 10 | the comparison (below), and tuning by what it shows | todo |
+| 10 | [the comparison](phase-10-comparison.md) (below), and tuning by what it shows | in-progress |
 | 11 | the switch: the native executor is the only one; rexyMCP's code, config and docs go | todo |
 | 12 | DaemonEye's own `factory.toml` and workflow docs, and one real phase of DaemonEye built by the factory | todo |
 | 13 | live close | todo |

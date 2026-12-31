@@ -1205,3 +1205,74 @@ async fn a_step_goes_on_with_what_it_had_said() {
     );
     assert_eq!(last.messages.len(), report.messages.len() + 2);
 }
+
+/// A person can read all of it afterwards, also what the history does not have.
+#[tokio::test]
+async fn the_conversation_has_every_reply() {
+    let (_guard, _home) = crate::test_home();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let client = ScriptedClient::new(vec![
+        text_reply(),
+        reply_events(vec![invalid_review()]),
+        reply_events(vec![invalid_review()]),
+    ]);
+    let step = RoleStep {
+        run: Run {
+            log: Conversation::begin(dir.path()).expect("begin"),
+            ..Run::default()
+        },
+        ..step()
+    };
+    let cost = cost(&entry, &spend, &config);
+    let report = run_role_step(&client, &FakeTools::new(), &step, &cost).await;
+    assert!(matches!(report.end, StepEnd::InvalidResult(_)));
+    let kept = crate::factory::conversation::so_far(dir.path());
+    let kept = kept.expect("read").expect("some").messages;
+    let replies: Vec<_> = kept.iter().filter(|m| m.role == "assistant").collect();
+    assert_eq!(replies.len(), 3, "{kept:?}");
+    assert!(!replies[0].content.is_empty() && replies[2].tool_calls.is_some());
+}
+
+/// Slow checks, after a reply and when the work is submitted.
+struct Slow(bool);
+
+#[async_trait::async_trait]
+impl RoleTools for Slow {
+    async fn run(&self, _: &PendingCall) -> String {
+        String::new()
+    }
+
+    async fn after_reply(&self) -> Option<String> {
+        if self.0 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        None
+    }
+
+    async fn refuse_end(&self, _: &StepEnd) -> Option<String> {
+        if !self.0 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        None
+    }
+}
+
+#[tokio::test]
+async fn the_time_of_the_drivers_own_checks_is_counted() {
+    let (_guard, _home) = crate::test_home();
+    for after_a_reply in [true, false] {
+        let client = ScriptedClient::new(vec![
+            reply_events(vec![read_file_call("a")]),
+            reply_events(vec![valid_review()]),
+        ]);
+        let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+        let cost = cost(&entry, &spend, &config);
+        let report = run_role_step(&client, &Slow(after_a_reply), &step(), &cost).await;
+        assert!(
+            report.used.check_secs >= 0.03,
+            "{after_a_reply}: {:?}",
+            report.used
+        );
+    }
+}

@@ -95,8 +95,7 @@ fn a_cut_off_conversation_goes_on() {
     again.go_on("[twice]", &log);
     assert_eq!(again.messages.len(), 3);
     assert!(results(&again.messages[2])[1].ends_with("[restarted]\n\n[twice]"));
-    forget(dir);
-    forget(dir);
+    std::fs::remove_file(dir.join(FILE)).expect("remove");
     assert!(so_far(dir).expect("gone").is_none());
 }
 

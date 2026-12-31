@@ -93,7 +93,8 @@ pub struct RoleStep {
 #[derive(Default)]
 pub struct Run {
     /// What it had said when a restart of the daemon cut it off. The brief is
-    /// in it.
+    /// in it. Without messages the step begins again, and only counts what it
+    /// did before.
     pub so_far: Option<SoFar>,
     /// Where the conversation goes as it grows.
     pub log: Conversation,
@@ -199,7 +200,11 @@ pub async fn run_role_step(
         history.extend_from_slice(&so_far.messages);
         (report.turns, report.cost_usd) = (so_far.turns, so_far.cost_usd);
         report.used = so_far.used.clone();
-    } else {
+    }
+    // The turns of a step that begins again are its own.
+    let mut max_turns = step.max_turns;
+    if history.len() == step.session.len() {
+        max_turns += report.turns;
         history.push(Message {
             role: "user".to_string(),
             content: step.brief.clone(),
@@ -210,7 +215,16 @@ pub async fn run_role_step(
         let brief = &history[step.session.len()..];
         step.run.log.keep(brief, &report.counted(tools));
     }
-    report.end = converse(client, tools, step, cost, &mut history, &mut report).await;
+    report.end = converse(
+        client,
+        tools,
+        step,
+        max_turns,
+        cost,
+        &mut history,
+        &mut report,
+    )
+    .await;
     report.messages = history.split_off(step.session.len());
     report
 }
@@ -220,6 +234,7 @@ async fn converse(
     client: &dyn AiClient,
     tools: &dyn RoleTools,
     step: &RoleStep,
+    max_turns: usize,
     cost: &RoleCost<'_>,
     history: &mut Vec<Message>,
     report: &mut StepReport,
@@ -229,7 +244,7 @@ async fn converse(
     let mut cut_off = 0usize;
     let mut result_errors = 0usize;
 
-    while report.turns < step.max_turns {
+    while report.turns < max_turns {
         if let Err(m) = cost.spend.cost_gate(cost.config, SpendPath::Factory) {
             return StepEnd::DailyCap(m);
         }
@@ -245,7 +260,7 @@ async fn converse(
             let log = &step.run.log;
             log.keep(said, &report.counted(tools));
         };
-        if !reply.calls.is_empty() {
+        if !reply.calls.is_empty() || !reply.content.trim().is_empty() {
             keep(&assistant_message(&reply, reply.calls.len()), report);
         }
 
@@ -288,6 +303,9 @@ async fn converse(
                 tool_results: None,
                 turn: None,
             };
+            if !reply.content.trim().is_empty() {
+                history.push(assistant_message(&reply, 0));
+            }
             keep(&reminder, report);
             history.push(reminder);
         } else {
@@ -667,18 +685,14 @@ fn tool_result(call: &PendingCall, content: String) -> ToolResult {
 }
 
 /// The reply with its first `calls` calls.
+/// The reply with the first `calls` of its calls. The providers take no empty
+/// list of them.
 fn assistant_message(reply: &Reply, calls: usize) -> Message {
+    let calls: Vec<_> = reply.calls.iter().take(calls).collect();
     Message {
         role: "assistant".to_string(),
         content: reply.content.clone(),
-        tool_calls: Some(
-            reply
-                .calls
-                .iter()
-                .take(calls)
-                .map(|c| c.to_tool_call())
-                .collect(),
-        ),
+        tool_calls: (!calls.is_empty()).then(|| calls.iter().map(|c| c.to_tool_call()).collect()),
         tool_results: None,
         turn: None,
     }

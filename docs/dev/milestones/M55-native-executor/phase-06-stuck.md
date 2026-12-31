@@ -1,7 +1,7 @@
 # Phase 06: When it is stuck
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 05
 **Estimated diff:** ~800 lines, half of them tests
 **Tags:** language=rust, kind=feature, size=m
@@ -65,3 +65,7 @@ The name of the rule in the ledger (phase 08).
 
 - `bugs/bug-06-1.md` and `bugs/bug-06-2.md` are fixed, and the table and the replay above are of the rules as they are now.
 - A step that asks for the same output of a job in the background six times is still ended. `run_checks` waits for a long check itself.
+
+### Update — 2026-12-31 (architect)
+
+- The third independent review approved this phase. The order of a refusal's lines has its test now.

@@ -1,7 +1,7 @@
 # Phase 07: Long runs
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 06
 **Estimated diff:** ~1,100 lines, half of them tests
 **Tags:** language=rust, kind=feature, size=l
@@ -55,3 +55,7 @@ What a person sees of a running conversation (phase 09).
 
 - `bugs/bug-07-1.md` is fixed.
 - Known and left: with `allow_host`, a daemon that is killed leaves the running command alive, and it can write while the step goes on. "All that you changed is gone" is said only when the files equal the start: a step that made a new file is not told after `git checkout .`.
+
+### Update — 2026-12-31 (architect)
+
+- The third independent review approved this phase.

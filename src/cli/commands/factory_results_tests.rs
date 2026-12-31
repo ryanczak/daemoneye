@@ -102,10 +102,10 @@ fn the_results_answer_their_questions() {
          sent back 2 times (1 for a wrong doc) · taken over by the architect 1 of 2\n",
         "steps ended: blocked 2, out of turns 1 · gates failed: lint 1\n",
         "a bug 2, the doc was wrong 1, in 2 reviewed phases\n",
-        "11m a phase: executor 20m · reviewer 2m\n",
+        "11m a phase: executor 10m · reviewer 1m\n",
         "50 % in the model, 25 % in checks, 10 % in commands · 10 turns, 30 calls, \
          2.0M tokens in (50 % cached) and 4k out a phase\n",
-        "$0.50 a phase: reviewer $1.00\n",
+        "$0.50 a phase: reviewer $0.50\n",
         "4 files, +100 −20 lines a phase, of 2 phases · sizes m 2\n",
         "model not recorded: 1 phase\n",
         "  web  r1  phase-01  approved  11m  $0.50  size m, 4 files +100 −20\n",
@@ -136,4 +136,76 @@ fn the_results_answer_their_questions() {
         render_results(&Results::default(), &projects),
         "no phase has results yet\n"
     );
+}
+
+#[test]
+fn a_project_a_run_or_a_model_is_picked() {
+    use crate::factory::facts::StepFacts;
+    use crate::factory::ledger::{DispatchStatus, OutcomeResult, ParkGate, StepKind};
+    use crate::factory::{Action, AnswerKind};
+    let ts = chrono::Utc::now();
+    let run = |id: &str, repo: &str, model: &str| {
+        let status = DispatchStatus::HardFail;
+        let records = vec![
+            LedgerRecord::RunStarted {
+                ts,
+                run: id.into(),
+                repo: repo.into(),
+                milestone: "m".into(),
+                branch: "b".into(),
+                base_sha: "a".into(),
+                goal: None,
+            },
+            LedgerRecord::StepIntent {
+                ts,
+                step: "s".into(),
+                phase: 1,
+                kind: StepKind::Dispatch,
+            },
+            LedgerRecord::StepOutcome {
+                ts,
+                step: "s".into(),
+                cost_usd: 0.0,
+                result: OutcomeResult::Dispatched { status },
+                facts: Some(Box::new(StepFacts {
+                    model: model.into(),
+                    ..StepFacts::default()
+                })),
+            },
+            LedgerRecord::Parked {
+                ts,
+                park: "p".into(),
+                gate: ParkGate::Blocker,
+                detail: "d".into(),
+                resume: Action::Done,
+                budget: None,
+            },
+            LedgerRecord::Answered {
+                ts,
+                park: "p".into(),
+                answer: AnswerKind::Reject,
+                note: Some("no".into()),
+            },
+        ];
+        (RunId::parse(id).expect("an id"), records)
+    };
+    let (one, two) = ("r20261201-000000-aaaa", "r20261202-000000-bbbb");
+    let runs = [run(one, "/web", "GLM-5"), run(two, "/api", "other")];
+    let projects = [Project {
+        name: "web".into(),
+        repo: "/web".into(),
+        added: ts,
+    }];
+    let picked = |what, model| {
+        let of = pick(&runs, &projects, what, model)?;
+        assert_eq!(of.phases.len(), of.rejections.len());
+        Some(of.phases.into_iter().map(|p| p.run).collect::<Vec<_>>())
+    };
+    let some = |ids: &[&str]| Some(ids.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+    assert_eq!(picked(None, None), some(&[one, two]));
+    assert_eq!(picked(Some("web"), None), some(&[one]));
+    assert_eq!(picked(Some(two), None), some(&[two]));
+    assert_eq!(picked(None, Some("glm")), some(&[one]));
+    assert_eq!(picked(Some("web"), Some("other")), some(&[]));
+    assert_eq!(picked(Some("nope"), None), None);
 }

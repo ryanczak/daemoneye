@@ -84,6 +84,8 @@ struct Log {
     /// How many messages are shown, and the replies among them.
     shown: usize,
     turns: usize,
+    /// The conversation file as it was read last.
+    seen: Option<(u64, std::time::SystemTime)>,
 }
 
 impl Log {
@@ -122,6 +124,7 @@ impl Log {
             full,
             shown: 0,
             turns: 0,
+            seen: None,
         })
     }
 
@@ -135,7 +138,10 @@ impl Log {
             Ok(records) => records,
             Err(e) => return Some(safe(&e)),
         };
-        let open = state::fold(&records).ok()?.open_step;
+        let open = match state::fold(&records) {
+            Ok(state) => state.open_step,
+            Err(e) => return Some(safe(&e)),
+        };
         if open.is_some_and(|open| open.step == self.step) {
             return None;
         }
@@ -154,17 +160,26 @@ impl Log {
     /// What was said since the last time.
     fn more(&mut self) -> io::Result<String> {
         let dir = self.run_dir.join("steps").join(&self.step);
-        let messages = match conversation::so_far(&dir)? {
-            Some(so_far) => so_far.messages,
-            // Once the step ended, its transcript has it all. Between the two
-            // there is nothing new.
+        let now = std::fs::metadata(dir.join(conversation::FILE))
+            .and_then(|file| Ok((file.len(), file.modified()?)))
+            .ok();
+        if now.is_some() && now == self.seen {
+            return Ok(String::new());
+        }
+        self.seen = now;
+        let (messages, is_whole) = match conversation::so_far(&dir)? {
+            Some(so_far) => (so_far.messages, true),
+            // An older step only has its transcript.
             None => match step_dir::transcript_of(&self.run_dir, &self.step)? {
-                Some(transcript) => transcript.messages,
+                Some(transcript) => (transcript.messages, false),
                 None => return Ok(String::new()),
             },
         };
         let mut out = String::new();
         if messages.len() < self.shown {
+            if !is_whole {
+                return Ok(out);
+            }
             (self.shown, self.turns) = (0, 0);
             out.push_str("\n── the step begins again ──\n");
         }

@@ -1,7 +1,7 @@
 # Phase 05: Done means that it holds
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 04
 **Estimated diff:** ~1100 lines, half of them tests
 **Tags:** language=rust, kind=feature, size=l
@@ -65,3 +65,7 @@ Rules for an executor that is stuck (phase 06). Checks at the end of a takeover.
 ### Update — 2026-12-31 (architect, after the second review)
 
 - `bugs/bug-05-1.md` and `bugs/bug-05-2.md` had more to them, and `bugs/bug-05-4.md` is new. All are fixed.
+
+### Update — 2026-12-31 (architect)
+
+- The third independent review approved this phase.

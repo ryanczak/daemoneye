@@ -7,7 +7,7 @@ use super::factory_run::safe;
 use crate::factory::facts::{FindingKind, PhaseSize};
 use crate::factory::projects::{self, Project};
 use crate::factory::results::{Part, PhaseResult, Results, Spent, read_runs, results_of};
-use crate::factory::{LedgerRecord, factory_root};
+use crate::factory::{LedgerRecord, RunId, factory_root};
 
 #[cfg(test)]
 #[path = "factory_results_tests.rs"]
@@ -18,35 +18,53 @@ pub(crate) fn run_results(what: Option<&str>, model: Option<&str>) -> anyhow::Re
     let root = factory_root();
     let projects = projects::load(&root).map_err(|e| anyhow::anyhow!("{e}"))?;
     let (runs, unread) = read_runs(&root);
-    let project = what.and_then(|word| projects::find(&projects, word));
+    let results = pick(&runs, &projects, what, model)
+        .ok_or_else(|| anyhow::anyhow!("no project or run is called {}", what.unwrap_or("?")))?;
+    match model {
+        Some(model) if results.phases.is_empty() => {
+            println!("no phase of a model called {} has results yet", safe(model));
+        }
+        _ => print!("{}", render_results(&results, &projects)),
+    }
+    for why in unread {
+        eprintln!("left out: {}", safe(&why));
+    }
+    Ok(())
+}
+
+/// The results of the project or run `what`, or of all, whose executor's model
+/// has `model` in its name. `None` when nothing is called `what`.
+fn pick(
+    runs: &[(RunId, Vec<LedgerRecord>)],
+    projects: &[Project],
+    what: Option<&str>,
+    model: Option<&str>,
+) -> Option<Results> {
+    let project = what.and_then(|word| projects::find(projects, word));
     let mut results = Results::default();
     let mut found = what.is_none() || project.is_some();
     for (id, records) in runs {
         let is_it = match (what, project) {
             (None, _) => true,
-            (Some(_), Some(project)) => repo_of(&records) == Some(&project.repo),
+            (Some(_), Some(project)) => repo_of(records) == Some(&project.repo),
             (Some(word), None) => id.as_str() == word,
         };
         if is_it {
             found = true;
-            let of_run = results_of(&records);
+            let of_run = results_of(records);
             results.phases.extend(of_run.phases);
             results.rejections.extend(of_run.rejections);
         }
     }
-    if !found {
-        anyhow::bail!("no project or run is called {}", what.unwrap_or_default());
-    }
     if let Some(model) = model {
         let model = model.to_lowercase();
-        let of_model = |p: &PhaseResult| p.model.to_lowercase().contains(&model);
-        results.phases.retain(of_model);
+        let (phases, rejections) = (&mut results.phases, &mut results.rejections);
+        phases.retain(|p| p.model.to_lowercase().contains(&model));
+        let is_left =
+            |run: &str, id: &String| phases.iter().any(|p| p.run == run && p.phase_id == *id);
+        rejections.retain(|no| no.phases.iter().any(|id| is_left(&no.run, id)));
     }
-    print!("{}", render_results(&results, &projects));
-    for why in unread {
-        eprintln!("left out: {}", safe(&why));
-    }
-    Ok(())
+    found.then_some(results)
 }
 
 fn repo_of(records: &[LedgerRecord]) -> Option<&String> {
@@ -195,8 +213,8 @@ fn time_and_money(spent: &BTreeMap<Part, Spent>, phases: usize) -> Vec<(&'static
     };
     let secs: f64 = spent.values().map(|s| s.secs).sum();
     let cost: f64 = spent.values().map(|s| s.cost_usd).sum();
-    let times = each(&|s| (s.secs >= 1.0).then(|| took(s.secs)));
-    let costs = each(&|s| (s.cost_usd > 0.0).then(|| format!("${:.2}", s.cost_usd)));
+    let times = each(&|s| (s.secs >= 1.0).then(|| took(mean(s.secs))));
+    let costs = each(&|s| (s.cost_usd > 0.0).then(|| format!("${:.2}", mean(s.cost_usd))));
     let mut lines = vec![("time", format!("{} a phase: {times}", took(mean(secs))))];
     if let Some(executor) = spent.get(&Part::Executor)
         && executor.secs >= 1.0

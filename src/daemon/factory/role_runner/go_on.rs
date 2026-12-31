@@ -4,7 +4,7 @@
 
 use super::escalate::PhaseWork;
 use super::execute::first_tasks;
-use super::{Place, RoleRunner, blocking, forget_conversation, not_put_back, open_dir};
+use super::{Place, RoleRunner, blocking, not_put_back, open_dir};
 use super::{keep_result, keep_tasks, keep_transcript};
 use crate::ai::filter::mask_sensitive;
 use crate::config::ModelEntry;
@@ -38,11 +38,16 @@ pub(super) fn cut_off(place: &Place) -> Option<CutOff> {
         {
             return Ok(None);
         }
+        let dir = open_dir(place)?;
+        // Its conversation stays when it ended.
+        if dir.read_result().map_err(|e| e.to_string())?.is_some() {
+            return Ok(None);
+        }
         let start = start_of(&place.run_dir, &place.step).map_err(|e| e.to_string())?;
         let Some(start) = start else {
             return Ok(None);
         };
-        let so_far = so_far(open_dir(place)?.path()).map_err(|e| e.to_string())?;
+        let so_far = so_far(dir.path()).map_err(|e| e.to_string())?;
         Ok(so_far.map(|so_far| CutOff { start, so_far }))
     };
     read().unwrap_or_else(|e| {
@@ -123,7 +128,6 @@ fn keep_cut_off(
         Err(e) => log::warn!("the task list of step {} is not kept: {e}", place.step),
     }
     keep_result(place, &result, cost_usd, facts.clone());
-    forget_conversation(place);
     Some(StepReport {
         cost_usd,
         result,

@@ -84,7 +84,10 @@ async fn a_step_that_a_restart_cut_off_goes_on() {
     let kept = crate::factory::step_dir::tasks_of(&run_dir, FIRST).expect("read");
     let list = kept.expect("the list").render();
     assert!(list.contains("[x] 2. Write the docs"), "{list}");
-    assert!(!fx.conversation().exists(), "the transcript has it");
+    // Its conversation stays, and is not one to go on with.
+    assert!(fx.conversation().exists());
+    let ended = fx.runner.reconcile(state, &step).await.expect("it ended");
+    assert_eq!(ended.result, report.result);
     assert!(!fx.step_dir(FIRST).join("dropped-1.patch").exists());
 }
 
@@ -162,7 +165,11 @@ async fn a_cut_off_step_that_cannot_go_on_keeps_its_work() {
         (vec!["made.rs".into()], 2)
     );
     assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
-    assert!(!fx.conversation().exists());
+    // Its conversation is for a person, and its end is kept with what it used.
+    assert!(fx.conversation().exists());
+    let step = a_step(FIRST, StepKind::Dispatch);
+    let kept = fx.runner.reconcile(&fx.state, &step).await.expect("kept");
+    assert_eq!(kept.facts.expect("facts").turns, 1);
     // The next one has its list.
     fx.records(1, report);
     fx.set(|config| config.factory.executor.allow_host = true);
@@ -327,4 +334,31 @@ async fn a_crash_after_the_commit_leaves_one_entry_in_the_doc() {
         fx.last_commit(),
         (vec![DOC.into(), "made.rs".into()], start)
     );
+}
+
+/// The architect's and the reviewer's steps begin again, and what they cost
+/// before is not forgotten.
+#[tokio::test]
+async fn a_draft_that_a_restart_cut_off_begins_again_with_its_costs() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = fixture(vec![vec![command("true")]]);
+    fx.set(|config| config.factory.max_step_turns = 2);
+    let draft = "p01-draft-1";
+    fx.script.hangs.store(true, Ordering::SeqCst);
+    tokio::select! {
+        report = fx.draft(draft) => panic!("it ended: {report:?}"),
+        () = fx.is_called(2) => {}
+    }
+    fx.script.hangs.store(false, Ordering::SeqCst);
+    fx.says(vec![vec![write_doc(DOC)], vec![submit_doc()]]);
+    let report = fx.draft(draft).await;
+    assert_eq!(report.result, the_draft());
+    assert_eq!(
+        fx.script.sent.lock().expect("sent")[0].len(),
+        1,
+        "the brief alone"
+    );
+    assert!((report.cost_usd - 3.0).abs() < 1e-9, "{report:?}");
+    let facts = report.facts.expect("facts");
+    assert_eq!((facts.turns, facts.used.calls), (3, 2));
 }

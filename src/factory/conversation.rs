@@ -1,6 +1,7 @@
 //! The conversation of a step at work, written to the step's directory as it
 //! grows, so that a step a restart of the daemon cut off goes on where it was.
-//! `transcript.json` has it once the step ended.
+//! It stays when the step ended, for a person: a long step's `transcript.json`
+//! is what its model still had, with old results cut.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -131,15 +132,6 @@ impl Conversation {
 pub fn so_far(dir: &Path) -> io::Result<Option<SoFar>> {
     let (so_far, _) = read(&dir.join(FILE))?;
     Ok(Some(so_far).filter(|s| !s.messages.is_empty()))
-}
-
-/// The step ended: its transcript has all.
-pub fn forget(dir: &Path) {
-    if let Err(e) = std::fs::remove_file(dir.join(FILE))
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the conversation in {}: {e}", dir.display());
-    }
 }
 
 /// What the whole lines of the file say, and how many bytes they are.

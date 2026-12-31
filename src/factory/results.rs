@@ -93,7 +93,10 @@ pub struct PhaseResult {
     /// Those among them whose grave findings are all about the doc.
     pub bounced_for_doc: usize,
     pub taken_over: bool,
-    /// How the executor's steps ended that did not do the work.
+    /// The executor has ended a step with its work, or with what is in its way.
+    pub worked: bool,
+    /// How the executor's steps ended that did not do the work. One that parked
+    /// the run is not among them: it says nothing of the work.
     pub ends: Vec<String>,
     pub failed_gates: Vec<String>,
     /// `None` when no review kept its findings.
@@ -150,7 +153,7 @@ pub fn results_of(records: &[LedgerRecord]) -> Results {
                 result,
                 facts,
             } => {
-                let Some((phase, kind, began)) = steps.get(step.as_str()).copied() else {
+                let Some((phase, kind, began)) = steps.remove(step.as_str()) else {
                     continue;
                 };
                 // The plan is of the whole milestone.
@@ -219,8 +222,17 @@ impl PhaseResult {
             other => other,
         };
         match result {
-            OutcomeResult::Drafted { phase_id, .. } => self.phase_id = phase_id.clone(),
+            OutcomeResult::Drafted { phase_id, .. } => {
+                self.phase_id = phase_id.clone();
+                // A person sent the executor's work back, and the architect
+                // made another doc.
+                if self.worked {
+                    self.gates_first.get_or_insert(false);
+                    self.approved_first.get_or_insert(false);
+                }
+            }
             OutcomeResult::Dispatched { status } => {
+                self.worked = true;
                 if *status != DispatchStatus::Complete {
                     self.gates_first.get_or_insert(false);
                     let ended = facts.and_then(|f| f.ended.clone());
@@ -339,7 +351,9 @@ pub fn sweep_conversations(root: &Path, now: DateTime<Utc>) {
             continue;
         }
         let steps = std::fs::read_dir(super::run_dir(root, &id).join("steps"));
-        for step in steps.into_iter().flatten().flatten() {
+        let steps = steps.into_iter().flatten().flatten();
+        // Not through a link.
+        for step in steps.filter(|s| s.file_type().is_ok_and(|t| t.is_dir())) {
             for name in [step_dir::TRANSCRIPT, conversation::FILE, "brief.md"] {
                 let file = step.path().join(name);
                 match std::fs::remove_file(&file) {

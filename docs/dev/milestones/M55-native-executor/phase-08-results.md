@@ -24,9 +24,9 @@ A ledger from before is read as it is. Nothing of a finding's text is in the led
 
 **2. A finding has a kind**, which the reviewer's result needs: `missing_test`, `false_claim`, `out_of_scope`, `bug`, `quality`, `doc_wrong`. The review in the phase doc shows it.
 
-**3. `daemoneye factory results [PROJECT|RUN] [--model TEXT]`** reads the ledgers and needs no daemon. For each model with its thinking setting it shows quality, failures, findings, time, cost and size, each with the number of phases behind it. After that come the phases, and what the person sent back with their notes.
+**3. `daemoneye factory results [PROJECT|RUN] [--model TEXT]`** reads the ledgers and needs no daemon. For each model with its thinking setting it shows quality, failures, findings, time, cost and size, each with the number of phases behind it. Time and cost are means, their parts too. After that come the phases, and what the person sent back with their notes.
 - A phase counts once its executor's work was judged by the gates, or its executor failed.
-- "Approved at the first review" counts only without the architect's help before it.
+- "Approved at the first review" counts only without the architect's help before it: a new or changed doc, or a takeover.
 - A review whose grave findings are all `doc_wrong` is told apart: that is the architect's, not the executor's.
 
 **4. The architect's brief** for a draft names the kinds that reviews found in two phases of the project or more, three at most, each with what a doc can do about it.
@@ -42,10 +42,10 @@ A page for the results in `top`. rexyMCP's turns, time and end, of which its led
 - [x] The facts: `a_reviews_findings_are_in_its_facts`, `a_steps_end_has_a_fixed_word`, `tokens_and_time_go_to_their_place`, `the_docs_size_is_read_from_its_tags`
 - [x] From a real step into its report and over a crash or a restart: `the_repositorys_checks_run_while_it_works`, `a_review_is_written_into_the_phase_doc`, `a_step_that_a_restart_cut_off_goes_on`
 - [x] From the report into the ledger, in each of the driver's ways: `a_crash_mid_step_is_reconciled_without_rerunning_finished_steps`, `an_open_step_with_no_artifact_runs_again`
-- [x] The count: `a_phase_that_went_well`, `a_phase_that_did_not_go_well`, `help_before_the_review_counts`, `an_older_ledger_is_read`, `a_persons_no_is_kept_with_its_phases`
-- [x] The text: `the_results_answer_their_questions`
+- [x] The count: `a_phase_that_went_well`, `a_phase_that_did_not_go_well`, `help_before_the_review_counts`, `a_phase_that_was_drafted_again_did_not_succeed_at_once`, `an_older_ledger_is_read`, `a_persons_no_is_kept_with_its_phases`
+- [x] The text and the choice: `the_results_answer_their_questions`, `a_project_a_run_or_a_model_is_picked`
 - [x] The hints: `what_reviews_found_most_comes_first`, `a_brief_says_where_the_run_is`
-- [x] The sweep: `old_conversations_go_and_the_ledger_stays`
+- [x] The sweep: `old_conversations_go_and_the_ledger_stays`, `the_hourly_sweep_removes_old_conversations_of_the_factory`
 
 ## Update Log
 
@@ -54,3 +54,9 @@ A page for the results in `top`. rexyMCP's turns, time and end, of which its led
 - Written with the tests named above.
 - **Real ledgers:** the command was run on copies of the ledgers of M54's live runs, which have no facts. It read them all: "gates green the first time 6 of 6 · approved at the first review 4 of 6 · sent back 2 times", with time and cost by role and the notes that were sent.
 - `log`, `results` and `show` cannot name a new project any more. A project that has such a name keeps it.
+
+### Update — 2026-12-31 (architect, after the review)
+
+- `bugs/bug-08-1.md` and `bugs/bug-08-2.md` are fixed.
+- A step's time is from its start to its end, with the hours in which the daemon was down.
+- A step that parked the run is not under failures: it says nothing of the work.

@@ -145,22 +145,34 @@ fn a_running_step_is_followed_to_its_end() {
     assert_eq!(log.ended(), None);
 
     let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
-    keep(&said, &[results(&lines), calls("cat x")]);
+    let odd = Message {
+        content: "I \u{1b}[2J see.".into(),
+        ..calls("cat x")
+    };
+    keep(
+        &said,
+        &[results(&lines.replace("line 20", "line 20\u{1b}[2J")), odd],
+    );
     let more = log.more().expect("more");
     let cut = "← run_terminal_command\n  | line 1\n  | line 2\n  | line 3\n  | line 4\n  \
                | … 8 more lines, with --full\n  | line 13\n";
     assert!(more.starts_with(cut), "{more}");
-    assert!(more.contains("  | line 20\n\n── turn 2 ──\n"), "{more}");
+    assert!(more.contains("\n\n── turn 2 ──\nI "), "{more}");
+    assert!(
+        more.contains("  | line 20") && !more.contains('\u{1b}'),
+        "{more:?}"
+    );
 
-    // The step ends: its conversation goes, and its transcript has one more.
-    let all = serde_json::json!({"model": "m", "closed": true, "messages": [
-        message("user", "Do it."), calls("ls"), results(&lines), calls("cat x"), results("bye")]});
-    std::fs::write(dir.join(step_dir::TRANSCRIPT), all.to_string()).expect("write");
-    conversation::forget(&dir);
+    // The step ends, and its transcript has less than was said.
+    let less = serde_json::json!({"model": "m", "closed": true, "messages": [
+        message("user", "Do it."), calls("ls"), results("[elided]")]});
+    std::fs::write(dir.join(step_dir::TRANSCRIPT), less.to_string()).expect("write");
+    keep(&said, &[results("bye")]);
     run.ends("p01-dispatch-1");
     assert_eq!(log.ended().as_deref(), Some("the step ended: done"));
     let last = log.more().expect("more");
     assert_eq!(last, "← run_terminal_command\n  | bye\n");
+    assert_eq!(log.more().expect("more"), "");
 
     let mut full = run.log(Some("p01-dispatch-1"), true).expect("open");
     let all = full.more().expect("more");
@@ -168,6 +180,22 @@ fn a_running_step_is_followed_to_its_end() {
         all.contains("  | line 5\n") && all.contains("\"command\": \"cat x\""),
         "{all}"
     );
+    // One from before the conversation was kept.
+    std::fs::remove_file(dir.join(conversation::FILE)).expect("remove");
+    assert_eq!(log.more().expect("more"), "", "not again");
+    let mut old = run.log(None, false).expect("open");
+    assert!(old.more().expect("more").contains("  | [elided]\n"));
+}
+
+/// A ledger that makes no sense has no step at work.
+#[test]
+fn a_broken_ledger_ends_the_log() {
+    let run = Run::new();
+    let said = Conversation::begin(&run.begins("p01-draft-1")).expect("begin");
+    keep(&said, &[message("user", "Do it.")]);
+    let log = run.log(None, false).expect("open");
+    run.start(RUN, "/src/web");
+    assert!(log.ended().is_some());
 }
 
 #[test]

@@ -223,3 +223,26 @@ pub(super) fn spawn_session_cleanup_task(
         }
     }));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_hourly_sweep_removes_old_conversations_of_the_factory() {
+        use crate::factory::{FinishReason, LedgerRecord, append, factory_root};
+        let (_guard, _home) = crate::test_home();
+        let run = factory_root().join("r20260101-000000-aaaa");
+        let step = run.join("steps/p01-draft-1");
+        std::fs::create_dir_all(&step).expect("mkdir");
+        std::fs::write(step.join("conversation.jsonl"), "x").expect("write");
+        let ended = LedgerRecord::RunFinished {
+            ts: chrono::Utc::now() - chrono::Duration::days(31),
+            reason: FinishReason::Finished,
+        };
+        append(&run.join("ledger.jsonl"), &ended).expect("append");
+        let state = DaemonState::new_for_test(Config::default());
+        run_hourly_cleanup_sweep(&state, &None, &Default::default()).await;
+        assert!(step.exists() && !step.join("conversation.jsonl").exists());
+    }
+}

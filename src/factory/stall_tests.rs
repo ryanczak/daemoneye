@@ -244,7 +244,10 @@ impl Shell for Red {
         Ok(Ran {
             code: Some(i32::from(is_red)),
             end: "exit 1".into(),
-            output: format!("error: it is wrong\nfinished in {n}.5 s\n"),
+            output: match *n % 2 {
+                0 => format!("error: it is wrong\nerror: b\nfinished in {n}.5 s\n"),
+                _ => format!("error: b\nerror: it is wrong\nfinished in {n}.5 s\n"),
+            },
         })
     }
 }

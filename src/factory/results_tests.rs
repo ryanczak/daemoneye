@@ -349,7 +349,13 @@ fn old_conversations_go_and_the_ledger_stays() {
     }
     std::fs::create_dir_all(dir.path().join("r-broken")).expect("mkdir");
     std::fs::write(dir.path().join("r-broken/ledger.jsonl"), "no\nno\n").expect("write");
+    // A link leads to what is somebody else's.
+    let other = tempfile::tempdir().expect("tempdir");
+    std::fs::write(other.path().join("brief.md"), "x").expect("write");
+    let link = dir.path().join(runs[0].0).join("steps/link");
+    std::os::unix::fs::symlink(other.path(), link).expect("link");
     sweep_conversations(dir.path(), now);
+    assert!(other.path().join("brief.md").exists());
     for (run, there) in [(runs[0].0, false), (runs[1].0, true), (runs[2].0, true)] {
         let (go, stay) = files(run);
         assert!(go.iter().all(|f| f.exists() == there), "{run}");
@@ -362,4 +368,70 @@ fn old_conversations_go_and_the_ledger_stays() {
         unread.len() == 1 && unread[0].contains("line 1"),
         "{unread:?}"
     );
+}
+
+fn proposed(outcome: OutcomeResult) -> OutcomeResult {
+    OutcomeResult::Proposed {
+        gate: ParkGate::Dependency,
+        detail: "d".into(),
+        start: "a".into(),
+        outcome: Box::new(outcome),
+    }
+}
+
+/// Another doc after the executor's work is the architect's help.
+#[test]
+fn a_phase_that_was_drafted_again_did_not_succeed_at_once() {
+    let done = || proposed(OutcomeResult::Dispatched { status: Complete });
+    let first = |run: Ledger, result| run.step(1, StepKind::Dispatch, 0.0, result, None);
+    let begun = || Ledger::of("r1", "/r").drafted(1);
+    let again = |run: Ledger| {
+        let run = run.answered(ParkGate::Dependency, AnswerKind::Reject, "no");
+        let run = run.drafted(1).worked(1, Complete, by("glm", DONE));
+        let run = run.gates(1, GREEN).reviewed(1, Approved, &[]);
+        let phase = results_of(&run.0).phases.remove(0);
+        (phase.gates_first, phase.approved_first)
+    };
+    assert_eq!(again(first(begun(), done())), (Some(false), Some(false)));
+    let failed = OutcomeResult::Dispatched { status: HardFail };
+    assert_eq!(again(first(begun(), failed)), (Some(false), Some(false)));
+    // One that never got to work is not the executor's failure.
+    let parked = OutcomeResult::Park {
+        gate: ParkGate::Infra,
+        detail: "d".into(),
+    };
+    assert_eq!(again(first(begun(), parked)), (Some(true), Some(true)));
+}
+
+#[test]
+fn a_takeover_is_help_and_an_approved_change_counts() {
+    let run = Ledger::of("r1", "/r")
+        .step(1, StepKind::Scope, 9.0, OutcomeResult::Scoped, None)
+        .drafted(1)
+        .step(
+            1,
+            StepKind::Dispatch,
+            0.0,
+            proposed(OutcomeResult::Dispatched { status: HardFail }),
+            Some(by("glm", "blocked")),
+        )
+        .step(
+            1,
+            StepKind::Escalate,
+            1.0,
+            OutcomeResult::TakeoverChosen,
+            None,
+        )
+        .step(1, StepKind::Takeover, 2.0, OutcomeResult::TakenOver, None)
+        .gates(1, GREEN)
+        .reviewed(1, Approved, &[]);
+    let phase = &results_of(&run.0).phases[0];
+    assert_eq!(phase.ends, ["blocked"]);
+    assert_eq!(phase.approved_first, Some(false));
+    assert_eq!(phase.spent[&Part::Architect].cost_usd, 3.5, "not the plan");
+
+    // A step has one outcome, as the run's state has it.
+    let mut twice = run.0.clone();
+    twice.push(run.0[4].clone());
+    assert_eq!(results_of(&twice).phases[0].ends, ["blocked"]);
 }
