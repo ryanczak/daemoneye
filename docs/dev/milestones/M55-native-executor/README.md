@@ -30,7 +30,7 @@
   - A model call that fails for a network reason after the client's own retries ends the step.
   - A daemon restart runs the step again from its start. For a run of an hour that is too much to lose.
   - It has no stall detection and no feedback after an edit.
-- **A model entry has no setting for thinking.** rexyMCP sends GLM `reasoning_effort = medium` with thinking on, and allows 65,536 tokens a reply. A `[models.*]` entry can set only the second. All of the project's 387 scored GLM runs used thinking.
+- **A model entry has no setting for thinking.** rexyMCP sends GLM `reasoning_effort = medium` with thinking on, and allows 65,536 tokens a reply. A `[models.*]` entry can set only the second. GLM's server takes the level as the usual `reasoning_effort` too, and with none sent it does not think at all, so a role on GLM has never thought so far (measured 2026-12-30). All of the project's 387 scored GLM runs used thinking.
 - **What rexyMCP's record says** is in the next section.
 - **The repository has no `factory.toml`**, and its `.gitignore` leaves out all of `.daemoneye/`, so one could not be committed. DaemonEye has never been built by its own factory. Phase 12 changes both.
 
@@ -160,7 +160,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 
 | # | Phase | Status |
 |---|---|---|
-| 01 | model settings: thinking and reasoning effort on a model entry, sent as each provider wants them; a reply cut off at the token limit is known as such | todo |
+| 01 | [model settings](phase-01-model-settings.md): `reasoning_effort` on a model entry, thinking on and off in one key, sent as each provider wants it; a reply cut off at the token limit is known as such | todo |
 | 02 | the role: `Task::Execute`, the agent, the prompt, the brief, the task list, `submit_work` | todo |
 | 03 | the step: the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | todo |
 | 04 | `run_checks`, the format fix and the check after an edit | todo |
