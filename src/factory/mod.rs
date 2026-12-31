@@ -25,6 +25,7 @@ pub mod run_facts;
 pub mod scope;
 pub mod session;
 pub mod setup;
+pub mod stall;
 pub mod state;
 pub mod step_dir;
 pub mod step_git;

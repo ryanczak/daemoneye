@@ -1574,6 +1574,7 @@ The [software factory](#-software-factory). All of it is optional.
 | `roles.executor_model` | string | *(none)* | The `[models.<name>]` entry the executor runs on: an `openai`, `ollama` or `lmstudio` one. Without it, the repository's own `rexymcp.toml` names the model. |
 | `executor.native` | bool | `false` | DaemonEye itself writes the code, as the agent `roles.executor`, instead of rexyMCP. Not finished yet: leave it off. |
 | `executor.max_turns` | integer | `1200` | Model turns DaemonEye's executor may take for a phase before the architect looks at it. |
+| `executor.stall_replies` | integer | `100` | Replies in a row that change no file but the phase doc, until DaemonEye's executor is stopped and the architect looks at the phase. It is told at half of them. Replies that only run the checks do not count. `0` turns it off. |
 | `executor.allow_host` | bool | `false` | With `[sandbox]` off, let the executor, and an architect who takes a phase over, run commands on this host as you. Nobody is asked before a command. Without it no run starts then. |
 | `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
 | `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. `[sandbox] max_memory` can allow fewer: each `factory` one takes 8 GiB of it. |

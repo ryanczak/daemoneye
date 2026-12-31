@@ -28,6 +28,7 @@ use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, StepReport, run_rol
 use crate::factory::role_tools::HostTools;
 use crate::factory::roles::quote_block;
 use crate::factory::run_facts::{before, current_draft, last_gates, was_undone};
+use crate::factory::stall::WithRules;
 use crate::factory::state::{RunState, StepRef, step_id};
 use crate::factory::step_dir::tasks_of;
 use crate::factory::step_git::StepTree;
@@ -37,6 +38,8 @@ use crate::factory::tasks::{TaskList, WithTasks};
 pub(super) struct Work {
     pub(super) tasks: TaskList,
     pub(super) criteria: Vec<Criterion>,
+    /// The doc's path in the repository.
+    pub(super) doc: String,
 }
 
 impl RoleRunner {
@@ -69,6 +72,7 @@ impl RoleRunner {
         let work = Work {
             tasks,
             criteria: criteria_of(&text),
+            doc: doc.clone(),
         };
         let phase = PhaseInHand {
             phase_id: phase_id.clone(),
@@ -190,7 +194,9 @@ pub(super) async fn run_execute(
         ));
     }
     let tasks = WithTasks::new(work.tasks, &checks);
-    let ended = run_role_step(client, &tasks, &step, cost).await;
+    let most = cost.config.factory.executor.stall_replies;
+    let rules = WithRules::begin(&tasks, &checks, &files, repo_config, work.doc, most).await;
+    let ended = run_role_step(client, &rules, &step, cost).await;
     (ended, tasks.list())
 }
 

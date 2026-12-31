@@ -661,3 +661,29 @@ async fn work_that_cannot_be_kept_leaves_no_list() {
     assert_eq!(fx.head(), start);
     assert!(!fx.step_dir(FIRST).join("tasks.json").exists());
 }
+
+/// It is told once what is wrong. When that does not help the architect gets
+/// the phase, with what was done and what was tried.
+#[tokio::test]
+async fn a_stuck_executor_goes_to_the_architect() {
+    let (_guard, _home) = crate::test_home();
+    let look = |n: usize| vec![command(&format!("echo look {n}"))];
+    let mut replies = vec![vec![write_doc("half.rs")]];
+    replies.extend((0..9).map(look));
+    let mut fx = native(replies);
+    fx.set(|config| config.factory.executor.stall_replies = 6);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::HardFail);
+    assert_eq!(fx.last_commit().0, ["half.rs"]);
+    assert_eq!(fx.calls(), 7, "one that wrote, and six that looked");
+    let sent = fx.script.sent.lock().expect("sent").clone();
+    let told = |at: usize| format!("{:?}", sent[at].last()).contains("changed no file but");
+    assert!(told(4), "after the third: {:?}", sent[4].last());
+    assert!((0..7).filter(|at| told(*at)).count() == 1, "once");
+    fx.records(1, report);
+    let run_dir = fx.dir.path().join("factory").join(RUN);
+    let words = escalate::executor_words(&fx.state, 1, &run_dir).expect("its words");
+    for part in ["it was stuck", "6 replies in a row", "echo look 5"] {
+        assert!(words.contains(part), "{part}: {words}");
+    }
+}

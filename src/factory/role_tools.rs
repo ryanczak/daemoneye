@@ -190,8 +190,8 @@ impl RoleTools for HostTools {
         mask_sensitive(&text)
     }
 
-    fn lost(&self) -> Option<String> {
-        self.commands.as_ref()?.lost()
+    fn over(&self) -> Option<StepEnd> {
+        self.commands.as_ref()?.lost().map(StepEnd::Infra)
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {

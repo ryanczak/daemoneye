@@ -1027,3 +1027,26 @@ async fn a_result_that_does_not_hold_is_no_refused_form() {
     assert_eq!(results[0].content, "Error: try 3");
     assert!(!is_outcome(&results[0]));
 }
+
+#[tokio::test]
+async fn replies_that_are_cut_off_again_and_again_end_the_step() {
+    let (_guard, _home) = crate::test_home();
+    let cut = |n: usize| truncated_reply(vec![read_file_call(&format!("{n}"))]);
+    let whole = || reply_events(vec![read_file_call("whole")]);
+    let mut replies: Vec<_> = (0..3).map(cut).collect();
+    replies.push(whole());
+    replies.extend((0..6).map(cut));
+    let client = ScriptedClient::new(replies);
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let cost = cost(&entry, &spend, &config);
+    let step = RoleStep {
+        max_turns: 20,
+        ..step()
+    };
+    let report = run_role_step(&client, &FakeTools::new(), &step, &cost).await;
+    match report.end {
+        StepEnd::Stuck(why) => assert!(why.starts_with("4 replies in a row"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(report.turns, 8, "a whole one begins the count again");
+}

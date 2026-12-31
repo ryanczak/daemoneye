@@ -39,9 +39,9 @@ pub trait RoleTools: Send + Sync {
     /// Run one call and return the text the model sees as that call's result.
     async fn run(&self, call: &PendingCall) -> String;
 
-    /// Why the step's tools do not work any more, whatever the role does. It
-    /// ends the step.
-    fn lost(&self) -> Option<String> {
+    /// The end of a step that the tools see, once a reply's calls ran: they do
+    /// not work any more, or the role goes round in a circle.
+    fn over(&self) -> Option<StepEnd> {
         None
     }
 
@@ -84,6 +84,10 @@ pub struct RoleCost<'a> {
     pub run_id: &'a str,
 }
 
+/// So many replies in a row that the token limit cut off end the step. Each is
+/// told so.
+const CUT_OFF_END: usize = 4;
+
 /// How a step ended.
 #[derive(Debug)]
 pub enum StepEnd {
@@ -96,6 +100,8 @@ pub enum StepEnd {
     InvalidResult(String),
     /// Two call-free replies in a row.
     NoResult,
+    /// It goes round in a circle, though it was told so.
+    Stuck(String),
     /// `max_turns` reached with no end.
     TurnBudget,
     /// The run's cost cap was reached.
@@ -158,6 +164,7 @@ async fn converse(
 ) -> StepEnd {
     let result_tool = step.task.result_tool();
     let mut call_free = 0usize;
+    let mut cut_off = 0usize;
     let mut result_errors = 0usize;
 
     while report.turns < step.max_turns {
@@ -189,7 +196,7 @@ async fn converse(
                         history.push(results_message(&results));
                     }
                     // What a call before it did can be missing.
-                    return tools.lost().map_or(end, StepEnd::Infra);
+                    return tools.over().unwrap_or(end);
                 }
                 CallsOutcome::Ran(results) => results,
             };
@@ -231,8 +238,14 @@ async fn converse(
             }
             history.push(assistant_message(&reply, reply.calls.len()));
             history.push(results_message(&results));
-            if let Some(why) = tools.lost() {
-                return StepEnd::Infra(why);
+            if let Some(end) = tools.over() {
+                return end;
+            }
+            cut_off = if reply.truncated { cut_off + 1 } else { 0 };
+            if cut_off == CUT_OFF_END {
+                return StepEnd::Stuck(format!(
+                    "{cut_off} replies in a row were cut off at the limit of {max_tokens} tokens"
+                ));
             }
         }
 

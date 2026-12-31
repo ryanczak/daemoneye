@@ -14,6 +14,9 @@ use crate::util::UnpoisonExt;
 #[path = "tasks_tests.rs"]
 mod tests;
 
+/// The tool that marks and adds tasks.
+pub const UPDATE_TASKS: &str = "update_tasks";
+
 /// One task of the executor's list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskItem {
@@ -308,7 +311,7 @@ impl<'a> WithTasks<'a> {
 #[async_trait::async_trait]
 impl RoleTools for WithTasks<'_> {
     async fn run(&self, call: &PendingCall) -> String {
-        if call.wire_name() == "update_tasks" {
+        if call.wire_name() == UPDATE_TASKS {
             let arguments = match &call.kind {
                 CallKind::Mcp { arguments, .. } => arguments.clone(),
                 _ => Value::Null,
@@ -319,8 +322,8 @@ impl RoleTools for WithTasks<'_> {
         self.inner.run(call).await
     }
 
-    fn lost(&self) -> Option<String> {
-        self.inner.lost()
+    fn over(&self) -> Option<StepEnd> {
+        self.inner.over()
     }
 
     async fn after_reply(&self) -> Option<String> {

@@ -164,6 +164,7 @@ fn dispatch_end(end: &StepEnd) -> Option<(DispatchStatus, String)> {
         StepEnd::InvalidResult(e) => {
             failed(&format!("it submitted an invalid result two times: {e}"))
         }
+        StepEnd::Stuck(why) => failed(&format!("it was stuck, and ended: {why}")),
         StepEnd::NoResult => failed("it made two replies in a row with no tool call"),
         StepEnd::TurnBudget => Some((
             DispatchStatus::BudgetExceeded,

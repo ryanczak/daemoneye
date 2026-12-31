@@ -165,7 +165,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 03 | [the step](phase-03-step.md): the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | done |
 | 04 | [checks while it works](phase-04-checks.md): `run_checks`, the format fix and the check after an edit | in-progress |
 | 05 | [done means that it holds](phase-05-done.md): the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | in-progress |
-| 06 | the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | todo |
+| 06 | [when it is stuck](phase-06-stuck.md): the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | in-progress |
 | 07 | long runs: snapshots, going on after a restart, waiting out the network, stop | todo |
 | 08 | results: the ledger's fields, the kinds of finding, `factory results`, the brief's hints | todo |
 | 09 | what a person sees: the page, `top`, `factory log` | todo |

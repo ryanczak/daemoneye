@@ -110,6 +110,12 @@ pub struct FactoryExecutor {
     /// architect looks at it. Default: 1200.
     #[serde(default = "default_executor_turns")]
     pub max_turns: usize,
+    /// Replies in a row that change no file but the phase doc, until the step
+    /// ends and the architect looks at it. The executor is told at half of
+    /// them. Replies that only run the checks do not count. 0 turns it off.
+    /// Default: 100.
+    #[serde(default = "default_stall_replies")]
+    pub stall_replies: usize,
     /// Whether the executor, and an architect who takes a phase over, may work
     /// without a sandbox: on the daemon's host, as its user, with nobody asked
     /// before a command. Only read while `[sandbox] enabled` is off, when no
@@ -122,11 +128,16 @@ fn default_executor_turns() -> usize {
     1200
 }
 
+fn default_stall_replies() -> usize {
+    100
+}
+
 impl Default for FactoryExecutor {
     fn default() -> Self {
         Self {
             native: false,
             max_turns: default_executor_turns(),
+            stall_replies: default_stall_replies(),
             allow_host: false,
         }
     }
@@ -497,6 +508,7 @@ mod tests {
         assert_eq!(factory.roles.executor, "factory-executor");
         assert_eq!(factory.roles.executor_model, None);
         assert_eq!(factory.executor.max_turns, 1200);
+        assert_eq!(factory.executor.stall_replies, 100);
         assert!(!factory.executor.native && !factory.executor.allow_host);
         assert_eq!(factory.sandboxes.local_profile, "factory");
         assert_eq!(factory.sandboxes.local, 2);
@@ -521,6 +533,7 @@ mod tests {
                [factory.executor]\n\
                native = true\n\
                max_turns = 7\n\
+               stall_replies = 8\n\
                allow_host = true\n\
                [factory.sandboxes]\n\
                local_profile = \"ci\"\n\
@@ -542,6 +555,7 @@ mod tests {
         assert_eq!(factory.roles.executor, "e1");
         let executor = &factory.executor;
         assert!(executor.native && executor.allow_host && executor.max_turns == 7);
+        assert_eq!(executor.stall_replies, 8);
         assert_eq!(factory.roles.executor_model.as_deref(), Some("m1"));
         assert_eq!(factory.sandboxes.local_profile, "ci");
         assert_eq!(factory.sandboxes.local, 7);

@@ -179,6 +179,8 @@ fn asked(config: &RepoConfig, args: &Value) -> Result<Vec<Check>, String> {
 struct Said {
     passed: bool,
     text: String,
+    /// The lines that tell of a failure.
+    errors: usize,
     /// The check ran to its end: it says the same of the same files.
     whole: bool,
 }
@@ -269,6 +271,7 @@ impl<'a> WithChecks<'a> {
                 return Said {
                     passed: false,
                     text: format!("{name} (`{command}`): it did not run: {e}\n"),
+                    errors: 0,
                     whole: false,
                 };
             }
@@ -285,6 +288,7 @@ impl<'a> WithChecks<'a> {
                         String::new()
                     }
                 ),
+                errors: 0,
                 whole: true,
             };
         }
@@ -309,6 +313,7 @@ impl<'a> WithChecks<'a> {
         Said {
             passed: false,
             text,
+            errors: failures(&ran.output).max(1),
             whole: ran.code.is_some(),
         }
     }
@@ -528,6 +533,17 @@ impl<'a> WithChecks<'a> {
         (!out.is_empty()).then(|| format!("[After this reply's changes]\n{}", out.trim_end()))
     }
 
+    /// How many errors the quick check has on the files as they were after the
+    /// last reply. `None` when it did not run on them.
+    pub async fn errors(&self) -> Option<usize> {
+        let state = self.state.lock().await;
+        if self.gates_said_it(&state) {
+            return Some(0);
+        }
+        let known = state.known.get(&self.config.check)?;
+        (Some(&known.files) == state.seen.as_ref()).then_some(known.said.errors)
+    }
+
     /// Whether the build and the lint gate passed on the files as they are.
     fn gates_said_it(&self, state: &State) -> bool {
         [&self.config.build, &self.config.lint].iter().all(|gate| {
@@ -558,8 +574,8 @@ impl RoleTools for WithChecks<'_> {
         self.after().await
     }
 
-    fn lost(&self) -> Option<String> {
-        self.inner.lost()
+    fn over(&self) -> Option<StepEnd> {
+        self.inner.over()
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
@@ -622,6 +638,11 @@ static WELL: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 fn is_like(line: &str, pattern: &LazyLock<Option<Regex>>) -> bool {
     pattern.as_ref().is_some_and(|p| p.is_match(line))
+}
+
+fn failures(output: &str) -> usize {
+    let tells = |line: &&str| is_like(line, &FAILURE) && !is_like(line, &WELL);
+    output.lines().filter(tells).count()
 }
 
 /// A line that says how many tests ran.

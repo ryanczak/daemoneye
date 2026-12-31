@@ -247,7 +247,7 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
     }];
     if task == Task::Execute {
         for (name, (description, schema)) in [
-            ("update_tasks", tasks::update_tasks_schema()),
+            (tasks::UPDATE_TASKS, tasks::update_tasks_schema()),
             (checks::RUN_CHECKS, checks::run_checks_schema()),
         ] {
             tools.push(DynamicTool {
