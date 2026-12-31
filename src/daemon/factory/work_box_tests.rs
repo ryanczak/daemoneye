@@ -415,8 +415,9 @@ async fn an_old_copy_does_not_come_back_over_a_newer_one() {
     std::fs::create_dir(fx.tree.join("lib")).expect("mkdir");
     fx.write("lib/code", "v1\n");
     fx.write("lib/other", "other\n");
-    fx.run("echo lib/ >> .gitignore; echo built > lib/built")
-        .await;
+    let ignore = "echo lib/ >> .gitignore; echo built > lib/built";
+    // A change that did not come back is told here.
+    assert_eq!(fx.run(ignore).await, (Some(0), String::new()));
     fx.write("lib/code", "v2\n");
     std::fs::remove_file(fx.tree.join("lib/other")).expect("remove");
     // What a build made stays there, and only there.
