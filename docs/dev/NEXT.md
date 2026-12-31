@@ -37,16 +37,22 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M55 phase 04 checks while it works
-([`phase-04-checks.md`](milestones/M55-native-executor/phase-04-checks.md)) and
-05 done means that it holds
+**Active phase:** M55 phase 05 done means that it holds
 ([`phase-05-done.md`](milestones/M55-native-executor/phase-05-done.md)),
-bounced once and fixed 2026-12-31, and
+bounced twice, and
 06 when it is stuck
 ([`phase-06-stuck.md`](milestones/M55-native-executor/phase-06-stuck.md)) and
 07 long runs
-([`phase-07-long-runs.md`](milestones/M55-native-executor/phase-07-long-runs.md)):
-all four in review (written by the architect, no dispatch).
+([`phase-07-long-runs.md`](milestones/M55-native-executor/phase-07-long-runs.md)),
+bounced once each, all fixed 2026-12-31, and
+08 results
+([`phase-08-results.md`](milestones/M55-native-executor/phase-08-results.md)) and
+09 what a person sees
+([`phase-09-what-a-person-sees.md`](milestones/M55-native-executor/phase-09-what-a-person-sees.md)):
+all five in review (written by the architect, no dispatch).
+M55 phase 04 checks while it works
+([`phase-04-checks.md`](milestones/M55-native-executor/phase-04-checks.md))
+done 2026-12-31, approved_after_1 (written by the architect, no dispatch).
 M55 phase 03 the step
 ([`phase-03-step.md`](milestones/M55-native-executor/phase-03-step.md))
 done 2026-12-31, approved_after_1 (written by the architect, no dispatch).
