@@ -218,8 +218,7 @@ impl PhaseWork {
                 Ok(outcome) => return outcome,
                 Err(e) => {
                     self.is_lost.store(true, Ordering::Relaxed);
-                    let kept = "What it did is in a patch in the step's directory.";
-                    blocked(&format!("the step's work cannot be kept: {e}\n{kept}"))
+                    blocked(&format!("the step's work cannot be kept: {e}"))
                 }
             },
         };
@@ -270,11 +269,12 @@ impl PhaseWork {
         repo_config: &RepoConfig,
     ) -> Result<OutcomeResult, String> {
         let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
+        // The next step needs the doc, and hours of work are not lost for one
+        // that was moved.
+        if place.worktree.join(&self.doc).symlink_metadata().is_err() {
+            tree.bring_back(start, &self.doc)?;
+        }
         if let Some(entry) = &leaves.entry {
-            // Hours of work are not lost for a doc that was moved.
-            if place.worktree.join(&self.doc).symlink_metadata().is_err() {
-                tree.bring_back(start, &self.doc)?;
-            }
             append_checkout_file(&place.worktree, &self.doc, &mask_sensitive(entry))
                 .map_err(|e| format!("the phase doc: {e}"))?;
         }

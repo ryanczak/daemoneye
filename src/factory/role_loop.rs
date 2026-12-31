@@ -176,7 +176,8 @@ async fn converse(
                     if !results.is_empty() {
                         history.push(results_message(&results));
                     }
-                    return end;
+                    // What a call before it did can be missing.
+                    return tools.lost().map_or(end, StepEnd::Infra);
                 }
                 CallsOutcome::Ran(results) => results,
             };

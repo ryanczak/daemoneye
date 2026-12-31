@@ -553,6 +553,7 @@ async fn an_executor_keeps_its_sandbox_from_phase_to_phase() {
 
     // Another model is another network rule.
     let other = fx.executor("r1", "x.example:443").await.expect("a new one");
+    assert_ne!(other.name(), first.name());
     assert_eq!(fx.fake.sandboxes(), [other.name()]);
     fx.checks.release("r1").await;
     assert!(fx.fake.sandboxes().is_empty());
@@ -788,4 +789,19 @@ async fn a_cloud_sandbox_near_its_end_is_not_used_again() {
     let here = fixture(executor_config(1));
     here.executor("r1", "m:1").await.expect("a local one");
     assert_eq!(here.checks.slots().executors["r1"].old_at, None);
+}
+
+#[tokio::test]
+async fn a_reviewers_command_says_when_its_sandbox_is_gone() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(1, 0));
+    let sandbox = fx.take("r1", 0).await.expect("a sandbox");
+    let place = InCheckout(Arc::clone(&sandbox));
+    let limit = Duration::from_secs(20);
+    place.run("false", limit).await.expect("it ran");
+    assert_eq!(place.lost(), None);
+    let there = fx.fake.home(sandbox.name());
+    std::fs::remove_dir_all(there.parent().expect("it")).expect("gone");
+    place.run("true", limit).await.expect_err("nothing runs");
+    assert!(place.lost().expect("it is gone").contains(sandbox.name()));
 }

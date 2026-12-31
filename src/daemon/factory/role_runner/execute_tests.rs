@@ -479,19 +479,37 @@ async fn a_sandbox_that_goes_away_is_no_failure_of_the_executors() {
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     assert!(fx.told()[0].contains("half.rs"));
+
+    // The end of the step can be in the same reply.
+    let last = vec![write_doc("more.rs"), command(&format!("{go}2")), done()];
+    fx.says(vec![last]);
+    fx.records(2, report);
+    let report = fx.dispatch("p01-dispatch-3").await;
+    let gate = match &report.result {
+        OutcomeResult::Park { gate, .. } => *gate,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(gate, ParkGate::Infra);
 }
 
 /// Its work is worth more than the place of its doc.
 #[tokio::test]
 async fn a_phase_doc_that_the_step_moved_comes_back() {
     let (_guard, _home) = crate::test_home();
-    let away = command(&format!("rm -r {}; echo by hand > src.rs", dir_of(DOC)));
-    let fx = native(vec![vec![away], vec![done()]]);
-    let report = fx.dispatch(FIRST).await;
-    assert_eq!(status_of(&report), DispatchStatus::Complete, "{report:?}");
-    let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
-    assert!(doc.contains("The plan.") && doc.contains("### Executor"));
-    assert!(fx.last_commit().0.contains(&"src.rs".to_string()));
+    for (end, status) in [
+        (done(), DispatchStatus::Complete),
+        (stuck(), DispatchStatus::HardFail),
+    ] {
+        let away = command(&format!("rm -r {}; echo by hand > src.rs", dir_of(DOC)));
+        let fx = native(vec![vec![away], vec![end]]);
+        let report = fx.dispatch(FIRST).await;
+        assert_eq!(status_of(&report), status, "{report:?}");
+        let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
+        assert!(doc.contains("The plan."), "{doc}");
+        let is_done = status == DispatchStatus::Complete;
+        assert_eq!(doc.contains("### Executor"), is_done);
+        assert!(fx.last_commit().0.contains(&"src.rs".to_string()));
+    }
 }
 
 fn dir_of(path: &str) -> String {
@@ -507,9 +525,46 @@ async fn a_secret_stays_out_of_what_the_executor_is_given() {
     let doc = format!("# Phase 1\nThe plan. {}\n", key("a"));
     commit_in(&fx.worktree, DOC, &doc);
     let standards = format!("Be good. {}\n", key("b"));
-    commit_in(&fx.worktree, "docs/STANDARDS.md", &standards);
+    commit_in(&fx.worktree, "docs/dev/STANDARDS.md", &standards);
     fx.dispatch(FIRST).await;
     let brief = fx.brief(FIRST);
     assert!(brief.contains("The plan.") && brief.contains("Be good."));
     assert!(!brief.contains("sk-ant-api03"), "{brief}");
+}
+
+#[tokio::test]
+async fn a_phase_that_the_architect_sent_back_says_so() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = native(vec![vec![write_doc("half.rs")], vec![stuck()]]);
+    let report = fx.dispatch(FIRST).await;
+    fx.records(1, report);
+    let step = "p01-escalate-1".to_string();
+    fx.state
+        .outcomes
+        .insert(step.clone(), OutcomeResult::Refined);
+    fx.state.finished_steps.push(step.clone());
+    fx.state.architect_steps.push(step);
+    fx.says(vec![vec![done()]]);
+    fx.dispatch(SECOND).await;
+    let brief = fx.brief(SECOND);
+    assert!(brief.contains("sent the phase back to you"), "{brief}");
+}
+
+/// Its list says what was done, and that is gone.
+#[tokio::test]
+async fn work_that_cannot_be_kept_leaves_no_list() {
+    let (_guard, _home) = crate::test_home();
+    let away = command("git checkout -q -b elsewhere; echo by hand > src.rs");
+    let fx = native(vec![vec![away], vec![done()]]);
+    let start = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    match &report.result {
+        OutcomeResult::Park { gate, detail } => {
+            assert_eq!(*gate, ParkGate::Blocker);
+            assert!(detail.contains("cannot be kept"), "{detail}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fx.head(), start);
+    assert!(!fx.step_dir(FIRST).join("tasks.json").exists());
 }
