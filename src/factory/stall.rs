@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use crate::ai::{CallKind, PendingCall};
 use crate::config::RepoConfig;
 use crate::factory::checks::{Files, RUN_CHECKS, WithChecks};
+use crate::factory::execute::WorkResult;
 use crate::factory::facts::StallRule;
 use crate::factory::role_loop::{RoleTools, StepEnd};
 use crate::util::UnpoisonExt;
@@ -38,6 +39,21 @@ const RISES: usize = 3;
 /// So many of the last calls are told to who looks at the phase next.
 const LAST_CALLS: usize = 12;
 const CALL_CHARS: usize = 200;
+
+/// What work that passed its checks is answered, once. The changed files follow.
+const LOOK_AGAIN: &str = "\
+The checks pass, and the work is not submitted yet. Read it once as its reviewer will. The \
+reviewer sees the change and the text you submit, and nothing of this conversation.
+1. Read the new code in the files below. For each function: what does it do with nothing, with \
+one, with two, at a limit and one past it? Can it panic, delete or show something that it must not?
+2. Go through the phase doc's `## Spec` and its acceptance criteria one by one. Is each there, and \
+does a test fail when it is not?
+3. What the doc asks you to show has to be in `summary` or `notes` itself: the command and the \
+lines of its output, copied. \"See above\" shows the reviewer nothing.
+4. Take out of your text each claim that you did not see for yourself, or check it now.
+Put right what you find, add nothing that the doc does not ask for, and submit again.
+You changed:
+";
 
 /// One call of a reply.
 #[derive(Debug, Clone)]
@@ -240,6 +256,8 @@ struct State {
     ran: bool,
     /// What the last reply that something was wrong with was told.
     failure: Option<String>,
+    /// It was asked to read its work again.
+    looked: bool,
     stuck: Option<(StallRule, String)>,
 }
 
@@ -310,6 +328,25 @@ impl<'a> WithRules<'a> {
             what,
             is_check,
         });
+    }
+
+    /// The first time that work is done, its executor is asked to read it as
+    /// the reviewer will: green gates do not show a wrong edge case, nor a
+    /// report of what nobody can see.
+    async fn look_again(&self, end: &StepEnd) -> Option<String> {
+        if !matches!(end, StepEnd::Work(WorkResult::Done { .. })) {
+            return None;
+        }
+        let first = self.files.first().await.ok()?;
+        let now = self.files.now().await.ok()?;
+        let changed = self.files.changed(&first, &now).await.ok()?;
+        let mut state = self.state.lock().unwrap_or_log();
+        if changed.is_empty() || state.looked {
+            return None;
+        }
+        state.looked = true;
+        let names: String = changed.iter().map(|name| format!("- `{name}`\n")).collect();
+        Some(format!("{LOOK_AGAIN}{names}"))
     }
 
     /// What to tell when a command put files back to what they were before
@@ -475,7 +512,9 @@ impl RoleTools for WithRules<'_> {
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
-        let why = self.inner.refuse_end(end).await?;
+        let Some(why) = self.inner.refuse_end(end).await else {
+            return self.look_again(end).await;
+        };
         // The same work submitted again is a circle as well.
         let same = without_numbers(&why);
         self.note("submit_work", String::new(), "submit_work", &same, false);

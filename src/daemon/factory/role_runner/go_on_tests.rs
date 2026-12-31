@@ -56,7 +56,7 @@ async fn a_step_that_a_restart_cut_off_goes_on() {
     std::fs::write(fx.worktree.join(lock), "").expect("a lock");
 
     let last = json!({"tasks": [{"id": 2, "state": "done"}]});
-    fx.says(vec![vec![tool("update_tasks", last), done()]]);
+    fx.says(vec![vec![tool("update_tasks", last), done(), done()]]);
     let state = &fx.state;
     let step = a_step(FIRST, StepKind::Dispatch);
     assert!(fx.runner.reconcile(state, &step).await.is_none());
@@ -174,7 +174,7 @@ async fn a_cut_off_step_that_cannot_go_on_keeps_its_work() {
     fx.records(1, report);
     fx.set(|config| config.factory.executor.allow_host = true);
     let last = json!({"tasks": [{"id": 2, "state": "done"}]});
-    fx.says(vec![vec![tool("update_tasks", last), done()]]);
+    fx.says(vec![vec![tool("update_tasks", last), done(), done()]]);
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
 }
@@ -305,7 +305,7 @@ async fn the_criteria_after_a_restart_are_those_of_the_start() {
         vec![tool("update_tasks", last)],
         vec![done()],
         vec![command("touch there")],
-        vec![done()],
+        vec![done(), done()],
     ]);
     let report = fx.dispatch(FIRST).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);

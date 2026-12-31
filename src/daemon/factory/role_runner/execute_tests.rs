@@ -26,10 +26,11 @@ pub(super) fn done() -> AiEvent {
     )
 }
 
-/// The reply that ends a phase of one task.
+/// The reply that ends a phase of one task. The first `done` is answered with
+/// the look at the work.
 pub(super) fn finish() -> Vec<AiEvent> {
     let all = json!({"tasks": [{"id": 1, "state": "done"}]});
-    vec![tool("update_tasks", all), done()]
+    vec![tool("update_tasks", all), done(), done()]
 }
 
 fn stuck() -> AiEvent {
@@ -215,7 +216,7 @@ async fn the_next_try_goes_on_from_the_last() {
     let report = fx.dispatch(FIRST).await;
     fx.records(1, report);
     let all = json!({"tasks": [{"id": 2, "state": "done"}, {"id": 3, "state": "done"}]});
-    fx.says(vec![vec![tool("update_tasks", all), done()]]);
+    fx.says(vec![vec![tool("update_tasks", all), done(), done()]]);
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     let brief = fx.brief(SECOND);
@@ -791,4 +792,30 @@ async fn a_command_that_undoes_more_than_the_last_change_is_told() {
     for call in 1..5 {
         assert!(!told(call).contains("are gone"), "{}", told(call));
     }
+}
+
+/// Green gates show neither a wrong edge case nor a report that points at what
+/// nobody can see, so work that passes is read once more by who made it.
+#[tokio::test]
+async fn work_that_passes_is_read_once_more_before_it_is_done() {
+    let (_guard, _home) = crate::test_home();
+    let all = json!({"tasks": [{"id": 1, "state": "done"}]});
+    let fx = native(vec![
+        vec![write_doc("made.rs"), tool("update_tasks", all), done()],
+        vec![write_doc("edge.rs"), done()],
+    ]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let said = fx.told().pop().expect("an answer");
+    for part in ["Error: ", "not submitted yet", "copied", "- `made.rs`"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let files = [DOC, "edge.rs", "made.rs"].map(String::from);
+    assert_eq!(fx.last_commit().0, files);
+
+    // There is nothing to read when nothing changed.
+    let all = json!({"tasks": [{"id": 1, "state": "done"}]});
+    let fx = native(vec![vec![tool("update_tasks", all), done()]]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
 }

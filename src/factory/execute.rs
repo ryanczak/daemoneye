@@ -147,7 +147,9 @@ pub(super) fn work_schema() -> (&'static str, Value) {
                 "summary": {
                     "type": "string",
                     "description": "What you changed, and how you checked it. It is written into \
-                                    the phase doc. `done` only."
+                                    the phase doc. Its readers see nothing of this \
+                                    conversation: copy the evidence that the phase doc asks \
+                                    for into it. `done` only."
                 },
                 "notes": {
                     "type": "string",
