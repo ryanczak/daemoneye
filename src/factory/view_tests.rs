@@ -47,6 +47,7 @@ impl Run {
             step: step.into(),
             cost_usd: 1.0,
             result,
+            facts: None,
         });
     }
 
@@ -297,6 +298,7 @@ fn an_approved_cost_cap_says_the_next_one() {
             step: format!("p01-draft-{n}"),
             cost_usd: 6.0,
             result: drafted("phase-01"),
+            facts: None,
         });
     }
     run.park();

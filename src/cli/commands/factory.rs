@@ -7,6 +7,7 @@ use clap::Subcommand;
 
 use super::factory_overview::render_overview;
 use super::factory_page::render_page;
+use super::factory_results::run_results;
 use super::factory_run::{
     Front, answer_word, project_or_repo, render_keys, render_runs, started_text,
 };
@@ -87,6 +88,15 @@ pub enum FactoryCommands {
         #[arg(value_name = "PROJECT")]
         project: String,
     },
+    /// Show how the executor's models did: quality, failures, time, cost and size.
+    Results {
+        /// A project's name or a run's id; every run when omitted
+        #[arg(value_name = "PROJECT")]
+        project: Option<String>,
+        /// Only the phases of models whose name holds this
+        #[arg(long, value_name = "TEXT")]
+        model: Option<String>,
+    },
     /// Answer a parked run's open gate.
     Answer {
         /// The project's name or the parked run's id
@@ -126,6 +136,9 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
         FactoryCommands::Show { project } => run_show(project).await,
+        FactoryCommands::Results { project, model } => {
+            run_results(project.as_deref(), model.as_deref())
+        }
         FactoryCommands::Answer {
             run,
             answer,

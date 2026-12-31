@@ -9,7 +9,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::*;
 use crate::ai::types::TokenBreakdown;
 use crate::ai::{AiEvent, CallKind, FileCall, Message, PendingCall, ToolSelection};
+use crate::factory::facts::{FindingKind, Found, StepFacts};
 use crate::factory::ledger::ParkGate;
+use crate::factory::roles::Severity;
 use crate::factory::state::RunFacts;
 use crate::factory::workspace::create_run_worktree;
 
@@ -808,8 +810,56 @@ async fn a_brief_says_where_the_run_is() {
         ..a_step("p02-draft-1", StepKind::Draft)
     };
     assert_eq!(fx.state.phase, 1, "folded before the step's intent");
+    // What reviews found in two phases, of this repository and of another.
+    let found = |repo: &Path, run: &str, kind| {
+        let dir = fx.dir.path().join("factory").join(run);
+        let facts = StepFacts {
+            findings: vec![Found {
+                kind,
+                severity: Severity::Minor,
+            }],
+            ..StepFacts::default()
+        };
+        let text = |record: serde_json::Value| format!("{record}\n");
+        let ts = "2026-12-01T00:00:00Z";
+        let mut ledger = text(
+            json!({"event": "run_started", "ts": ts, "run": run, "repo": repo,
+            "milestone": "m", "branch": "b", "base_sha": "a"}),
+        );
+        for (step, kind, result) in [
+            (
+                "a",
+                "gates",
+                json!({"result": "gates", "passed": true, "summary": ""}),
+            ),
+            (
+                "b",
+                "review",
+                json!({"result": "reviewed", "verdict": "bounced", "commit": null}),
+            ),
+        ] {
+            ledger.push_str(&text(
+                json!({"event": "step_intent", "ts": ts, "step": step,
+                "phase": 1, "kind": kind}),
+            ));
+            ledger.push_str(&text(
+                json!({"event": "step_outcome", "ts": ts, "step": step,
+                "cost_usd": 0.0, "result": result, "facts": facts}),
+            ));
+        }
+        put(&dir, "ledger.jsonl", &ledger);
+    };
+    for run in ["r20261201-000000-a", "r20261201-000000-b"] {
+        found(&fx.repo, run, FindingKind::MissingTest);
+    }
+    for run in ["r20261201-000000-c", "r20261201-000000-d"] {
+        found(Path::new("/elsewhere"), run, FindingKind::Bug);
+    }
     fx.runner.run(&fx.state, &step, None).await;
     let brief = fx.brief("p02-draft-1");
+    let hint = "- a missing test, in 2 phases: give each behaviour a criterion";
+    assert!(brief.contains(hint), "{brief}");
+    assert!(!brief.contains("a bug"), "{brief}");
     assert!(brief.contains("# As the run left it"), "{brief}");
     assert!(brief.contains("Write phase 2's doc"), "{brief}");
     assert!(
@@ -944,7 +994,7 @@ fn verdict(verdict: &str) -> AiEvent {
                 "verdict": verdict,
                 "summary": "I read it all.",
                 "findings": [
-                    {"file": "src/one.rs", "line": 1, "summary": "a dull name", "severity": severity}
+                    {"file": "src/one.rs", "line": 1, "summary": "a dull name", "severity": severity, "kind": "quality"}
                 ],
                 "checks_run": ["read the diff"],
             }),
@@ -993,6 +1043,13 @@ async fn a_review_is_written_into_the_phase_doc() {
         let step = a_step("p01-review-1", StepKind::Review);
         let again = fx.runner.reconcile(&fx.state, &step).await.expect("kept");
         assert_eq!(again.result, report.result);
+        let facts = report.facts.as_deref().expect("facts");
+        assert_eq!(again.facts.as_deref(), Some(facts), "kept over a crash");
+        let size = facts.size.clone().expect("the phase's size");
+        assert_eq!((size.files, size.added, size.removed), (2, 2, 0));
+        let kinds: Vec<_> = facts.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [FindingKind::Quality]);
+        assert_eq!((facts.model.as_str(), facts.used.calls), ("m", 1));
         let seen = fx.script.seen.lock().expect("seen");
         let (brief, tools) = &seen[0];
         assert_eq!(*brief, fx.brief("p01-review-1"));

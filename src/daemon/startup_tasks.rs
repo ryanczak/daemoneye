@@ -129,6 +129,10 @@ async fn run_hourly_cleanup_sweep(
     crate::daemon::utils::sweep_session_logs(tick_config.sessions.log_retention.get(), active_ids);
     crate::daemon::utils::sweep_pane_logs(tick_config.retention.pane_log_retention.get());
     crate::daemon::utils::sweep_agent_mailboxes(tick_config.retention.mailbox_retention.get());
+    crate::factory::results::sweep_conversations(
+        &crate::factory::factory_root(),
+        chrono::Utc::now(),
+    );
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

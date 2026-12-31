@@ -24,6 +24,7 @@ fn a_step_directory_keeps_its_records() {
             doc: "docs/dev/phase-03.md".into(),
         },
         cost_usd: 0.42,
+        facts: None,
     })
     .expect("write result");
 
@@ -46,6 +47,7 @@ fn a_step_directory_keeps_its_records() {
                 doc: "docs/dev/phase-03.md".into(),
             },
             cost_usd: 0.42,
+            facts: None,
         }),
         "the result reads back"
     );

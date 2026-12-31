@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::factory::facts::StepFacts;
 use crate::paths::config_dir;
 
 #[cfg(test)]
@@ -239,6 +240,8 @@ pub enum LedgerRecord {
         step: String,
         cost_usd: f64,
         result: OutcomeResult,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts: Option<Box<StepFacts>>,
     },
     Parked {
         ts: DateTime<Utc>,

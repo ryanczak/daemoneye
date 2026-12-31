@@ -172,6 +172,16 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         note: "sockets, PID files, the restart-failure record — ephemeral runtime state",
         lazy: false,
     },
+    LifecycleEntry {
+        path: "var/factory",
+        intent: LifecycleIntent::Sweep {
+            default_retention_days: 30,
+        },
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "factory runs: the conversations of a run go 30 days after its end; its ledger and patches stay",
+        lazy: true,
+    },
     // ── Saved sessions ────────────────────────────────────────────────────────
     LifecycleEntry {
         path: "var/sessions",

@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use crate::ai::{CallKind, PendingCall};
 use crate::config::RepoConfig;
 use crate::factory::checks::{Files, RUN_CHECKS, WithChecks};
+use crate::factory::facts::StallRule;
 use crate::factory::role_loop::{RoleTools, StepEnd};
 use crate::factory::tasks::UPDATE_TASKS;
 use crate::util::UnpoisonExt;
@@ -63,7 +64,7 @@ pub enum Verdict {
     /// For the executor.
     Tell(String),
     /// For who looks at the phase next.
-    End(String),
+    End(StallRule, String),
 }
 
 /// A file that is changed again and again.
@@ -112,7 +113,7 @@ impl Rules {
                 call.what
             );
             if *times >= SAME_END {
-                return Verdict::End(said);
+                return Verdict::End(StallRule::SameCall, said);
             }
             if *times == SAME_TOLD {
                 tell = Some(format!(
@@ -127,9 +128,8 @@ impl Rules {
         self.unchanged += 1;
         let (n, most) = (self.unchanged, self.stall_replies);
         if most > 0 && n >= most {
-            return Verdict::End(format!(
-                "{n} replies in a row changed no file of the product"
-            ));
+            let why = format!("{n} replies in a row changed no file of the product");
+            return Verdict::End(StallRule::NoChange, why);
         }
         if most > 0 && n == most.div_ceil(2) {
             tell = Some(format!(
@@ -167,7 +167,7 @@ impl Rules {
                 edited.replies
             );
             if edited.replies >= NOT_FALLING_END {
-                return Verdict::End(said);
+                return Verdict::End(StallRule::SameFile, said);
             }
             if edited.replies == NOT_FALLING_TOLD {
                 tell = Some(format!(
@@ -192,7 +192,7 @@ struct State {
     had: HashSet<String>,
     /// What the last reply that something was wrong with was told.
     failure: Option<String>,
-    stuck: Option<String>,
+    stuck: Option<(StallRule, String)>,
 }
 
 /// The executor's tools under the rules.
@@ -327,13 +327,13 @@ impl RoleTools for WithRules<'_> {
         let told = match self.rules.lock().unwrap_or_log().after(&did) {
             Verdict::GoOn => return said,
             Verdict::Tell(told) => told,
-            Verdict::End(why) => {
+            Verdict::End(rule, why) => {
                 let calls = Vec::from_iter(state.last_calls.iter().map(|c| format!("- {c}")));
                 let mut why = format!("{why}\n\nIts last calls:\n{}", calls.join("\n"));
                 if let Some(failure) = &state.failure {
                     why.push_str(&format!("\n\nThe last errors it was told of:\n{failure}"));
                 }
-                state.stuck = Some(why);
+                state.stuck = Some((rule, why));
                 return said;
             }
         };
@@ -346,7 +346,8 @@ impl RoleTools for WithRules<'_> {
 
     fn over(&self) -> Option<StepEnd> {
         let stuck = || self.state.lock().unwrap_or_log().stuck.clone();
-        self.inner.over().or_else(|| stuck().map(StepEnd::Stuck))
+        let ended = |(rule, why)| StepEnd::Stuck(rule, why);
+        self.inner.over().or_else(|| stuck().map(ended))
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {

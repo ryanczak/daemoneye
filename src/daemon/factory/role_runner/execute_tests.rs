@@ -434,6 +434,12 @@ async fn the_repositorys_checks_run_while_it_works() {
         assert!(refused.contains(part), "{part} in {refused}");
     }
     assert!(fx.last_commit().0.contains(&"formatted.rs".to_string()));
+    let facts = report.facts.as_deref().expect("facts");
+    assert_eq!(facts.ended.as_deref(), Some("done"));
+    assert!(facts.turns > 0 && facts.used.calls > 0, "{facts:?}");
+    let used = &facts.used;
+    let spent = [used.model_secs, used.check_secs, used.command_secs];
+    assert!(spent.iter().all(|secs| *secs > 0.0), "{facts:?}");
 
     // The reviewer gets what is left to look at, and only of a step like this.
     fx.records(1, report);

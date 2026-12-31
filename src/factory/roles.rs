@@ -2,12 +2,13 @@
 //! gets one result tool, submits a structured result through it, and starts
 //! each step from a brief the driver builds.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ai::DynamicTool;
 use crate::factory::checks;
 use crate::factory::escalation;
 use crate::factory::execute;
+use crate::factory::facts::FindingKind;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
 use crate::factory::scope;
 use crate::factory::tasks;
@@ -77,10 +78,11 @@ pub struct Finding {
     pub line: Option<u32>,
     pub summary: String,
     pub severity: Severity,
+    pub kind: FindingKind,
 }
 
 /// How serious a finding is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Blocker,
@@ -118,6 +120,8 @@ pub struct ArchitectBrief {
     pub note: Option<String>,
     /// The step goes on from the architect's earlier steps.
     pub continues: bool,
+    /// What the project's reviews found most, and in how many phases.
+    pub frequent: Vec<(FindingKind, usize)>,
 }
 
 /// One phase line in the architect's brief.
@@ -217,7 +221,7 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
                         "items": {
                             "type": "object",
                             "additionalProperties": false,
-                            "required": ["file", "summary", "severity"],
+                            "required": ["file", "summary", "severity", "kind"],
                             "properties": {
                                 "file": { "type": "string" },
                                 "line": { "type": "integer" },
@@ -225,6 +229,17 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
                                 "severity": {
                                     "type": "string",
                                     "enum": ["blocker", "major", "minor", "nit"]
+                                },
+                                "kind": {
+                                    "type": "string",
+                                    "enum": FindingKind::ALL.map(FindingKind::name),
+                                    "description": "What it is about: `missing_test`, a \
+                                        behaviour with no test, or a test that cannot fail. \
+                                        `false_claim`, something the executor said that is not \
+                                        so. `out_of_scope`, a change the phase doc does not ask \
+                                        for. `bug`, code that does the wrong thing. `quality`, \
+                                        code that works and should be better. `doc_wrong`, the \
+                                        work follows the phase doc, and the doc is wrong."
                                 }
                             }
                         }
@@ -535,7 +550,11 @@ fn finding_line(f: &Finding) -> String {
         None => file,
     };
     let summary = strip_controls(&f.summary).replace('\n', " ");
-    format!("- **{}** `{location}`: {summary}", f.severity)
+    format!(
+        "- **{}** ({}) `{location}`: {summary}",
+        f.severity,
+        f.kind.words()
+    )
 }
 
 /// The person-readable part of a review, for the phase doc's Update Log.
@@ -691,6 +710,17 @@ pub fn architect_brief(brief: &ArchitectBrief) -> String {
         out.push_str(&format!(
             "## A person's note\n\nThe person rejected the last proposal: {note}\n\n"
         ));
+    }
+    if !brief.frequent.is_empty() {
+        out.push_str("## What reviews of this project found most\n\n");
+        for (kind, phases) in &brief.frequent {
+            out.push_str(&format!(
+                "- {}, in {phases} phases: {}.\n",
+                kind.words(),
+                kind.advice()
+            ));
+        }
+        out.push('\n');
     }
     out.push_str("## Your task\n\n");
     if brief.continues {

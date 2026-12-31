@@ -37,7 +37,7 @@ fn verdicts(
         match rules.after(&did) {
             Verdict::GoOn => {}
             Verdict::Tell(_) => told.push(n + 1),
-            Verdict::End(_) => return (told, Some(n + 1)),
+            Verdict::End(..) => return (told, Some(n + 1)),
         }
     }
     (told, None)
@@ -244,7 +244,7 @@ async fn told(
     for call in calls {
         rules.run(&call).await;
         said.push(rules.after_reply().await);
-        if let Some(StepEnd::Stuck(why)) = rules.over() {
+        if let Some(StepEnd::Stuck(_, why)) = rules.over() {
             return (said, Some(why));
         }
     }
@@ -347,7 +347,7 @@ fn the_recorded_runs() {
             match rules.after(&did) {
                 Verdict::GoOn => {}
                 Verdict::Tell(_) => was_told = true,
-                Verdict::End(why) => {
+                Verdict::End(_, why) => {
                     println!(
                         "{} ({}): ended at {} of {of}: {why}",
                         run.name,

@@ -6,7 +6,7 @@
 //! step ended; the driver maps each end to a ledger outcome or a park.
 
 use async_trait::async_trait;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::ai::retry_class::{FailureKind, provider_failure};
@@ -21,6 +21,7 @@ use crate::factory::escalation::{
     EscalationResult, TakeoverResult, parse_escalation_result, parse_takeover_result,
 };
 use crate::factory::execute::{WorkResult, parse_work_result};
+use crate::factory::facts::{StallRule, Used};
 use crate::factory::roles::{
     ArchitectResult, ReviewerResult, Task, parse_architect_result, parse_review_result,
     result_tools,
@@ -130,7 +131,7 @@ pub enum StepEnd {
     /// Two call-free replies in a row.
     NoResult,
     /// It goes round in a circle, though it was told so.
-    Stuck(String),
+    Stuck(StallRule, String),
     /// A person stopped the run.
     Stopped,
     /// `max_turns` reached with no end.
@@ -154,6 +155,7 @@ pub struct StepReport {
     pub end: StepEnd,
     pub turns: usize,
     pub cost_usd: f64,
+    pub used: Used,
     /// The step's own messages, from its brief on.
     pub messages: Vec<Message>,
 }
@@ -170,11 +172,13 @@ pub async fn run_role_step(
         end: StepEnd::TurnBudget,
         turns: 0,
         cost_usd: 0.0,
+        used: Used::default(),
         messages: Vec::new(),
     };
     if let Some(so_far) = &step.run.so_far {
         history.extend_from_slice(&so_far.messages);
         (report.turns, report.cost_usd) = (so_far.turns, so_far.cost_usd);
+        report.used = so_far.used.clone();
     } else {
         history.push(Message {
             role: "user".to_string(),
@@ -183,7 +187,9 @@ pub async fn run_role_step(
             tool_results: None,
             turn: Some(1),
         });
-        step.run.log.keep(&history[step.session.len()..], 0, 0.0);
+        step.run
+            .log
+            .keep(&history[step.session.len()..], 0, 0.0, &report.used);
     }
     report.end = converse(client, tools, step, cost, &mut history, &mut report).await;
     report.messages = history.split_off(step.session.len());
@@ -211,20 +217,21 @@ async fn converse(
         compact_history(history, ROLE_HISTORY_CAP);
         report.turns += 1;
 
-        let reply = match next_reply(client, step, cost, history, &mut report.cost_usd).await {
+        let reply = match next_reply(client, step, cost, history, report).await {
             Ok(reply) => reply,
             Err(end) => return end,
         };
-        let keep = |said: &Message| {
+        let keep = |said: &Message, report: &StepReport| {
             let said = std::slice::from_ref(said);
-            step.run.log.keep(said, report.turns, report.cost_usd);
+            let log = &step.run.log;
+            log.keep(said, report.turns, report.cost_usd, &report.used);
         };
         if !reply.calls.is_empty() {
-            keep(&assistant_message(&reply, reply.calls.len()));
+            keep(&assistant_message(&reply, reply.calls.len()), report);
         }
 
         let mut results =
-            match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
+            match run_calls(tools, step, &reply, &mut result_errors, &mut report.used).await {
                 CallsOutcome::Ended(end) => return end,
                 CallsOutcome::Submitted {
                     end,
@@ -262,12 +269,15 @@ async fn converse(
                 tool_results: None,
                 turn: None,
             };
-            keep(&reminder);
+            keep(&reminder, report);
             history.push(reminder);
         } else {
             call_free = 0;
             // The backends send no `content` beside `tool_results`.
-            if let Some(more) = tools.after_reply().await
+            let began = Instant::now();
+            let more = tools.after_reply().await;
+            report.used.check_secs += began.elapsed().as_secs_f64();
+            if let Some(more) = more
                 && let Some(last) = results.last_mut()
             {
                 last.content.push_str(&format!("\n\n{more}"));
@@ -280,16 +290,17 @@ async fn converse(
             }
             history.push(assistant_message(&reply, reply.calls.len()));
             let told = results_message(&results);
-            keep(&told);
+            keep(&told, report);
             history.push(told);
             if let Some(end) = tools.over() {
                 return end;
             }
             cut_off = if reply.truncated { cut_off + 1 } else { 0 };
             if cut_off == CUT_OFF_END {
-                return StepEnd::Stuck(format!(
+                let why = format!(
                     "{cut_off} replies in a row were cut off at the limit of {max_tokens} tokens"
-                ));
+                );
+                return StepEnd::Stuck(StallRule::CutOff, why);
             }
         }
 
@@ -311,7 +322,7 @@ async fn next_reply(
     step: &RoleStep,
     cost: &RoleCost<'_>,
     history: &[Message],
-    cost_usd: &mut f64,
+    report: &mut StepReport,
 ) -> Result<Reply, StepEnd> {
     let stop = &step.run.stop;
     let mut waits = step.run.waits.iter();
@@ -319,11 +330,13 @@ async fn next_reply(
         if stop.is_set() {
             return Err(StepEnd::Stopped);
         }
+        let began = Instant::now();
         let asked = tokio::select! {
             events = call_model(client, step, history) => events,
             () = stop.wait() => return Err(StepEnd::Stopped),
         };
-        let why = match asked.and_then(|events| finish_turn(cost, step, events, cost_usd)) {
+        report.used.model_secs += began.elapsed().as_secs_f64();
+        let why = match asked.and_then(|events| finish_turn(cost, step, events, report)) {
             Err(StepEnd::Infra(why)) => why,
             done => return done,
         };
@@ -409,7 +422,7 @@ fn finish_turn(
     cost: &RoleCost<'_>,
     step: &RoleStep,
     events: Vec<AiEvent>,
-    cost_usd: &mut f64,
+    report: &mut StepReport,
 ) -> Result<Reply, StepEnd> {
     let mut content = String::new();
     let mut calls = Vec::new();
@@ -433,7 +446,8 @@ fn finish_turn(
                     now: chrono::Utc::now(),
                     spend: cost.spend,
                 });
-                *cost_usd += record.cost.total_cost_usd;
+                report.cost_usd += record.cost.total_cost_usd;
+                report.used.add_tokens(&usage);
             }
             AiEvent::Error(m) => return Err(StepEnd::Infra(m)),
             AiEvent::ToolCall {
@@ -539,10 +553,11 @@ enum CallsOutcome {
 async fn run_calls(
     tools: &dyn RoleTools,
     step: &RoleStep,
-    result_tool: &str,
     reply: &Reply,
     result_errors: &mut usize,
+    used: &mut Used,
 ) -> CallsOutcome {
+    let result_tool = step.task.result_tool();
     let step_tools = result_tools(step.task);
     let mut results = Vec::new();
     for (i, call) in reply.calls.iter().enumerate() {
@@ -566,7 +581,10 @@ async fn run_calls(
                 Ok(end) => {
                     // The result has its form, so this is not counted as a
                     // refusal of it.
-                    if let Some(why) = tools.refuse_end(&end).await {
+                    let began = Instant::now();
+                    let refused = tools.refuse_end(&end).await;
+                    used.check_secs += began.elapsed().as_secs_f64();
+                    if let Some(why) = refused {
                         results.push(tool_result(call, format!("{REFUSED}{}", why.trim_end())));
                         continue;
                     }
@@ -593,7 +611,9 @@ async fn run_calls(
             ));
             continue;
         }
+        let began = Instant::now();
         let output = tools.run(call).await;
+        used.add_call(&name, began.elapsed());
         results.push(tool_result(call, output));
     }
     CallsOutcome::Ran(results)

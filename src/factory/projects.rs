@@ -19,8 +19,9 @@ const LOCK: &str = "projects.lock";
 const MAX_NAME: usize = 40;
 
 /// What follows `/factory` or `daemoneye factory`, and so names no project.
-const COMMANDS: [&str; 11] = [
-    "add", "answer", "check", "help", "init", "list", "new", "remove", "start", "status", "stop",
+const COMMANDS: [&str; 14] = [
+    "add", "answer", "check", "help", "init", "list", "log", "new", "remove", "results", "show",
+    "start", "status", "stop",
 ];
 
 /// One registered project.

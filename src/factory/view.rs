@@ -84,6 +84,7 @@ pub fn history(records: &[LedgerRecord]) -> Vec<FactoryStep> {
                 step,
                 cost_usd,
                 result,
+                ..
             } => {
                 if let Some(open) = at_step.get(step).and_then(|at| out.get_mut(*at)) {
                     open.end = Some(ended(result));

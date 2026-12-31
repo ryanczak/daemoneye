@@ -12,6 +12,7 @@ use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
 use crate::factory::criteria::{Criterion, Proof, criteria_of};
 use crate::factory::diffcheck;
+use crate::factory::facts::{PhaseSize, size_tag};
 use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{OutcomeResult, ReviewVerdict, StepKind};
 use crate::factory::role_loop::StepEnd;
@@ -32,6 +33,7 @@ pub(super) struct Review {
     /// The reviewer's model, for the entry in the phase doc.
     model: String,
     checkout: PathBuf,
+    pub(super) size: PhaseSize,
 }
 
 impl RoleRunner {
@@ -61,6 +63,10 @@ impl RoleRunner {
         let doc = PathBuf::from(doc);
         check_plain_file(&place.worktree, &doc).map_err(|e| format!("the phase doc: {e}"))?;
         let text = mask_sensitive(&read_checkout_file(&place.worktree, &doc)?);
+        let size = PhaseSize {
+            tag: size_tag(&text),
+            ..tree.size(&base, &start, &doc)?
+        };
         let brief = reviewer_brief(&ReviewerBrief {
             unchecked: unchecked(state, step.phase, &place.run_dir, &text),
             phase_doc: text,
@@ -86,6 +92,7 @@ impl RoleRunner {
                 doc,
                 model: model.model.clone(),
                 checkout,
+                size,
             }),
             place,
             repo_config,

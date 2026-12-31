@@ -33,6 +33,7 @@ impl StepRunner for ParkingRunner {
                 gate: ParkGate::Infra,
                 detail: "test runner parks".to_string(),
             },
+            facts: None,
         }
     }
 }
@@ -368,6 +369,7 @@ async fn an_unfinished_run_resumes_at_startup_and_a_parked_one_does_not() {
                 gate: ParkGate::Blocker,
                 detail: "waiting".to_string(),
             },
+            facts: None,
         },
         LedgerRecord::Parked {
             ts,

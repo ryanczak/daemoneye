@@ -33,6 +33,7 @@ impl StepRunner for Parks {
                 gate: ParkGate::Infra,
                 detail: QUESTION.to_string(),
             },
+            facts: None,
         }
     }
 
@@ -672,6 +673,7 @@ async fn a_project_shows_its_newest_five_runs_and_their_phases() {
                     phase_id: format!("0{i}-hats"),
                     doc: "milestones/M1/phase.md".into(),
                 },
+                facts: None,
             },
         ] {
             append(&ledger, &record).expect("append");

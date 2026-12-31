@@ -1,5 +1,6 @@
 //! Tests for `src/factory/roles.rs`.
 
+use crate::factory::facts::FindingKind;
 use crate::factory::ledger::{ParkGate, ReviewVerdict};
 use crate::factory::roles::{
     ArchitectBrief, ArchitectResult, Finding, PhaseLine, REVIEW_DIFF_CAP, ReviewResult,
@@ -20,7 +21,7 @@ fn review(severity: &str, verdict: &str) -> serde_json::Value {
     serde_json::json!({
         "verdict": verdict,
         "summary": "looked at it",
-        "findings": [{"file": "src/a.rs", "summary": "fix this", "severity": severity}],
+        "findings": [{"file": "src/a.rs", "summary": "fix this", "severity": severity, "kind": "bug"}],
         "checks_run": ["cargo test"],
     })
 }
@@ -235,12 +236,14 @@ fn the_review_log_entry_reads_as_markdown() {
                 line: Some(12),
                 summary: "fix this\nand that\u{1b}".into(),
                 severity: Severity::Major,
+                kind: FindingKind::MissingTest,
             },
             Finding {
                 file: "src/\u{7}b\n.rs".into(),
                 line: None,
                 summary: "no line here".into(),
                 severity: Severity::Minor,
+                kind: FindingKind::Quality,
             },
         ],
         checks_run: vec!["cargo test".into(), "cargo clippy".into()],
@@ -337,6 +340,7 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
         next_phase: 3,
         note: Some("use the ledger, not a file".into()),
         continues: false,
+        frequent: Vec::new(),
     };
     let text = architect_brief(&brief);
     assert!(text.contains("01"), "the first phase id");
@@ -353,6 +357,7 @@ fn the_architect_brief_carries_the_note_and_the_phases() {
         next_phase: 1,
         note: None,
         continues: false,
+        frequent: Vec::new(),
     };
     let text = architect_brief(&empty);
     assert!(
@@ -373,6 +378,7 @@ fn a_brief_says_that_it_goes_on() {
         next_phase: 1,
         note: None,
         continues: false,
+        frequent: Vec::new(),
     };
     let fresh = architect_brief(&brief);
     assert!(!fresh.contains("earlier steps"), "{fresh}");
@@ -504,6 +510,7 @@ fn the_briefs_quote_what_the_repository_wrote() {
         next_phase: 2,
         note: Some("the person's note".into()),
         continues: false,
+        frequent: Vec::new(),
     };
     let text = architect_brief(&architect);
     let pos = text
@@ -572,6 +579,7 @@ fn a_review_can_be_blocked() {
                     "file": "src/a.rs",
                     "summary": "the flag is inverted",
                     "severity": "major",
+                    "kind": "bug",
                 }],
             }),
             "blocked with a finding",

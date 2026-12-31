@@ -10,6 +10,7 @@ use crate::ai::filter::mask_sensitive;
 use crate::config::ModelEntry;
 use crate::factory::conversation::{SoFar, so_far};
 use crate::factory::driver::StepReport;
+use crate::factory::facts::{StepFacts, end_word};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::Task;
 use crate::factory::run_facts::current_draft;
@@ -59,10 +60,7 @@ impl RoleRunner {
         step: &StepRef,
         why: String,
     ) -> StepReport {
-        let nothing = StepReport {
-            cost_usd: 0.0,
-            result: blocked(&why),
-        };
+        let nothing = StepReport::without_model(blocked(&why));
         let place = match self.place(&self.config.current(), state, step) {
             Ok(place) if task == Task::Execute => place,
             _ => return nothing,
@@ -82,6 +80,13 @@ fn keep_cut_off(
 ) -> Option<StepReport> {
     let CutOff { start, so_far } = cut_off(place)?;
     let cost_usd = so_far.cost_usd;
+    // The model can be the reason that it does not go on.
+    let facts = Some(Box::new(StepFacts {
+        ended: Some(end_word(&StepEnd::Rejected(String::new()))),
+        turns: so_far.turns,
+        used: so_far.used.clone(),
+        ..StepFacts::default()
+    }));
     let known = current_draft(state)
         .ok_or_else(|| "the run's record has no phase doc".to_string())
         .and_then(|draft| {
@@ -92,7 +97,11 @@ fn keep_cut_off(
         Ok(known) => known,
         Err(e) => {
             let result = not_put_back(place, &start, &format!("{e}\n{why}"));
-            return Some(StepReport { cost_usd, result });
+            return Some(StepReport {
+                cost_usd,
+                result,
+                facts,
+            });
         }
     };
     let tasks = open_dir(place).and_then(|dir| {
@@ -113,7 +122,11 @@ fn keep_cut_off(
         Ok(_) => {}
         Err(e) => log::warn!("the task list of step {} is not kept: {e}", place.step),
     }
-    keep_result(place, &result, cost_usd);
+    keep_result(place, &result, cost_usd, facts.clone());
     forget_conversation(place);
-    Some(StepReport { cost_usd, result })
+    Some(StepReport {
+        cost_usd,
+        result,
+        facts,
+    })
 }

@@ -11,6 +11,7 @@ mod factory;
 #[path = "factory_overview.rs"]
 mod factory_overview;
 mod factory_page;
+mod factory_results;
 #[path = "factory_run.rs"]
 mod factory_run;
 pub(crate) mod help;

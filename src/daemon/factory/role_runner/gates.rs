@@ -37,10 +37,7 @@ impl RoleRunner {
             Ok(ready) if sandboxed => self.gates_in_sandbox(ready).await,
             Ok(ready) => self.gates_on_host(ready).await,
         };
-        StepReport {
-            cost_usd: 0.0,
-            result,
-        }
+        StepReport::without_model(result)
     }
 
     fn set_up_gates(
@@ -159,7 +156,7 @@ impl Ready {
                 summary,
             }
         };
-        keep_result(&self.place, &outcome, 0.0);
+        keep_result(&self.place, &outcome, 0.0, None);
         outcome
     }
 }

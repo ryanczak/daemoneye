@@ -27,6 +27,7 @@ impl StepRunner for QuotaRunner {
                 gate: ParkGate::Quota,
                 detail: "rate limited again".to_string(),
             },
+            facts: None,
         }
     }
 }

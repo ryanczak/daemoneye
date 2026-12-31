@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::factory::facts::StepFacts;
 use crate::factory::ledger::OutcomeResult;
 use crate::factory::session::Transcript;
 use crate::factory::tasks::TaskList;
@@ -22,6 +23,8 @@ mod tests;
 pub struct StepRecord {
     pub outcome: OutcomeResult,
     pub cost_usd: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<Box<StepFacts>>,
 }
 
 /// A step's directory under the run directory.

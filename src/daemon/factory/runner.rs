@@ -22,6 +22,7 @@ impl StepRunner for UnavailableRunner {
                 gate: crate::factory::ParkGate::Infra,
                 detail: "no factory role runner is installed".to_string(),
             },
+            facts: None,
         }
     }
 }

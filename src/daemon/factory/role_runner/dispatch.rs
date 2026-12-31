@@ -36,6 +36,7 @@ use crate::factory::driver::StepReport;
 use crate::factory::executor::{
     Poll, RunEnd, config_for_sandbox, executor_config, guidance, last_usage, read_poll, run_end,
 };
+use crate::factory::facts::rexymcp_facts;
 use crate::factory::gates::{gate_env, make_executor_home};
 use crate::factory::ledger::{DispatchStatus, OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::StepEnd;
@@ -191,16 +192,10 @@ impl RoleRunner {
     pub(super) async fn dispatch(&self, state: &RunState, step: &StepRef) -> StepReport {
         let config = self.config.current();
         if let Err(e) = code_is_written_on_host(&config) {
-            return StepReport {
-                cost_usd: 0.0,
-                result: blocked(&e),
-            };
+            return StepReport::without_model(blocked(&e));
         }
         if let Err(cap) = self.spend.cost_gate(&config, SpendPath::Factory) {
-            return StepReport {
-                cost_usd: 0.0,
-                result: step_outcome(&StepEnd::DailyCap(cap), None),
-            };
+            return StepReport::without_model(step_outcome(&StepEnd::DailyCap(cap), None));
         }
         let setup = {
             let (runner, config) = (self.clone(), Arc::clone(&config));
@@ -213,10 +208,7 @@ impl RoleRunner {
                 if let Ok(place) = self.place(&config, state, step) {
                     forget_key(&place);
                 }
-                return StepReport {
-                    cost_usd: 0.0,
-                    result: blocked(&e),
-                };
+                return StepReport::without_model(blocked(&e));
             }
         };
         let left = cost_left(
@@ -229,23 +221,23 @@ impl RoleRunner {
             Err(end) => {
                 forget_key(&ready.place);
                 let _ = std::fs::remove_dir_all(&ready.home);
-                return StepReport {
-                    cost_usd: 0.0,
-                    result: step_outcome(&end, None),
-                };
+                return StepReport::without_model(step_outcome(&end, None));
             }
             Ok(site) => self.work_at(&site, &ready, left).await,
         };
         let cost_usd = self.record_cost(&ready, ran.usage.as_ref());
+        let facts = rexymcp_facts(ready.model.as_ref(), ran.usage.as_ref());
+        let kept = facts.clone();
         let finished = blocking(move || {
             let outcome = end_dispatch(&ready, &ran, packed);
-            keep_result(&ready.place, &outcome, cost_usd);
+            keep_result(&ready.place, &outcome, cost_usd, kept);
             outcome
         })
         .await;
         StepReport {
             cost_usd,
             result: finished.unwrap_or_else(|e| blocked(&e)),
+            facts,
         }
     }
 

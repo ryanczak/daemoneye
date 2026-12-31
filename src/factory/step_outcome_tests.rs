@@ -71,6 +71,7 @@ fn every_step_end_has_an_outcome() {
                     line: Some(1),
                     summary: "b".into(),
                     severity: Severity::Blocker,
+                    kind: crate::factory::facts::FindingKind::Bug,
                 }],
                 checks_run: vec![],
             })),

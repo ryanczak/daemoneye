@@ -45,6 +45,7 @@ fn drafted(step: &str, phase_id: &str) -> LedgerRecord {
             phase_id: phase_id.into(),
             doc: "doc".into(),
         },
+        facts: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn dispatched(step: &str, status: DispatchStatus) -> LedgerRecord {
         step: step.into(),
         cost_usd: 0.0,
         result: OutcomeResult::Dispatched { status },
+        facts: None,
     }
 }
 
@@ -66,6 +68,7 @@ fn gates(step: &str, passed: bool) -> LedgerRecord {
             passed,
             summary: "gates".into(),
         },
+        facts: None,
     }
 }
 
@@ -78,6 +81,7 @@ fn reviewed(step: &str, verdict: ReviewVerdict) -> LedgerRecord {
             verdict,
             commit: Some("deadbeef".into()),
         },
+        facts: None,
     }
 }
 
@@ -89,6 +93,7 @@ fn cost(step: &str, usd: f64) -> LedgerRecord {
         result: OutcomeResult::Dispatched {
             status: DispatchStatus::Complete,
         },
+        facts: None,
     }
 }
 
@@ -137,6 +142,7 @@ fn a_finished_milestone_parks_at_the_boundary() {
             step: "p01-draft-1".into(),
             cost_usd: 0.0,
             result: OutcomeResult::MilestoneComplete,
+            facts: None,
         },
     ];
     let state = fold(&records).expect("fold");
@@ -341,6 +347,7 @@ fn a_park_waits_for_a_person() {
                 gate: ParkGate::Dependency,
                 detail: "upstream is down".into(),
             },
+            facts: None,
         },
         LedgerRecord::Parked {
             ts: ts(),
@@ -430,6 +437,7 @@ fn a_duplicate_outcome_is_ignored() {
             result: OutcomeResult::Dispatched {
                 status: DispatchStatus::HardFail,
             },
+            facts: None,
         },
     ];
     let state = fold(&records).expect("fold");
@@ -461,6 +469,7 @@ fn out_of_order_records_are_refused() {
                 phase_id: "p".into(),
                 doc: "d".into(),
             },
+            facts: None,
         },
     ];
     assert!(fold(&outcome_with_no_intent).is_err(), "no intent");
@@ -527,6 +536,7 @@ fn an_approved_cost_cap_park_after_a_bounce_raises_the_cap() {
                 verdict: ReviewVerdict::Bounced,
                 commit: None,
             },
+            facts: None,
         },
     ];
     let state = fold(&records).expect("fold");
@@ -649,6 +659,7 @@ fn a_duplicate_outcome_of_an_earlier_step_is_ignored() {
                 phase_id: "phase-03".into(),
                 doc: "doc 2".into(),
             },
+            facts: None,
         },
     ];
     let state = fold(&records).expect("the duplicate folds");
@@ -678,6 +689,7 @@ fn a_reject_without_a_note_redrafts() {
                 gate: ParkGate::Dependency,
                 detail: "d".into(),
             },
+            facts: None,
         },
     ];
     let mut assist_budget = vec![
@@ -786,6 +798,7 @@ fn a_resumed_record_reopens_a_quota_or_infra_park_only() {
                 gate: ParkGate::Quota,
                 detail: "rate limited".into(),
             },
+            facts: None,
         },
         quota_parked("park-1", ParkGate::Quota),
     ];
@@ -825,6 +838,7 @@ fn a_resumed_record_reopens_a_quota_or_infra_park_only() {
                 gate: ParkGate::Infra,
                 detail: "sbx down".into(),
             },
+            facts: None,
         },
         quota_parked("park-1", ParkGate::Infra),
         LedgerRecord::Resumed {
@@ -872,6 +886,7 @@ fn auto_resumes_resets_on_progress_and_on_an_answer() {
                 gate: ParkGate::Quota,
                 detail: "rate limited".into(),
             },
+            facts: None,
         },
         quota_parked("park-1", ParkGate::Quota),
         LedgerRecord::Resumed {
@@ -887,6 +902,7 @@ fn auto_resumes_resets_on_progress_and_on_an_answer() {
                 gate: ParkGate::Quota,
                 detail: "still limited".into(),
             },
+            facts: None,
         },
         quota_parked("park-2", ParkGate::Quota),
         LedgerRecord::Resumed {
@@ -993,6 +1009,7 @@ fn capped_inside_a_step(gate: ParkGate) -> Vec<LedgerRecord> {
                 gate,
                 detail: "why".into(),
             },
+            facts: None,
         },
     ]
 }
@@ -1063,6 +1080,7 @@ fn outcome(step: &str, cost_usd: f64, result: OutcomeResult) -> LedgerRecord {
         step: step.into(),
         cost_usd,
         result,
+        facts: None,
     }
 }
 
@@ -1463,6 +1481,7 @@ fn the_architects_steps_are_kept_in_order() {
             cost_usd: 0.0,
             result: OutcomeResult::Refined,
             ts: Utc::now(),
+            facts: None,
         };
         apply(&mut state, &outcome).expect("the outcome");
         apply(&mut state, &outcome).expect("a duplicate");
@@ -1478,6 +1497,7 @@ fn ended(step: &str, result: OutcomeResult) -> LedgerRecord {
         step: step.into(),
         cost_usd: 0.0,
         result,
+        facts: None,
     }
 }
 

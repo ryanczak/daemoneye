@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+use super::facts::StepFacts;
 use super::ledger::{FinishReason, LedgerRecord, OutcomeResult, ParkGate, append, read_ledger};
 use super::state::{Action, Limits, RunState};
 use super::{RunId, ledger_path, run_dir};
@@ -24,6 +25,19 @@ mod tests;
 pub struct StepReport {
     pub cost_usd: f64,
     pub result: OutcomeResult,
+    /// Of a step that had a model.
+    pub facts: Option<Box<StepFacts>>,
+}
+
+impl StepReport {
+    /// Of a step, or a part of one, that called no model.
+    pub fn without_model(result: OutcomeResult) -> StepReport {
+        StepReport {
+            cost_usd: 0.0,
+            result,
+            facts: None,
+        }
+    }
 }
 
 /// Runs one step and answers questions about steps a crash left open. A
@@ -152,6 +166,7 @@ pub async fn drive<R: StepRunner + Sync + ?Sized>(
                         step: opened.step,
                         cost_usd: report.cost_usd,
                         result: report.result,
+                        facts: report.facts,
                     },
                 )
                 .map_err(|e| append_error(path, e))?;
@@ -168,6 +183,7 @@ pub async fn drive<R: StepRunner + Sync + ?Sized>(
                             step,
                             cost_usd: report.cost_usd,
                             result: report.result,
+                            facts: report.facts,
                         },
                     )
                     .map_err(|e| append_error(path, e))?;
@@ -180,6 +196,7 @@ pub async fn drive<R: StepRunner + Sync + ?Sized>(
                             step,
                             cost_usd: report.cost_usd,
                             result: report.result,
+                            facts: report.facts,
                         },
                     )
                     .map_err(|e| append_error(path, e))?;

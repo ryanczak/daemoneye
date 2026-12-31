@@ -42,7 +42,7 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
             ParkGate::Blocker,
             "the step made two replies in a row without calling its result tool",
         ),
-        StepEnd::Stuck(why) => park(ParkGate::Blocker, format!("the step was stuck: {why}")),
+        StepEnd::Stuck(_, why) => park(ParkGate::Blocker, format!("the step was stuck: {why}")),
         StepEnd::Stopped => park(ParkGate::Blocker, STOPPED),
         StepEnd::Rejected(detail) => park(ParkGate::Blocker, detail),
         StepEnd::TurnBudget => park(

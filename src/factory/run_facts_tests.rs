@@ -42,6 +42,7 @@ impl Run {
             step: step.into(),
             cost_usd: 0.0,
             result,
+            facts: None,
         });
     }
 

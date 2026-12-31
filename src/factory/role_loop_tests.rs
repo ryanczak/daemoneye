@@ -1046,7 +1046,7 @@ async fn replies_that_are_cut_off_again_and_again_end_the_step() {
     };
     let report = run_role_step(&client, &FakeTools::new(), &step, &cost).await;
     match report.end {
-        StepEnd::Stuck(why) => assert!(why.starts_with("4 replies in a row"), "{why}"),
+        StepEnd::Stuck(_, why) => assert!(why.starts_with("4 replies in a row"), "{why}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(report.turns, 8, "a whole one begins the count again");

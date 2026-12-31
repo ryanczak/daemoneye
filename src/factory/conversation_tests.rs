@@ -48,11 +48,16 @@ fn a_cut_off_conversation_goes_on() {
     let dir = tempfile::tempdir().expect("tempdir");
     let dir = dir.path();
     assert!(so_far(dir).expect("none").is_none());
+    let used = Used {
+        calls: 2,
+        model_secs: 1.5,
+        ..Used::default()
+    };
     let log = Conversation::begin(dir).expect("begin");
     assert!(so_far(dir).expect("empty").is_none());
     let secret = "key AKIAIOSFODNN7EXAMPLE";
-    log.keep(&[says(secret)], 0, 0.0);
-    log.keep(&[calls(&["a", "b"])], 1, 0.5);
+    log.keep(&[says(secret)], 0, 0.0, &Used::default());
+    log.keep(&[calls(&["a", "b"])], 1, 0.5, &used);
     drop(log);
     let path = dir.join(FILE);
     let text = std::fs::read_to_string(&path).expect("it");
@@ -65,6 +70,7 @@ fn a_cut_off_conversation_goes_on() {
         (said.messages.len(), said.turns, said.cost_usd),
         (2, 1, 0.5)
     );
+    assert_eq!(said.used, used);
     let first = &said.messages[1].tool_calls.as_ref().expect("calls")[0];
     assert_eq!(first.thought_signature.as_deref(), Some("of a"));
     let log = Conversation::go_on(dir).expect("go on");

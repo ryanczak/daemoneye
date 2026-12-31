@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::{Message, ToolResult};
+use crate::factory::facts::Used;
 use crate::factory::session::mask;
 use crate::util::UnpoisonExt;
 
@@ -29,6 +30,8 @@ struct Line {
     /// The step's turns and cost so far.
     turns: usize,
     cost_usd: f64,
+    #[serde(default)]
+    used: Used,
     messages: Vec<Message>,
     /// Gemini's word on its own calls, by their ids: a message does not keep
     /// it, and Gemini refuses a call without it.
@@ -42,6 +45,7 @@ pub struct SoFar {
     pub messages: Vec<Message>,
     pub turns: usize,
     pub cost_usd: f64,
+    pub used: Used,
 }
 
 /// The file the conversation goes into.
@@ -74,8 +78,8 @@ impl Conversation {
         }
     }
 
-    /// Adds `messages`, masked. `turns` and `cost_usd` are the step's so far.
-    pub fn keep(&self, messages: &[Message], turns: usize, cost_usd: f64) {
+    /// Adds `messages`, masked. The rest is the step's so far.
+    pub fn keep(&self, messages: &[Message], turns: usize, cost_usd: f64, used: &Used) {
         let mut file = self.file.lock().unwrap_or_log();
         let Some(open) = file.as_mut() else {
             return;
@@ -89,6 +93,7 @@ impl Conversation {
         let line = Line {
             turns,
             cost_usd,
+            used: used.clone(),
             messages,
             signatures,
         };
@@ -142,6 +147,7 @@ fn read(path: &PathBuf) -> io::Result<(SoFar, u64)> {
         }
         so_far.messages.append(&mut line.messages);
         (so_far.turns, so_far.cost_usd) = (line.turns, line.cost_usd);
+        so_far.used = line.used;
         whole += text.len() as u64;
     }
     Ok((so_far, whole))
@@ -188,7 +194,8 @@ impl SoFar {
             tool_results: (!results.is_empty()).then_some(results),
             turn: None,
         };
-        log.keep(std::slice::from_ref(&told), self.turns, self.cost_usd);
+        let told_now = std::slice::from_ref(&told);
+        log.keep(told_now, self.turns, self.cost_usd, &self.used);
         self.messages.push(told);
     }
 }

@@ -2,6 +2,7 @@
 //! through a runner, write the outcome. The runner is a trait the real
 //! roles/executor/gates implement in later phases; here it is faked.
 
+use crate::factory::facts::StepFacts;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -127,6 +128,7 @@ impl crate::factory::driver::StepRunner for FakeRunner {
         crate::factory::driver::StepReport {
             cost_usd: 0.05,
             result,
+            facts: ended_as("run"),
         }
     }
 
@@ -150,9 +152,27 @@ impl crate::factory::driver::StepRunner for FakeRunner {
             crate::factory::driver::StepReport {
                 cost_usd: 0.0,
                 result,
+                facts: ended_as("kept"),
             }
         })
     }
+}
+
+fn ended_as(ended: &str) -> Option<Box<StepFacts>> {
+    Some(Box::new(StepFacts {
+        ended: Some(ended.into()),
+        ..StepFacts::default()
+    }))
+}
+
+/// How the steps of the ledger at `path` ended, as their facts say.
+fn ends(path: &Path) -> Vec<String> {
+    let records = read_ledger(path).expect("the ledger").into_iter();
+    let ended = records.filter_map(|record| match record {
+        LedgerRecord::StepOutcome { facts, .. } => facts?.ended,
+        _ => None,
+    });
+    ended.collect()
 }
 
 /// The drive clock: pinned, so every record lands at the same instant.
@@ -375,6 +395,11 @@ async fn a_crash_mid_step_is_reconciled_without_rerunning_finished_steps() {
         },
     );
     let end = drive_ok(&root, &run, &resume).await;
+    assert_eq!(
+        ends(&path)[..3],
+        ["run", "kept", "run"],
+        "each keeps its facts"
+    );
     assert!(
         matches!(
             end,
@@ -449,6 +474,7 @@ async fn an_open_step_with_no_artifact_runs_again() {
     script.extend(after_dispatch());
     let resume = FakeRunner::new(script);
     let end = drive_ok(&root, &run, &resume).await;
+    assert!(ends(&path).len() > 2 && ends(&path).iter().all(|end| end == "run"));
     assert!(
         matches!(
             end,

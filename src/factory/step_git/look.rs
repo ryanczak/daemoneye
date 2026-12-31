@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::{StepTree, full};
 use crate::factory::diffcheck::names_no_dependency;
+use crate::factory::facts::PhaseSize;
 use crate::factory::git_cmd::{lossy, run};
 
 impl StepTree<'_> {
@@ -25,6 +26,39 @@ impl StepTree<'_> {
             to,
         ];
         run(self.own_git().args(args), &args).map(|out| lossy(&out))
+    }
+
+    /// How much changed between two commits, without the file `except`. A binary
+    /// file has no lines.
+    pub fn size(&self, from: &str, to: &str, except: &Path) -> Result<PhaseSize, String> {
+        let args = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--numstat",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            from,
+            to,
+        ];
+        let out = run(self.own_git().args(args), &args)?;
+        let mut size = PhaseSize::default();
+        for line in lossy(&out).split('\0') {
+            let mut fields = line.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(name)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if Path::new(name) == except {
+                continue;
+            }
+            size.files += 1;
+            size.added += added.parse::<usize>().unwrap_or(0);
+            size.removed += removed.parse::<usize>().unwrap_or(0);
+        }
+        Ok(size)
     }
 
     /// The tracked files that differ from `start`: in `HEAD`, in the index or in

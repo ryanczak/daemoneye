@@ -27,6 +27,7 @@ use crate::daemon::factory::pool::{InCheckout, RunSandboxes};
 use crate::daemon::factory::work_box::{FollowsWorktree, Worktree};
 use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
+use crate::factory::facts::{FindingKind, StepFacts, facts_of};
 use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, ParkGate, StepKind};
 use crate::factory::role_loop::{
@@ -48,7 +49,7 @@ use crate::factory::step_outcome::{blocked, proposed, step_outcome};
 use crate::factory::stop::StopSignal;
 use crate::factory::tasks::TaskList;
 use crate::factory::workspace::run_worktree_path;
-use crate::factory::{RunId, diffcheck, run_dir};
+use crate::factory::{RunId, diffcheck, results, run_dir};
 use crate::ipc::FactoryKeyProbe;
 use crate::util::UnpoisonExt;
 
@@ -298,6 +299,7 @@ impl RoleRunner {
                     end,
                     turns: so_far.turns,
                     cost_usd: so_far.cost_usd,
+                    used: so_far.used,
                     messages: so_far.messages,
                 };
                 (ended, work.map(|work| work.tasks))
@@ -320,7 +322,12 @@ impl RoleRunner {
         let cost_usd = ended.cost_usd;
         let (place, repo_config) = (ready.place, ready.repo_config);
         let (start, home, about) = (ready.start, ready.home, ready.about);
-        let model = ready.model.model;
+        let size = match &about {
+            About::Review(review) => Some(review.size.clone()),
+            _ => None,
+        };
+        let facts = Some(Box::new(facts_of(&ready.model, &ended, size)));
+        let (model, kept) = (ready.model.model, facts.clone());
         let finished = blocking(move || {
             let outcome = match &about {
                 About::Draft => end_draft(&place, &start, &ended.end, &repo_config),
@@ -333,7 +340,7 @@ impl RoleRunner {
             if let Some(tasks) = tasks.filter(|_| !is_lost) {
                 keep_tasks(&place, &tasks);
             }
-            keep_result(&place, &outcome, cost_usd);
+            keep_result(&place, &outcome, cost_usd, kept);
             forget_conversation(&place);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
@@ -344,6 +351,7 @@ impl RoleRunner {
         StepReport {
             cost_usd,
             result: finished.unwrap_or_else(|e| blocked(&e)),
+            facts,
         }
     }
 
@@ -440,6 +448,7 @@ impl RoleRunner {
                 next_phase: step.phase,
                 note,
                 continues,
+                frequent: self.frequent(&place.repo),
             })
         };
         let brief = with_what_was_said(brief, state, rejected);
@@ -461,6 +470,16 @@ impl RoleRunner {
             home,
             work: None,
         })
+    }
+
+    /// What the reviews of `repo` found most, in all its runs.
+    fn frequent(&self, repo: &Path) -> Vec<(FindingKind, usize)> {
+        let (runs, _) = results::read_runs(&self.root);
+        let phases = runs
+            .iter()
+            .flat_map(|(_, run)| results::results_of(run).phases);
+        let of_repo = phases.filter(|phase| Path::new(&phase.repo) == repo);
+        results::frequent(&of_repo.collect::<Vec<_>>())
     }
 
     fn place(&self, config: &Config, state: &RunState, step: &StepRef) -> Result<Place, String> {
@@ -511,10 +530,7 @@ impl StepRunner for RoleRunner {
                 .await
                 .unwrap_or_else(|e| Err(blocked(&e)))
         {
-            return StepReport {
-                cost_usd: 0.0,
-                result: outcome,
-            };
+            return StepReport::without_model(outcome);
         }
         match step.kind {
             StepKind::Scope => self.step(Task::Scope, state, step, note).await,
@@ -566,6 +582,7 @@ impl StepRunner for RoleRunner {
             Ok(record) => record.map(|record| StepReport {
                 cost_usd: record.cost_usd,
                 result: record.outcome,
+                facts: record.facts,
             }),
             Err(e) => {
                 log::warn!("step {} runs again: {e}", step.step);
@@ -757,10 +774,16 @@ fn forget_conversation(place: &Place) {
 }
 
 /// Keeps the outcome for `reconcile`. Without it a crash runs the step again.
-fn keep_result(place: &Place, outcome: &OutcomeResult, cost_usd: f64) {
+fn keep_result(
+    place: &Place,
+    outcome: &OutcomeResult,
+    cost_usd: f64,
+    facts: Option<Box<StepFacts>>,
+) {
     let record = StepRecord {
         outcome: outcome.clone(),
         cost_usd,
+        facts,
     };
     let kept = open_dir(place).and_then(|dir| dir.write_result(&record).map_err(|e| e.to_string()));
     if let Err(e) = kept {

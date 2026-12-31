@@ -167,7 +167,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 05 | [done means that it holds](phase-05-done.md): the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | in-progress |
 | 06 | [when it is stuck](phase-06-stuck.md): the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | in-progress |
 | 07 | [long runs](phase-07-long-runs.md): a state to go back to, going on after a restart, waiting out the network, stop | in-progress |
-| 08 | results: the ledger's fields, the kinds of finding, `factory results`, the brief's hints | todo |
+| 08 | [results](phase-08-results.md): the ledger's fields, the kinds of finding, `factory results`, the brief's hints | in-progress |
 | 09 | what a person sees: the page, `top`, `factory log` | todo |
 | 10 | the comparison (below), and tuning by what it shows | todo |
 | 11 | the switch: the native executor is the only one; rexyMCP's code, config and docs go | todo |

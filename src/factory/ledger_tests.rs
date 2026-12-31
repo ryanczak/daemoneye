@@ -51,12 +51,14 @@ fn one_of_each() -> Vec<LedgerRecord> {
                 phase_id: "phase-03".into(),
                 doc: "# doc".into(),
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
             step: "p01-draft-1".into(),
             cost_usd: 0.0,
             result: OutcomeResult::MilestoneComplete,
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -65,6 +67,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             result: OutcomeResult::Dispatched {
                 status: DispatchStatus::Complete,
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -73,6 +76,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             result: OutcomeResult::Dispatched {
                 status: DispatchStatus::HardFail,
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -81,6 +85,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             result: OutcomeResult::Dispatched {
                 status: DispatchStatus::BudgetExceeded,
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -89,6 +94,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             result: OutcomeResult::Dispatched {
                 status: DispatchStatus::Cancelled,
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -98,6 +104,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
                 passed: true,
                 summary: "all gates green".into(),
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -107,6 +114,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
                 verdict: ReviewVerdict::Approved,
                 commit: Some("deadbeef".into()),
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -116,12 +124,14 @@ fn one_of_each() -> Vec<LedgerRecord> {
                 verdict: ReviewVerdict::Bounced,
                 commit: None,
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
             step: "p01-draft-1".into(),
             cost_usd: 0.0,
             result: OutcomeResult::Refined,
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -131,6 +141,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
                 gate: ParkGate::Dependency,
                 detail: "upstream is down".into(),
             },
+            facts: None,
         },
         LedgerRecord::StepOutcome {
             ts,
@@ -139,6 +150,7 @@ fn one_of_each() -> Vec<LedgerRecord> {
             result: OutcomeResult::Error {
                 detail: "no such step".into(),
             },
+            facts: None,
         },
         LedgerRecord::Parked {
             ts,

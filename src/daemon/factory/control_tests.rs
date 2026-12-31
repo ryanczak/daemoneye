@@ -31,6 +31,7 @@ impl StepRunner for SlowParkingRunner {
                 gate: ParkGate::Infra,
                 detail: "test runner parks".to_string(),
             },
+            facts: None,
         }
     }
 }
@@ -47,6 +48,7 @@ impl StepRunner for ParkingRunner {
                 gate: ParkGate::Infra,
                 detail: "test runner parks".to_string(),
             },
+            facts: None,
         }
     }
 }
@@ -889,6 +891,7 @@ async fn a_page_has_the_newest_steps_of_a_long_run() {
             step,
             cost_usd: f64::from(n),
             result: OutcomeResult::Refined,
+            facts: None,
         });
     }
     write_ledger(&fx.root, &run, &records);
@@ -922,6 +925,7 @@ async fn a_page_has_the_goal_the_phases_and_the_executors_words() {
             step: step.to_string(),
             cost_usd: 1.0,
             result,
+            facts: None,
         });
     };
     let drafted = OutcomeResult::Drafted {
@@ -992,6 +996,7 @@ async fn a_page_knows_which_changes_are_undone() {
             step,
             cost_usd: 1.0,
             result: proposed,
+            facts: None,
         },
         parked("park-1", ParkGate::Dependency, "why"),
         LedgerRecord::Answered {

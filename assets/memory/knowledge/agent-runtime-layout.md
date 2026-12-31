@@ -74,6 +74,9 @@ automation, configuration, and logs live under it.
         meta.toml            ← session metadata (saved_name, artifacts_created, …)
         messages.jsonl       ← full conversation history
 
+    factory/                 ← factory runs and projects.json
+      <run>/ledger.jsonl     ← what a factory run did, and its results
+
     skills-quarantine/       ← transient install holding area, emptied after each install
 ```
 

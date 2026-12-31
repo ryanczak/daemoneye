@@ -62,6 +62,8 @@ async fn a_step_that_a_restart_cut_off_goes_on() {
         (report.cost_usd - 2.0).abs() < 1e-9,
         "both parts: {report:?}"
     );
+    let facts = report.facts.as_deref().expect("facts");
+    assert_eq!((facts.turns, facts.used.calls), (2, 3), "both parts");
     let sent = fx.script.sent.lock().expect("sent")[0].clone();
     assert_eq!(sent.len(), before.len(), "no reply is made again");
     let (new, old) = (sent.last().expect("one"), before.last().expect("one"));

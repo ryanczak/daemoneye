@@ -403,6 +403,17 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
                     ],
                 },
                 TreeNode {
+                    name: "factory/",
+                    note: Some("factory runs and projects.json"),
+                    blank_before: true,
+                    children: &[TreeNode {
+                        name: "<run>/ledger.jsonl",
+                        note: Some("what a factory run did, and its results"),
+                        blank_before: false,
+                        children: &[],
+                    }],
+                },
+                TreeNode {
                     name: "skills-quarantine/",
                     note: Some("transient install holding area, emptied after each install"),
                     blank_before: true,
