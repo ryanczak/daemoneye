@@ -296,7 +296,8 @@ impl RoleRunner {
             };
             let transcript = Transcript::new(&model, &ended.end, ended.messages, &outcome);
             keep_transcript(&place, &transcript);
-            if let Some(tasks) = tasks {
+            let is_lost = matches!(&about, About::Phase(work) if work.is_lost());
+            if let Some(tasks) = tasks.filter(|_| !is_lost) {
                 keep_tasks(&place, &tasks);
             }
             keep_result(&place, &outcome, cost_usd);

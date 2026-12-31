@@ -45,6 +45,31 @@ impl Run {
         });
     }
 
+    /// The run asks a person about what the last step proposed.
+    fn parks(&mut self, park: &str) {
+        let limits = Limits {
+            max_assists: 3,
+            cost_cap_usd: None,
+        };
+        let Action::Park {
+            gate,
+            detail,
+            resume,
+            budget,
+        } = next_action(&self.state(), &limits)
+        else {
+            panic!("a proposed change parks");
+        };
+        self.0.push(LedgerRecord::Parked {
+            ts: ts(),
+            park: park.into(),
+            gate,
+            detail,
+            resume: *resume,
+            budget,
+        });
+    }
+
     fn draft(&mut self, step: &str, phase_id: &str) {
         self.step(step, StepKind::Draft, drafted(phase_id));
     }
@@ -124,27 +149,7 @@ fn an_unapproved_change_is_no_draft() {
     assert_eq!(phase_lines(&run.state()), []);
     assert_eq!(current_draft(&run.state()), None);
 
-    let limits = Limits {
-        max_assists: 3,
-        cost_cap_usd: None,
-    };
-    let Action::Park {
-        gate,
-        detail,
-        resume,
-        budget,
-    } = next_action(&run.state(), &limits)
-    else {
-        panic!("a proposed change parks");
-    };
-    run.0.push(LedgerRecord::Parked {
-        ts: ts(),
-        park: "park-1".into(),
-        gate,
-        detail,
-        resume: *resume,
-        budget,
-    });
+    run.parks("park-1");
     run.0.push(LedgerRecord::Answered {
         ts: ts(),
         park: "park-1".into(),
@@ -219,4 +224,55 @@ fn a_takeover_counts_only_after_the_step() {
     assert!(taken_over_since(&state, "p01-draft-1"));
     assert!(!taken_over_since(&state, "p01-takeover-1"));
     assert!(!taken_over_since(&state, "p01-gates-1"));
+}
+
+/// What a step leaves on the branch is all that a next try goes on from.
+#[test]
+fn only_work_that_is_still_there_was_done_before() {
+    let done = OutcomeResult::Dispatched {
+        status: crate::factory::ledger::DispatchStatus::Complete,
+    };
+    let park = |detail: &str| OutcomeResult::Park {
+        gate: ParkGate::Infra,
+        detail: detail.into(),
+    };
+    let proposed = OutcomeResult::Proposed {
+        gate: ParkGate::Dependency,
+        detail: "Cargo.toml".into(),
+        start: "abc".into(),
+        outcome: Box::new(done.clone()),
+    };
+    for (outcome, answer, expected) in [
+        (done, None, Before::Tried),
+        (park("the work so far is committed: x"), None, Before::Tried),
+        (park("it cannot be kept"), None, Before::Nothing),
+        (proposed.clone(), Some(AnswerKind::Reject), Before::Nothing),
+        (proposed, Some(AnswerKind::Approve), Before::Tried),
+    ] {
+        let mut run = Run::new();
+        run.draft("p01-draft-1", "01");
+        assert_eq!(before(&run.state()), Before::Nothing);
+        run.step("p01-dispatch-1", StepKind::Dispatch, outcome);
+        if let Some(answer) = answer {
+            run.parks("park-1");
+            assert!(!was_undone(&run.state(), "p01-dispatch-1"), "not asked yet");
+            run.0.push(LedgerRecord::Answered {
+                ts: ts(),
+                park: "park-1".into(),
+                answer,
+                note: None,
+            });
+        }
+        let state = run.state();
+        assert_eq!(before(&state), expected);
+        let undone = answer == Some(AnswerKind::Reject);
+        assert_eq!(was_undone(&state, "p01-dispatch-1"), undone);
+        // The architect's own step says that it sent the phase back.
+        run.step("p01-escalate-1", StepKind::Escalate, OutcomeResult::Refined);
+        let back = match expected {
+            Before::Nothing => Before::Nothing,
+            _ => Before::SentBack,
+        };
+        assert_eq!(before(&run.state()), back);
+    }
 }

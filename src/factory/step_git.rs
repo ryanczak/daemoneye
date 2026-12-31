@@ -17,6 +17,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::factory::checkout_file::write_new;
 use crate::factory::git_cmd::{
     base_git, bounded, clear_shared_lock, failed, lossy, nul_names, own_excludes, read_plain,
     remove, run, same_path, trimmed,
@@ -535,6 +536,25 @@ impl<'a> StepTree<'a> {
         let lock = Path::new("reftable/tables.list.lock");
         remove(&self.admin.join(lock))?;
         clear_shared_lock(&self.common.join(lock))
+    }
+
+    /// Writes the file `path` of `start` into the worktree again.
+    pub fn bring_back(&self, start: &str, path: &Path) -> Result<(), String> {
+        let name = format!("{start}:{}", path.display());
+        let args = ["cat-file", "blob", &name];
+        let bytes = run(self.own_git().args(args), &args)?;
+        let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+        // The step can have left a link on the way, which leads anywhere.
+        let mut dir = self.worktree.clone();
+        for part in path.parent().into_iter().flat_map(Path::components) {
+            dir.push(part);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(there) if there.is_dir() => {}
+                Ok(_) => return Err(format!("{} is no directory", dir.display())),
+                Err(_) => std::fs::create_dir(&dir).map_err(cannot)?,
+            }
+        }
+        write_new(&self.worktree.join(path), &bytes).map_err(cannot)
     }
 
     /// The files that differ between two commits or trees.

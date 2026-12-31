@@ -1,8 +1,8 @@
-//! Where the architect's commands run with the sandbox on. The step edits the
+//! Where the architect's and the executor's commands run with the sandbox on. The step edits the
 //! run's worktree on this host, and its commands run in a checkout that is
 //! made the same as the worktree before each of them. What a command changes
-//! there comes back in a takeover alone, as a git bundle: only data here, as
-//! the executor's work is.
+//! there comes back when the step writes code, as a git bundle: only data here,
+//! as rexyMCP's work is.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -155,7 +155,7 @@ struct Known {
     is_at: bool,
 }
 
-/// An architect's commands, in a checkout that follows the worktree.
+/// A step's commands, in a checkout that follows the worktree.
 pub struct FollowsWorktree {
     sandbox: Arc<FactorySandbox>,
     worktree: Worktree,
@@ -295,6 +295,27 @@ fn remove(file: &Path) {
 #[async_trait]
 impl CommandPlace for FollowsWorktree {
     async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String> {
+        if let Some(why) = self.sandbox.lost() {
+            return Err(format!("the command did not run: {why}"));
+        }
+        let ran = self.run_here(command, limit).await;
+        if let Err(e) = &ran {
+            self.sandbox.look_after(e).await;
+        }
+        ran
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.sandbox.lost()
+    }
+}
+
+impl FollowsWorktree {
+    async fn run_here(
+        &self,
+        command: &str,
+        limit: Duration,
+    ) -> Result<(Option<i32>, String), String> {
         let mut known = self.known.lock().await;
         let base = self.bring(&mut known).await.map_err(|e| {
             let said = mask_sensitive(&e);
@@ -312,6 +333,7 @@ impl CommandPlace for FollowsWorktree {
             && let Err(e) = self.take_back(&mut known, &base).await
         {
             let said = mask_sensitive(&e);
+            self.sandbox.look_after(&said).await;
             output.push_str(&format!(
                 "\n[factory: what this command changed did not all come back into the worktree: \
                  {said}. The next command starts from the worktree as it is.]\n"

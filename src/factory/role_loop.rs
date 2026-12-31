@@ -38,6 +38,12 @@ pub(crate) const ROLE_HISTORY_CAP: usize = 600_000;
 pub trait RoleTools: Send + Sync {
     /// Run one call and return the text the model sees as that call's result.
     async fn run(&self, call: &PendingCall) -> String;
+
+    /// Why the step's tools do not work any more, whatever the role does. It
+    /// ends the step.
+    fn lost(&self) -> Option<String> {
+        None
+    }
 }
 
 /// One role step's fixed inputs.
@@ -206,6 +212,9 @@ async fn converse(
             }
             history.push(assistant_message(&reply, reply.calls.len()));
             history.push(results_message(&results));
+            if let Some(why) = tools.lost() {
+                return StepEnd::Infra(why);
+            }
         }
 
         if let Some(left) = step.cost_left_usd

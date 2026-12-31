@@ -67,3 +67,9 @@ The work is kept in every case, as `wip` when it is not done.
 - **A real model:** `a_real_model_does_a_phase_in_a_sandbox` (on demand; it needs `DAEMONEYE_EXECUTOR_URL`, `DAEMONEYE_EXECUTOR_MODEL` and a running sbx daemon). GLM-5.3-Flash wrote a small crate with its tests in 75 s and nine replies, several calls in one reply where they did not depend on each other. `Dispatched { Complete }`, and no sandbox was left.
 - **The flaky test is not explained.** It failed once in CI (line 423: `built` was missing from the output of `cat lib/*`) and once here in 360 runs (`made` was empty). It did not fail again in 1,130 more runs, 480 of them six at a time on two cores. The script that runs a command lost nothing in 65,000 runs of its own. `timeout`, which is the uutils one here and in CI, returns 0 only after its child ended with 0. The failure here can be a write that failed, since the test ignored that command's exit code. The one in CI cannot. The test now checks each exit code and prints the checkout, the disk space and the shared files when it fails, so the next failure says which side lost the file.
 - **For users with the sandbox off:** the changelog, the README and `docs/security.md` say that a start now needs `allow_host`.
+
+### Update — 2026-12-31 (architect, after the review)
+
+- Bounced with three findings, all fixed: `bugs/bug-03-1.md` to `bug-03-3.md`.
+- A phase doc that the step moved or deleted is written again from the step's start, so its work is kept (`a_phase_doc_that_the_step_moved_comes_back`). Secrets in the phase doc and the standards stay out of the brief (`a_secret_stays_out_of_what_the_executor_is_given`).
+- **Not changed:** when the sandbox is turned off during a run, the gates and the reviewer's commands go on on this host, as this doc has it. That is the PE's to decide. A process that a command puts in a session of its own can live on in a kept sandbox until the next step.

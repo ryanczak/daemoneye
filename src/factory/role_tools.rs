@@ -44,6 +44,11 @@ pub trait CommandPlace: Send + Sync {
     /// or `None` when its time ran out, and its output. An error means that
     /// the command did not run to its end.
     async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String>;
+
+    /// Why no command can run there any more.
+    fn lost(&self) -> Option<String> {
+        None
+    }
 }
 
 /// `read_file`'s page size: 200 lines by default, at most 500.
@@ -180,6 +185,10 @@ impl RoleTools for HostTools {
             _ => format!("Error: {} is not available in this step.", call.tool_name()),
         };
         mask_sensitive(&text)
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.commands.as_ref()?.lost()
     }
 }
 

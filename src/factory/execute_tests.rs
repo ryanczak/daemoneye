@@ -78,7 +78,7 @@ fn a_first_brief() {
             path: "docs/dev/STANDARDS.md".into(),
             text: "Be good.".into(),
         }),
-        false,
+        Before::Nothing,
     );
     let standards = brief
         .find("## The repository's standards")
@@ -126,7 +126,7 @@ fn a_brief_after_a_bounce() {
     phase.gates = Some((false, "test: failed".into()));
     phase.executor = Some("it stalled".into());
     let tasks = crate::factory::tasks::TaskList::from_doc("## Spec\n\n1. **One** — a.\n");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, false);
+    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::Tried);
     let task = brief.find("## Your task").expect("task");
     let earlier = brief
         .find("This phase was tried before")
@@ -162,27 +162,23 @@ fn a_brief_of_a_phase_that_the_architect_sent_back() {
     let mut phase = a_phase();
     phase.gates = Some((false, "test: failed".into()));
     let tasks = crate::factory::tasks::TaskList::from_doc("");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, true);
+    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::SentBack);
     assert!(brief.contains("sent the phase back to you"), "{brief}");
     assert!(!brief.contains("Fix the cause first"), "{brief}");
 }
 
-/// Each of the three alone tells of an earlier attempt.
+/// A phase doc that was changed is no attempt.
 #[test]
-fn any_trace_of_an_attempt_counts() {
-    let traces: [fn(&mut PhaseInHand); 3] = [
-        |phase| phase.changed = vec!["a.rs".into()],
-        |phase| phase.gates = Some((true, "all passed".into())),
-        |phase| phase.executor = Some("it stalled".into()),
-    ];
+fn only_an_attempt_is_told_as_one() {
+    let mut phase = a_phase();
+    phase.changed = vec!["phase-01.md".into()];
     let tasks = crate::factory::tasks::TaskList::from_doc("");
-    for (at, trace) in traces.into_iter().enumerate() {
-        let mut phase = a_phase();
-        trace(&mut phase);
-        let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, false);
-        assert!(
+    for (before, told) in [(Before::Nothing, false), (Before::Tried, true)] {
+        let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, before);
+        assert_eq!(
             brief.contains("This phase was tried before"),
-            "{at}: {brief}"
+            told,
+            "{brief}"
         );
     }
 }
@@ -195,7 +191,7 @@ fn the_brief_of_a_fresh_phase_says_nothing_of_an_earlier_one() {
         ..a_phase()
     };
     let tasks = crate::factory::tasks::TaskList::from_doc("");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, false);
+    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::Nothing);
     assert!(!brief.contains("tried before"), "{brief}");
     assert!(
         brief.contains("[ ] 1. Do what the phase doc asks"),

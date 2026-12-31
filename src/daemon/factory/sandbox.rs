@@ -5,7 +5,7 @@
 //! sandbox works the same way: its name tells every `sbx` call.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::ai::filter::mask_sensitive;
@@ -84,6 +84,8 @@ pub struct FactorySandbox {
     /// The user of the profile. A profile's `workdir` is not taken: each
     /// command names its own.
     exec: ExecOpts,
+    /// Why nothing runs in it any more, once that was seen.
+    lost: OnceLock<String>,
 }
 
 impl FactorySandbox {
@@ -117,11 +119,31 @@ impl FactorySandbox {
                 workdir: None,
                 user: entry.user.clone(),
             },
+            lost: OnceLock::new(),
         })
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Looks whether the sandbox is still there, after `failed` said that
+    /// something in it did not work. A person can remove one, and a cloud one
+    /// has an end.
+    pub(super) async fn look_after(&self, failed: &str) {
+        for _ in 0..2 {
+            let argv = command_exec_args(&self.name, &["true"], &self.exec);
+            if succeeded(&(self.run)(argv).await).is_ok() {
+                return;
+            }
+        }
+        let _ = self
+            .lost
+            .set(format!("the sandbox {} is gone: {failed}", self.name));
+    }
+
+    pub(super) fn lost(&self) -> Option<String> {
+        self.lost.get().cloned()
     }
 
     /// One call of `sbx`, for what else goes in and out.

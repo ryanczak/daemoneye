@@ -19,7 +19,7 @@ use crate::factory::execute::{Standards, execute_brief};
 use crate::factory::gates::make_step_home;
 use crate::factory::ledger::StepKind;
 use crate::factory::role_loop::StepEnd;
-use crate::factory::run_facts::{current_draft, last_gates, sent_back};
+use crate::factory::run_facts::{before, current_draft, last_gates, was_undone};
 use crate::factory::state::{RunState, StepRef, step_id};
 use crate::factory::step_dir::tasks_of;
 use crate::factory::step_git::StepTree;
@@ -48,7 +48,7 @@ impl RoleRunner {
         let doc_path = PathBuf::from(&doc);
         check_plain_file(&place.worktree, &doc_path).map_err(|e| format!("the phase doc: {e}"))?;
         let text = mask_sensitive(&read_checkout_file(&place.worktree, &doc_path)?);
-        let tasks = match earlier_tasks(step, &place.run_dir) {
+        let tasks = match earlier_tasks(state, step, &place.run_dir) {
             Some(earlier) => TaskList::from_doc(&text).going_on_from(&earlier),
             None => TaskList::from_doc(&text),
         };
@@ -69,7 +69,7 @@ impl RoleRunner {
             &repo_config.protected,
             &repo_config.manifests,
             standards(&place.worktree, &repo_config)?.as_ref(),
-            sent_back(state),
+            before(state),
         );
         let brief = with_what_was_said(brief, state, false);
         dir.write_brief(&brief)
@@ -164,13 +164,17 @@ fn standards(worktree: &Path, config: &RepoConfig) -> Result<Option<Standards>, 
     }))
 }
 
-/// The task list that the phase's newest earlier try left. Without it the
+/// The task list that the phase's newest earlier try left, of those whose work
+/// is still there. Without it the
 /// executor starts with a new one.
-fn earlier_tasks(step: &StepRef, run_dir: &Path) -> Option<TaskList> {
+fn earlier_tasks(state: &RunState, step: &StepRef, run_dir: &Path) -> Option<TaskList> {
     let (_, tried) = step.step.rsplit_once('-')?;
     let tried: u32 = tried.parse().ok()?;
     (1..tried).rev().find_map(|n| {
         let step = step_id(step.phase, StepKind::Dispatch, n);
+        if was_undone(state, &step) {
+            return None;
+        }
         tasks_of(run_dir, &step).unwrap_or_else(|e| {
             log::warn!("the executor goes on without an earlier task list: {e}");
             None

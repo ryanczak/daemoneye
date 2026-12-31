@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use crate::factory::ledger::{OutcomeResult, ReviewVerdict};
 use crate::factory::roles::PhaseLine;
 use crate::factory::state::RunState;
+use crate::factory::step_outcome::WORK_KEPT;
 
 #[cfg(test)]
 #[path = "run_facts_tests.rs"]
@@ -89,6 +90,47 @@ pub fn taken_over_since(state: &RunState, step: &str) -> bool {
     later
         .take_while(|done| *done != step)
         .any(|done| state.outcomes.get(done) == Some(&OutcomeResult::TakenOver))
+}
+
+/// Whether a person said no to what `step` changed. One that still waits for
+/// its answer is not that.
+pub fn was_undone(state: &RunState, step: &str) -> bool {
+    let newest = state.finished_steps.last().map(String::as_str) == Some(step);
+    let waits = newest && state.open_park.is_some() && state.undo_to.is_none();
+    let proposed = matches!(
+        state.outcomes.get(step),
+        Some(OutcomeResult::Proposed { .. })
+    );
+    proposed && !waits
+}
+
+/// What an executor's step has behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Before {
+    /// Nobody worked on the phase, or what they did was undone.
+    Nothing,
+    /// Work that is on the branch.
+    Tried,
+    /// The same, and the architect sent the phase back.
+    SentBack,
+}
+
+/// What was done of the current phase before its next step.
+pub fn before(state: &RunState) -> Before {
+    let tried = state.finished_steps.iter().any(|step| {
+        let phase = step_numbers(step).map(|(phase, _)| phase);
+        let stays = match state.outcomes.get(step) {
+            Some(OutcomeResult::Dispatched { .. } | OutcomeResult::TakenOver) => true,
+            Some(OutcomeResult::Park { detail, .. }) => detail.starts_with(WORK_KEPT),
+            _ => false,
+        };
+        stays && phase == Some(state.phase)
+    });
+    match tried {
+        false => Before::Nothing,
+        true if sent_back(state) => Before::SentBack,
+        true => Before::Tried,
+    }
 }
 
 /// Whether the architect's newest step sent the phase back to the executor.

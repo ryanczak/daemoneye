@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
@@ -89,6 +89,8 @@ struct ExecutorSlot {
     cloud: bool,
     /// See [`made_with`].
     made_with: String,
+    /// When a cloud one is too old for another step.
+    old_at: Option<Instant>,
     /// Whether a step works in it, or it is being made.
     busy: bool,
     /// Whether its sandbox is being removed, by its own run or by another that
@@ -348,7 +350,8 @@ impl RunSandboxes {
             true => profiles.cloud?,
             false => profiles.local?,
         };
-        if slot.busy || slot.made_with != made_with(config, &profile, wanted.model) {
+        let is_old = slot.old_at.is_some_and(|at| Instant::now() >= at);
+        if is_old || slot.busy || slot.made_with != made_with(config, &profile, wanted.model) {
             return None;
         }
         let sandbox = slot.sandbox.clone()?;
@@ -460,8 +463,13 @@ impl RunSandboxes {
         let Some(profile) = profile else {
             return Ok(None);
         };
+        // A cloud sandbox ends when its time is up, whatever runs in it. Half
+        // of it is left for a step that begins in one that is there.
+        let entry = config.sandbox.factory_profile(&profile);
+        let ends_after = entry.and_then(|e| e.cloud).map(|cloud| cloud.ttl.get());
         let slot = ExecutorSlot {
             cloud,
+            old_at: ends_after.map(|ttl| Instant::now() + ttl / 2),
             made_with: made_with(config, &profile, wanted.model),
             busy: true,
             leaving: false,
@@ -715,7 +723,14 @@ pub struct InCheckout(pub Arc<FactorySandbox>);
 impl CommandPlace for InCheckout {
     async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String> {
         let command = format!("exec bash -c {}", sh_single_quote(command));
-        let ran = self.0.exec(CHECKOUT, &command, limit).await?;
-        Ok((ran.code, ran.output))
+        let ran = self.0.exec(CHECKOUT, &command, limit).await;
+        if let Err(e) = &ran {
+            self.0.look_after(e).await;
+        }
+        ran.map(|ran| (ran.code, ran.output))
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.0.lost()
     }
 }

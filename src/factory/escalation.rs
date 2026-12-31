@@ -164,10 +164,16 @@ pub fn parse_takeover_result(args: &Value) -> Result<TakeoverResult, String> {
     }
 }
 
-/// An entry of the architect's for the phase doc's Update Log.
-fn log_entry(title: &str, line: &str, text: &str, date: chrono::NaiveDate, model: &str) -> String {
+/// An entry for the phase doc's Update Log. `role` wrote it.
+fn log_entry(
+    (title, role): (&str, &str),
+    line: &str,
+    text: &str,
+    date: chrono::NaiveDate,
+    model: &str,
+) -> String {
     format!(
-        "\n### {title} — {date} (factory architect, {})\n{line}{}\n",
+        "\n### {title} — {date} (factory {role}, {})\n{line}{}\n",
         strip_controls(model).replace('\n', " "),
         strip_controls(text)
     )
@@ -185,7 +191,13 @@ pub fn escalation_log_entry(
         EscalationResult::Blocked { .. } => return None,
     };
     let line = format!("- **Decision:** {decision}\n");
-    Some(log_entry("Escalation", &line, reason, date, model))
+    Some(log_entry(
+        ("Escalation", "architect"),
+        &line,
+        reason,
+        date,
+        model,
+    ))
 }
 
 /// What the phase doc says of the executor's finished work.
@@ -199,12 +211,12 @@ pub fn work_log_entry(
         Some(notes) => format!("{summary}\n\nFor the reviewer: {notes}"),
         None => summary.to_string(),
     };
-    log_entry("Executor", "", &text, date, model)
+    log_entry(("Executor", "executor"), "", &text, date, model)
 }
 
 /// What the phase doc says of a finished takeover.
 pub fn takeover_log_entry(summary: &str, date: chrono::NaiveDate, model: &str) -> String {
-    log_entry("Takeover", "", summary, date, model)
+    log_entry(("Takeover", "architect"), "", summary, date, model)
 }
 
 /// What the architect is told of a phase that came back. The caller masks

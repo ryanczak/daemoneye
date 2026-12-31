@@ -104,7 +104,7 @@ async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
     assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
     let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
     let (_, entry) = doc.split_once("### Executor — ").expect("the entry");
-    for part in ["(factory", ", m)", "It is there.", "Look at made.rs."] {
+    for part in ["(factory executor, m)", "It is there.", "Look at made.rs."] {
         assert!(entry.contains(part), "{part}: {entry}");
     }
 
@@ -148,7 +148,7 @@ async fn work_that_did_not_get_done_stays_and_goes_to_the_architect() {
         .collect();
     all.push((
         vec![],
-        "used all its turns",
+        "used all the turns",
         DispatchStatus::BudgetExceeded,
         1,
     ));
@@ -420,4 +420,96 @@ async fn a_real_model_does_a_phase_in_a_sandbox() {
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     let lib = git(&fx.repo, &["show", &format!("{BRANCH}:src/lib.rs")]);
     assert!(lib.contains("pub fn words"), "{lib}");
+}
+
+/// A person's no takes the work off the branch, and with it what was said of it.
+#[tokio::test]
+async fn what_was_undone_is_not_told_to_the_next_try() {
+    let (_guard, _home) = crate::test_home();
+    let doc = "# Phase 1\n\n## Spec\n\n1. **One** — a.\n";
+    let ticks = || {
+        tool(
+            "update_tasks",
+            json!({"tasks": [{"id": 1, "state": "done"}]}),
+        )
+    };
+    let change = || command("echo '[dependencies]' > Cargo.toml; echo 'x = \"1\"' >> Cargo.toml");
+    let mut fx = native(vec![vec![change(), ticks()], vec![stuck()]]);
+    commit_in(&fx.worktree, DOC, doc);
+    watch_manifest(&fx);
+    let start = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    assert!(matches!(report.result, OutcomeResult::Proposed { .. }));
+    fx.records(1, report);
+    // The architect's next step undoes it, and writes the phase again.
+    git(&fx.worktree, &["reset", "-q", "--hard", &start]);
+    commit_in(&fx.worktree, DOC, &format!("{doc}Again.\n"));
+    fx.says(vec![vec![done()]]);
+    fx.dispatch(SECOND).await;
+    let brief = fx.brief(SECOND);
+    assert!(brief.contains("[ ] 1. One"), "{brief}");
+    for part in ["tried before", "names no file", "[x]"] {
+        assert!(!brief.contains(part), "{part}: {brief}");
+    }
+}
+
+/// A person removes it, or a cloud one's time is up.
+#[tokio::test]
+async fn a_sandbox_that_goes_away_is_no_failure_of_the_executors() {
+    let (_guard, _home) = crate::test_home();
+    let (mut fx, fake) = in_a_sandbox(vec![]);
+    let away = fx.dir.path().join("away");
+    let (there, away) = (fake.dir(), away.display().to_string());
+    let go = format!("mv {}/de-factory-* {away}", there.display());
+    fx.says(vec![vec![write_doc("half.rs"), command(&go)]]);
+    let report = fx.dispatch(FIRST).await;
+    match &report.result {
+        OutcomeResult::Park { gate, detail } => {
+            assert_eq!(*gate, ParkGate::Infra, "{detail}");
+            for part in ["the work so far is committed", "is gone"] {
+                assert!(detail.contains(part), "{part}: {detail}");
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fx.last_commit().0, ["half.rs"]);
+    // The step is done again in a new one, and goes on from there.
+    fx.records(1, report);
+    fx.says(vec![vec![command("ls")], vec![done()]]);
+    let report = fx.dispatch(SECOND).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    assert!(fx.told()[0].contains("half.rs"));
+}
+
+/// Its work is worth more than the place of its doc.
+#[tokio::test]
+async fn a_phase_doc_that_the_step_moved_comes_back() {
+    let (_guard, _home) = crate::test_home();
+    let away = command(&format!("rm -r {}; echo by hand > src.rs", dir_of(DOC)));
+    let fx = native(vec![vec![away], vec![done()]]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete, "{report:?}");
+    let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
+    assert!(doc.contains("The plan.") && doc.contains("### Executor"));
+    assert!(fx.last_commit().0.contains(&"src.rs".to_string()));
+}
+
+fn dir_of(path: &str) -> String {
+    let dir = Path::new(path).parent().expect("a directory");
+    dir.display().to_string()
+}
+
+#[tokio::test]
+async fn a_secret_stays_out_of_what_the_executor_is_given() {
+    let (_guard, _home) = crate::test_home();
+    let key = |c: &str| format!("sk-ant-api03-{}", c.repeat(40));
+    let fx = native(vec![vec![done()]]);
+    let doc = format!("# Phase 1\nThe plan. {}\n", key("a"));
+    commit_in(&fx.worktree, DOC, &doc);
+    let standards = format!("Be good. {}\n", key("b"));
+    commit_in(&fx.worktree, "docs/STANDARDS.md", &standards);
+    fx.dispatch(FIRST).await;
+    let brief = fx.brief(FIRST);
+    assert!(brief.contains("The plan.") && brief.contains("Be good."));
+    assert!(!brief.contains("sk-ant-api03"), "{brief}");
 }

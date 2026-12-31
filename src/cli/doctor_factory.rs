@@ -1,5 +1,6 @@
 //! The doctor `factory` row (M54 09): whether each role has a model with a key,
-//! and whether the executor's commands have a sandbox. It makes no call; `daemoneye factory check` does.
+//! and whether the executor's commands have a sandbox. It makes no call;
+//! `daemoneye factory check` does.
 
 use super::{Check, binary_present};
 use crate::config::{Config, FactoryConfig, WORKS_ON_HOST, code_is_written_on_host};

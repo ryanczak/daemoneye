@@ -333,6 +333,10 @@ impl RoleTools for WithTasks<'_> {
         }
         self.inner.run(call).await
     }
+
+    fn lost(&self) -> Option<String> {
+        self.inner.lost()
+    }
 }
 
 /// A code block that is open: what a line needs to close it.

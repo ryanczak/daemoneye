@@ -4,6 +4,7 @@
 //! the executor's.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::execute::gates_of;
 use super::{About, Place, Ready, RoleRunner, earlier_session, fresh_home};
@@ -21,7 +22,7 @@ use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::Task;
-use crate::factory::run_facts::{current_draft, last_gates, taken_over_since};
+use crate::factory::run_facts::{current_draft, last_gates, taken_over_since, was_undone};
 use crate::factory::state::{RunState, StepRef, assists_with, step_id};
 use crate::factory::step_dir::{StepDir, executor_of};
 use crate::factory::step_git::StepTree;
@@ -39,6 +40,8 @@ pub(super) struct PhaseWork {
     /// The step's model, for the entry in the phase doc.
     model: String,
     kind: StepKind,
+    /// The step's work was taken back.
+    is_lost: AtomicBool,
 }
 
 /// What a step leaves: its entry for the phase doc, its commit's message and
@@ -125,6 +128,9 @@ pub(in crate::daemon::factory) fn executor_words(
     let tried = state.intents.get(&(phase, StepKind::Dispatch)).copied();
     let (step, mut said) = (1..=tried.unwrap_or(0)).rev().find_map(|n| {
         let step = step_id(phase, StepKind::Dispatch, n);
+        if was_undone(state, &step) {
+            return None;
+        }
         let said = executor_of(run_dir, &step).unwrap_or_else(|e| {
             log::warn!("the architect goes on without the executor's words: {e}");
             None
@@ -162,7 +168,7 @@ fn dispatch_end(end: &StepEnd) -> Option<(DispatchStatus, String)> {
         StepEnd::NoResult => failed("it made two replies in a row with no tool call"),
         StepEnd::TurnBudget => Some((
             DispatchStatus::BudgetExceeded,
-            "it used all its turns ([factory.executor] max_turns) without a result".to_string(),
+            "it used all the turns that a step has without a result".to_string(),
         )),
         _ => None,
     }
@@ -175,7 +181,12 @@ impl PhaseWork {
             doc,
             model: model.model.clone(),
             kind,
+            is_lost: AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn is_lost(&self) -> bool {
+        self.is_lost.load(Ordering::Relaxed)
     }
 
     /// The outcome of a step that ended as `end`. What stays of its work is on
@@ -205,7 +216,11 @@ impl PhaseWork {
             None => step_outcome(end, None),
             Some(leaves) => match self.commit(place, &dir, start, leaves, repo_config) {
                 Ok(outcome) => return outcome,
-                Err(e) => blocked(&format!("the step's work cannot be kept: {e}")),
+                Err(e) => {
+                    self.is_lost.store(true, Ordering::Relaxed);
+                    let kept = "What it did is in a patch in the step's directory.";
+                    blocked(&format!("the step's work cannot be kept: {e}\n{kept}"))
+                }
             },
         };
         put_back(place, &dir, start, dropped)
@@ -254,11 +269,15 @@ impl PhaseWork {
         leaves: Leaves,
         repo_config: &RepoConfig,
     ) -> Result<OutcomeResult, String> {
+        let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
         if let Some(entry) = &leaves.entry {
+            // Hours of work are not lost for a doc that was moved.
+            if place.worktree.join(&self.doc).symlink_metadata().is_err() {
+                tree.bring_back(start, &self.doc)?;
+            }
             append_checkout_file(&place.worktree, &self.doc, &mask_sensitive(entry))
                 .map_err(|e| format!("the phase doc: {e}"))?;
         }
-        let tree = StepTree::open(&place.repo, &place.worktree, dir)?;
         tree.commit(&place.branch, start, &leaves.message)?;
         let changed = tree.changed_files(start)?;
         let outcome = if changed.is_empty() {

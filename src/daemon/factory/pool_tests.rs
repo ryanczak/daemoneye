@@ -608,7 +608,9 @@ async fn an_executor_whose_model_is_called_from_here_goes_where_there_is_room() 
     let fx = fixture(both);
     let here = fx.executor_with("r1", None).await.expect("a local one");
     assert!(!here.name().starts_with("de-cloud-"), "{}", here.name());
-    let there = fx.executor_with("r2", None).await.expect("a cloud one");
+    let there = soon(fx.executor_with("r2", None))
+        .await
+        .expect("a cloud one");
     assert!(there.name().starts_with("de-cloud-"), "{}", there.name());
     // The cloud's only place is taken.
     assert!(fx.waits("r3").await);
@@ -759,4 +761,31 @@ async fn a_changed_profile_is_another_sandbox() {
     fx.config = Arc::new(ConfigHandle::new(config));
     let second = fx.executor("r1", "m:1").await.expect("a new one");
     assert_ne!(first.name(), second.name());
+}
+
+/// Its end comes whatever runs in it.
+#[tokio::test]
+async fn a_cloud_sandbox_near_its_end_is_not_used_again() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(config(0, 1));
+    let first = soon(fx.executor_with("r1", None)).await.expect("one");
+    fx.checks.executor_rests("r1");
+    let again = soon(fx.executor_with("r1", None)).await.expect("it");
+    assert_eq!(again.name(), first.name());
+    fx.checks.executor_rests("r1");
+    {
+        let mut slots = fx.checks.slots();
+        let slot = slots.executors.get_mut("r1").expect("its place");
+        let left = slot.old_at.expect("it has an end") - Instant::now();
+        let half = Duration::from_secs(30 * 60);
+        assert!(left <= half && left > half - Duration::from_secs(60));
+        slot.old_at = Some(Instant::now());
+    }
+    let next = soon(fx.executor_with("r1", None)).await.expect("another");
+    assert_ne!(next.name(), first.name());
+    assert_eq!(fx.fake.sandboxes(), [next.name()]);
+
+    let here = fixture(executor_config(1));
+    here.executor("r1", "m:1").await.expect("a local one");
+    assert_eq!(here.checks.slots().executors["r1"].old_at, None);
 }

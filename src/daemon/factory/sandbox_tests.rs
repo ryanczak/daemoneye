@@ -34,6 +34,7 @@ impl FakeVm {
 
     fn sandbox(&self) -> FactorySandbox {
         FactorySandbox {
+            lost: Default::default(),
             name: NAME.into(),
             state: Arc::default(),
             run: self.0.runner(),

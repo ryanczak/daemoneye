@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::factory::escalation::{PhaseInHand, gate_lines};
 use crate::factory::roles::quote_block;
+use crate::factory::run_facts::Before;
 
 #[cfg(test)]
 #[path = "execute_tests.rs"]
@@ -18,8 +19,8 @@ pub struct Standards {
     pub text: String,
 }
 
-/// The brief the executor's step starts from. `sent_back` is whether the
-/// architect looked at the last attempt. Everything is given; the function
+/// The brief the executor's step starts from. `before` is what was
+/// done of the phase. Everything is given; the function
 /// reads no file.
 pub fn execute_brief(
     phase: &PhaseInHand,
@@ -28,7 +29,7 @@ pub fn execute_brief(
     protected: &[String],
     manifests: &[String],
     standards: Option<&Standards>,
-    sent_back: bool,
+    before: Before,
 ) -> String {
     let mut out = String::new();
     if let Some(standards) = standards {
@@ -39,12 +40,11 @@ pub fn execute_brief(
     }
     // They end with the heading of the task.
     out.push_str(&phase.sections());
-    let tried = !phase.changed.is_empty() || phase.gates.is_some() || phase.executor.is_some();
-    if tried {
+    if before != Before::Nothing {
         out.push_str(
             "This phase was tried before, and what was done is on the branch: go on from it.",
         );
-        if sent_back {
+        if before == Before::SentBack {
             out.push_str(
                 " The architect looked at the last attempt and sent the phase back to you. Its \
                  entry at the end of the phase doc's Update Log says what is left to do. That \
