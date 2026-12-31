@@ -1,7 +1,7 @@
 # Phase 01: Model settings
 
 **Milestone:** M55 Native executor
-**Status:** review
+**Status:** done
 **Depends on:** none
 **Estimated diff:** ~300 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -75,9 +75,9 @@ Each new behaviour has a test that fails without it. At least:
 
 ## Definition of Done
 
-- [ ] `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass.
-- [ ] `git diff --stat HEAD` names only files of the closed list (and the new one, if made).
-- [ ] The Update Log has, for one test each of behaviours 2, 3 and 4, its failure with the new code taken out, pasted from the run.
+- [x] `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass.
+- [x] `git diff --stat HEAD` names only files of the closed list (and the new one, if made).
+- [x] The Update Log has, for one test each of behaviours 2, 3 and 4, its failure with the new code taken out, pasted from the run.
 
 ## Update Log
 
@@ -235,3 +235,26 @@ kill: (-376315): No such process
 **Commit:** 41a40f958e7c6608a167ba0ffccde0c9d436c8e8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-30 (bug-01-1 and bug-01-2 fixed by the architect)
+
+Red, with the old notice put back and the entry's name taken out of the message:
+
+```
+test ai::backends::anthropic::tests::a_reply_cut_off_at_max_tokens_is_truncated_and_no_notice ... FAILED
+test config::models_effort::tests::the_diagnostic_names_the_entry_and_its_path ... FAILED
+[Notice("response truncated")]
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 5803 filtered out; finished in 0.00s
+```
+
+Behaviours 2 and 4 were shown red by the executor (turns 246 and 230 of its session).
+
+### Review verdict — 2026-12-30
+
+- **Verdict:** escalated
+- **Bounces:** none; two bugs, fixed by the architect because they are small
+- **Executor:** GLM-5.3-Flash, 269 turns
+- **Verified at review:** format, build and clippy clean; every test binary passed on the executor's commit and again after the fixes (library 5806); the diff read whole; no file under the real `~/.daemoneye/etc` changed
+- **Not verified:** no request with an effort was sent to Anthropic, OpenAI or Gemini. Their forms are from their documents. GLM's server was measured at drafting.
+- **Scope deviations:** `src/config/mod.rs` and `models.rs`, needed for the new file and its tests
+- **Calibration:** the executor wrote a test output by hand. Phase 05 is to have the driver look that a named test exists and passed; this is a case for its tests.
