@@ -151,17 +151,6 @@ impl std::fmt::Display for Severity {
 
 /// The tools one task renders.
 pub fn result_tools(task: Task) -> Vec<DynamicTool> {
-    let mut tools = Vec::new();
-    if task == Task::Execute {
-        let (description, schema) = tasks::update_tasks_schema();
-        tools.push(DynamicTool {
-            name: "update_tasks".to_string(),
-            description: description.to_string(),
-            input_schema: schema,
-            group: "factory".to_string(),
-            always: true,
-        });
-    }
     let (description, schema) = match task {
         Task::Scope => scope::milestone_schema(),
         Task::Escalate => escalation::escalation_schema(),
@@ -246,13 +235,23 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
             }),
         ),
     };
-    tools.push(DynamicTool {
+    let mut tools = vec![DynamicTool {
         name: task.result_tool().to_string(),
         description: description.to_string(),
         input_schema: schema,
         group: "factory".to_string(),
         always: true,
-    });
+    }];
+    if task == Task::Execute {
+        let (description, schema) = tasks::update_tasks_schema();
+        tools.push(DynamicTool {
+            name: "update_tasks".to_string(),
+            description: description.to_string(),
+            input_schema: schema,
+            group: "factory".to_string(),
+            always: true,
+        });
+    }
     tools
 }
 

@@ -89,6 +89,7 @@ fn a_first_brief() {
         .find("- format: `cargo fmt --all -- --check`")
         .expect("gates");
     let test = brief.find("- test: `cargo test`").expect("gates");
+    assert_eq!(brief.matches("## Your task").count(), 1, "{brief}");
     assert!(
         standards < phase && phase < task,
         "the standards come first"
@@ -109,7 +110,7 @@ fn a_first_brief() {
         assert!(brief.contains(part), "{part}: {brief}");
     }
     assert!(
-        !brief.contains("earlier attempt"),
+        !brief.contains("tried before"),
         "a first brief says nothing of an earlier attempt: {brief}"
     );
     assert!(
@@ -127,16 +128,15 @@ fn a_brief_after_a_bounce() {
     let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None);
     let task = brief.find("## Your task").expect("task");
     let earlier = brief
-        .find("An earlier attempt")
+        .find("This phase was tried before")
         .expect("the earlier attempt");
     assert!(
         earlier > task,
         "the earlier attempt stands under `## Your task`"
     );
     for part in [
-        "Its commits are on the branch",
-        "newest entry of the phase doc's Update Log",
-        "it comes first",
+        "what was done is on the branch",
+        "entry of the phase doc's Update Log says what is left to do, that comes first",
         "<<<QUOTED 1\ntest: failed\nQUOTED 1>>>",
         "<<<QUOTED 1\nit stalled\nQUOTED 1>>>",
     ] {
@@ -156,6 +156,26 @@ fn a_brief_after_a_bounce() {
     );
 }
 
+/// Each of the three alone tells of an earlier attempt.
+#[test]
+fn any_trace_of_an_attempt_counts() {
+    let traces: [fn(&mut PhaseInHand); 3] = [
+        |phase| phase.changed = vec!["a.rs".into()],
+        |phase| phase.gates = Some((true, "all passed".into())),
+        |phase| phase.executor = Some("it stalled".into()),
+    ];
+    let tasks = crate::factory::tasks::TaskList::from_doc("");
+    for (at, trace) in traces.into_iter().enumerate() {
+        let mut phase = a_phase();
+        trace(&mut phase);
+        let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None);
+        assert!(
+            brief.contains("This phase was tried before"),
+            "{at}: {brief}"
+        );
+    }
+}
+
 #[test]
 fn the_brief_of_a_fresh_phase_says_nothing_of_an_earlier_one() {
     let phase = PhaseInHand {
@@ -165,7 +185,7 @@ fn the_brief_of_a_fresh_phase_says_nothing_of_an_earlier_one() {
     };
     let tasks = crate::factory::tasks::TaskList::from_doc("");
     let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None);
-    assert!(!brief.contains("earlier attempt"), "{brief}");
+    assert!(!brief.contains("tried before"), "{brief}");
     assert!(
         brief.contains("[ ] 1. Do what the phase doc asks"),
         "the list of a doc with no tasks: {brief}"
@@ -177,11 +197,8 @@ fn every_step_tool_is_offered() {
     use crate::ai::tools::STEP_TOOL_NAMES;
     use crate::factory::roles::{Task, result_tools};
     let tools = result_tools(Task::Execute);
-    let names: Vec<&str> = tools
-        .iter()
-        .map(|t| t.name.as_str())
-        .filter(|n| *n != "submit_work")
-        .collect();
+    assert_eq!(tools[0].name, "submit_work", "the step's own comes first");
+    let names: Vec<&str> = tools[1..].iter().map(|t| t.name.as_str()).collect();
     let mut sorted = names.clone();
     sorted.sort_unstable();
     let mut step_tools = STEP_TOOL_NAMES.to_vec();

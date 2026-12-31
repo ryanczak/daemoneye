@@ -53,6 +53,8 @@ impl TaskState {
 
 /// The title cap.
 const TITLE_CAP: usize = 120;
+/// The task of a doc that lists none.
+const THE_WHOLE_DOC: &str = "Do what the phase doc asks";
 /// The state names a refused update names.
 const STATES: &str = "`todo`, `in_progress`, `done`";
 
@@ -69,37 +71,35 @@ impl TaskList {
     /// indented lines are no tasks. Without any task the list has one.
     pub fn from_doc(text: &str) -> Self {
         let mut items = Vec::new();
-        let mut fenced = false;
+        let mut fence: Option<Fence> = None;
         let mut in_spec = false;
         for line in text.lines() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                fenced = !fenced;
+            if let Some(open) = &fence {
+                if open.is_closed_by(line) {
+                    fence = None;
+                }
                 continue;
             }
-            if fenced || line.starts_with([' ', '\t']) {
+            fence = Fence::opened_by(line);
+            if fence.is_some() || line.starts_with([' ', '\t']) {
                 continue;
             }
-            if trimmed == "## Spec" {
+            if line.trim_end() == "## Spec" {
                 in_spec = true;
-                continue;
-            }
-            if in_spec && trimmed.starts_with("## ") {
+            } else if in_spec && line.starts_with("## ") {
                 break;
+            } else if in_spec && let Some(rest) = after_number(line) {
+                items.push(TaskItem {
+                    id: items.len() + 1,
+                    title: title_of(rest),
+                    state: TaskState::Todo,
+                });
             }
-            if !in_spec || numbered(trimmed).is_none() {
-                continue;
-            }
-            items.push(TaskItem {
-                id: items.len() + 1,
-                title: title_of(trimmed),
-                state: TaskState::Todo,
-            });
         }
         if items.is_empty() {
             items.push(TaskItem {
                 id: 1,
-                title: "Do what the phase doc asks".to_string(),
+                title: THE_WHOLE_DOC.to_string(),
                 state: TaskState::Todo,
             });
         }
@@ -214,7 +214,8 @@ fn apply_update(list: &mut TaskList, args: &Value) -> Result<(), String> {
         }
     }
     let tasks = match map.get("tasks") {
-        None => Vec::new(),
+        // A model that fills in every field.
+        None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(entries)) => {
             let mut updates = Vec::new();
             for entry in entries {
@@ -227,7 +228,8 @@ fn apply_update(list: &mut TaskList, args: &Value) -> Result<(), String> {
         }
     };
     let add = match map.get("add") {
-        None => Vec::new(),
+        // A model that fills in every field.
+        None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(titles)) => {
             let mut out = Vec::new();
             for title in titles {
@@ -289,9 +291,9 @@ impl<'a> WithTasks<'a> {
         }
     }
 
-    /// The list as the step left it.
-    pub fn list(&self) -> std::sync::MutexGuard<'_, TaskList> {
-        self.list.lock().unwrap_or_log()
+    /// The list as it stands.
+    pub fn list(&self) -> TaskList {
+        self.list.lock().unwrap_or_log().clone()
     }
 }
 
@@ -310,41 +312,59 @@ impl RoleTools for WithTasks<'_> {
     }
 }
 
-/// `line` starts with a number, a dot and a space.
-fn numbered(line: &str) -> Option<()> {
-    let digits: usize = line.chars().take_while(|c| c.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
-    line[digits..].strip_prefix(". ")?;
-    Some(())
+/// A code block that is open: what a line needs to close it.
+struct Fence {
+    mark: char,
+    length: usize,
 }
 
-/// The bold text at the start of a task line, else the line's text: without
-/// a `—` tail.
-fn title_of(line: &str) -> String {
-    let digits: usize = line.chars().take_while(|c| c.is_ascii_digit()).count();
-    let rest = &line[digits + 2..];
-    let title = match rest.strip_prefix("**").and_then(|t| t.find("**")) {
-        Some(end) => &rest[2..2 + end],
+impl Fence {
+    /// The code block that `line` opens. A line with more of its backticks
+    /// after the first ones is a piece of code in a text.
+    fn opened_by(line: &str) -> Option<Fence> {
+        let line = line.trim_start();
+        let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let about = line.trim_start_matches(mark);
+        let length = line.len() - about.len();
+        (length >= 3 && !(mark == '`' && about.contains('`'))).then_some(Fence { mark, length })
+    }
+
+    fn is_closed_by(&self, line: &str) -> bool {
+        let line = line.trim();
+        line.len() >= self.length && line.trim_start_matches(self.mark).is_empty()
+    }
+}
+
+/// What follows the number, the dot and the space that `line` starts with.
+fn after_number(line: &str) -> Option<&str> {
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    (rest.len() < line.len()).then(|| rest.strip_prefix(". "))?
+}
+
+/// The title of a task whose line goes on with `rest`. A bold text can go on
+/// in the next line of the doc.
+fn title_of(rest: &str) -> String {
+    let rest = rest.trim_start();
+    let title = match rest.strip_prefix("**") {
+        Some(bold) => bold.split("**").next().unwrap_or(bold),
         None => rest,
     };
-    let title = title.split(" — ").next().unwrap_or(title);
-    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return "Do what the phase doc asks".to_string();
-    }
-    trimmed.chars().take(TITLE_CAP).collect()
+    tidy(title).unwrap_or_else(|| THE_WHOLE_DOC.to_string())
 }
 
-/// A title as the list keeps it: control characters out, at most 120
-/// characters, and not empty.
+/// A title that a call adds.
 fn title_text(title: &str) -> Result<String, String> {
-    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return Err("a task to add needs a non-empty title".to_string());
-    }
-    Ok(trimmed.chars().take(TITLE_CAP).collect())
+    tidy(title).ok_or_else(|| "a task to add needs a non-empty title".to_string())
+}
+
+/// A title as the list keeps it: on one line, without control characters and
+/// at most 120 characters. `None` when nothing is left.
+fn tidy(title: &str) -> Option<String> {
+    let one_line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let kept: String = one_line
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(TITLE_CAP)
+        .collect();
+    (!kept.trim().is_empty()).then_some(kept)
 }

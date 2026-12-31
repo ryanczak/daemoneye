@@ -52,6 +52,49 @@ fn tasks_come_from_the_spec_section() {
     );
 }
 
+/// The titles of a doc whose spec is `spec`.
+fn titles(spec: &str) -> Vec<String> {
+    let list = TaskList::from_doc(&format!("## Spec \n\n{spec}\n## Tests\n\n9. no\n"));
+    list.items().iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn a_code_block_ends_where_it_ends() {
+    for spec in [
+        // One in another.
+        "1. **A**\n````\n```\n2. **in**\n```\n2. **in**\n````\n3. **B**\n",
+        // The other mark in one.
+        "1. **A**\n~~~\n```\n2. **in**\n~~~\n3. **B**\n",
+        // One that says its language does not end another.
+        "1. **A**\n```\n```rust\n2. **in**\n```\n3. **B**\n",
+        // A piece of code in a text opens none.
+        "1. **A**\n```x``` is code.\n3. **B**\n",
+        "1. **A** with\n   ```` ``` ```` in it\n3. **B**\n",
+        "1. **A**\n   ```text\n   2. in\n   ```\n3. **B**\r\n",
+    ] {
+        assert_eq!(titles(spec), ["A", "B"], "{spec}");
+    }
+}
+
+#[test]
+fn a_title_is_the_whole_bold_text_or_the_whole_line() {
+    for (spec, title) in [
+        ("1. **Config — the key** — more\n", "Config — the key"),
+        ("1. Do this — then that\n", "Do this — then that"),
+        ("1.  **C** — more\n", "C"),
+        (
+            "1. **A long title that\n   wraps** — x\n",
+            "A long title that",
+        ),
+        ("1. ****\n", "Do what the phase doc asks"),
+    ] {
+        assert_eq!(titles(spec), [title], "{spec}");
+    }
+    let mut list = TaskList::from_doc("## Spec\n\n1. A\n");
+    update_tasks(&mut list, &json!({"add": ["a\nb"]}));
+    assert_eq!(list.items()[1].title, "a b");
+}
+
 #[test]
 fn a_doc_without_items_has_one_task() {
     for text in [
@@ -103,50 +146,42 @@ fn the_list_round_trips_through_json() {
 fn a_bad_update_changes_nothing() {
     let mut list = TaskList::from_doc("## Spec\n\n1. **One** — a.\n2. Two\n");
     let before = list.clone();
+    // Each beside a change that would be good alone, before it and after it.
+    let good = json!({"id": 1, "state": "done"});
     let refusals = [
         (
-            json!({"tasks": [{"id": 1, "state": "done"}, {"id": 9, "state": "done"}]}),
-            "an unknown id",
+            json!({"tasks": [good, {"id": 9, "state": "done"}], "add": ["Three"]}),
+            "unknown task id 9: the list has ids 1 to 2",
         ),
         (
-            json!({"tasks": [{"id": 1, "state": "finished"}]}),
-            "an unknown state",
+            json!({"tasks": [good, {"id": 2, "state": "finished"}], "add": ["Three"]}),
+            "the states are `todo`, `in_progress`, `done`",
         ),
-        (json!({"tasks": [], "why": "because"}), "an unknown key"),
-        (json!({"add": [""]}), "an empty title"),
-        (json!({"add": ["  "]}), "a blank title"),
+        (
+            json!({"tasks": [good], "add": ["Three"], "why": "because"}),
+            "unknown key `why`: the keys are `tasks` and `add`",
+        ),
+        (
+            json!({"tasks": [good], "add": ["Three", ""]}),
+            "needs a non-empty title",
+        ),
+        (
+            json!({"tasks": [good], "add": [" \n", "Three"]}),
+            "needs a non-empty title",
+        ),
     ];
     for (args, why) in &refusals {
         let answer = update_tasks(&mut list, args);
-        let err = answer
-            .strip_prefix("Error: ")
-            .unwrap_or_else(|| panic!("{why}: the answer refuses: {answer}"));
+        let said = answer.strip_prefix("Error: ");
         assert!(
-            err.contains("id")
-                || err.contains("state")
-                || err.contains("key")
-                || err.contains("title"),
-            "{why}: the error says what was wrong: {err}"
+            said.is_some_and(|said| said.contains(why)),
+            "{args}: {answer}"
         );
-        assert_eq!(list, before, "{why}: the list stays as it was");
+        assert_eq!(list, before, "{args}: the list stays as it was");
     }
 
     let answer = update_tasks(&mut list, &json!({"tasks": [{"id": 1, "state": "done"}]}));
     assert_eq!(answer, "[x] 1. One\n[ ] 2. Two\n", "a good call renders");
-    let refused_alongside = update_tasks(
-        &mut list,
-        &json!({"tasks": [{"id": 2, "state": "done"}, {"id": 9, "state": "done"}]}),
-    );
-    assert!(
-        refused_alongside.starts_with("Error: "),
-        "a good change beside a bad one is refused whole: {refused_alongside}"
-    );
-    assert_eq!(
-        list.items()[1].state,
-        TaskState::Todo,
-        "the list stays as it was"
-    );
-
     let answer = update_tasks(&mut list, &json!({"add": ["Three"]}));
     assert_eq!(answer, "[x] 1. One\n[ ] 2. Two\n[ ] 3. Three\n", "{answer}");
     let err = update_tasks(&mut list, &json!({"tasks": [{"id": 9, "state": "done"}]}));
@@ -182,6 +217,8 @@ fn an_empty_update_only_shows_the_list() {
     let answer = update_tasks(&mut list, &json!({}));
     assert_eq!(answer, list.render());
     assert_eq!(list, before);
+    let answer = update_tasks(&mut list, &json!({"tasks": null, "add": null}));
+    assert_eq!(answer, list.render());
     let answer = update_tasks(&mut list, &json!({"tasks": [], "add": []}));
     assert_eq!(answer, list.render());
     assert_eq!(list, before);

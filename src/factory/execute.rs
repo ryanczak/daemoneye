@@ -35,14 +35,13 @@ pub fn execute_brief(
         out.push_str(&quote_block(&standards.text));
         out.push('\n');
     }
+    // They end with the heading of the task.
     out.push_str(&phase.sections());
-    out.push_str("## Your task\n\n");
-    let tried = !phase.changed.is_empty() || phase.gates.is_some();
+    let tried = !phase.changed.is_empty() || phase.gates.is_some() || phase.executor.is_some();
     if tried {
         out.push_str(
-            "An earlier attempt at this phase came back. Its commits are on the branch. The \
-             newest entry of the phase doc's Update Log says what is left to do; it comes \
-             first.\n\n",
+            "This phase was tried before, and what was done is on the branch. When the newest \
+             entry of the phase doc's Update Log says what is left to do, that comes first.\n\n",
         );
     }
     out.push_str("Do what the phase doc's `## Spec` asks, and nothing else.\n\n");

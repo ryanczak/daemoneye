@@ -422,6 +422,7 @@ mod tests {
         assert_eq!(factory.max_step_turns, 200);
         assert_eq!(factory.roles.architect, "factory-architect");
         assert_eq!(factory.roles.reviewer, "factory-reviewer");
+        assert_eq!(factory.roles.executor, "factory-executor");
         assert_eq!(factory.roles.executor_model, None);
         assert_eq!(factory.sandboxes.local_profile, "factory");
         assert_eq!(factory.sandboxes.local, 2);
@@ -441,6 +442,7 @@ mod tests {
                [factory.roles]\n\
                architect = \"a1\"\n\
                reviewer = \"r1\"\n\
+               executor = \"e1\"\n\
                executor_model = \"m1\"\n\
                [factory.sandboxes]\n\
                local_profile = \"ci\"\n\
@@ -459,6 +461,7 @@ mod tests {
         assert_eq!(factory.max_step_turns, 90);
         assert_eq!(factory.roles.architect, "a1");
         assert_eq!(factory.roles.reviewer, "r1");
+        assert_eq!(factory.roles.executor, "e1");
         assert_eq!(factory.roles.executor_model.as_deref(), Some("m1"));
         assert_eq!(factory.sandboxes.local_profile, "ci");
         assert_eq!(factory.sandboxes.local, 7);
