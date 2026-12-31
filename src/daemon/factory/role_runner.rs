@@ -339,9 +339,10 @@ impl RoleRunner {
             if let Some(tasks) = tasks.filter(|_| !is_lost) {
                 keep_tasks(&place, &tasks);
             }
-            keep_result(&place, &outcome, cost_usd, kept);
-            // Not before: a step without a result can go on with it.
-            close_conversation(&place, &transcript);
+            // A step without a result can go on with its conversation.
+            if keep_result(&place, &outcome, cost_usd, kept) {
+                close_conversation(&place, &transcript);
+            }
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
             }
@@ -776,20 +777,20 @@ fn close_conversation(place: &Place, transcript: &Transcript) {
     }
 }
 
-/// Keeps the outcome for `reconcile`. Without it a crash runs the step again.
+/// Keeps the outcome for `reconcile`, and says if it did. Without it a crash
+/// runs the step again.
 fn keep_result(
     place: &Place,
     outcome: &OutcomeResult,
     cost_usd: f64,
     facts: Option<Box<StepFacts>>,
-) {
+) -> bool {
     let record = StepRecord {
         outcome: outcome.clone(),
         cost_usd,
         facts,
     };
     let kept = open_dir(place).and_then(|dir| dir.write_result(&record).map_err(|e| e.to_string()));
-    if let Err(e) = kept {
-        log::warn!("the result of step {} is not kept: {e}", place.step);
-    }
+    kept.inspect_err(|e| log::warn!("the result of step {} is not kept: {e}", place.step))
+        .is_ok()
 }

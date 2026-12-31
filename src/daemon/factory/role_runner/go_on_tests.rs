@@ -420,3 +420,16 @@ async fn an_ended_step_is_not_gone_on_with() {
     assert_eq!(fx.last_commit().0, [DOC, "other.rs"]);
     assert!(fx.step_dir(FIRST).join("dropped-1.patch").exists());
 }
+
+/// A step whose result is not kept goes on after a restart, so nothing is
+/// added to what it said.
+#[tokio::test]
+async fn a_step_without_a_kept_result_can_go_on() {
+    let (_guard, _home) = crate::test_home();
+    let fx = native(vec![finish()]);
+    std::fs::create_dir_all(fx.step_dir(FIRST).join("result.json/x")).expect("mkdir");
+    fx.dispatch(FIRST).await;
+    let so_far = crate::factory::conversation::so_far(&fx.step_dir(FIRST));
+    let last = so_far.expect("read").expect("some").messages.pop();
+    assert!(last.expect("one").tool_calls.is_some(), "its last reply");
+}

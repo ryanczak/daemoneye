@@ -1,7 +1,7 @@
 # Phase 08: Results
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 07
 **Estimated diff:** ~1,400 lines, half of them tests
 **Tags:** language=rust, kind=feature, size=l
@@ -62,3 +62,4 @@ A page for the results in `top`. rexyMCP's turns, time and end, of which its led
 - A step that parked the run is not under failures: it says nothing of the work.
 - The second review bounced it again: `bugs/bug-08-1.md` has the rest, fixed.
 - A `factory.toml` that cannot be read is named in the error now.
+- The third review approved this phase.
