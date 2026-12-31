@@ -234,10 +234,24 @@ struct State {
     files: Option<String>,
     changed_at: Option<i64>,
     had: HashSet<String>,
+    /// Each change of the files in this step, in order.
+    changes: Vec<Change>,
+    /// The last reply ran a command.
+    ran: bool,
     /// What the last reply that something was wrong with was told.
     failure: Option<String>,
     stuck: Option<(StallRule, String)>,
 }
+
+/// What one reply changed.
+struct Change {
+    /// The files before it.
+    before: String,
+    names: Vec<String>,
+}
+
+/// The changes that are looked through for what a file was before.
+const LOOK_BACK: usize = 40;
 
 /// The executor's tools under the rules.
 pub struct WithRules<'a> {
@@ -298,30 +312,77 @@ impl<'a> WithRules<'a> {
         });
     }
 
-    /// The files of the product that the last reply changed.
-    async fn changed(&self) -> Vec<String> {
+    /// What to tell when a command put files back to what they were before
+    /// earlier changes: a `git checkout` that undoes one takes those before it
+    /// along, and every check can still pass.
+    async fn put_back(&self, names: &[String], now: &str) -> Option<String> {
+        let (from, befores) = {
+            let state = self.state.lock().unwrap_or_log();
+            let from = state.changes.len().saturating_sub(LOOK_BACK);
+            let befores = state.changes[from..].iter().map(|c| c.before.clone());
+            (from, Vec::from_iter(befores))
+        };
+        let mut open = Vec::from_iter(names.iter().filter(|name| **name != self.doc));
+        let mut told = Vec::new();
+        for (at, before) in befores.iter().enumerate().rev() {
+            if open.is_empty() {
+                break;
+            }
+            let differ = self.files.changed(before, now).await.ok()?;
+            open.retain(|name| {
+                let is_as_before = !differ.contains(name);
+                if is_as_before {
+                    let state = self.state.lock().unwrap_or_log();
+                    let since = state.changes[from + at..].iter();
+                    let lost = since.filter(|c| c.names.contains(name)).count();
+                    if lost > 0 {
+                        told.push(format!("- `{name}`: your last {lost}"));
+                    }
+                }
+                !is_as_before
+            });
+        }
+        (!told.is_empty()).then(|| {
+            format!(
+                "A command put files back to what they were before, and these changes of yours \
+                 are gone:\n{}\nIf that is more than you meant to undo, make the rest again.",
+                told.join("\n")
+            )
+        })
+    }
+
+    /// The files of the product that the last reply changed, and what to tell
+    /// of a change that it undid.
+    async fn changed(&self) -> (Vec<String>, Option<String>) {
         let now = match self.files.now().await {
             Ok(now) => now,
             Err(e) => {
                 // A stall that is not seen is better than one that is not there.
                 log::warn!("cannot tell what the reply changed: {e}");
-                return Vec::new();
+                return (Vec::new(), None);
             }
         };
-        let before = {
+        let (before, is_new, ran) = {
             let mut state = self.state.lock().unwrap_or_log();
             let before = state.files.replace(now.clone());
-            if !state.had.insert(now.clone()) {
-                return Vec::new();
-            }
-            before
+            let is_new = state.had.insert(now.clone());
+            (before, is_new, std::mem::take(&mut state.ran))
         };
-        let Some(before) = before else {
-            return Vec::new();
+        let Some(before) = before.filter(|before| *before != now) else {
+            return (Vec::new(), None);
         };
         let mut names = self.files.changed(&before, &now).await.unwrap_or_default();
-        names.retain(|name| *name != self.doc);
-        names
+        let told = match ran {
+            true => self.put_back(&names, &now).await,
+            false => None,
+        };
+        let change = Change {
+            before,
+            names: names.clone(),
+        };
+        self.state.lock().unwrap_or_log().changes.push(change);
+        names.retain(|name| *name != self.doc && is_new);
+        (names, told)
     }
 
     /// Whether the command is one of the gates, run by hand.
@@ -338,13 +399,21 @@ impl<'a> WithRules<'a> {
     }
 }
 
+fn joined<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
+    let parts = Vec::from_iter(parts.into_iter().flatten());
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
 #[async_trait]
 impl RoleTools for WithRules<'_> {
     async fn run(&self, call: &PendingCall) -> String {
         let said = self.inner.run(call).await;
         let name = call.wire_name();
         let is_check = match &call.kind {
-            CallKind::Foreground { cmd, .. } => self.is_gate(cmd),
+            CallKind::Foreground { cmd, .. } => {
+                self.state.lock().unwrap_or_log().ran = true;
+                self.is_gate(cmd)
+            }
             _ => name == RUN_CHECKS,
         };
         let arguments = format!("{:?}", call.kind);
@@ -359,7 +428,7 @@ impl RoleTools for WithRules<'_> {
 
     async fn after_reply(&self) -> Option<String> {
         let said = self.inner.after_reply().await;
-        let changed = self.changed().await;
+        let (changed, put_back) = self.changed().await;
         let errors = match changed.is_empty() {
             true => None,
             false => self.checks.errors().await,
@@ -379,7 +448,7 @@ impl RoleTools for WithRules<'_> {
             None => {}
         }
         let told = match self.rules.lock().unwrap_or_log().after(&did) {
-            Verdict::GoOn => return said,
+            Verdict::GoOn => return joined([said, put_back]),
             Verdict::Tell(told) => told,
             Verdict::End(rule, why) => {
                 let calls = Vec::from_iter(state.last_calls.iter().map(|c| format!("- {c}")));
@@ -392,10 +461,7 @@ impl RoleTools for WithRules<'_> {
             }
         };
         log::info!("the executor is told that it is stuck: {told}");
-        Some(match said {
-            Some(said) => format!("{said}\n\n{told}"),
-            None => told,
-        })
+        joined([said, put_back, Some(told)])
     }
 
     fn over(&self) -> Option<StepEnd> {

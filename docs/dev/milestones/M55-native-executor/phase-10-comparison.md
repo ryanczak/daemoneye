@@ -57,3 +57,10 @@ The sandbox and the cloud (phase 13).
 - [ ] `rexymcp.toml` has the thinking level. Check: test `the_thinking_level_reaches_rexymcp`
 
 ## Update Log
+
+### Update — 2026-12-31 (architect, tuning while the runs go on)
+
+All twelve runs use one build, without what follows.
+
+- **A test that hangs was taken for a slow one.** Phase 11d, native: a test of the model's own waited for ever, was run again with 600 s and 900 s, and 120 turns went into looking at its processes until the step was stuck. A command that its limit ended says now that it hangs more often than it is slow, and what to look at: `a_timed_out_command_keeps_its_output`.
+- **A `git checkout` took a fix along.** Phase 03c2, native: the model made a test right, broke the code to see it fail, and undid that with `git checkout -- client.rs`, which undid the test too. Every check passed, and the report said what was no longer so. The executor is told now how many of its changes a command undid, for each file: `a_command_that_undoes_more_than_the_last_change_is_told`.

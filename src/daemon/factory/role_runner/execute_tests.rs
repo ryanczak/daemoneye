@@ -768,3 +768,27 @@ async fn a_setup_that_failed_is_told_at_the_start() {
         assert!(told.contains(part), "{part} in {told}");
     }
 }
+
+/// A change to try a test out is undone, and the fix before it goes too.
+#[tokio::test]
+async fn a_command_that_undoes_more_than_the_last_change_is_told() {
+    let (_guard, _home) = crate::test_home();
+    let commit = "echo 1 > a.rs; echo 1 > b.rs; git add a.rs b.rs; git commit -qm a";
+    let fx = native(vec![
+        vec![command(commit)],
+        vec![command("echo fix >> a.rs")],
+        vec![command("echo b >> b.rs")],
+        vec![command("echo break >> a.rs")],
+        vec![command("git checkout -- a.rs")],
+        finish(),
+    ]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let sent = fx.script.sent.lock().expect("sent").clone();
+    let told = |call: usize| format!("{:?}", sent[call].last().expect("one"));
+    assert!(told(5).contains("- `a.rs`: your last 2"), "{}", told(5));
+    assert!(!told(5).contains("b.rs"), "{}", told(5));
+    for call in 1..5 {
+        assert!(!told(call).contains("are gone"), "{}", told(call));
+    }
+}

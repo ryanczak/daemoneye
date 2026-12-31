@@ -519,6 +519,9 @@ impl HostTools {
         }
         let secs = timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
         match self.command(cmd, secs).await {
+            Ok(ran) if ran.end.starts_with("timed out") => {
+                format!("{}\n{}\n{HANGS}", ran.end, ran.output.trim_end())
+            }
             Ok(ran) => format!("{}\n{}", ran.end, ran.output),
             Err(e) => format!("Error: {e}"),
         }
@@ -663,6 +666,14 @@ async fn run_elsewhere(
         .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
     Ok(Ran { code, end, output })
 }
+
+/// Told with a command that its limit ended. A model takes a test that hangs
+/// for a slow one, and gives it more time again and again.
+const HANGS: &str = "[Its limit ended it. More often than it is slow, such a command waits for \
+                     what never comes: a lock that its own code holds already, input, a process \
+                     that does not end. Do not run it again with a longer limit before you know \
+                     that it gets on. For a test of yours, look at what it takes and waits for, \
+                     and compare it with one beside it that ends.]";
 
 /// How a command ended.
 enum End {

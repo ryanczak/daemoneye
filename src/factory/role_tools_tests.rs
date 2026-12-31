@@ -471,7 +471,9 @@ async fn a_timed_out_command_keeps_its_output() {
         start.elapsed()
     );
     assert!(result.contains("timed out after 1 s"), "{result}");
-    assert!(result.contains("early"), "{result}");
+    assert!(result.contains("early\n[Its limit ended it."), "{result}");
+    let quick = f.tools.run(&cmd_call("echo early", None, None, None)).await;
+    assert!(!quick.contains("limit"), "{quick}");
 }
 
 #[tokio::test]
@@ -947,7 +949,7 @@ async fn a_command_elsewhere_reads_as_one_here() {
         (
             Ok((None, "begun\n".into())),
             "timed out after 9 s\nbegun\n",
-            "\n",
+            "that ends.]",
         ),
         (Ok((Some(0), long)), "exit 0\n<REDACTED>\nxx", "xx"),
         (
