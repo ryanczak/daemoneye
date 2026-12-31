@@ -163,8 +163,8 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 01 | [model settings](phase-01-model-settings.md): `reasoning_effort` on a model entry, thinking on and off in one key, sent as each provider wants it; a reply cut off at the token limit is known as such | done |
 | 02 | [the role](phase-02-role.md): `Task::Execute`, the agent, the prompt, the brief, the task list, `submit_work` | done |
 | 03 | [the step](phase-03-step.md): the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | done |
-| 04 | `run_checks`, the format fix and the check after an edit | todo |
-| 05 | the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | todo |
+| 04 | [checks while it works](phase-04-checks.md): `run_checks`, the format fix and the check after an edit | in-progress |
+| 05 | [done means that it holds](phase-05-done.md): the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | in-progress |
 | 06 | the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | todo |
 | 07 | long runs: snapshots, going on after a restart, waiting out the network, stop | todo |
 | 08 | results: the ledger's fields, the kinds of finding, `factory results`, the brief's hints | todo |

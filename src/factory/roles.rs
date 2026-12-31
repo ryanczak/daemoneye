@@ -136,6 +136,8 @@ pub struct ReviewerBrief {
     pub commit: String,
     pub diff: String,
     pub gates: String,
+    /// The acceptance criteria that the driver did not check.
+    pub unchecked: Vec<String>,
 }
 
 impl std::fmt::Display for Severity {
@@ -607,6 +609,16 @@ pub fn reviewer_brief(brief: &ReviewerBrief) -> String {
     out.push_str("## Gate results (run by the driver)\n\n");
     out.push_str(&quote_block(&brief.gates));
     out.push('\n');
+    if !brief.unchecked.is_empty() {
+        out.push_str(
+            "## Acceptance criteria that no check covered\n\n\
+             Look at each of these yourself. The driver saw the others hold when the executor \
+             ended its step.\n\n",
+        );
+        let list: Vec<String> = brief.unchecked.iter().map(|c| format!("- {c}\n")).collect();
+        out.push_str(&quote_block(&list.concat()));
+        out.push('\n');
+    }
     out.push_str("## Diff\n\n");
     out.push_str(&quote_block(&cut_diff(&brief.diff)));
     out.push('\n');

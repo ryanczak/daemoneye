@@ -66,8 +66,9 @@ It says what must be true, not how to write the code. Name real files and real f
 
 ## Acceptance criteria
 
-- [ ] Test `<name>` passes: <what it shows>.
-- [ ] The gates pass.
+- [ ] <what must be true>. Check: test `<name>`
+- [ ] <what must be true>. Check: run `<command>`
+- [ ] <what only a reader can judge>. Check: reviewer
 
 ## Out of scope
 
@@ -77,7 +78,7 @@ It says what must be true, not how to write the code. Name real files and real f
 ```
 
 - The `## Spec` heading and its numbered items with a bold name are what the executor makes its task list from. Keep that form.
-- An acceptance criterion is something a command or a test can show, and it does not hold yet when the phase starts.
+- An acceptance criterion does not hold yet when the phase starts. It ends with its check: a test by its name, a command that ends with 0 only when the criterion holds, or the reviewer. The executor's work is accepted only when the tests and commands pass. The gates always have to, so they need no criterion.
 - A new dependency needs a person. Name it in the phase doc, with the reason.
 - `## Update Log` stays last. The executor and the reviewer add their entries at its end, and nothing in it is rewritten.
 

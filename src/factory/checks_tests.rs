@@ -212,7 +212,7 @@ async fn nothing_runs_twice_on_the_same_files() {
 
     // One test of them is another check.
     let one = checks.run(&run_checks(json!({"filter": "x"}))).await;
-    assert_eq!(world.ran(), ["test"]);
+    assert_eq!(world.ran(), ["one-test"]);
     assert!(one.contains("passed"), "{one}");
 
     world.edits.lock().unwrap().push_back("b");
@@ -438,6 +438,133 @@ fn the_words_of_the_usual_tools_are_known() {
     ] {
         assert!(is_like(line, &WELL), "{line}");
     }
+}
+
+fn done() -> StepEnd {
+    StepEnd::Work(WorkResult::Done {
+        summary: "s".into(),
+        notes: None,
+    })
+}
+
+fn criteria(list: &str) -> Vec<Criterion> {
+    crate::factory::criteria::criteria_of(&format!("## Acceptance criteria\n\n{list}"))
+}
+
+#[tokio::test]
+async fn work_is_done_when_the_gates_pass() {
+    let (world, repo) = (World::at("a"), repo(""));
+    world.does("cargo clippy", "", Some(1), "unused import");
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    checks.begin().await;
+    let blocked = StepEnd::Work(WorkResult::Blocked {
+        blocker: "b".into(),
+    });
+    assert_eq!(checks.refuse_end(&blocked).await, None, "it says so itself");
+    assert_eq!(world.ran(), [""; 0]);
+    let said = checks.refuse_end(&done()).await.expect("a red gate");
+    for part in [
+        "not done yet",
+        "unused import",
+        "test: not run",
+        "submit `blocked`",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+    world.ran();
+    world.edits.lock().unwrap().push_back("b");
+    world.does("cargo fmt --all", "c", Some(0), "");
+    checks.run(&edit()).await;
+    assert_eq!(checks.refuse_end(&done()).await, None);
+    let all = ["fix", "format", "build", "lint", "test"];
+    assert_eq!(
+        world.ran(),
+        all,
+        "an edit of the same reply is formatted first"
+    );
+    assert_eq!(checks.refuse_end(&done()).await, None);
+    assert_eq!(world.ran(), [""; 0], "what is known counts");
+}
+
+#[tokio::test]
+async fn each_criterion_with_a_check_has_to_hold() {
+    let (world, repo) = (World::at("a"), repo(""));
+    let list = "- One. Check: tests `there`, `gone`\n- Two. Check: test `slow`\n\
+                - Three. Check: run `ls docs/x`\n- Four. Check: run `true`\n\
+                - Five. Check: reviewer\n- Six\n";
+    let log = "3\ntest a::there ... ok\ntest a::slow ... ignored\n";
+    world.does("grep -cE", "", Some(0), log);
+    world.does("ls docs/x", "", Some(2), "no such file");
+    let checks = WithChecks::new(&repo, &world, &world, &world).that_need(criteria(list));
+    let said = checks.refuse_end(&done()).await.expect("three do not hold");
+    for part in [
+        "These acceptance criteria do not hold:",
+        "- One. Check: tests `there`, `gone`\n  `gone`: the test gate ran no test of this name",
+        "- Two. Check: test `slow`\n  `slow`: the test gate passed over it",
+        "- Three. Check: run `ls docs/x`\ncriterion-3 (`ls docs/x`): FAILED, exit 2",
+        "no such file",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+    for holds in ["`there`:", "Four", "Five", "Six"] {
+        assert!(!said.contains(holds), "{holds} in {said}");
+    }
+}
+
+/// A test tool that names no test in its output: the name has to be in the
+/// code. In a real shell and repository.
+#[tokio::test]
+async fn a_test_that_no_log_names_has_to_be_in_the_code() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (root, home) = (dir.path().join("root"), dir.path().join("home"));
+    std::fs::create_dir_all(root.join("docs/dev")).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .status();
+    assert!(git.unwrap().success());
+    std::fs::write(root.join("a_test.go"), "func TestThere(t *testing.T) {}\n").unwrap();
+    std::fs::write(root.join("docs/dev/p.md"), "TestGone\n").unwrap();
+    let path = vec![("PATH".to_string(), std::env::var("PATH").unwrap())];
+    let tools = crate::factory::role_tools::HostTools::new(root, home, None, path);
+    let own = resolve_factory_repo(
+        "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\nlint = \"true\"\n\
+         test = \"echo ok x 0.1s; echo $SAID\"\n",
+    );
+    let mut own = own.expect("a config");
+    let world = World::at("a");
+    let list = "- One. Check: test `TestThere`\n- Two. Check: tests `TestGone`, `TestTher`\n";
+    let looked = |repo: RepoConfig| {
+        let (tools, world) = (&tools, &world);
+        async move {
+            let checks = WithChecks::new(&repo, tools, tools, world).that_need(criteria(list));
+            checks.refuse_end(&done()).await.expect("two are missing")
+        }
+    };
+    let said = looked(own.clone()).await;
+    assert!(!said.contains("`TestThere`:"), "{said}");
+    for gone in ["TestGone", "TestTher"] {
+        let part = format!("`{gone}`: no file has a test of this name");
+        assert!(said.contains(&part), "{part} in {said}");
+    }
+    // One that names its tests has to name these.
+    own.test = "echo '--- PASS: TestGone (0.1s)'".into();
+    let said = looked(own).await;
+    assert!(
+        said.contains("`TestThere`: the test gate ran no test"),
+        "{said}"
+    );
+    assert!(!said.contains("`TestGone`:"), "{said}");
+}
+
+/// A run with a filter leaves the log of the whole gate as it was.
+#[tokio::test]
+async fn a_filtered_run_has_a_log_of_its_own() {
+    let (world, repo) = (World::at("a"), repo(""));
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    checks.run(&run_checks(json!({"filter": "x"}))).await;
+    assert_eq!(world.ran(), ["one-test"]);
 }
 
 /// So the executor need not run the tests again to see how many there are.

@@ -16,8 +16,10 @@ use crate::ai::mask_sensitive;
 use crate::ai::{CallKind, FileCall, PendingCall};
 use crate::factory::checkout_file::{Resolved, read_source, replace_file, write_new};
 use crate::factory::checks::{Ran, Shell};
+use crate::factory::criteria::problem_with_draft;
 use crate::factory::gates::gate_env;
-use crate::factory::role_loop::RoleTools;
+use crate::factory::role_loop::{RoleTools, StepEnd};
+use crate::factory::roles::ArchitectResult;
 
 /// What a step may edit: files under `root`, but for the protected ones. Both
 /// are repo-relative, and `.` is the whole checkout.
@@ -190,6 +192,13 @@ impl RoleTools for HostTools {
 
     fn lost(&self) -> Option<String> {
         self.commands.as_ref()?.lost()
+    }
+
+    async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
+        let StepEnd::Architect(ArchitectResult::Drafted { path, .. }) = end else {
+            return None;
+        };
+        problem_with_draft(&self.root, path).map(|why| mask_sensitive(&why))
     }
 }
 

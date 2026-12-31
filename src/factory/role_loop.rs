@@ -50,6 +50,12 @@ pub trait RoleTools: Send + Sync {
     async fn after_reply(&self) -> Option<String> {
         None
     }
+
+    /// Why the step cannot end as `end` yet, which the role is told. It goes
+    /// on then, for as long as it has turns.
+    async fn refuse_end(&self, _end: &StepEnd) -> Option<String> {
+        None
+    }
 }
 
 /// One role step's fixed inputs.
@@ -463,6 +469,12 @@ async fn run_calls(
             };
             match parsed {
                 Ok(end) => {
+                    // The result has its form, so this is not counted as a
+                    // refusal of it.
+                    if let Some(why) = tools.refuse_end(&end).await {
+                        results.push(tool_result(call, format!("{REFUSED}{}", why.trim_end())));
+                        continue;
+                    }
                     return CallsOutcome::Submitted {
                         end,
                         calls: i + 1,
@@ -509,7 +521,7 @@ fn refuse_result(
             return Some(StepEnd::InvalidResult(e));
         }
     }
-    results.push(tool_result(call, format!("Error: {e}")));
+    results.push(tool_result(call, format!("{REFUSED}{e}")));
     None
 }
 
@@ -570,10 +582,13 @@ fn history_bytes(history: &[Message]) -> usize {
     history.iter().map(message_bytes).sum()
 }
 
-/// Whether `r` answers a role's result tool. It says what became of a step's
+/// What the answer to a refused result begins with.
+const REFUSED: &str = "Error: ";
+
+/// Whether `r` answers a role's result tool, and was not a refusal. It says what became of a step's
 /// work, so it is never cut.
 pub(crate) fn is_outcome(r: &ToolResult) -> bool {
-    RESULT_TOOL_NAMES.contains(&r.tool_name.as_str())
+    RESULT_TOOL_NAMES.contains(&r.tool_name.as_str()) && !r.content.starts_with(REFUSED)
 }
 
 /// What stands in for a tool result of `bytes` bytes that was cut.

@@ -2,7 +2,8 @@
 //! with `run_checks`, and the format fix and the quick check that run after
 //! each reply that changed a file. They run where the step's commands run.
 //! What a check said is known for the files it saw, so it does not run again
-//! on the same ones.
+//! on the same ones. Work is accepted as done only when all gates pass and
+//! each acceptance criterion that names a check holds.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -15,7 +16,9 @@ use serde_json::{Value, json};
 
 use crate::ai::{CallKind, PendingCall};
 use crate::config::RepoConfig;
-use crate::factory::role_loop::RoleTools;
+use crate::factory::criteria::{Criterion, NAMES_A_TEST, Named, Proof, named_in};
+use crate::factory::execute::WorkResult;
+use crate::factory::role_loop::{RoleTools, StepEnd};
 
 #[cfg(test)]
 #[path = "checks_tests.rs"]
@@ -101,11 +104,23 @@ struct Args {
     filter: Option<String>,
 }
 
-/// One check: its name and its command.
+/// One check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Check {
-    name: &'static str,
+    name: String,
     command: String,
+    /// Its log is `~/checks/<log>.log`.
+    log: String,
+}
+
+impl Check {
+    fn new(name: &str, command: &str) -> Check {
+        Check {
+            name: name.to_string(),
+            command: command.to_string(),
+            log: name.to_string(),
+        }
+    }
 }
 
 /// The checks that a call asks for, in the order of the gates.
@@ -135,10 +150,7 @@ fn asked(config: &RepoConfig, args: &Value) -> Result<Vec<Check>, String> {
     let mut checks: Vec<Check> = gates
         .iter()
         .filter(|(name, _)| wanted(name))
-        .map(|(name, command)| Check {
-            name,
-            command: command.to_string(),
-        })
+        .map(|(name, command)| Check::new(name, command))
         .collect();
     if let Some(filter) = filter {
         let [test] = checks.as_mut_slice() else {
@@ -156,6 +168,8 @@ fn asked(config: &RepoConfig, args: &Value) -> Result<Vec<Check>, String> {
         }
         let part = config.filter.replace("{}", &quoted(filter.trim()));
         test.command = format!("{} {part}", test.command);
+        // The gate's own log stays that of all tests.
+        test.log = "one-test".to_string();
     }
     Ok(checks)
 }
@@ -193,6 +207,8 @@ pub struct WithChecks<'a> {
     inner: &'a dyn RoleTools,
     shell: &'a dyn Shell,
     files: &'a dyn Files,
+    /// The phase's.
+    criteria: Vec<Criterion>,
     state: tokio::sync::Mutex<State>,
 }
 
@@ -208,8 +224,15 @@ impl<'a> WithChecks<'a> {
             inner,
             shell,
             files,
+            criteria: Vec::new(),
             state: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// The same, with the criteria that have to hold when the step ends.
+    pub fn that_need(mut self, criteria: Vec<Criterion>) -> Self {
+        self.criteria = criteria;
+        self
     }
 
     /// Notes the files that the step begins with, and runs the repository's
@@ -227,8 +250,8 @@ impl<'a> WithChecks<'a> {
             return Ok(());
         }
         for (at, command) in self.config.setup.iter().enumerate() {
-            let name = format!("setup-{}", at + 1);
-            let said = self.run_one(&name, command).await;
+            let setup = Check::new(&format!("setup-{}", at + 1), command);
+            let said = self.run_one(&setup).await;
             if !said.passed {
                 return Err(said.text);
             }
@@ -237,10 +260,10 @@ impl<'a> WithChecks<'a> {
         Ok(())
     }
 
-    /// Runs `command` as the check `name`.
-    async fn run_one(&self, name: &str, command: &str) -> Said {
+    async fn run_one(&self, check: &Check) -> Said {
+        let Check { name, command, log } = check;
         let start = Instant::now();
-        let mut ran = match self.shell.command(&logged(name, command), LIMIT_SECS).await {
+        let mut ran = match self.shell.command(&logged(log, command), LIMIT_SECS).await {
             Ok(ran) => ran,
             Err(e) => {
                 return Said {
@@ -267,7 +290,7 @@ impl<'a> WithChecks<'a> {
         }
         if ran.code.is_none() && ran.output.trim().is_empty() {
             // It was ended before it could give its log.
-            let end = format!("tail -c {ENDED_BYTES} ~/checks/{name}.log");
+            let end = format!("tail -c {ENDED_BYTES} ~/checks/{log}.log");
             if let Ok(log) = self.shell.command(&end, 60).await {
                 ran.output = log.output;
             }
@@ -280,7 +303,7 @@ impl<'a> WithChecks<'a> {
         );
         if shown.is_cut || ran.code.is_none() {
             text.push_str(&format!(
-                "[All that it said is in `~/checks/{name}.log`: search it with a command.]\n"
+                "[All that it said is in `~/checks/{log}.log`: search it with a command.]\n"
             ));
         }
         Said {
@@ -299,7 +322,7 @@ impl<'a> WithChecks<'a> {
         {
             return (known.said.clone(), true);
         }
-        let said = self.run_one(check.name, &check.command).await;
+        let said = self.run_one(check).await;
         // A check can write a file, as a lock file. What it said is of those
         // files too, and they are no change of the executor's.
         let after = self.files.now().await.ok();
@@ -325,18 +348,25 @@ impl<'a> WithChecks<'a> {
             Err(e) => return format!("Error: {e}"),
         };
         let mut state = self.state.lock().await;
-        if let Err(text) = self.set_up(&mut state).await {
-            return format!("No check ran, since the repository's setup failed.\n{text}");
+        self.run_all(&mut state, &checks).await.1
+    }
+
+    /// Runs `checks` in their order. Gives whether all passed, and the text.
+    async fn run_all(&self, state: &mut State, checks: &[Check]) -> (bool, String) {
+        if let Err(text) = self.set_up(state).await {
+            let text = format!("No check ran, since the repository's setup failed.\n{text}");
+            return (false, text);
         }
         let mut out = String::new();
         let (mut ran, mut from_before) = (0, 0);
-        let mut stopped = false;
-        for check in &checks {
+        let (mut stopped, mut all_passed) = (false, true);
+        for check in checks {
             if stopped {
                 out.push_str(&format!("{}: not run\n", check.name));
                 continue;
             }
-            let (said, before) = self.known_or_run(&mut state, check).await;
+            let (said, before) = self.known_or_run(state, check).await;
+            all_passed &= said.passed;
             ran += 1;
             from_before += usize::from(before);
             out.push_str(&said.text);
@@ -344,7 +374,7 @@ impl<'a> WithChecks<'a> {
             // only not formatted does not.
             stopped = !said.passed && check.name != "format";
         }
-        match from_before {
+        let text = match from_before {
             0 => out,
             n if n == ran => format!(
                 "Nothing changed since these checks ran, so they did not run again. They said:\n\
@@ -353,12 +383,98 @@ impl<'a> WithChecks<'a> {
             _ => format!(
                 "Where nothing changed since a check ran, this is what it said then.\n{out}"
             ),
+        };
+        (all_passed, text)
+    }
+
+    /// What of the phase does not hold: a gate, or a criterion that names its
+    /// check.
+    async fn what_is_open(&self, state: &mut State) -> Option<String> {
+        let gates: Vec<Check> = self
+            .config
+            .gates()
+            .iter()
+            .map(|(name, command)| Check::new(name, command))
+            .collect();
+        let (passed, text) = self.run_all(state, &gates).await;
+        if !passed {
+            return Some(format!("The gates do not all pass:\n{text}"));
+        }
+        let mut open = String::new();
+        let mut tests: Vec<(&str, &str)> = Vec::new();
+        for (at, criterion) in self.criteria.iter().enumerate() {
+            match &criterion.proof {
+                Some(Proof::Tests(names)) => {
+                    tests.extend(names.iter().map(|name| (name.as_str(), &*criterion.text)));
+                }
+                Some(Proof::Command(command)) => {
+                    let check = Check::new(&format!("criterion-{}", at + 1), command);
+                    let (said, _) = self.known_or_run(state, &check).await;
+                    if !said.passed {
+                        open.push_str(&format!("- {}\n{}", criterion.text, said.text));
+                    }
+                }
+                Some(Proof::Gates | Proof::Reviewer) | None => {}
+            }
+        }
+        let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+        for ((name, text), problem) in tests.iter().zip(self.look_for(&names).await) {
+            if let Some(problem) = problem {
+                open.push_str(&format!("- {text}\n  `{name}`: {problem}\n"));
+            }
+        }
+        (!open.is_empty()).then(|| format!("These acceptance criteria do not hold:\n{open}"))
+    }
+
+    /// What is wrong with each of the named tests, after the test gate passed.
+    async fn look_for(&self, names: &[&str]) -> Vec<Option<String>> {
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let words: String = names.iter().map(|n| format!(" -e {}", quoted(n))).collect();
+        // The count of the lines that name a test comes first: a tool that
+        // names none says nothing of these.
+        let look = format!(
+            "grep -cE {} ~/checks/test.log; grep -wF{words} ~/checks/test.log; true",
+            quoted(NAMES_A_TEST)
+        );
+        let log = match self.shell.command(&look, 60).await {
+            Ok(ran) => ran.output,
+            Err(e) => return names.iter().map(|_| Some(e.clone())).collect(),
+        };
+        let (count, log) = log.split_once('\n').unwrap_or((&log, ""));
+        let names_tests = count.trim() != "0";
+        let mut problems = Vec::new();
+        for name in names {
+            problems.push(match named_in(log, name) {
+                Named::Passed => None,
+                Named::Skipped => Some("the test gate passed over it".to_string()),
+                Named::Missing if names_tests => {
+                    Some("the test gate ran no test of this name".to_string())
+                }
+                Named::Missing => self.is_in_code(name).await.err(),
+            });
+        }
+        problems
+    }
+
+    /// Whether a file beside the docs has the name of the test.
+    async fn is_in_code(&self, name: &str) -> Result<(), String> {
+        let docs = quoted(&format!(":(top,exclude){}", self.config.docs_root));
+        let look = format!(
+            "git --no-pager grep -qwF --untracked -e {} -- ':(top)' {docs}",
+            quoted(name)
+        );
+        match self.shell.command(&look, 60).await?.code {
+            Some(0) => Ok(()),
+            Some(1) => Err("no file has a test of this name".to_string()),
+            _ => Err("it could not be looked for".to_string()),
         }
     }
 
-    /// The format fix and the quick check, when the reply changed a file.
-    async fn after(&self) -> Option<String> {
-        let mut state = self.state.lock().await;
+    /// The format fix, when a file changed since the last look. `None` when
+    /// none did, else what it did and, when it failed, what it said.
+    async fn fix(&self, state: &mut State) -> Option<(String, Option<String>)> {
         if !std::mem::take(&mut state.touched) {
             return None;
         }
@@ -373,32 +489,33 @@ impl<'a> WithChecks<'a> {
             return None;
         }
         state.seen = Some(now.clone());
-
-        let mut out = String::new();
-        let (fix, check) = (&self.config.fix, &self.config.check);
-        let mut not_fixed = None;
-        if !fix.is_empty() {
-            let said = self.run_one("fix", fix).await;
-            if !said.passed {
-                not_fixed = Some(said.text);
-            }
-            if let Ok(fixed) = self.files.now().await
-                && fixed != now
-            {
-                let names = self.files.changed(&now, &fixed).await.unwrap_or_default();
-                out.push_str(&format!(
-                    "`{fix}` changed the format of {}. Your text of it from before may no longer \
-                     match.\n",
-                    some_of(&names)
-                ));
-                state.seen = Some(fixed);
-            }
+        let fix = &self.config.fix;
+        if fix.is_empty() {
+            return Some((String::new(), None));
         }
+        let mut done = String::new();
+        let said = self.run_one(&Check::new("fix", fix)).await;
+        if let Ok(fixed) = self.files.now().await
+            && fixed != now
+        {
+            let names = self.files.changed(&now, &fixed).await.unwrap_or_default();
+            done = format!(
+                "`{fix}` changed the format of {}. Your text of it from before may no longer \
+                 match.\n",
+                some_of(&names)
+            );
+            state.seen = Some(fixed);
+        }
+        Some((done, (!said.passed).then_some(said.text)))
+    }
+
+    /// The format fix and the quick check, when the reply changed a file.
+    async fn after(&self) -> Option<String> {
+        let mut state = self.state.lock().await;
+        let (mut out, mut not_fixed) = self.fix(&mut state).await?;
+        let check = &self.config.check;
         if !check.is_empty() && !self.gates_said_it(&state) {
-            let check = Check {
-                name: "check",
-                command: check.clone(),
-            };
+            let check = Check::new("check", check);
             let (said, _) = self.known_or_run(&mut state, &check).await;
             out.push_str(&said.text);
             if !said.passed {
@@ -443,6 +560,21 @@ impl RoleTools for WithChecks<'_> {
 
     fn lost(&self) -> Option<String> {
         self.inner.lost()
+    }
+
+    async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
+        if !matches!(end, StepEnd::Work(WorkResult::Done { .. })) {
+            return self.inner.refuse_end(end).await;
+        }
+        let mut state = self.state.lock().await;
+        // An edit of the same reply has its format fixed before the gates look.
+        let fixed = self.fix(&mut state).await.unwrap_or_default().0;
+        let open = self.what_is_open(&mut state).await?;
+        Some(format!(
+            "The phase is not done yet. {fixed}{}\nPut it right and submit again. When you \
+             cannot, submit `blocked` and say why.",
+            open.trim_end()
+        ))
     }
 }
 

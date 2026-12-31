@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ai::{CallKind, PendingCall};
-use crate::factory::role_loop::RoleTools;
+use crate::factory::execute::WorkResult;
+use crate::factory::role_loop::{RoleTools, StepEnd};
 use crate::util::UnpoisonExt;
 
 #[cfg(test)]
@@ -74,24 +75,8 @@ impl TaskList {
     /// indented lines are no tasks. Without any task the list has one.
     pub fn from_doc(text: &str) -> Self {
         let mut items = Vec::new();
-        let mut fence: Option<Fence> = None;
-        let mut in_spec = false;
-        for line in text.lines() {
-            if let Some(open) = &fence {
-                if open.is_closed_by(line) {
-                    fence = None;
-                }
-                continue;
-            }
-            fence = Fence::opened_by(line);
-            if fence.is_some() || line.starts_with([' ', '\t']) {
-                continue;
-            }
-            if line.trim_end() == "## Spec" {
-                in_spec = true;
-            } else if in_spec && line.starts_with("## ") {
-                break;
-            } else if in_spec && let Some(rest) = after_number(line) {
+        for line in lines_under(text, "## Spec") {
+            if let Some(rest) = after_number(line) {
                 items.push(TaskItem {
                     id: items.len() + 1,
                     title: title_of(rest),
@@ -341,6 +326,51 @@ impl RoleTools for WithTasks<'_> {
     async fn after_reply(&self) -> Option<String> {
         self.inner.after_reply().await
     }
+
+    async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
+        let mut why = String::new();
+        if matches!(end, StepEnd::Work(WorkResult::Done { .. })) {
+            let list = self.list();
+            let open = list.items.iter().filter(|t| t.state != TaskState::Done);
+            let open: String = open.map(|t| format!("- {}. {}\n", t.id, t.title)).collect();
+            if !open.is_empty() {
+                why = format!(
+                    "These tasks of your list are not done. Do them, or mark each that you \
+                     did:\n{open}\n"
+                );
+            }
+        }
+        why.push_str(&self.inner.refuse_end(end).await.unwrap_or_default());
+        (!why.is_empty()).then_some(why)
+    }
+}
+
+/// The lines under `heading` in a doc, up to its next `## ` heading, without
+/// those of fenced code blocks.
+pub(crate) fn lines_under<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut fence: Option<Fence> = None;
+    let mut is_under = false;
+    for line in text.lines() {
+        if let Some(open) = &fence {
+            if open.is_closed_by(line) {
+                fence = None;
+            }
+            continue;
+        }
+        fence = Fence::opened_by(line);
+        if fence.is_some() {
+            continue;
+        }
+        if line.trim_end() == heading {
+            is_under = true;
+        } else if is_under && line.starts_with("## ") {
+            break;
+        } else if is_under {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// A code block that is open: what a line needs to close it.

@@ -19,6 +19,7 @@ use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::factory::work_box::Worktree;
 use crate::factory::checkout_file::{check_plain_file, read_checkout_file};
 use crate::factory::checks::{Files, WithChecks};
+use crate::factory::criteria::{Criterion, criteria_of};
 use crate::factory::escalation::PhaseInHand;
 use crate::factory::execute::{Standards, execute_brief};
 use crate::factory::gates::make_step_home;
@@ -31,6 +32,12 @@ use crate::factory::state::{RunState, StepRef, step_id};
 use crate::factory::step_dir::tasks_of;
 use crate::factory::step_git::StepTree;
 use crate::factory::tasks::{TaskList, WithTasks};
+
+/// What the executor's step works through, from the phase doc.
+pub(super) struct Work {
+    pub(super) tasks: TaskList,
+    pub(super) criteria: Vec<Criterion>,
+}
 
 impl RoleRunner {
     /// All the executor needs before its model is called. An error says what a
@@ -59,6 +66,10 @@ impl RoleRunner {
             Some(earlier) => TaskList::from_doc(&text).going_on_from(&earlier),
             None => TaskList::from_doc(&text),
         };
+        let work = Work {
+            tasks,
+            criteria: criteria_of(&text),
+        };
         let phase = PhaseInHand {
             phase_id: phase_id.clone(),
             doc,
@@ -71,7 +82,7 @@ impl RoleRunner {
         };
         let brief = execute_brief(
             &phase,
-            &tasks,
+            &work.tasks,
             &repo_config,
             standards(&place.worktree, &repo_config)?.as_ref(),
             before(state),
@@ -94,7 +105,7 @@ impl RoleRunner {
             session: Vec::new(),
             brief,
             home,
-            tasks: Some(tasks),
+            work: Some(work),
         })
     }
 
@@ -167,10 +178,10 @@ pub(super) async fn run_execute(
     cost: &RoleCost<'_>,
     repo_config: &RepoConfig,
     worktree: Worktree,
-    tasks: TaskList,
+    work: Work,
 ) -> (StepReport, TaskList) {
     let files = WorkFiles(worktree);
-    let checks = WithChecks::new(repo_config, tools, tools, &files);
+    let checks = WithChecks::new(repo_config, tools, tools, &files).that_need(work.criteria);
     if let Some(said) = checks.begin().await {
         step.brief.push_str(&format!(
             "\n\nThe repository's setup failed before you began. When that is not from outside, \
@@ -178,7 +189,7 @@ pub(super) async fn run_execute(
             quote_block(&said)
         ));
     }
-    let tasks = WithTasks::new(tasks, &checks);
+    let tasks = WithTasks::new(work.tasks, &checks);
     let ended = run_role_step(client, &tasks, &step, cost).await;
     (ended, tasks.list())
 }

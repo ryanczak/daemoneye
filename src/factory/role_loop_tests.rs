@@ -994,3 +994,36 @@ async fn a_word_after_the_reply_comes_with_its_last_result() {
         "no call, no word: {reminder:?}"
     );
 }
+
+/// Lets a step end at its fourth try.
+struct Strict(std::sync::Mutex<usize>);
+
+#[async_trait::async_trait]
+impl RoleTools for Strict {
+    async fn run(&self, _: &PendingCall) -> String {
+        String::new()
+    }
+
+    async fn refuse_end(&self, _: &StepEnd) -> Option<String> {
+        let mut tries = self.0.lock().unwrap();
+        *tries += 1;
+        (*tries < 4).then(|| format!("try {tries}"))
+    }
+}
+
+/// Work that is not finished is no malformed result: the step goes on for as
+/// long as it takes, and what was wrong then can be cut from a long history.
+#[tokio::test]
+async fn a_result_that_does_not_hold_is_no_refused_form() {
+    let (_guard, _home) = crate::test_home();
+    let replies = (0..4).map(|_| reply_events(vec![valid_review()])).collect();
+    let client = ScriptedClient::new(replies);
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let tools = Strict(std::sync::Mutex::new(0));
+    let report = run_role_step(&client, &tools, &step(), &cost(&entry, &spend, &config)).await;
+    assert!(matches!(report.end, StepEnd::Review(_)), "{:?}", report.end);
+    let calls = client.calls.lock().unwrap();
+    let results = calls[3].0.last().unwrap().tool_results.clone().unwrap();
+    assert_eq!(results[0].content, "Error: try 3");
+    assert!(!is_outcome(&results[0]));
+}

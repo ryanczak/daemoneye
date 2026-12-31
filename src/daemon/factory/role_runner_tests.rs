@@ -300,7 +300,9 @@ fn write_doc(path: &str) -> AiEvent {
             operation: "create".into(),
             old_string: None,
             new_string: None,
-            content: Some("# Phase 1\n".into()),
+            content: Some(
+                "# Phase 1\n\n## Acceptance criteria\n\n- [ ] It is so. Check: gates\n".into(),
+            ),
             dest_path: None,
             host: None,
             sudo: None,
@@ -466,16 +468,37 @@ async fn a_step_with_no_result_leaves_no_change() {
 async fn a_submitted_doc_must_be_in_the_commit() {
     let (_guard, _home) = crate::test_home();
     let ignored = "echo '*.md' > docs/.gitignore";
-    let a_link = format!("ln -s README.md {DOC}");
+    let a_link = format!("ln -s ../../other.md {DOC}");
     for first in [
-        vec![command("true")],
         vec![command(ignored), write_doc(DOC)],
-        vec![command(&a_link)],
+        vec![write_doc("docs/dev/other.md"), command(&a_link)],
     ] {
         let fx = fixture(vec![first, vec![submit_doc()]]);
         let report = fx.draft("p01-draft-1").await;
         assert!(blocker_of(&report).contains(DOC), "{report:?}");
         fx.assert_untouched();
+    }
+}
+
+/// The architect is told what its doc lacks, and goes on.
+#[tokio::test]
+async fn a_draft_that_cannot_be_checked_goes_back_to_the_architect() {
+    let (_guard, _home) = crate::test_home();
+    let bare = format!("printf '## Acceptance criteria\\n\\n- [ ] It works.\\n' > {DOC}");
+    let named = format!("printf -- '- [ ] It is. Check: gates\\n' >> {DOC}; sed -i /works/d {DOC}");
+    let fx = fixture(vec![
+        vec![submit_doc()],
+        vec![command(&bare), submit_doc()],
+        vec![command(&named), submit_doc()],
+    ]);
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(report.result, the_draft());
+    let sent = fx.script.sent.lock().expect("sent").clone();
+    for (reply, part) in [(1, DOC), (2, "name no check:\n- It works.")] {
+        let results = sent[reply].last().and_then(|m| m.tool_results.clone());
+        let results = results.expect("results");
+        let said = &results.last().expect("the refusal").content;
+        assert!(said.starts_with("Error: ") && said.contains(part), "{said}");
     }
 }
 

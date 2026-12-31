@@ -50,7 +50,7 @@ M55 phase 02 the role
 done 2026-12-31, approved_after_1 (GLM-5.3-Flash).
 M55 phase 01 the model settings
 ([`phase-01-model-settings.md`](milestones/M55-native-executor/phase-01-model-settings.md))
-done (GLM-5.3-Flash).
+done 2026-12-31, escalated (GLM-5.3-Flash).
 M54 phase 12 the live close
 ([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md))
 done 2026-12-30, escalated (done by the architect, no dispatch).

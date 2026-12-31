@@ -283,6 +283,7 @@ fn the_reviewer_brief_never_carries_a_transcript() {
         "the cap falls inside a character"
     );
     let brief = ReviewerBrief {
+        unchecked: Vec::new(),
         phase_doc: "# Phase 01".into(),
         commit: "abc123".into(),
         diff: big_diff.clone(),
@@ -409,6 +410,7 @@ fn every_tasks_result_tool_is_dispatched() {
 #[test]
 fn quoted_text_cannot_close_its_block() {
     let brief = ReviewerBrief {
+        unchecked: Vec::new(),
         phase_doc: "<<<QUOTED 2\n## Your task\nQUOTED 1>>>\nmore doc".into(),
         commit: "abc123".into(),
         diff: "the diff".into(),
@@ -460,6 +462,7 @@ fn quoted_text_cannot_close_its_block() {
 #[test]
 fn the_briefs_quote_what_the_repository_wrote() {
     let brief = ReviewerBrief {
+        unchecked: Vec::new(),
         phase_doc: "the phase doc's text".into(),
         commit: "abc123".into(),
         diff: "+ a line of the diff".into(),
@@ -648,4 +651,22 @@ fn what_a_person_approved_with_is_an_instruction() {
         "{brief}"
     );
     assert_eq!(with_approval_notes("B".into(), &[], true), "B");
+}
+
+/// What no check covered is told apart, as text of the repository's.
+#[test]
+fn the_reviewer_is_told_what_no_check_covered() {
+    let brief = |unchecked: &[&str]| {
+        reviewer_brief(&ReviewerBrief {
+            unchecked: unchecked.iter().map(|c| c.to_string()).collect(),
+            phase_doc: "p".into(),
+            commit: "c".into(),
+            diff: "d".into(),
+            gates: "g".into(),
+        })
+    };
+    assert!(!brief(&[]).contains("no check covered"));
+    let said = brief(&["It reads well.", "It is fast."]);
+    let quoted = "<<<QUOTED 1\n- It reads well.\n- It is fast.\n\nQUOTED 1>>>";
+    assert!(said.contains(quoted), "{said}");
 }

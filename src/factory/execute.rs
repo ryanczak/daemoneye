@@ -86,7 +86,11 @@ pub fn execute_brief(
             }
         ));
     }
-    out.push_str("\n\n");
+    out.push_str(
+        "\n\n`submit_work` with `done` is accepted when all gates pass, every task of your list \
+         is done, and each acceptance criterion that names a test or a command holds. What does \
+         not comes back to you, and the step goes on.\n\n",
+    );
     if !repo.protected.is_empty() {
         out.push_str("A change to a protected path stops the run for a person to look at it:\n\n");
         for p in &repo.protected {
@@ -125,8 +129,9 @@ pub enum WorkResult {
 /// The description and the schema of `submit_work`.
 pub(super) fn work_schema() -> (&'static str, Value) {
     (
-        "Submit the end of the phase. This call ends the step; a refused \
-         result comes back as this tool's error and can be corrected once.",
+        "Submit the end of the phase. The driver checks `done` before it ends the step: the \
+         gates, your task list, and the acceptance criteria that name a check. What does not \
+         hold comes back as this tool's error, and you go on.",
         json!({
             "type": "object",
             "additionalProperties": false,

@@ -23,7 +23,9 @@ The step ends only through the result tool named in your prompt: a plain reply
 does not end it. A reply with no tool call wastes a turn, and two in a row end
 the step as a failure. If the driver refuses the result you submitted — its
 shape is wrong, or a value it checks does not hold — the refusal arrives as
-that tool call's error, and you may submit a corrected result once.
+that tool call's error, and you may submit a corrected result once. When the
+result has the right form but the work is not finished, the error says what is
+missing: do that, then submit again.
 
 ## Where you may work
 

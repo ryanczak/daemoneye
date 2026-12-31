@@ -112,7 +112,7 @@ impl RoleRunner {
             session,
             brief,
             home,
-            tasks: None,
+            work: None,
         })
     }
 }

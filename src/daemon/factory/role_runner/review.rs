@@ -10,6 +10,7 @@ use super::{
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
+use crate::factory::criteria::{Criterion, Proof, criteria_of};
 use crate::factory::diffcheck;
 use crate::factory::gates::make_step_home;
 use crate::factory::ledger::{OutcomeResult, ReviewVerdict, StepKind};
@@ -19,7 +20,7 @@ use crate::factory::roles::{
 };
 use crate::factory::run_facts::{current_draft, last_gates};
 use crate::factory::state::{RunState, StepRef, step_id};
-use crate::factory::step_dir::{StepDir, start_of};
+use crate::factory::step_dir::{StepDir, start_of, tasks_of};
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{blocked, step_outcome};
 use crate::factory::workspace::{add_checkout, remove_checkout};
@@ -59,8 +60,10 @@ impl RoleRunner {
         let start = tree.begin(&place.branch)?;
         let doc = PathBuf::from(doc);
         check_plain_file(&place.worktree, &doc).map_err(|e| format!("the phase doc: {e}"))?;
+        let text = mask_sensitive(&read_checkout_file(&place.worktree, &doc)?);
         let brief = reviewer_brief(&ReviewerBrief {
-            phase_doc: mask_sensitive(&read_checkout_file(&place.worktree, &doc)?),
+            unchecked: unchecked(state, step.phase, &place.run_dir, &text),
+            phase_doc: text,
             commit: format!("{start}\n\nThe diff below is from {base}, where the phase began."),
             diff: mask_sensitive(&tree.diff(&base, &start)?),
             gates: format!("{}\n{gates}", if passed { "passed" } else { "failed" }),
@@ -92,9 +95,33 @@ impl RoleRunner {
             session: Vec::new(),
             brief,
             home,
-            tasks: None,
+            work: None,
         })
     }
+}
+
+/// The acceptance criteria of `doc` that nothing looked at when the work was
+/// submitted. That is said only of DaemonEye's own executor: nothing is
+/// checked at the end of a takeover or by rexyMCP.
+pub(super) fn unchecked(state: &RunState, phase: u32, run_dir: &Path, doc: &str) -> Vec<String> {
+    let is_of = |step: &str, kind| {
+        let (all_of_kind, _) = step.rsplit_once('-').unwrap_or_default();
+        step_id(phase, kind, 0)
+            .rsplit_once('-')
+            .is_some_and(|(kind, _)| kind == all_of_kind)
+    };
+    let wrote = |step: &&String| is_of(step, StepKind::Dispatch) || is_of(step, StepKind::Takeover);
+    let last = state.finished_steps.iter().rev().find(wrote);
+    // Only the own executor's step keeps a task list.
+    let own = last.is_some_and(|step| {
+        is_of(step, StepKind::Dispatch) && tasks_of(run_dir, step).is_ok_and(|t| t.is_some())
+    });
+    if !own {
+        return Vec::new();
+    }
+    let open = |c: &Criterion| matches!(c.proof, None | Some(Proof::Reviewer));
+    let criteria = criteria_of(doc).into_iter().filter(open);
+    criteria.map(|c| c.text).collect()
 }
 
 impl Review {

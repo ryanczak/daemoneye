@@ -26,6 +26,12 @@ fn done() -> AiEvent {
     )
 }
 
+/// The reply that ends a phase of one task.
+fn finish() -> Vec<AiEvent> {
+    let all = json!({"tasks": [{"id": 1, "state": "done"}]});
+    vec![tool("update_tasks", all), done()]
+}
+
 fn stuck() -> AiEvent {
     let blocker = "The doc names no file.";
     tool(
@@ -92,7 +98,7 @@ async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
                 json!({"tasks": [{"id": 1, "state": "done"}]}),
             ),
         ],
-        vec![done()],
+        finish(),
     ]);
     let start = fx.head();
     let report = fx.dispatch(FIRST).await;
@@ -208,7 +214,8 @@ async fn the_next_try_goes_on_from_the_last() {
     let base = fx.head();
     let report = fx.dispatch(FIRST).await;
     fx.records(1, report);
-    fx.says(vec![vec![done()]]);
+    let all = json!({"tasks": [{"id": 2, "state": "done"}, {"id": 3, "state": "done"}]});
+    fx.says(vec![vec![tool("update_tasks", all), done()]]);
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     let brief = fx.brief(SECOND);
@@ -227,8 +234,8 @@ async fn the_next_try_goes_on_from_the_last() {
 async fn a_manifest_the_executor_changes_waits_for_a_person() {
     let (_guard, _home) = crate::test_home();
     let change = || command("echo '[dependencies]' > Cargo.toml; echo 'x = \"1\"' >> Cargo.toml");
-    for end in [done(), stuck()] {
-        let fx = native(vec![vec![change()], vec![end]]);
+    for end in [finish(), vec![stuck()]] {
+        let fx = native(vec![vec![change()], end]);
         watch_manifest(&fx);
         let report = fx.dispatch(FIRST).await;
         let waits = matches!(
@@ -282,7 +289,7 @@ fn look() -> AiEvent {
 #[tokio::test]
 async fn its_commands_run_in_a_sandbox_that_the_run_keeps() {
     let (_guard, _home) = crate::test_home();
-    let steps = || vec![vec![write_doc("made.rs"), look()], vec![done()]];
+    let steps = || vec![vec![write_doc("made.rs"), look()], finish()];
     let (mut fx, fake) = in_a_sandbox(steps());
     put(&fx.worktree, ".gitignore", "built\n");
     commit_in(&fx.worktree, ".gitignore", "built\n");
@@ -305,7 +312,7 @@ async fn its_commands_run_in_a_sandbox_that_the_run_keeps() {
     // The next one is in the same sandbox, at the branch as it is then.
     fx.records(1, report);
     commit_in(&fx.worktree, "made.rs", "newer\n");
-    fx.says(vec![vec![look()], vec![done()]]);
+    fx.says(vec![vec![look()], finish()]);
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     let said = fx.told()[0].clone();
@@ -315,7 +322,7 @@ async fn its_commands_run_in_a_sandbox_that_the_run_keeps() {
     // One that is gone is made again.
     std::fs::remove_dir_all(fake.home(&first[0]).parent().expect("it")).expect("gone");
     fx.records(2, report);
-    fx.says(vec![vec![look()], vec![done()]]);
+    fx.says(vec![vec![look()], finish()]);
     let report = fx.dispatch("p01-dispatch-3").await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     assert_ne!(fake.sandboxes(), first);
@@ -326,7 +333,7 @@ async fn its_commands_run_in_a_sandbox_that_the_run_keeps() {
 #[tokio::test]
 async fn its_commands_can_run_in_the_cloud() {
     let (_guard, _home) = crate::test_home();
-    let (mut fx, fake) = in_a_sandbox(vec![vec![write_doc("made.rs"), look()], vec![done()]]);
+    let (mut fx, fake) = in_a_sandbox(vec![vec![write_doc("made.rs"), look()], finish()]);
     fx.set(|config| {
         let sky = crate::config::SandboxProfile {
             cloud: Some(Default::default()),
@@ -366,16 +373,26 @@ async fn without_the_sandbox_it_needs_the_model_is_not_called() {
 async fn the_repositorys_checks_run_while_it_works() {
     let (_guard, _home) = crate::test_home();
     let checks = |args| tool("run_checks", args);
-    let fx = native(vec![
+    let mut fx = native(vec![
         vec![write_doc("made.rs")],
         vec![checks(json!({})), checks(json!({"checks": ["lint"]}))],
         vec![done()],
+        vec![
+            write_doc("named.rs"),
+            command("echo 'test a::it_is_so ... ok' > said"),
+        ],
+        finish(),
     ]);
+    fx.commit(
+        DOC,
+        "# Phase 1\n\n## Acceptance criteria\n\n- [ ] It is so. Check: test `it_is_so`\n\
+         - [ ] It is said. Check: run `test -f said`\n- [ ] It reads well. Check: reviewer\n",
+    );
     put(
         &fx.repo,
         ".daemoneye/factory.toml",
         "preset = \"custom\"\n[gates]\nformat = \"test -f formatted.rs\"\nbuild = \"true\"\n\
-         lint = \"echo a wrong name; exit 7\"\ntest = \"true\"\n\
+         lint = \"test -f named.rs || { echo a wrong name; exit 7; }\"\ntest = \"cat said\"\n\
          fix = \"touch formatted.rs\"\ncheck = \"ls *.rs; exit 1\"\n",
     );
     let report = fx.dispatch(FIRST).await;
@@ -389,9 +406,12 @@ async fn the_repositorys_checks_run_while_it_works() {
     ] {
         assert!(told[0].contains(part), "{part} in {told:?}");
     }
-    let sent = fx.script.sent.lock().expect("sent")[2].clone();
-    let results = sent.last().and_then(|m| m.tool_results.clone());
-    let results = results.expect("results");
+    let told = |reply: usize| {
+        let sent = fx.script.sent.lock().expect("sent")[reply].clone();
+        let results = sent.last().and_then(|m| m.tool_results.clone());
+        results.expect("results")
+    };
+    let results = told(2);
     for part in [
         "format (`test -f formatted.rs`): passed",
         "a wrong name",
@@ -404,7 +424,29 @@ async fn the_repositorys_checks_run_while_it_works() {
         "{results:?}"
     );
     assert!(!results[1].content.contains("[After"), "{results:?}");
+    // The first try to end it was too early.
+    let refused = &told(3)[0].content;
+    for part in [
+        "Error: These tasks",
+        "1. Do what the phase doc asks",
+        "a wrong name",
+    ] {
+        assert!(refused.contains(part), "{part} in {refused}");
+    }
     assert!(fx.last_commit().0.contains(&"formatted.rs".to_string()));
+
+    // The reviewer gets what is left to look at, and only of a step like this.
+    fx.records(1, report);
+    let run_dir = fx.dir.path().join("factory").join(RUN);
+    let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
+    let left = |fx: &Fixture| super::super::review::unchecked(&fx.state, 1, &run_dir, &doc);
+    assert_eq!(left(&fx), ["It reads well. Check: reviewer"]);
+    fx.state.finished_steps.push("p01-takeover-1".into());
+    assert_eq!(left(&fx), [""; 0]);
+    fx.state.finished_steps.push(FIRST.into());
+    assert_eq!(left(&fx).len(), 1);
+    fx.state.finished_steps.push("p01-dispatch-9".into());
+    assert_eq!(left(&fx), [""; 0], "rexyMCP keeps no task list");
 }
 
 /// A real model does a small phase in a real sandbox. It needs a running local
@@ -431,7 +473,10 @@ async fn a_real_model_does_a_phase_in_a_sandbox() {
          ## Spec\n\n1. **The crate** — `Cargo.toml` (edition 2021, no dependency), \
          `src/lib.rs`, and a `.gitignore` with `/target`.\n2. **The tests** — in `src/lib.rs`: \
          an empty text, one word, words over several lines.\n\n## Acceptance criteria\n\n\
-         - [ ] `cargo test` passes with three tests.\n\n## Update Log\n",
+         - [ ] A text without words has none. Check: test `an_empty_text_has_no_words`\n\
+         - [ ] There are three tests or more. Check: run \
+         `test \"$(grep -c '#\\[test\\]' src/lib.rs)\" -ge 3`\n\
+         - [ ] The names say what they are for. Check: reviewer\n\n## Update Log\n",
     );
     put(
         &fx.repo,
@@ -492,7 +537,7 @@ async fn what_was_undone_is_not_told_to_the_next_try() {
     // The architect's next step undoes it, and writes the phase again.
     git(&fx.worktree, &["reset", "-q", "--hard", &start]);
     commit_in(&fx.worktree, DOC, &format!("{doc}Again.\n"));
-    fx.says(vec![vec![done()]]);
+    fx.says(vec![finish()]);
     fx.dispatch(SECOND).await;
     let brief = fx.brief(SECOND);
     assert!(brief.contains("[ ] 1. One"), "{brief}");
@@ -523,7 +568,7 @@ async fn a_sandbox_that_goes_away_is_no_failure_of_the_executors() {
     assert_eq!(fx.last_commit().0, ["half.rs"]);
     // The step is done again in a new one, and goes on from there.
     fx.records(1, report);
-    fx.says(vec![vec![command("ls")], vec![done()]]);
+    fx.says(vec![vec![command("ls")], finish()]);
     let report = fx.dispatch(SECOND).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
     assert!(fx.told()[0].contains("half.rs"));
@@ -545,11 +590,11 @@ async fn a_sandbox_that_goes_away_is_no_failure_of_the_executors() {
 async fn a_phase_doc_that_the_step_moved_comes_back() {
     let (_guard, _home) = crate::test_home();
     for (end, status) in [
-        (done(), DispatchStatus::Complete),
-        (stuck(), DispatchStatus::HardFail),
+        (finish(), DispatchStatus::Complete),
+        (vec![stuck()], DispatchStatus::HardFail),
     ] {
         let away = command(&format!("rm -r {}; echo by hand > src.rs", dir_of(DOC)));
-        let fx = native(vec![vec![away], vec![end]]);
+        let fx = native(vec![vec![away], end]);
         let report = fx.dispatch(FIRST).await;
         assert_eq!(status_of(&report), status, "{report:?}");
         let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
@@ -569,7 +614,7 @@ fn dir_of(path: &str) -> String {
 async fn a_secret_stays_out_of_what_the_executor_is_given() {
     let (_guard, _home) = crate::test_home();
     let key = |c: &str| format!("sk-ant-api03-{}", c.repeat(40));
-    let fx = native(vec![vec![done()]]);
+    let fx = native(vec![finish()]);
     let doc = format!("# Phase 1\nThe plan. {}\n", key("a"));
     commit_in(&fx.worktree, DOC, &doc);
     let standards = format!("Be good. {}\n", key("b"));
@@ -592,7 +637,7 @@ async fn a_phase_that_the_architect_sent_back_says_so() {
         .insert(step.clone(), OutcomeResult::Refined);
     fx.state.finished_steps.push(step.clone());
     fx.state.architect_steps.push(step);
-    fx.says(vec![vec![done()]]);
+    fx.says(vec![finish()]);
     fx.dispatch(SECOND).await;
     let brief = fx.brief(SECOND);
     assert!(brief.contains("sent the phase back to you"), "{brief}");
@@ -603,7 +648,7 @@ async fn a_phase_that_the_architect_sent_back_says_so() {
 async fn work_that_cannot_be_kept_leaves_no_list() {
     let (_guard, _home) = crate::test_home();
     let away = command("git checkout -q -b elsewhere; echo by hand > src.rs");
-    let fx = native(vec![vec![away], vec![done()]]);
+    let fx = native(vec![vec![away], finish()]);
     let start = fx.head();
     let report = fx.dispatch(FIRST).await;
     match &report.result {

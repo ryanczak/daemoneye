@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use crate::factory::criteria::HOW_TO_WRITE;
 use crate::factory::roles::Task;
 use crate::ipc::tool_policy::ToolPolicy;
 
@@ -119,6 +120,16 @@ fn step_section(place: &RolePlace) -> String {
         place.max_turns,
         place.task.result_tool(),
     );
+    if place.task == Task::Draft {
+        section.push_str(&format!(
+            "- The driver checks the phase when the executor says it is done, and refuses a phase \
+             doc in which it cannot. So each item under `## Acceptance criteria` names its check, \
+             in one of these ways:\n\n{HOW_TO_WRITE}\n  \
+             A test has to be in the list of the phase's tests, and a command has to fail before \
+             the phase is done. Leave to the reviewer only what neither can show. The numbered \
+             items under `## Spec` are the executor's task list.\n"
+        ));
+    }
     if place.sandboxed {
         section.push_str(match place.task {
             Task::Review => {

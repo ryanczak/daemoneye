@@ -125,8 +125,8 @@ struct Ready {
     brief: String,
     /// The step's own throwaway home.
     home: PathBuf,
-    /// The executor's task list.
-    tasks: Option<TaskList>,
+    /// The executor's.
+    work: Option<execute::Work>,
 }
 
 impl Ready {
@@ -283,20 +283,20 @@ impl RoleRunner {
             Some(Err(end)) => (tools, Some(end)),
         };
         let client = client.as_ref();
-        let (ended, tasks) = match (no_sandbox, ready.tasks) {
-            (Some(end), tasks) => {
+        let (ended, tasks) = match (no_sandbox, ready.work) {
+            (Some(end), work) => {
                 let ended = role_loop::StepReport {
                     end,
                     turns: 0,
                     cost_usd: 0.0,
                     messages: Vec::new(),
                 };
-                (ended, tasks)
+                (ended, work.map(|work| work.tasks))
             }
-            (None, Some(list)) => {
+            (None, Some(work)) => {
                 let repo = &ready.repo_config;
                 let (ended, list) =
-                    run_execute(client, &tools, role_step, &cost, repo, worktree, list).await;
+                    run_execute(client, &tools, role_step, &cost, repo, worktree, work).await;
                 (ended, Some(list))
             }
             (None, None) => (run_role_step(client, &tools, &role_step, &cost).await, None),
@@ -433,7 +433,7 @@ impl RoleRunner {
             session,
             brief,
             home,
-            tasks: None,
+            work: None,
         })
     }
 

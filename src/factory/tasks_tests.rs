@@ -406,3 +406,40 @@ fn update_tasks_is_offered_to_the_executor_alone() {
         .input_schema;
     assert_eq!(schema["additionalProperties"], serde_json::json!(false));
 }
+
+/// Has its own reason why a step cannot end.
+struct Refusing(Option<&'static str>);
+
+#[async_trait::async_trait]
+impl RoleTools for Refusing {
+    async fn run(&self, _: &PendingCall) -> String {
+        String::new()
+    }
+
+    async fn refuse_end(&self, _: &StepEnd) -> Option<String> {
+        self.0.map(str::to_string)
+    }
+}
+
+#[tokio::test]
+async fn work_with_an_open_task_is_not_done() {
+    let end = StepEnd::Work(WorkResult::Done {
+        summary: "s".into(),
+        notes: None,
+    });
+    let blocked = StepEnd::Work(WorkResult::Blocked {
+        blocker: "b".into(),
+    });
+    let mut list = TaskList::from_doc("## Spec\n\n1. **One** — a.\n2. **Two** — b.\n");
+    let args = json!({"tasks": [{"id": 1, "state": "done"}, {"id": 2, "state": "in_progress"}]});
+    update_tasks(&mut list, &args);
+    let (quiet, red) = (Refusing(None), Refusing(Some("a red gate")));
+    let said = WithTasks::new(list.clone(), &red).refuse_end(&end).await;
+    let said = said.expect("two reasons");
+    assert!(said.contains("- 2. Two\n\na red gate"), "{said}");
+    assert!(!said.contains("One"), "{said}");
+    let tasks = WithTasks::new(list.clone(), &quiet);
+    assert_eq!(tasks.refuse_end(&blocked).await, None);
+    update_tasks(&mut list, &json!({"tasks": [{"id": 2, "state": "done"}]}));
+    assert_eq!(WithTasks::new(list, &quiet).refuse_end(&end).await, None);
+}

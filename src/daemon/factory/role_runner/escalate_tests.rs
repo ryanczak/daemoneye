@@ -604,7 +604,8 @@ async fn an_architects_commands_run_in_a_sandbox() {
     let sent = fx2.script.sent.lock().expect("sent")[1].clone();
     let results = sent.last().and_then(|m| m.tool_results.clone());
     let said = &results.expect("results")[1].content;
-    assert!(said.contains("/home/checkout\n# Phase 1\nfn\n"), "{said}");
+    assert!(said.contains("/home/checkout\n# Phase 1\n"), "{said}");
+    assert!(said.ends_with("\nfn\n"), "{said}");
     assert!(!said.contains(&*fx2.worktree.to_string_lossy()), "{said}");
     assert!(fake.sandboxes().is_empty(), "the step's end removes it");
     // Its build cache is not the one that the gates build with.
