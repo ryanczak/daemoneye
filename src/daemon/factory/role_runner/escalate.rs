@@ -10,12 +10,14 @@ use super::{About, Place, Ready, RoleRunner, earlier_session, fresh_home};
 use super::{not_put_back, open_dir, put_back, with_what_was_said};
 use crate::ai::filter::{mask_json_value, mask_sensitive};
 use crate::config::{Config, ModelEntry, RepoConfig};
-use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
+use crate::factory::checkout_file::{
+    append_checkout_file, check_plain_file, read_checkout_file, write_checkout_file,
+};
 use crate::factory::criteria::criteria_of;
 use crate::factory::diffcheck;
 use crate::factory::escalation::{
     EscalationResult, PhaseInHand, TakeoverResult, escalation_brief, escalation_log_entry,
-    takeover_brief, takeover_log_entry, work_log_entry,
+    takeover_brief, takeover_log_entry, without_new_entries, work_log_entry,
 };
 use crate::factory::execute::WorkResult;
 use crate::factory::gates::make_step_home;
@@ -283,6 +285,22 @@ impl PhaseWork {
         tree.bring_back(start, &self.doc)
     }
 
+    /// Takes back what a commit of this very step wrote that a crash cut off
+    /// from its record.
+    fn drop_own_entry(
+        &self,
+        tree: &StepTree<'_>,
+        place: &Place,
+        start: &str,
+    ) -> Result<(), String> {
+        let before = tree.text_at(start, &self.doc)?;
+        let now = read_checkout_file(&place.worktree, &self.doc)?;
+        match without_new_entries(&before, &now) {
+            None => Ok(()),
+            Some(text) => write_checkout_file(&place.worktree, &self.doc, &text),
+        }
+    }
+
     fn commit(
         &self,
         place: &Place,
@@ -299,6 +317,7 @@ impl PhaseWork {
         }
         if self.kind == StepKind::Dispatch {
             self.keep_criteria(&tree, place, start)?;
+            self.drop_own_entry(&tree, place, start)?;
         }
         if let Some(entry) = &leaves.entry {
             append_checkout_file(&place.worktree, &self.doc, &mask_sensitive(entry))

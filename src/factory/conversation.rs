@@ -21,8 +21,9 @@ mod tests;
 pub const FILE: &str = "conversation.jsonl";
 
 /// What a call is told that the restart cut off.
-const CUT_OFF: &str = "Error: the daemon was restarted before this call had its result. What it \
-                       did until then is still there. Look before you do it again.";
+pub(super) const CUT_OFF: &str = "Error: the daemon was restarted before this call had its \
+                                  result. What it did in the repository can be there. Look \
+                                  before you do it again.";
 
 /// One addition to the conversation.
 #[derive(Serialize, Deserialize)]

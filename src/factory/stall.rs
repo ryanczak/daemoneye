@@ -15,7 +15,6 @@ use crate::config::RepoConfig;
 use crate::factory::checks::{Files, RUN_CHECKS, WithChecks};
 use crate::factory::facts::StallRule;
 use crate::factory::role_loop::{RoleTools, StepEnd};
-use crate::factory::tasks::UPDATE_TASKS;
 use crate::util::UnpoisonExt;
 
 #[cfg(test)]
@@ -31,6 +30,10 @@ const SAME_END: usize = 6;
 /// good run was 11.
 const NOT_FALLING_TOLD: usize = 6;
 const NOT_FALLING_END: usize = 15;
+
+/// So often a count of errors that rose is a new start: code that parses again
+/// shows errors that were there before. One that goes up and down is none.
+const RISES: usize = 3;
 
 /// So many of the last calls are told to who looks at the phase next.
 const LAST_CALLS: usize = 12;
@@ -71,6 +74,9 @@ pub enum Verdict {
 struct Edited {
     replies: usize,
     fewest: usize,
+    last: usize,
+    /// How often the count rose and was taken as a new start.
+    rises: usize,
 }
 
 /// The rules, over one step.
@@ -103,8 +109,10 @@ impl Rules {
     }
 
     fn after_no_change(&mut self, did: &Did) -> Verdict {
-        let mut tell = None;
-        for call in &did.calls {
+        let mut tell = Vec::new();
+        // The same call twice in one reply is not told apart from one.
+        let mut of_the_reply = HashSet::new();
+        for call in did.calls.iter().filter(|c| of_the_reply.insert(c.same_as)) {
             let times = self.same.entry(call.same_as).or_default();
             *times += 1;
             let said = format!(
@@ -116,14 +124,14 @@ impl Rules {
                 return Verdict::End(StallRule::SameCall, said);
             }
             if *times == SAME_TOLD {
-                tell = Some(format!(
+                tell.push(format!(
                     "You go round in a circle: {said}\nIt will say the same again. Use what it \
                      said, or look somewhere else."
                 ));
             }
         }
-        if did.calls.iter().all(|call| call.is_check) {
-            return tell.map_or(Verdict::GoOn, Verdict::Tell);
+        if !did.calls.is_empty() && did.calls.iter().all(|call| call.is_check) {
+            return say(tell);
         }
         self.unchanged += 1;
         let (n, most) = (self.unchanged, self.stall_replies);
@@ -132,14 +140,14 @@ impl Rules {
             return Verdict::End(StallRule::NoChange, why);
         }
         if most > 0 && n == most.div_ceil(2) {
-            tell = Some(format!(
+            tell.push(format!(
                 "Your last {n} replies changed no file but the phase doc, and at {most} the step \
                  ends. When you know enough for one change, make it now, however small. When the \
                  work is done, submit it. When something keeps you from it, submit `blocked` and \
                  say what."
             ));
         }
-        tell.map_or(Verdict::GoOn, Verdict::Tell)
+        say(tell)
     }
 
     fn after_change(&mut self, did: &Did) -> Verdict {
@@ -150,16 +158,21 @@ impl Rules {
             self.edited.clear();
             return Verdict::GoOn;
         }
-        let mut tell = None;
+        let mut tell = Vec::new();
         for file in &did.changed {
             let edited = self.edited.entry(file.clone()).or_insert(Edited {
                 replies: 0,
                 fewest: errors,
+                last: errors,
+                rises: 0,
             });
-            if errors < edited.fewest {
+            let is_new_start = errors > edited.last && edited.rises < RISES;
+            edited.rises += usize::from(is_new_start);
+            if errors < edited.fewest || is_new_start {
                 edited.fewest = errors;
                 edited.replies = 0;
             }
+            edited.last = errors;
             edited.replies += 1;
             let said = format!(
                 "`{file}` was changed in {} replies, and the check has no fewer errors than \
@@ -170,15 +183,45 @@ impl Rules {
                 return Verdict::End(StallRule::SameFile, said);
             }
             if edited.replies == NOT_FALLING_TOLD {
-                tell = Some(format!(
+                tell.push(format!(
                     "This way does not lead there: {said}. Read the first error again with the \
                      code around it, and find its cause before the next change. You can also take \
                      your changes of this file back and do it another way."
                 ));
             }
         }
-        tell.map_or(Verdict::GoOn, Verdict::Tell)
+        say(tell)
     }
+}
+
+fn say(all: Vec<String>) -> Verdict {
+    match all.is_empty() {
+        true => Verdict::GoOn,
+        false => Verdict::Tell(all.join("\n\n")),
+    }
+}
+
+/// What a refusal says without its numbers, and without the order of its lines:
+/// the gates run again, take another time and can fail in another order.
+fn without_numbers(said: &str) -> String {
+    let plain = |line: &str| line.chars().filter(|c| !c.is_numeric()).collect();
+    let mut lines: Vec<String> = said.lines().map(plain).collect();
+    lines.sort_unstable();
+    lines.join("\n")
+}
+
+/// The start of a gate's command that a run of it by hand has too: its program,
+/// and what it is told to do. `RUST_LOG=x cargo test --all` is `cargo test`.
+fn start_of(gate: &str) -> String {
+    let mut words = gate
+        .split_whitespace()
+        .skip_while(|word| word.contains('='));
+    let mut start: Vec<&str> = words.next().into_iter().collect();
+    let rest: Vec<&str> = words.collect();
+    if let Some(verb) = rest.iter().position(|word| !word.starts_with('-')) {
+        start.extend(&rest[..=verb]);
+    }
+    start.join(" ")
 }
 
 #[derive(Default)]
@@ -284,8 +327,13 @@ impl<'a> WithRules<'a> {
     /// Whether the command is one of the gates, run by hand.
     fn is_gate(&self, command: &str) -> bool {
         self.config.gates().iter().any(|(_, gate)| {
-            let start: Vec<&str> = gate.split_whitespace().take(2).collect();
-            start.len() == 2 && command.contains(&start.join(" "))
+            let start = start_of(gate);
+            let is_part = |c: char| c.is_alphanumeric() || "-_./".contains(c);
+            !start.is_empty()
+                && command.match_indices(&start).any(|(at, _)| {
+                    !command[..at].ends_with(is_part)
+                        && !command[at + start.len()..].starts_with(is_part)
+                })
         })
     }
 }
@@ -299,12 +347,14 @@ impl RoleTools for WithRules<'_> {
             CallKind::Foreground { cmd, .. } => self.is_gate(cmd),
             _ => name == RUN_CHECKS,
         };
-        // Its answer is the list, which says nothing of a circle.
-        if name != UPDATE_TASKS {
-            let arguments = format!("{:?}", call.kind);
-            self.note(name, arguments, &call.summary(), &said, is_check);
-        }
+        let arguments = format!("{:?}", call.kind);
+        self.note(name, arguments, &call.summary(), &said, is_check);
         said
+    }
+
+    fn refused(&self, call: &PendingCall, said: &str) {
+        let arguments = format!("{:?}", call.kind);
+        self.note(call.wire_name(), arguments, "", said, false);
     }
 
     async fn after_reply(&self) -> Option<String> {
@@ -361,7 +411,8 @@ impl RoleTools for WithRules<'_> {
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
         let why = self.inner.refuse_end(end).await?;
         // The same work submitted again is a circle as well.
-        self.note("submit_work", String::new(), "submit_work", &why, false);
+        let same = without_numbers(&why);
+        self.note("submit_work", String::new(), "submit_work", &same, false);
         Some(why)
     }
 }

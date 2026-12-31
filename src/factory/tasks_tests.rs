@@ -443,3 +443,36 @@ async fn work_with_an_open_task_is_not_done() {
     update_tasks(&mut list, &json!({"tasks": [{"id": 2, "state": "done"}]}));
     assert_eq!(WithTasks::new(list, &quiet).refuse_end(&end).await, None);
 }
+
+/// What was not done is not counted, whoever says so and whenever.
+#[test]
+fn an_update_that_a_restart_cut_off_is_none() {
+    let list = TaskList::from_doc("## Spec\n\n1. A\n");
+    let call = crate::ai::types::ToolCall {
+        id: "c".into(),
+        name: UPDATE_TASKS.into(),
+        arguments: r#"{"tasks": [{"id": 1, "state": "done"}], "add": ["B"]}"#.into(),
+        thought_signature: None,
+    };
+    let message = |calls, results| Message {
+        role: String::new(),
+        content: String::new(),
+        tool_calls: calls,
+        tool_results: results,
+        turn: None,
+    };
+    let after = |answer: &str| {
+        let result = crate::ai::ToolResult {
+            tool_call_id: "c".into(),
+            tool_name: UPDATE_TASKS.into(),
+            content: answer.into(),
+        };
+        let said = [
+            message(Some(vec![call.clone()]), None),
+            message(None, Some(vec![result])),
+        ];
+        list.clone().after(&said).render()
+    };
+    assert_eq!(after("[x] 1. A\n[ ] 2. B\n"), "[x] 1. A\n[ ] 2. B\n");
+    assert_eq!(after(&format!("{CUT_OFF}\n\nThe daemon")), "[ ] 1. A\n");
+}

@@ -142,6 +142,8 @@ pub struct ReviewerBrief {
     pub gates: String,
     /// The acceptance criteria that the driver did not check.
     pub unchecked: Vec<String>,
+    /// The tests that the others name.
+    pub tests: Vec<String>,
 }
 
 impl std::fmt::Display for Severity {
@@ -618,6 +620,10 @@ pub(crate) fn quote_block(text: &str) -> String {
     }
 }
 
+fn as_list(items: &[String]) -> String {
+    items.iter().map(|item| format!("- {item}\n")).collect()
+}
+
 /// The brief the reviewer starts each step from.
 pub fn reviewer_brief(brief: &ReviewerBrief) -> String {
     let mut out = String::new();
@@ -632,11 +638,19 @@ pub fn reviewer_brief(brief: &ReviewerBrief) -> String {
         out.push_str(
             "## Acceptance criteria that no check covered\n\n\
              Look at each of these yourself. The driver saw the others hold when the executor \
-             ended its step. Of a test that the test tool does not name in its output, it saw \
-             only that the code has it.\n\n",
+             ended its step.\n\n",
         );
-        let list: Vec<String> = brief.unchecked.iter().map(|c| format!("- {c}\n")).collect();
-        out.push_str(&quote_block(&list.concat()));
+        out.push_str(&quote_block(&as_list(&brief.unchecked)));
+        out.push('\n');
+    }
+    if !brief.tests.is_empty() {
+        out.push_str(
+            "## Tests that the acceptance criteria name\n\n\
+             The driver saw each of these pass when the executor ended its step. Of a test that \
+             the test tool does not name in its output, it saw only that the code has the name. \
+             Nobody looked yet whether they test what their criteria say.\n\n",
+        );
+        out.push_str(&quote_block(&as_list(&brief.tests)));
         out.push('\n');
     }
     out.push_str("## Diff\n\n");

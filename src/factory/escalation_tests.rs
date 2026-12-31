@@ -128,3 +128,17 @@ fn a_brief_says_what_happened() {
         assert!(!brief.contains(part), "{part}: {brief}");
     }
 }
+
+#[test]
+fn only_the_entries_that_are_new_go() {
+    let entry = |text: &str| {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).expect("a date");
+        super::work_log_entry(text, None, date, "m")
+    };
+    let before = format!("# P\n{}\n### Review\n\nIt is red.\n", entry("First."));
+    assert_eq!(super::without_new_entries(&before, &before), None);
+    let ticked = before.replace("# P", "# P [x]");
+    let now = format!("{ticked}{}\n### Mine\n\nKept.\n", entry("Second."));
+    let left = super::without_new_entries(&before, &now).expect("one is new");
+    assert_eq!(left, format!("{ticked}\n### Mine\n\nKept.\n"));
+}

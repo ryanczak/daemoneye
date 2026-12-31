@@ -50,3 +50,8 @@ What a person sees of a running conversation (phase 09).
 - Written with the tests named above.
 - Only the newest good state is kept. An executor that throws away a part of its work and then has a check pass can go back only to that.
 - A model call that a stop or a restart cuts off is not in the run's cost: the provider names the tokens at the end of a reply.
+
+### Update — 2026-12-31 (architect, after the review)
+
+- `bugs/bug-07-1.md` is fixed.
+- Known and left: with `allow_host`, a daemon that is killed leaves the running command alive, and it can write while the step goes on. "All that you changed is gone" is said only when the files equal the start: a step that made a new file is not told after `git checkout .`.

@@ -10,7 +10,7 @@ use super::{
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
-use crate::factory::criteria::{Criterion, Proof, criteria_of};
+use crate::factory::criteria::{Proof, criteria_of};
 use crate::factory::diffcheck;
 use crate::factory::facts::{PhaseSize, size_tag};
 use crate::factory::gates::make_step_home;
@@ -67,8 +67,10 @@ impl RoleRunner {
             tag: size_tag(&text),
             ..tree.size(&base, &start, &doc)?
         };
+        let (unchecked, tests) = looked_at(state, step.phase, &place.run_dir, &text);
         let brief = reviewer_brief(&ReviewerBrief {
-            unchecked: unchecked(state, step.phase, &place.run_dir, &text),
+            unchecked,
+            tests,
             phase_doc: text,
             commit: format!("{start}\n\nThe diff below is from {base}, where the phase began."),
             diff: mask_sensitive(&tree.diff(&base, &start)?),
@@ -108,9 +110,14 @@ impl RoleRunner {
 }
 
 /// The acceptance criteria of `doc` that nothing looked at when the work was
-/// submitted. That is said only of DaemonEye's own executor: nothing is
+/// submitted, and the tests that the others name. That is said only of DaemonEye's own executor: nothing is
 /// checked at the end of a takeover or by rexyMCP.
-pub(super) fn unchecked(state: &RunState, phase: u32, run_dir: &Path, doc: &str) -> Vec<String> {
+pub(super) fn looked_at(
+    state: &RunState,
+    phase: u32,
+    run_dir: &Path,
+    doc: &str,
+) -> (Vec<String>, Vec<String>) {
     let is_of = |step: &str, kind| {
         let (all_of_kind, _) = step.rsplit_once('-').unwrap_or_default();
         step_id(phase, kind, 0)
@@ -124,11 +131,17 @@ pub(super) fn unchecked(state: &RunState, phase: u32, run_dir: &Path, doc: &str)
         is_of(step, StepKind::Dispatch) && tasks_of(run_dir, step).is_ok_and(|t| t.is_some())
     });
     if !own {
-        return Vec::new();
+        return Default::default();
     }
-    let open = |c: &Criterion| matches!(c.proof, None | Some(Proof::Reviewer));
-    let criteria = criteria_of(doc).into_iter().filter(open);
-    criteria.map(|c| c.text).collect()
+    let (mut unchecked, mut tests) = (Vec::new(), Vec::new());
+    for criterion in criteria_of(doc) {
+        match criterion.proof {
+            None | Some(Proof::Reviewer) => unchecked.push(criterion.text),
+            Some(Proof::Tests(names)) => tests.extend(names),
+            Some(Proof::Command(_) | Proof::Gates) => {}
+        }
+    }
+    (unchecked, tests)
 }
 
 impl Review {

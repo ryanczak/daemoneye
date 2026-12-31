@@ -554,7 +554,8 @@ async fn a_test_that_no_log_names_has_to_be_in_the_code() {
     );
     let mut own = own.expect("a config");
     let world = World::at("a");
-    let list = "- One. Check: test `TestThere`\n- Two. Check: tests `TestGone`, `TestTher`\n";
+    let list = "- One. Check: test `TestThere`\n- Two. Check: tests `TestGone`, `TestTher`\n\
+                - Three. Check: test `a_test.go::TestThere/empty`\n";
     let looked = |repo: RepoConfig| {
         let (tools, world) = (&tools, &world);
         async move {
@@ -564,6 +565,7 @@ async fn a_test_that_no_log_names_has_to_be_in_the_code() {
     };
     let said = looked(own.clone()).await;
     assert!(!said.contains("`TestThere`:"), "{said}");
+    assert!(!said.contains("TestThere/empty`:"), "{said}");
     for gone in ["TestGone", "TestTher"] {
         let part = format!("`{gone}`: no file has a test of this name");
         assert!(said.contains(&part), "{part} in {said}");

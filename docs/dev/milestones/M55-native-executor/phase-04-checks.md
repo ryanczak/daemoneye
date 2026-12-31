@@ -1,7 +1,7 @@
 # Phase 04: Checks while it works
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 03
 **Estimated diff:** ~1000 lines, half of them tests
 **Tags:** language=rust, kind=feature, size=l
@@ -56,3 +56,7 @@ Checks at `submit_work` (phase 05). The architect's and the reviewer's steps sta
 ### Update — 2026-12-31 (review and fixes)
 
 - An independent review bounced it: [bug 1](bugs/bug-04-1.md). The architect fixed it.
+
+### Update — 2026-12-31 (architect)
+
+- The independent review of the fixes approved this phase.

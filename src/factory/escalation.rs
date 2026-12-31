@@ -179,6 +179,12 @@ fn log_entry(
     )
 }
 
+/// Whether the line begins an entry that the factory writes into a phase doc,
+/// the review included.
+pub(crate) fn is_log_entry(line: &str) -> bool {
+    line.starts_with("### ") && line.contains(" (factory ")
+}
+
 /// What the phase doc says of a decision, or `None` for one that parks.
 pub fn escalation_log_entry(
     result: &EscalationResult,
@@ -212,6 +218,27 @@ pub fn work_log_entry(
         None => summary.to_string(),
     };
     log_entry(("Executor", "executor"), "", &text, date, model)
+}
+
+/// `now` without the entries of [`work_log_entry`] that `before` does not have.
+/// `None` when there are none.
+pub fn without_new_entries(before: &str, now: &str) -> Option<String> {
+    let is_entry = |line: &str| line.starts_with("### Executor ") && is_log_entry(line);
+    let mut old = before.lines().filter(|line| is_entry(line)).count();
+    let (mut text, mut is_new, mut any) = (String::new(), false, false);
+    for line in now.split_inclusive('\n') {
+        if is_entry(line) {
+            is_new = old == 0;
+            old = old.saturating_sub(1);
+            any |= is_new;
+        } else if ["# ", "## ", "### "].iter().any(|h| line.starts_with(h)) {
+            is_new = false;
+        }
+        if !is_new {
+            text.push_str(line);
+        }
+    }
+    any.then_some(text)
 }
 
 /// What the phase doc says of a finished takeover.

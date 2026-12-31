@@ -67,6 +67,16 @@ fn a_circle_of_the_same_calls_is_told_and_then_ended() {
         verdicts(&mut rules, (0..9).map(|_| check())),
         (vec![3], Some(6))
     );
+    // So often in one reply is once: it was not told yet.
+    let at_once = || Did {
+        calls: (0..6).map(|_| called(1, false)).collect(),
+        ..Did::default()
+    };
+    let mut rules = Rules::new(0);
+    assert_eq!(
+        verdicts(&mut rules, (0..9).map(|_| at_once())),
+        (vec![3], Some(6))
+    );
     // After a change the same call can say something else.
     let mut rules = Rules::new(0);
     let changing = (0..30).map(|n| match n % 3 {
@@ -95,6 +105,9 @@ fn many_replies_without_a_change_are_told_and_then_ended() {
         verdicts(&mut Rules::new(10), with_a_change),
         (vec![5, 13], Some(18))
     );
+    // A reply without a call that is known counts.
+    let nothing = (0..20).map(|_| Did::default());
+    assert_eq!(verdicts(&mut Rules::new(10), nothing), (vec![5], Some(10)));
     // A reply that only ran checks does not count.
     let with_checks = (0..20).map(|n| match n % 2 {
         0 => looks(n),
@@ -111,11 +124,21 @@ fn many_replies_without_a_change_are_told_and_then_ended() {
 
 #[test]
 fn a_file_whose_errors_do_not_fall_is_told_and_then_ended() {
-    let no_fewer = (0..20).map(|n| changes("a.rs", Some(3 + n % 2)));
+    let no_fewer = (0..20).map(|_| changes("a.rs", Some(3)));
     assert_eq!(
         verdicts(&mut Rules::new(100), no_fewer),
         (vec![6], Some(15))
     );
+    // Up and down is no progress, though each rise can be a new start.
+    let up_and_down = (0..40).map(|n| changes("a.rs", Some(3 + n % 2)));
+    assert_eq!(
+        verdicts(&mut Rules::new(100), up_and_down),
+        (vec![12], Some(21))
+    );
+    // Code that parses again shows what was wrong before.
+    let parses = [1].into_iter().chain((2..=40).rev());
+    let parses = parses.map(|errors| changes("a.rs", Some(errors)));
+    assert_eq!(verdicts(&mut Rules::new(100), parses), (vec![], None));
     // Fewer errors begin it again, and so does none.
     let slowly = (0..40).map(|n| changes("a.rs", Some(20 - n / 5)));
     assert_eq!(verdicts(&mut Rules::new(100), slowly), (vec![], None));
@@ -199,6 +222,30 @@ impl RoleTools for World {
             *self.0.lock().unwrap() = word.into();
         }
         "ok".into()
+    }
+}
+
+/// A checkout that never changes, whose check is red and takes longer each time.
+struct Red(Mutex<usize>);
+
+#[async_trait]
+impl RoleTools for Red {
+    async fn run(&self, _: &PendingCall) -> String {
+        "ok".into()
+    }
+}
+
+#[async_trait]
+impl Shell for Red {
+    async fn command(&self, command: &str, _: u64) -> Result<Ran, String> {
+        let is_red = command.contains("cargo check");
+        let mut n = self.0.lock().unwrap();
+        *n += usize::from(is_red);
+        Ok(Ran {
+            code: Some(i32::from(is_red)),
+            end: "exit 1".into(),
+            output: format!("error: it is wrong\nfinished in {n}.5 s\n"),
+        })
     }
 }
 
@@ -364,4 +411,137 @@ fn the_recorded_runs() {
     for (end, [all, told, ended]) in sums {
         println!("{end}: {all} runs, {told} told, {ended} ended");
     }
+}
+
+/// Each has something to say, and both are said.
+#[test]
+fn two_rules_speak_in_the_same_reply() {
+    let same = Did {
+        calls: vec![called(1, false)],
+        ..Did::default()
+    };
+    let mut rules = Rules::new(6);
+    assert_eq!(rules.after(&same), Verdict::GoOn);
+    assert_eq!(rules.after(&same), Verdict::GoOn);
+    let Verdict::Tell(told) = rules.after(&same) else {
+        panic!("both speak at the third");
+    };
+    for part in ["round in a circle", "changed no file but the phase doc"] {
+        assert!(told.contains(part), "{part} in {told}");
+    }
+}
+
+#[test]
+fn a_gate_is_known_by_its_start() {
+    for (gate, start) in [
+        ("pytest", "pytest"),
+        ("cargo test --all", "cargo test"),
+        ("RUST_LOG=x cargo --locked test", "cargo --locked test"),
+        ("python -m pytest -q", "python -m pytest"),
+        ("", ""),
+    ] {
+        assert_eq!(start_of(gate), start, "{gate}");
+    }
+}
+
+/// The tools of a step under the rules, for `config`.
+async fn with_rules<T>(
+    config: &str,
+    stall: usize,
+    does: impl AsyncFnOnce(&WithRules<'_>) -> T,
+) -> T {
+    let config = crate::config::resolve_factory_repo(config).expect("a config");
+    let world = World(Mutex::new("begin".into()));
+    let checks = WithChecks::new(&config, &world, &world, &world);
+    checks.begin().await;
+    let doc = "docs/phase-01.md".to_string();
+    let rules = WithRules::begin(&checks, &checks, &world, &config, doc, stall).await;
+    does(&rules).await
+}
+
+#[tokio::test]
+async fn a_gate_of_one_word_run_by_hand_is_no_stall() {
+    with_rules("preset = \"python\"\n", 4, async |rules| {
+        for n in 0..12 {
+            rules
+                .run(&command(&format!("pytest tests/test_{n}.py")))
+                .await;
+            rules.after_reply().await;
+        }
+        assert!(rules.over().is_none());
+        for n in 0..4 {
+            rules.run(&command(&format!("cat pytest.ini{n}"))).await;
+            rules.after_reply().await;
+        }
+        assert!(rules.over().is_some(), "that is no gate");
+    })
+    .await;
+}
+
+fn mcp(name: &str, arguments: serde_json::Value) -> PendingCall {
+    PendingCall {
+        kind: CallKind::Mcp {
+            name: name.into(),
+            arguments,
+        },
+        ..command("")
+    }
+}
+
+/// The repository's checks go on for as long as they are asked for, unless it
+/// is always the same.
+#[tokio::test]
+async fn calls_that_do_nothing_are_a_circle_too() {
+    let list = || mcp("update_tasks", serde_json::json!({}));
+    let checks = |n: usize| {
+        mcp(
+            RUN_CHECKS,
+            serde_json::json!({"checks": ["test"], "filter": n.to_string()}),
+        )
+    };
+    let ended = async |stall: usize, reply: &dyn Fn(usize) -> PendingCall, refused: bool| {
+        with_rules("preset = \"rust\"\n", stall, async |rules| {
+            for n in 0..30 {
+                match refused {
+                    true => rules.refused(&reply(n), "it is not available"),
+                    false => drop(rules.run(&reply(n)).await),
+                }
+                rules.after_reply().await;
+                if rules.over().is_some() {
+                    return Some(n + 1);
+                }
+            }
+            None
+        })
+        .await
+    };
+    assert_eq!(ended(100, &|_| list(), false).await, Some(6));
+    assert_eq!(ended(100, &|_| list(), true).await, Some(6));
+    assert_eq!(ended(8, &|n| mcp("no_tool", n.into()), true).await, Some(8));
+    assert_eq!(ended(8, &checks, false).await, None);
+}
+
+/// The gates run again for each, and take another time.
+#[tokio::test]
+async fn work_that_is_refused_again_and_again_ends_the_step() {
+    let done = StepEnd::Work(crate::factory::execute::WorkResult::Done {
+        summary: "s".into(),
+        notes: None,
+    });
+    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"cargo check\"\n\
+                 lint = \"true\"\ntest = \"true\"\n";
+    let world = Red(Mutex::new(0));
+    let config = crate::config::resolve_factory_repo(gates).expect("a config");
+    let files = World(Mutex::new("begin".into()));
+    let checks = WithChecks::new(&config, &world, &world, &files);
+    checks.begin().await;
+    let rules = WithRules::begin(&checks, &checks, &files, &config, "d".into(), 100).await;
+    // The first says nothing of what it knows from before.
+    for n in 1..=7 {
+        assert!(rules.over().is_none(), "at {n}");
+        let said = rules.refuse_end(&done).await.expect("it is red");
+        assert!(said.contains(&format!("in {n}.5 s")), "{said}");
+        rules.after_reply().await;
+    }
+    assert!(rules.over().is_some());
 }

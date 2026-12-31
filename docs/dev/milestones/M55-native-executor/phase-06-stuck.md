@@ -20,12 +20,12 @@ An executor that goes nowhere is told so, and is stopped when that does not help
 
 | Rule | Told | Ends |
 |---|---|---|
-| The same call with the same result, and no change since. Calls between them do not matter. | 3 times | 6 times |
+| The same call with the same result, and no change since. Calls between them do not matter, and a reply counts once. | 3 times | 6 times |
 | Replies with no progress. A reply that only runs gates, with `run_checks` or by hand, does not count. | half of `stall_replies` | `stall_replies` |
-| One file changed again and again while the quick check has no fewer errors | 6 replies | 15 replies |
+| One file changed again and again while the quick check has no fewer errors. A count that rises is a new start, three times at most: code that parses again shows errors that were there before. | 6 replies | 15 replies |
 | Replies with no tool call, or cut off at the token limit | each | 2 with no call, 4 that were cut off |
 
-Work submitted again with the same refusal is a repeated call too.
+Work submitted again with the same refusal is a repeated call too, whatever its numbers and order. So is a call of a tool that the step does not have.
 
 **3. A step that is ended** counts as failed. Its work is kept. The architect gets the rule, the last twelve calls, and the last errors of the quick check.
 
@@ -55,8 +55,13 @@ The name of the rule in the ledger (phase 08).
 
   | Runs that | All | Told | Ended |
   |---|---|---|---|
-  | completed | 178 | 56 | 1 |
-  | failed hard | 69 | 67 | 17 |
+  | completed | 178 | 50 | 1 |
+  | failed hard | 69 | 66 | 25 |
   | were cancelled | 3 | 0 | 0 |
 
-  The one good run had 162 turns with no change. Two of the 17 would have ended 172 and 25 turns earlier than they did. rexyMCP's own rules had ended the 69 at 60 and later at 100 turns, so the replay cannot show how long the others would have gone on. It also cannot show what a run does once it is told. A reply was one call there; here it can be several, so a hundred replies are more work.
+  The one good run had 162 turns with no change. rexyMCP's own rules had ended the 69 at 60 and later at 100 turns, so the replay cannot show how long the others would have gone on. It also cannot show what a run does once it is told. A reply was one call there; here it can be several, so a hundred replies are more work.
+
+### Update — 2026-12-31 (architect, after the review)
+
+- `bugs/bug-06-1.md` and `bugs/bug-06-2.md` are fixed, and the table and the replay above are of the rules as they are now.
+- A step that asks for the same output of a job in the background six times is still ended. `run_checks` waits for a long check itself.

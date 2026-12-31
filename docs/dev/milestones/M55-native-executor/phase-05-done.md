@@ -61,3 +61,7 @@ Rules for an executor that is stuck (phase 06). Checks at the end of a takeover.
 ### Update — 2026-12-31 (review and fixes)
 
 - An independent review bounced it: [bug 1](bugs/bug-05-1.md), [bug 2](bugs/bug-05-2.md), [bug 3](bugs/bug-05-3.md). Not changed: a doc that the architect rewrites in an escalation is not looked at for its form. The architect fixed it.
+
+### Update — 2026-12-31 (architect, after the second review)
+
+- `bugs/bug-05-1.md` and `bugs/bug-05-2.md` had more to them, and `bugs/bug-05-4.md` is new. All are fixed.

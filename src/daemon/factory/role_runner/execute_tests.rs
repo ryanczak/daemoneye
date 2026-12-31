@@ -445,7 +445,7 @@ async fn the_repositorys_checks_run_while_it_works() {
     fx.records(1, report);
     let run_dir = fx.dir.path().join("factory").join(RUN);
     let doc = std::fs::read_to_string(fx.worktree.join(DOC)).expect("the doc");
-    let left = |fx: &Fixture| super::super::review::unchecked(&fx.state, 1, &run_dir, &doc);
+    let left = |fx: &Fixture| super::super::review::looked_at(&fx.state, 1, &run_dir, &doc).0;
     assert_eq!(left(&fx), ["It reads well. Check: reviewer"]);
     fx.state.finished_steps.push("p01-takeover-1".into());
     assert_eq!(left(&fx), [""; 0]);
@@ -707,7 +707,9 @@ async fn the_docs_criteria_reach_the_executor_and_the_reviewer() {
         finish(),
     ]);
     let list = "- [ ] It is there. Check: run `test -f there`\n\
-                - [ ] It reads well. Check: reviewer\n- [ ] It is old.\n";
+                - [ ] It reads well. Check: reviewer\n- [ ] It is old.\n\
+                - [ ] It works. Check: test `it_works`\n";
+    put(&fx.worktree, "src/a_test.rs", "fn it_works() {}\n");
     fx.commit(
         DOC,
         &format!("# Phase 1\n\n## Acceptance criteria\n\n{list}"),
@@ -741,6 +743,11 @@ async fn the_docs_criteria_reach_the_executor_and_the_reviewer() {
         assert!(left.contains(part), "{part} in {left}");
     }
     assert!(!left.contains("It is there."), "{left}");
+    let (_, tests) = brief
+        .split_once("only that the code has the name")
+        .expect("the tests");
+    let (tests, _) = tests.split_once("## Diff").expect("their end");
+    assert!(tests.contains("- it_works\n"), "{tests}");
 }
 
 #[tokio::test]

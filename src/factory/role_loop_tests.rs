@@ -98,6 +98,12 @@ impl FakeTools {
 
 #[async_trait::async_trait]
 impl RoleTools for FakeTools {
+    fn refused(&self, call: &PendingCall, said: &str) {
+        let name = call.wire_name();
+        assert!(said.starts_with(name), "{said}");
+        self.run_names.lock().unwrap().push(format!("no {name}"));
+    }
+
     async fn run(&self, call: &PendingCall) -> String {
         self.run_names
             .lock()
@@ -353,7 +359,8 @@ async fn a_tool_outside_the_step_is_refused_unrun() {
     let spend = SpendLedger::new();
     let step = step();
     let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
-    assert!(tools.run_names.lock().unwrap().is_empty());
+    let names = std::mem::take(&mut *tools.run_names.lock().unwrap());
+    assert_eq!(names, ["no list_shells", "no submit_phase_doc"]);
     let calls = client.calls.lock().unwrap();
     let (messages, _) = &calls[1];
     let results = messages[2].tool_results.as_ref().unwrap();
@@ -1114,6 +1121,39 @@ async fn a_stop_ends_the_wait_for_the_network_and_for_the_model() {
     let report = run_role_step(&client, &tools, &step, &cost).await;
     assert!(matches!(report.end, StepEnd::Stopped), "{:?}", report.end);
     assert_eq!(client.called(), 1, "nobody is asked after a stop");
+
+    // A model that does not answer.
+    struct Silent;
+    #[async_trait::async_trait]
+    impl AiClient for Silent {
+        async fn chat(
+            &self,
+            _: &str,
+            _: Vec<Message>,
+            _: UnboundedSender<AiEvent>,
+            _: bool,
+            _: ToolSelection,
+        ) -> anyhow::Result<()> {
+            std::future::pending().await
+        }
+    }
+    let stop = StopSignal::default();
+    let step = RoleStep {
+        run: Run {
+            stop: stop.clone(),
+            ..Run::default()
+        },
+        ..step
+    };
+    let asked = async {
+        tokio::join!(run_role_step(&Silent, &tools, &step, &cost), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stop.set();
+        })
+    };
+    let asked = tokio::time::timeout(Duration::from_secs(20), asked).await;
+    let (report, ()) = asked.expect("the stop ends it");
+    assert!(matches!(report.end, StepEnd::Stopped), "{:?}", report.end);
 }
 
 #[tokio::test]

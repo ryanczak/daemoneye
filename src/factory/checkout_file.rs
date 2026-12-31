@@ -57,11 +57,21 @@ pub fn read_checkout_file(root: &Path, path: &Path) -> Result<String, String> {
 /// the way, so only a plain file at its own place is written.
 pub fn append_checkout_file(root: &Path, path: &Path, text: &str) -> Result<(), String> {
     check_plain_file(root, path)?;
-    let name = path.display();
     let real = root.join(path);
-    let mut bytes = std::fs::read(&real).map_err(|e| format!("cannot read {name}: {e}"))?;
+    let mut bytes =
+        std::fs::read(&real).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     bytes.extend_from_slice(text.as_bytes());
-    replace_file(&real, &bytes).map_err(|e| format!("cannot write {name}: {e}"))
+    put(&real, path, &bytes)
+}
+
+/// Gives a plain file of the checkout another text.
+pub fn write_checkout_file(root: &Path, path: &Path, text: &str) -> Result<(), String> {
+    check_plain_file(root, path)?;
+    put(&root.join(path), path, text.as_bytes())
+}
+
+fn put(real: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    replace_file(real, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// An error unless `path` is a regular file of the checkout with no link on

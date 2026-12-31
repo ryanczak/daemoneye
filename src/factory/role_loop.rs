@@ -43,6 +43,9 @@ pub trait RoleTools: Send + Sync {
     /// Run one call and return the text the model sees as that call's result.
     async fn run(&self, call: &PendingCall) -> String;
 
+    /// A call of a tool that the step does not have was answered with `said`.
+    fn refused(&self, _call: &PendingCall, _said: &str) {}
+
     /// The end of a step that the tools see, once a reply's calls ran: they do
     /// not work any more, or the role goes round in a circle.
     fn over(&self) -> Option<StepEnd> {
@@ -621,10 +624,9 @@ async fn run_calls(
         }
         let of_the_step = step_tools.iter().any(|tool| tool.name == name);
         if !of_the_step && !step.tools.contains(&name) {
-            results.push(tool_result(
-                call,
-                format!("{name} is not available in this step"),
-            ));
+            let said = format!("{name} is not available in this step");
+            tools.refused(call, &said);
+            results.push(tool_result(call, said));
             continue;
         }
         let began = Instant::now();

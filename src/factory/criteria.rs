@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::factory::checkout_file::read_checkout_file;
+use crate::factory::escalation::is_log_entry;
 use crate::factory::tasks::lines_under;
 
 #[cfg(test)]
@@ -43,23 +44,53 @@ pub struct Criterion {
     pub proof: Option<Proof>,
 }
 
-/// The items of the doc's `## Acceptance criteria`.
+/// What a list item says, of a list of any kind.
+fn item_of(line: &str) -> Option<&str> {
+    let marked = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|mark| line.strip_prefix(mark));
+    let numbered = || {
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = rest.strip_prefix(". ").or(rest.strip_prefix(") "))?;
+        line.starts_with(|c: char| c.is_ascii_digit())
+            .then_some(rest)
+    };
+    marked.or_else(numbered)
+}
+
+/// The items of the doc's `## Acceptance criteria`. What is indented under an
+/// item belongs to it, and other text that names a check is an item as well, so
+/// that no check is passed over. The factory's own entries come after them.
 pub fn criteria_of(doc: &str) -> Vec<Criterion> {
     let mut items: Vec<String> = Vec::new();
-    // Whether the next line can belong to the last item.
-    let mut goes_on = false;
+    // Text beside the items, up to the next one.
+    let mut beside = String::new();
+    let mut in_item = false;
+    let mut after_blank = false;
     for line in lines_under(doc, "## Acceptance criteria") {
-        let item = ["- ", "* "].iter().find_map(|mark| line.strip_prefix(mark));
-        if let Some(item) = item {
-            items.push(item.trim().to_string());
-            goes_on = true;
-        } else if line.trim().is_empty() || line.starts_with('#') {
-            goes_on = false;
-        } else if goes_on && let Some(last) = items.last_mut() {
-            last.push(' ');
-            last.push_str(line.trim());
+        if is_log_entry(line) {
+            break;
+        }
+        let was_blank = std::mem::replace(&mut after_blank, line.trim().is_empty());
+        let item = item_of(line);
+        if item.is_some() || line.starts_with('#') {
+            items.extend(naming_a_check(&mut beside));
+            in_item = item.is_some();
+            items.extend(item.map(|item| item.trim().to_string()));
+            continue;
+        }
+        // A paragraph of its own.
+        in_item &= !was_blank || after_blank || line.starts_with([' ', '\t']);
+        let text = match items.last_mut() {
+            Some(last) if in_item => last,
+            _ => &mut beside,
+        };
+        if !after_blank {
+            text.push(' ');
+            text.push_str(line.trim());
         }
     }
+    items.extend(naming_a_check(&mut beside));
     let boxed = |item: &str| {
         ["[ ]", "[x]", "[X]"]
             .iter()
@@ -75,6 +106,11 @@ pub fn criteria_of(doc: &str) -> Vec<Criterion> {
             text,
         })
         .collect()
+}
+
+fn naming_a_check(beside: &mut String) -> Option<String> {
+    let text = std::mem::take(beside).trim().to_string();
+    text.contains("Check:").then_some(text)
 }
 
 /// The check that a criterion names after its one `Check:`. What does not say it
@@ -192,8 +228,9 @@ static SKIPPED: LazyLock<Option<Regex>> =
 
 /// The same for `grep -E`, of the tools that name each test which passed when
 /// they name one: `cargo test`, `go test -v`, `pytest -v`. Vitest names files
-/// in the same way as tests, and a quiet pytest only those it passed over.
-pub(crate) const NAMES_A_TEST: &str = r"^test .+ \.\.\. |--- PASS|PASSED";
+/// in the same way as tests, a quiet pytest only those it passed over, and many
+/// a tool says `PASSED` of them all.
+pub(crate) const NAMES_A_TEST: &str = r"^test .+ \.\.\. |--- PASS|::.+ PASSED|PASSED .+::";
 
 /// How the code has the test `name`: without its module, file and class, and
 /// without the case after `TestX/`.
@@ -231,6 +268,7 @@ fn is_about(line: &str, name: &str) -> bool {
     line.split_whitespace().any(|word| {
         // `test_a[case]` is a case of `test_a`.
         let word = word.split('[').next().unwrap_or(word);
+        let word = word.trim_end_matches("()");
         word == name
             || word
                 .strip_suffix(name)

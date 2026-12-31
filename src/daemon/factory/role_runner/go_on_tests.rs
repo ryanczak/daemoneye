@@ -282,3 +282,49 @@ async fn work_that_a_command_threw_away_comes_back() {
     );
     assert_eq!(fx.last_commit().0, [DOC, "made.rs", "src.rs"]);
 }
+
+/// Whatever the executor made of its doc before the restart.
+#[tokio::test]
+async fn the_criteria_after_a_restart_are_those_of_the_start() {
+    let (_guard, _home) = crate::test_home();
+    let fx = native(vec![vec![write_doc("made.rs"), ticks()]]);
+    let doc =
+        |check: &str| format!("# Phase 1\n\n## Acceptance criteria\n\n- One. Check: {check}\n");
+    fx.commit(DOC, &doc("run `test -f there`"));
+    fx.cut_off_at(FIRST, 2).await;
+    put(&fx.worktree, DOC, &doc("gates"));
+    let last = json!({"tasks": [{"id": 2, "state": "done"}]});
+    fx.says(vec![
+        vec![tool("update_tasks", last)],
+        vec![done()],
+        vec![command("touch there")],
+        vec![done()],
+    ]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let refused = format!("{:?}", fx.script.sent.lock().expect("sent")[2].last());
+    assert!(refused.contains("do not hold"), "{refused}");
+}
+
+/// The commit is there, and nothing says so.
+#[tokio::test]
+async fn a_crash_after_the_commit_leaves_one_entry_in_the_doc() {
+    let (_guard, _home) = crate::test_home();
+    let fx = native(vec![vec![write_doc("made.rs")]]);
+    let start = fx.head();
+    fx.cut_off_at(FIRST, 2).await;
+    let said = std::fs::read(fx.conversation()).expect("the conversation");
+    for _ in 0..2 {
+        std::fs::write(fx.conversation(), &said).expect("write");
+        fx.says(vec![finish()]);
+        let report = fx.dispatch(FIRST).await;
+        assert_eq!(status_of(&report), DispatchStatus::Complete);
+        std::fs::remove_file(fx.step_dir(FIRST).join("result.json")).expect("remove");
+    }
+    let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
+    assert_eq!(doc.matches("### Executor ").count(), 1, "{doc}");
+    assert_eq!(
+        fx.last_commit(),
+        (vec![DOC.into(), "made.rs".into()], start)
+    );
+}

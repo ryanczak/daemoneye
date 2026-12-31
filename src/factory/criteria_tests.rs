@@ -51,7 +51,7 @@ fn each_criterion_names_its_check_at_its_end() {
 #[test]
 fn the_items_of_the_section_are_the_criteria() {
     let doc = "# P\n\n- [ ] before\n\n## Acceptance criteria\n\nAll of these:\n\n- [ ] One goes\n  \
-               on. Check: gates\n- [x] Two. Check: test `t`\n* Three\n\n  not of it\n\n```\n- [ ] in \
+               on. Check: gates\n- [x] Two. Check: test `t`\n* Three\n\n  goes on\n\n```\n- [ ] in \
                code\n```\n- [ ]\n\n### More\n\n- Four. Check: reviewer\n\n## Update Log\n\n- [ ] \
                after\n";
     let found = criteria_of(doc);
@@ -59,12 +59,42 @@ fn the_items_of_the_section_are_the_criteria() {
     let all = [
         "One goes on. Check: gates",
         "Two. Check: test `t`",
-        "Three",
+        "Three goes on",
         "Four. Check: reviewer",
     ];
     assert_eq!(texts, all);
     assert_eq!(found[2].proof, None);
     assert_eq!(criteria_of("# P\n\n## Spec\n\n- a\n"), []);
+    // A check that is somewhere else is not passed over.
+    for (list, all, open) in [
+        ("- A. Check: gates\n\n  - B. Check: run `false`\n", 1, 1),
+        ("- A. Check: gates\nB. Check: run `false`\n", 1, 1),
+        ("- A. Check: gates\n\nAlso B. Check: run `false`\n", 2, 0),
+        ("- A. Check: gates\n\nAlso\nB, somehow. Check:\n", 2, 1),
+        ("Also B. Check: run `false`.\n\n- A. Check: gates\n", 2, 0),
+        ("- A. Check: gates\n\n### More\n\nB. Check: it.\n", 2, 1),
+        (
+            "1. A. Check: gates\n2) B. Check: gates\n+ C. Check: gates\n",
+            3,
+            0,
+        ),
+        // Words without one are only words, and the log is none of the doc's.
+        (
+            "All:\n\n- A. Check: gates\n\nRun it in\n  the root.\n",
+            1,
+            0,
+        ),
+        (
+            "- A. Check: gates\n\n### Executor \u{2014} 2026-12-31 (factory executor, m)\n\n\
+             Did it. Check: twice\n- one\n",
+            1,
+            0,
+        ),
+    ] {
+        let found = criteria_of(&format!("## Acceptance criteria\n\n{list}"));
+        let none = found.iter().filter(|c| c.proof.is_none()).count();
+        assert_eq!((found.len(), none), (all, open), "{list}: {found:?}");
+    }
 }
 
 /// What the architect is told to write is what is understood.
@@ -108,7 +138,7 @@ fn a_test_is_found_by_its_name_alone() {
                test it_works_too::other ... ok\ntest it_panics - should panic ... ok\n\
                tests/test_a.py::test_b PASSED  [ 50%]\ntests/test_a.py::test_c[1-2] PASSED\n\
                --- PASS: TestX (0.00s)\n--- SKIP: TestY (0.00s)\n  ✓ adds two numbers (3 ms)\n\
-               note: it_said is fine\n";
+               note: it_said is fine\nFooTest > bar() PASSED\n";
     for name in [
         "it_works",
         "tests::it_works",
@@ -116,6 +146,7 @@ fn a_test_is_found_by_its_name_alone() {
         "test_b",
         "test_c",
         "TestX",
+        "bar",
         "adds two numbers",
     ] {
         assert_eq!(named_in(log, name), Named::Passed, "{name}");
@@ -151,11 +182,14 @@ fn some_tools_name_all_tests_that_passed() {
         "test a::b ... ok",
         "--- PASS: TestX (0.00s)",
         "a.py::test_b PASSED [ 50%]",
+        "[gw0] [ 50%] PASSED a.py::test_b",
     ] {
         assert!(is(log), "{log}");
     }
     for log in [
         "ok  \tx\t0.1s",
+        "ALL TESTS PASSED",
+        "[       OK ] Suite.Adds (0 ms)\n[  PASSED  ] 1 test.",
         "SKIPPED [1] test_a.py:9: no disk\n1 passed, 1 skipped in 0.1s",
         " \u{2713} src/a.test.ts (3 tests) 5ms",
         "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed",
