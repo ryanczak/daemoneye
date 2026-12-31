@@ -5,6 +5,7 @@ use std::path::Path;
 
 use clap::Subcommand;
 
+use super::factory_log::run_log;
 use super::factory_overview::render_overview;
 use super::factory_page::render_page;
 use super::factory_results::run_results;
@@ -88,6 +89,18 @@ pub enum FactoryCommands {
         #[arg(value_name = "PROJECT")]
         project: String,
     },
+    /// Show what the model of a step said and did, and follow it while it works.
+    Log {
+        /// A project's name or a run's id
+        #[arg(value_name = "PROJECT")]
+        project: String,
+        /// A step such as p01-dispatch-1; the newest when omitted
+        #[arg(value_name = "STEP")]
+        step: Option<String>,
+        /// Long texts and the calls' arguments in full
+        #[arg(long)]
+        full: bool,
+    },
     /// Show how the executor's models did: quality, failures, time, cost and size.
     Results {
         /// A project's name or a run's id; every run when omitted
@@ -136,6 +149,11 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
         FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
         FactoryCommands::Show { project } => run_show(project).await,
+        FactoryCommands::Log {
+            project,
+            step,
+            full,
+        } => run_log(&project, step.as_deref(), full).await,
         FactoryCommands::Results { project, model } => {
             run_results(project.as_deref(), model.as_deref())
         }

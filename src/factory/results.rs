@@ -11,7 +11,7 @@ use crate::factory::facts::{DONE, FindingKind, Found, PhaseSize, StepFacts, Used
 use crate::factory::ledger::{
     AnswerKind, DispatchStatus, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict, StepKind,
 };
-use crate::factory::{RunId, ledger_path, read_ledger};
+use crate::factory::{RunId, conversation, ledger_path, read_ledger, step_dir};
 
 #[cfg(test)]
 #[path = "results_tests.rs"]
@@ -340,7 +340,7 @@ pub fn sweep_conversations(root: &Path, now: DateTime<Utc>) {
         }
         let steps = std::fs::read_dir(super::run_dir(root, &id).join("steps"));
         for step in steps.into_iter().flatten().flatten() {
-            for name in ["transcript.json", "conversation.jsonl", "brief.md"] {
+            for name in [step_dir::TRANSCRIPT, conversation::FILE, "brief.md"] {
                 let file = step.path().join(name);
                 match std::fs::remove_file(&file) {
                     Ok(()) => log::info!("factory: removed the old {}", file.display()),

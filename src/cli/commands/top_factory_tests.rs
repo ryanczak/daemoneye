@@ -274,3 +274,27 @@ fn a_path_with_a_line_break_stays_on_its_row() {
     let rows = factory(&[lost], NOW, 200);
     assert!(rows.iter().all(|row| !text(row).contains('\n')));
 }
+
+#[test]
+fn a_project_at_work_says_what_it_does() {
+    let at = |task: Option<&str>| {
+        let web = project("web", "running", |run| {
+            run.step = Some("dispatch".into());
+            run.at_work = Some(crate::ipc::FactoryAtWork {
+                turns: 14,
+                task: task.map(str::to_string),
+                call: Some("cargo test \u{1b}[2J".into()),
+                ..Default::default()
+            });
+        });
+        text(&factory(&[web], NOW, 200)[0])
+    };
+    let shown = at(Some("2. Write the docs (1 of 5 done)"));
+    assert!(shown.contains("dispatch 4m, turn 14"), "{shown}");
+    assert!(shown.contains("2. Write the docs (1 of 5 done)"), "{shown}");
+    let shown = at(None);
+    assert!(
+        shown.contains("cargo test ") && !shown.contains('\u{1b}'),
+        "{shown:?}"
+    );
+}

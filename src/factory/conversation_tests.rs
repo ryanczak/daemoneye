@@ -1,6 +1,15 @@
 use super::*;
 use crate::ai::types::ToolCall;
 
+fn counted(turns: usize, cost_usd: f64, used: &Used) -> Counted<'_> {
+    Counted {
+        turns,
+        cost_usd,
+        used,
+        changed_at: None,
+    }
+}
+
 fn calls(ids: &[&str]) -> Message {
     let call = |id: &&str| ToolCall {
         id: id.to_string(),
@@ -56,8 +65,8 @@ fn a_cut_off_conversation_goes_on() {
     let log = Conversation::begin(dir).expect("begin");
     assert!(so_far(dir).expect("empty").is_none());
     let secret = "key AKIAIOSFODNN7EXAMPLE";
-    log.keep(&[says(secret)], 0, 0.0, &Used::default());
-    log.keep(&[calls(&["a", "b"])], 1, 0.5, &used);
+    log.keep(&[says(secret)], &counted(0, 0.0, &Used::default()));
+    log.keep(&[calls(&["a", "b"])], &counted(1, 0.5, &used));
     drop(log);
     let path = dir.join(FILE);
     let text = std::fs::read_to_string(&path).expect("it");

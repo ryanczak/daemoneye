@@ -246,8 +246,7 @@ impl RoleRunner {
         let max_turns = max_turns(&config, task, &ready.agent);
         let worktree = ready.worktree();
         let tools = self.tools(task, &ready, stop.clone());
-        let work = ready.work.as_mut();
-        let (so_far, log) = work.map(execute::Work::said).unwrap_or_default();
+        let (so_far, log) = execute::said(ready.work.as_mut(), &ready.place);
         let mut role_step = RoleStep {
             run: Run {
                 so_far,

@@ -18,7 +18,7 @@ use crate::util::UnpoisonExt;
 #[path = "conversation_tests.rs"]
 mod tests;
 
-const FILE: &str = "conversation.jsonl";
+pub const FILE: &str = "conversation.jsonl";
 
 /// What a call is told that the restart cut off.
 const CUT_OFF: &str = "Error: the daemon was restarted before this call had its result. What it \
@@ -26,13 +26,19 @@ const CUT_OFF: &str = "Error: the daemon was restarted before this call had its 
 
 /// One addition to the conversation.
 #[derive(Serialize, Deserialize)]
-struct Line {
+pub(super) struct Line {
     /// The step's turns and cost so far.
-    turns: usize,
-    cost_usd: f64,
+    pub(super) turns: usize,
+    pub(super) cost_usd: f64,
     #[serde(default)]
     used: Used,
-    messages: Vec<Message>,
+    /// When this was added. Unix seconds.
+    #[serde(default)]
+    pub(super) at: i64,
+    /// When the step last changed a file of the product, as far as it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) changed_at: Option<i64>,
+    pub(super) messages: Vec<Message>,
     /// Gemini's word on its own calls, by their ids: a message does not keep
     /// it, and Gemini refuses a call without it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -46,6 +52,14 @@ pub struct SoFar {
     pub turns: usize,
     pub cost_usd: f64,
     pub used: Used,
+}
+
+/// The step's counts as something is added.
+pub struct Counted<'a> {
+    pub turns: usize,
+    pub cost_usd: f64,
+    pub used: &'a Used,
+    pub changed_at: Option<i64>,
 }
 
 /// The file the conversation goes into.
@@ -79,7 +93,7 @@ impl Conversation {
     }
 
     /// Adds `messages`, masked. The rest is the step's so far.
-    pub fn keep(&self, messages: &[Message], turns: usize, cost_usd: f64, used: &Used) {
+    pub fn keep(&self, messages: &[Message], so_far: &Counted<'_>) {
         let mut file = self.file.lock().unwrap_or_log();
         let Some(open) = file.as_mut() else {
             return;
@@ -91,9 +105,11 @@ impl Conversation {
         let mut messages = messages.to_vec();
         messages.iter_mut().for_each(mask);
         let line = Line {
-            turns,
-            cost_usd,
-            used: used.clone(),
+            turns: so_far.turns,
+            cost_usd: so_far.cost_usd,
+            used: so_far.used.clone(),
+            at: chrono::Utc::now().timestamp(),
+            changed_at: so_far.changed_at,
             messages,
             signatures,
         };
@@ -195,7 +211,15 @@ impl SoFar {
             turn: None,
         };
         let told_now = std::slice::from_ref(&told);
-        log.keep(told_now, self.turns, self.cost_usd, &self.used);
+        log.keep(
+            told_now,
+            &Counted {
+                turns: self.turns,
+                cost_usd: self.cost_usd,
+                used: &self.used,
+                changed_at: None,
+            },
+        );
         self.messages.push(told);
     }
 }

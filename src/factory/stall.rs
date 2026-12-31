@@ -189,6 +189,7 @@ struct State {
     /// The files after the last reply, and all that there were. One that goes
     /// back to where it was made no progress.
     files: Option<String>,
+    changed_at: Option<i64>,
     had: HashSet<String>,
     /// What the last reply that something was wrong with was told.
     failure: Option<String>,
@@ -314,6 +315,9 @@ impl RoleTools for WithRules<'_> {
             false => self.checks.errors().await,
         };
         let mut state = self.state.lock().unwrap_or_log();
+        if !changed.is_empty() {
+            state.changed_at = Some(chrono::Utc::now().timestamp());
+        }
         let did = Did {
             calls: std::mem::take(&mut state.calls),
             changed,
@@ -348,6 +352,10 @@ impl RoleTools for WithRules<'_> {
         let stuck = || self.state.lock().unwrap_or_log().stuck.clone();
         let ended = |(rule, why)| StepEnd::Stuck(rule, why);
         self.inner.over().or_else(|| stuck().map(ended))
+    }
+
+    fn changed_at(&self) -> Option<i64> {
+        self.state.lock().unwrap_or_log().changed_at
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {

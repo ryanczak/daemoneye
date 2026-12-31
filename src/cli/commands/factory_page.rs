@@ -67,6 +67,30 @@ where
         page.put("  stop     ", &safe(&ask.stop));
         page.put("  ", &answer_hint(front, &safe(&project.name)));
     }
+    if let Some(at) = &run.at_work
+        && view.ask.is_none()
+    {
+        page.heading("AT WORK");
+        let ago = |then: i64| format!("{} ago", format_age(u64::try_from(now - then).unwrap_or(0)));
+        let step = run.step.as_deref().unwrap_or("a step");
+        let turn = format!("turn {}", at.turns);
+        page.put(
+            "  step     ",
+            &[safe(step), turn, format!("${:.2}", at.cost_usd)].join(BETWEEN),
+        );
+        if let Some(task) = &at.task {
+            page.put("  task     ", &safe(task));
+        }
+        if let Some(call) = &at.call {
+            let when = at.call_at.map(ago).unwrap_or_default();
+            page.put("  call     ", &[safe(call), when].join(BETWEEN));
+        }
+        if let Some(changed) = at.changed_at {
+            page.put("  changed  ", &format!("the code, {}", ago(changed)));
+        }
+        let name = safe(&project.name);
+        page.put("  follow   ", &format!("daemoneye factory log {name}"));
+    }
     if !view.phases.is_empty() {
         page.heading("PHASES");
     }

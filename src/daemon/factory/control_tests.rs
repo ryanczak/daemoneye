@@ -667,6 +667,13 @@ async fn a_run_at_work_says_which_step_and_since_when() {
     assert_eq!(step().step.as_deref(), Some("draft"));
     assert!((before..=ts().timestamp()).contains(&step().since.expect("since when")));
     assert_eq!(step().waits_for, None);
+    assert_eq!(step().at_work, None, "its model said nothing yet");
+    let dir = fx.root.join(run.as_str()).join("steps/p01-draft-1");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let line = r#"{"turns": 7, "cost_usd": 0.5, "messages": []}"#;
+    std::fs::write(dir.join("conversation.jsonl"), format!("{line}\n")).expect("write");
+    let at = step().at_work.expect("at work");
+    assert_eq!((at.turns, at.cost_usd), (7, 0.5));
     fx.state.factory.stop_all();
 }
 

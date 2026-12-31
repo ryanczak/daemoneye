@@ -1709,6 +1709,10 @@ fn factory_requests_round_trip() {
             since: Some(5),
             retry_at: Some(65),
             waits_for: Some("a sandbox".to_string()),
+            at_work: Some(crate::ipc::FactoryAtWork {
+                turns: 7,
+                ..Default::default()
+            }),
         }],
     };
     match roundtrip_resp(&runs) {
@@ -1720,6 +1724,7 @@ fn factory_requests_round_trip() {
             assert_eq!(r.phase, 2);
             assert_eq!(r.total_cost_usd, 1.5);
             assert_eq!(r.assists, 3);
+            assert_eq!(r.at_work.as_ref().map(|at| at.turns), Some(7));
             assert_eq!(r.park.as_deref(), Some("park-1"));
             assert_eq!(r.park_gate.as_deref(), Some("blocker"));
             assert_eq!(r.park_detail.as_deref(), Some("waiting"));

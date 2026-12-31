@@ -2,6 +2,7 @@
 //! machine that folds it, the drive loop that turns it into steps, and the
 //! pure sandbox placement rule.
 
+pub mod at_work;
 pub mod checkout_file;
 pub mod checks;
 pub mod conversation;

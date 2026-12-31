@@ -18,6 +18,9 @@ use crate::factory::tasks::TaskList;
 #[path = "step_dir_tests.rs"]
 mod tests;
 
+/// The conversation of a step that ended.
+pub const TRANSCRIPT: &str = "transcript.json";
+
 /// What a finished step produced, as the step directory stores it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepRecord {
@@ -95,7 +98,7 @@ impl StepDir {
     /// Writes `transcript.json`, the step's conversation.
     pub fn write_transcript(&self, transcript: &Transcript) -> io::Result<()> {
         let bytes = serde_json::to_vec(transcript).map_err(io::Error::other)?;
-        write_atomic(&self.path, "transcript.json", &bytes)
+        write_atomic(&self.path, TRANSCRIPT, &bytes)
     }
 
     /// Writes `executor.json`, what the executor said of its run.
@@ -156,7 +159,7 @@ pub fn tasks_of(run_dir: &Path, step: &str) -> io::Result<Option<TaskList>> {
 
 /// The conversation of another step of the run, or `None` when it kept none.
 pub fn transcript_of(run_dir: &Path, step: &str) -> io::Result<Option<Transcript>> {
-    read_json(&run_dir.join("steps").join(step).join("transcript.json"))
+    read_json(&run_dir.join("steps").join(step).join(TRANSCRIPT))
 }
 
 /// The rejected changes of a run that are undone, by the step that made each.

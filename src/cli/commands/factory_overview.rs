@@ -114,7 +114,8 @@ pub(crate) fn words(project: &FactoryProject, group: Group, now: i64) -> Words {
             cost: None,
         };
     };
-    let cost = Some(format!("${:.2}", run.total_cost_usd));
+    let now_costs = run.at_work.as_ref().map_or(0.0, |at| at.cost_usd);
+    let cost = Some(format!("${:.2}", run.total_cost_usd + now_costs));
     if group == Group::Idle {
         return Words {
             gone,
@@ -129,7 +130,10 @@ pub(crate) fn words(project: &FactoryProject, group: Group, now: i64) -> Words {
     let state = match group {
         Group::NeedsYou | Group::Idle => format!("{gate} {}", since.unwrap_or_default()),
         Group::Working => match (&run.step, since) {
-            (Some(step), Some(since)) => format!("{step} {since}"),
+            (Some(step), Some(since)) => match &run.at_work {
+                Some(at) if at.turns > 0 => format!("{step} {since}, turn {}", at.turns),
+                _ => format!("{step} {since}"),
+            },
             _ => "between steps".to_string(),
         },
         Group::Waiting => match (&run.waits_for, run.retry_at) {

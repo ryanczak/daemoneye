@@ -47,10 +47,18 @@ pub(super) struct Work {
     log: Conversation,
 }
 
-impl Work {
-    pub(super) fn said(&mut self) -> (Option<SoFar>, Conversation) {
-        (self.so_far.take(), std::mem::take(&mut self.log))
+/// What the step had said, and where its conversation goes. The step of another
+/// role begins again after a restart, so its conversation is only for a person
+/// to follow.
+pub(super) fn said(work: Option<&mut Work>, place: &Place) -> (Option<SoFar>, Conversation) {
+    if let Some(work) = work {
+        return (work.so_far.take(), std::mem::take(&mut work.log));
     }
+    let log = open_dir(place).and_then(|dir| {
+        Conversation::begin(dir.path()).map_err(|e| format!("cannot keep the conversation: {e}"))
+    });
+    let log = log.inspect_err(|e| log::warn!("nobody can follow step {}: {e}", place.step));
+    (None, log.unwrap_or_default())
 }
 
 /// What a step that was cut off is told when it goes on.

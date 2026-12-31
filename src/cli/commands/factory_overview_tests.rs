@@ -44,6 +44,11 @@ fn each_project_is_under_what_it_needs() {
         run.step = Some("review".into());
         run.since = Some(NOW - 240);
         run.phase_id = Some("phase-03-login".into());
+        run.at_work = Some(crate::ipc::FactoryAtWork {
+            turns: 14,
+            cost_usd: 0.25,
+            ..Default::default()
+        });
     });
     let all = [
         idle,
@@ -65,7 +70,7 @@ NEEDS YOU
     what \\x1b[31mhappened
     answer: daemoneye factory answer app approve|reject|stop [--note <text>]
 WORKING
-  web  M2-chat  phase 3 (phase-03-login)  review 4m  $1.50
+  web  M2-chat  phase 3 (phase-03-login)  review 4m, turn 14  $1.75
 WAITING
   later  M2-chat  phase 3  waits for a free slot  $1.50
   limits  M2-chat  phase 3  quota, tries again in 5m  $1.50

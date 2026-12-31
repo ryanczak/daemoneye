@@ -8,6 +8,7 @@ mod chat_presence;
 mod config_cmd;
 mod costs;
 mod factory;
+mod factory_log;
 #[path = "factory_overview.rs"]
 mod factory_overview;
 mod factory_page;

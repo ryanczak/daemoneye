@@ -16,7 +16,7 @@ use crate::ai::{
 use crate::config::{Config, ModelEntry};
 use crate::cost::spend::{SpendLedger, SpendPath};
 use crate::cost::{CostAttribution, CostCall, emit_cost};
-use crate::factory::conversation::{Conversation, SoFar};
+use crate::factory::conversation::{Conversation, Counted, SoFar};
 use crate::factory::escalation::{
     EscalationResult, TakeoverResult, parse_escalation_result, parse_takeover_result,
 };
@@ -52,6 +52,12 @@ pub trait RoleTools: Send + Sync {
     /// What there is to say once all calls of a reply ran, beside their
     /// results.
     async fn after_reply(&self) -> Option<String> {
+        None
+    }
+
+    /// When the role last changed a file of the product, for the tools that
+    /// know it. Unix seconds.
+    fn changed_at(&self) -> Option<i64> {
         None
     }
 
@@ -160,6 +166,17 @@ pub struct StepReport {
     pub messages: Vec<Message>,
 }
 
+impl StepReport {
+    fn counted(&self, tools: &dyn RoleTools) -> Counted<'_> {
+        Counted {
+            turns: self.turns,
+            cost_usd: self.cost_usd,
+            used: &self.used,
+            changed_at: tools.changed_at(),
+        }
+    }
+}
+
 /// Run one role step to its end.
 pub async fn run_role_step(
     client: &dyn AiClient,
@@ -187,9 +204,8 @@ pub async fn run_role_step(
             tool_results: None,
             turn: Some(1),
         });
-        step.run
-            .log
-            .keep(&history[step.session.len()..], 0, 0.0, &report.used);
+        let brief = &history[step.session.len()..];
+        step.run.log.keep(brief, &report.counted(tools));
     }
     report.end = converse(client, tools, step, cost, &mut history, &mut report).await;
     report.messages = history.split_off(step.session.len());
@@ -224,7 +240,7 @@ async fn converse(
         let keep = |said: &Message, report: &StepReport| {
             let said = std::slice::from_ref(said);
             let log = &step.run.log;
-            log.keep(said, report.turns, report.cost_usd, &report.used);
+            log.keep(said, &report.counted(tools));
         };
         if !reply.calls.is_empty() {
             keep(&assistant_message(&reply, reply.calls.len()), report);

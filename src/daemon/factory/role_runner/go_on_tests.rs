@@ -46,6 +46,10 @@ async fn a_step_that_a_restart_cut_off_goes_on() {
     fx.cut_off_at(FIRST, 2).await;
     assert!(fx.worktree.join("made.rs").exists());
     let before = fx.script.sent.lock().expect("sent")[1].clone();
+    let at = crate::factory::at_work::at_work(&fx.step_dir(FIRST)).expect("at work");
+    assert_eq!((at.turns, at.cost_usd), (1, 1.0));
+    assert_eq!(at.call.as_deref(), Some("update_tasks"));
+    assert!(at.changed_at.is_some(), "it made a file: {at:?}");
     // It can change the doc it works from, and does not change what is asked.
     put(&fx.worktree, DOC, "# Phase 1\n");
     let lock = git(&fx.worktree, &["rev-parse", "--git-path", "index.lock"]);
@@ -82,6 +86,28 @@ async fn a_step_that_a_restart_cut_off_goes_on() {
     assert!(list.contains("[x] 2. Write the docs"), "{list}");
     assert!(!fx.conversation().exists(), "the transcript has it");
     assert!(!fx.step_dir(FIRST).join("dropped-1.patch").exists());
+}
+
+/// The step of another role begins again after a restart, and is followed too.
+#[tokio::test]
+async fn the_architects_step_is_followed_while_it_works() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![vec![command("ls")]]);
+    fx.script.hangs.store(true, Ordering::SeqCst);
+    let at = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::select! {
+            report = fx.draft("p01-draft-1") => panic!("it ended: {report:?}"),
+            () = fx.is_called(2) => {
+                crate::factory::at_work::at_work(&fx.step_dir("p01-draft-1"))
+            }
+        }
+    });
+    let at = at.await.expect("it gets there").expect("at work");
+    assert_eq!((at.turns, at.call.as_deref()), (1, Some("ls")));
+    assert_eq!(
+        at.changed_at, None,
+        "only the executor's changes are looked at"
+    );
 }
 
 #[tokio::test]

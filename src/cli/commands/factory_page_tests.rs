@@ -159,3 +159,37 @@ fn a_question_cannot_pass_for_the_pages_words() {
         assert!(asked.lines().all(|row| row.starts_with("  |")), "{text}");
     }
 }
+
+#[test]
+fn the_page_says_what_the_step_at_work_does() {
+    let mut view = view();
+    let at = crate::ipc::FactoryAtWork {
+        turns: 14,
+        cost_usd: 0.25,
+        task: Some("2. Write the docs (1 of 5 done)".into()),
+        call: Some("cargo test \u{1b}[2J".into()),
+        call_at: Some(NOW - 120),
+        changed_at: Some(NOW - 600),
+    };
+    let run = view.project.run.as_mut().expect("a run");
+    run.at_work = Some(at.clone());
+    run.step = Some("dispatch".into());
+    let asks = page(&view, None);
+    assert!(!asks.contains("AT WORK"), "it waits for an answer: {asks}");
+    view.ask = None;
+    let text = page(&view, None);
+    let part = "\nAT WORK\n  step     dispatch · turn 14 · $0.25\n  task     2. Write the docs (1 of \
+                5 done)\n  call     cargo test \\x1b[2J · 2m ago\n  changed  the code, 10m ago\n  \
+                follow   daemoneye factory log shop\n\nPHASES\n";
+    assert!(text.contains(part), "{text}");
+    let run = view.project.run.as_mut().expect("a run");
+    (
+        run.at_work.as_mut().expect("at work").task,
+        run.at_work.as_mut().expect("at work").changed_at,
+    ) = (None, None);
+    let text = page(&view, None);
+    assert!(
+        !text.contains("  task ") && !text.contains("  changed "),
+        "{text}"
+    );
+}

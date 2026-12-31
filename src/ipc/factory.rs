@@ -43,6 +43,24 @@ pub struct FactoryRunSummary {
     /// that and why there is none (M54 10d1).
     #[serde(default)]
     pub waits_for: Option<String>,
+    /// What the role of the step at work does now.
+    #[serde(default)]
+    pub at_work: Option<FactoryAtWork>,
+}
+
+/// What the role of a step does now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FactoryAtWork {
+    /// The replies of its model, and what they cost so far.
+    pub turns: usize,
+    pub cost_usd: f64,
+    /// The task under way, with how many are done.
+    pub task: Option<String>,
+    /// Its last call in one line, and when it was made. Unix seconds.
+    pub call: Option<String>,
+    pub call_at: Option<i64>,
+    /// When it last changed a file of the product, as far as it is known.
+    pub changed_at: Option<i64>,
 }
 
 /// Whether one factory role's model answers (M54 09).

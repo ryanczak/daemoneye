@@ -80,13 +80,17 @@ fn project_item(
 ) -> ScreenItem {
     let words = words(project, group, i64::try_from(now_unix).unwrap_or(i64::MAX));
     let name = lead(&safe(&project.name), width);
-    // What it waits on, or what happened: the detail's first line. Without
-    // one, where a repository that is gone was.
+    // What it waits on, or what happened: the detail's first line; of a step at
+    // work its task, or its last call. Without one, where a repository that is
+    // gone was.
     let detail = match group {
         Group::NeedsYou | Group::Waiting => (project.run.as_ref())
             .and_then(|run| run.park_detail.as_deref())
             .and_then(|detail| detail.lines().find(|line| !line.trim().is_empty())),
-        Group::Working | Group::Idle => None,
+        Group::Working => (project.run.as_ref())
+            .and_then(|run| run.at_work.as_ref())
+            .and_then(|at| at.task.as_deref().or(at.call.as_deref())),
+        Group::Idle => None,
     };
     let detail = detail.or(words.gone.map(|_| project.repo.as_str()));
     let detail = detail.map(|detail| one_line(&safe(detail)));

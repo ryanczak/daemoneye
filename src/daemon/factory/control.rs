@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::{FactoryRuns, home_dir, notices, publish, resume_eligible};
 use crate::ai::mask_sensitive;
 use crate::daemon::state::DaemonState;
+use crate::factory::at_work::at_work;
 use crate::factory::evidence::evidence;
 use crate::factory::ledger::{AnswerKind, FinishReason, LedgerRecord, append, ledger_path};
 use crate::factory::projects::{self, Project};
@@ -282,6 +283,10 @@ fn summary(
         since: since.map(|at| at.timestamp()),
         retry_at,
         waits_for: factory.waits(run.as_str()).map(str::to_string),
+        at_work: open_step.and_then(|step| {
+            let steps = factory.ledger_root().join(run.as_str()).join("steps");
+            at_work(&steps.join(&step.step))
+        }),
     }
 }
 

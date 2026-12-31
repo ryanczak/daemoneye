@@ -58,6 +58,19 @@ impl TaskState {
     }
 }
 
+/// The task under way of a list as [`TaskList::render`] shows it, with how many
+/// are done: `2. Write the docs (1 of 5 done)`.
+pub fn under_way(shown: &str) -> Option<String> {
+    let of = |state: TaskState| {
+        let tasks = shown.lines().map(str::trim);
+        tasks.filter_map(move |line| line.strip_prefix(state.marker()))
+    };
+    let now = of(TaskState::InProgress).next()?.trim();
+    let done = of(TaskState::Done).count();
+    let all = done + of(TaskState::InProgress).count() + of(TaskState::Todo).count();
+    Some(format!("{now} ({done} of {all} done)"))
+}
+
 /// The title cap.
 const TITLE_CAP: usize = 120;
 /// The task of a doc that lists none.
