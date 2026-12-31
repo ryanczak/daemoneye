@@ -69,6 +69,20 @@ fn the_generated_rexymcp_toml_carries_the_executor_and_gates() {
 }
 
 #[test]
+fn the_thinking_level_reaches_rexymcp() {
+    let executor = |entry: &ModelEntry| {
+        let text = generate_rexymcp_toml(&rust_repo(), PROJECT_ID, entry).expect("generates");
+        text.parse::<toml::Table>().expect("TOML")["executor"].clone()
+    };
+    let mut model = compatible_entry("lmstudio");
+    assert!(executor(&model).get("enable_thinking").is_none());
+    model.reasoning_effort = Some(crate::ai::ReasoningEffort::Medium);
+    let said = executor(&model);
+    assert_eq!(said["enable_thinking"].as_bool(), Some(true));
+    assert_eq!(said["reasoning_effort"].as_str(), Some("medium"));
+}
+
+#[test]
 fn the_generated_rexymcp_toml_never_holds_a_key() {
     let mut model = compatible_entry("openai");
     model.api_key = Some(crate::config::secret::Secret::Literal(

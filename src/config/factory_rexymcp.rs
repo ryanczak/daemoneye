@@ -42,6 +42,10 @@ pub fn generate_rexymcp_toml(
     executor.insert("model".into(), entry.model.clone().into());
     executor.insert("base_url".into(), entry.effective_base_url().into());
     executor.insert("max_tokens".into(), entry.effective_max_tokens().into());
+    if let Some(effort) = &entry.reasoning_effort {
+        executor.insert("enable_thinking".into(), true.into());
+        executor.insert("reasoning_effort".into(), effort.as_str().into());
+    }
     table.insert("executor".into(), executor.into());
 
     let mut budget = toml::Table::new();
