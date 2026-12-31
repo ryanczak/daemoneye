@@ -123,6 +123,11 @@ fn report_seeded_memories_and_agents(dir: &Path, overwrite_memory: bool) {
             "openai",
             "OpenAI — factory role: reviews a factory commit against its phase doc",
         ),
+        (
+            "factory-executor",
+            "executor",
+            "Factory role: writes the code, the tests and the docs that a phase doc asks for",
+        ),
     ];
     println!("Seeded agents (written once, preserved on upgrade):");
     for (name, model_key, description) in &seeded_agents {

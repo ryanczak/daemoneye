@@ -216,7 +216,7 @@ pub struct PhaseInHand {
 const CHANGED_CAP: usize = 200;
 
 impl PhaseInHand {
-    fn sections(&self) -> String {
+    pub(super) fn sections(&self) -> String {
         let mut out = format!("## Phase {}\n\n{}\n\n", self.phase_id, self.doc);
         out.push_str(&quote_block(&self.text));
         out.push_str(&format!(
@@ -259,7 +259,7 @@ impl PhaseInHand {
     }
 }
 
-fn gate_lines(gates: &[(&str, &str)]) -> String {
+pub(super) fn gate_lines(gates: &[(&str, &str)]) -> String {
     let line = |(name, command): &(&str, &str)| format!("- {name}: `{command}`\n");
     gates.iter().map(line).collect()
 }

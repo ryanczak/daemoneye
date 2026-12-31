@@ -1,0 +1,350 @@
+//! The executor's task list, all of it pure: the tasks of a phase doc's
+//! `## Spec` section, kept as the executor works through them, the
+//! `update_tasks` call that keeps it, and the `RoleTools` that answers it.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::ai::{CallKind, PendingCall};
+use crate::factory::role_loop::RoleTools;
+use crate::util::UnpoisonExt;
+
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;
+
+/// One task of the executor's list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskItem {
+    /// The 1-based number the list renders the task under.
+    pub id: usize,
+    /// The task's title, control-free and at most 120 characters.
+    pub title: String,
+    pub state: TaskState,
+}
+
+/// How far a task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Todo,
+    InProgress,
+    Done,
+}
+
+impl TaskState {
+    fn marker(self) -> &'static str {
+        match self {
+            TaskState::Todo => "[ ]",
+            TaskState::InProgress => "[~]",
+            TaskState::Done => "[x]",
+        }
+    }
+
+    fn of_word(word: &str) -> Option<Self> {
+        match word {
+            "todo" => Some(TaskState::Todo),
+            "in_progress" => Some(TaskState::InProgress),
+            "done" => Some(TaskState::Done),
+            _ => None,
+        }
+    }
+}
+
+/// The title cap.
+const TITLE_CAP: usize = 120;
+/// The state names a refused update names.
+const STATES: &str = "`todo`, `in_progress`, `done`";
+
+/// The task list of one executor's step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TaskList {
+    items: Vec<TaskItem>,
+}
+
+impl TaskList {
+    /// The tasks of a phase doc's `## Spec` section. A task is a line that
+    /// starts with a number, a dot and a space; its title is the bold text at
+    /// its start, else the line's text. Lines inside a fenced code block and
+    /// indented lines are no tasks. Without any task the list has one.
+    pub fn from_doc(text: &str) -> Self {
+        let mut items = Vec::new();
+        let mut fenced = false;
+        let mut in_spec = false;
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                fenced = !fenced;
+                continue;
+            }
+            if fenced || line.starts_with([' ', '\t']) {
+                continue;
+            }
+            if trimmed == "## Spec" {
+                in_spec = true;
+                continue;
+            }
+            if in_spec && trimmed.starts_with("## ") {
+                break;
+            }
+            if !in_spec || numbered(trimmed).is_none() {
+                continue;
+            }
+            items.push(TaskItem {
+                id: items.len() + 1,
+                title: title_of(trimmed),
+                state: TaskState::Todo,
+            });
+        }
+        if items.is_empty() {
+            items.push(TaskItem {
+                id: 1,
+                title: "Do what the phase doc asks".to_string(),
+                state: TaskState::Todo,
+            });
+        }
+        TaskList { items }
+    }
+
+    /// One line for each task: `[ ] 1. Name`.
+    pub fn render(&self) -> String {
+        self.items
+            .iter()
+            .map(|t| format!("{} {}. {}\n", t.state.marker(), t.id, t.title))
+            .collect()
+    }
+
+    /// The list as it stands, for the driver after the step.
+    pub fn items(&self) -> &[TaskItem] {
+        &self.items
+    }
+
+    /// Apply a checked update. An unknown id refuses the whole call and
+    /// leaves the list as it was; the error names the valid ids.
+    fn apply(&mut self, tasks: &[TaskUpdate], add: &[String]) -> Result<(), String> {
+        let mut staged = self.items.clone();
+        for u in tasks {
+            let Some(item) = staged.iter_mut().find(|t| t.id == u.id) else {
+                return Err(format!(
+                    "unknown task id {}: the list has ids 1 to {}",
+                    u.id,
+                    self.items.len()
+                ));
+            };
+            item.state = u.state;
+        }
+        for title in add {
+            staged.push(TaskItem {
+                id: staged.len() + 1,
+                title: title_text(title)?,
+                state: TaskState::Todo,
+            });
+        }
+        self.items = staged;
+        Ok(())
+    }
+}
+
+/// One entry of `update_tasks`'s `tasks` argument.
+#[derive(Debug, Clone, PartialEq)]
+struct TaskUpdate {
+    id: usize,
+    state: TaskState,
+}
+
+/// The description and the schema of `update_tasks`.
+pub fn update_tasks_schema() -> (&'static str, Value) {
+    (
+        "Show or change your task list. Without arguments it only shows the \
+         list. It never removes a task or changes a title; a call that is \
+         wrong anywhere changes nothing.",
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "description": "The tasks whose state changes.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["id", "state"],
+                        "properties": {
+                            "id": {
+                                "type": "integer",
+                                "description": "The task's number in the list."
+                            },
+                            "state": {
+                                "type": "string",
+                                "enum": ["todo", "in_progress", "done"]
+                            }
+                        }
+                    }
+                },
+                "add": {
+                    "type": "array",
+                    "description": "New tasks at the end of the list.",
+                    "items": { "type": "string" }
+                }
+            }
+        }),
+    )
+}
+
+/// The answer to one `update_tasks` call: the list as it stands after it, or
+/// `Error: …` with why the call was refused, the list as it was. The keys
+/// `tasks` and `add` are both optional; a call with neither only shows the
+/// list.
+pub fn update_tasks(list: &mut TaskList, args: &Value) -> String {
+    match apply_update(list, args) {
+        Ok(()) => list.render(),
+        Err(e) => format!("Error: {e}"),
+    }
+}
+
+fn apply_update(list: &mut TaskList, args: &Value) -> Result<(), String> {
+    let Some(map) = args.as_object() else {
+        return Err("the arguments must be an object with `tasks` and `add`".to_string());
+    };
+    for key in map.keys() {
+        if key != "tasks" && key != "add" {
+            return Err(format!(
+                "unknown key `{key}`: the keys are `tasks` and `add`"
+            ));
+        }
+    }
+    let tasks = match map.get("tasks") {
+        None => Vec::new(),
+        Some(Value::Array(entries)) => {
+            let mut updates = Vec::new();
+            for entry in entries {
+                updates.push(one_update(entry)?);
+            }
+            updates
+        }
+        Some(_) => {
+            return Err("`tasks` must be an array of {\"id\": …, \"state\": …}".to_string());
+        }
+    };
+    let add = match map.get("add") {
+        None => Vec::new(),
+        Some(Value::Array(titles)) => {
+            let mut out = Vec::new();
+            for title in titles {
+                let Some(title) = title.as_str() else {
+                    return Err("each task to `add` is a title string".to_string());
+                };
+                out.push(title.to_string());
+            }
+            out
+        }
+        Some(_) => return Err("`add` must be an array of title strings".to_string()),
+    };
+    list.apply(&tasks, &add)
+}
+
+fn one_update(entry: &Value) -> Result<TaskUpdate, String> {
+    let Some(map) = entry.as_object() else {
+        return Err("each entry of `tasks` is an object with `id` and `state`".to_string());
+    };
+    for key in map.keys() {
+        if key != "id" && key != "state" {
+            return Err(format!(
+                "unknown key `{key}` in a `tasks` entry: the keys are `id` and `state`"
+            ));
+        }
+    }
+    let Some(id) = map.get("id").and_then(Value::as_u64) else {
+        return Err("a `tasks` entry needs an integer `id`".to_string());
+    };
+    let state = map
+        .get("state")
+        .and_then(Value::as_str)
+        .and_then(TaskState::of_word);
+    let Some(state) = state else {
+        return Err(format!(
+            "unknown state in the entry for id {id}: the states are {STATES}"
+        ));
+    };
+    Ok(TaskUpdate {
+        id: id as usize,
+        state,
+    })
+}
+
+/// The step's tools over a step's host tools: `update_tasks` is answered from
+/// its own list, every other call goes to the inner tools unchanged. The list
+/// can be read out after the step.
+pub struct WithTasks<'a> {
+    list: std::sync::Mutex<TaskList>,
+    inner: &'a dyn RoleTools,
+}
+
+impl<'a> WithTasks<'a> {
+    /// The list comes from the phase doc the brief carries.
+    pub fn new(list: TaskList, inner: &'a dyn RoleTools) -> Self {
+        WithTasks {
+            list: std::sync::Mutex::new(list),
+            inner,
+        }
+    }
+
+    /// The list as the step left it.
+    pub fn list(&self) -> std::sync::MutexGuard<'_, TaskList> {
+        self.list.lock().unwrap_or_log()
+    }
+}
+
+#[async_trait::async_trait]
+impl RoleTools for WithTasks<'_> {
+    async fn run(&self, call: &PendingCall) -> String {
+        if call.wire_name() == "update_tasks" {
+            let arguments = match &call.kind {
+                CallKind::Mcp { arguments, .. } => arguments.clone(),
+                _ => Value::Null,
+            };
+            let mut list = self.list.lock().unwrap_or_log();
+            return update_tasks(&mut list, &arguments);
+        }
+        self.inner.run(call).await
+    }
+}
+
+/// `line` starts with a number, a dot and a space.
+fn numbered(line: &str) -> Option<()> {
+    let digits: usize = line.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    line[digits..].strip_prefix(". ")?;
+    Some(())
+}
+
+/// The bold text at the start of a task line, else the line's text: without
+/// a `—` tail.
+fn title_of(line: &str) -> String {
+    let digits: usize = line.chars().take_while(|c| c.is_ascii_digit()).count();
+    let rest = &line[digits + 2..];
+    let title = match rest.strip_prefix("**").and_then(|t| t.find("**")) {
+        Some(end) => &rest[2..2 + end],
+        None => rest,
+    };
+    let title = title.split(" — ").next().unwrap_or(title);
+    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return "Do what the phase doc asks".to_string();
+    }
+    trimmed.chars().take(TITLE_CAP).collect()
+}
+
+/// A title as the list keeps it: control characters out, at most 120
+/// characters, and not empty.
+fn title_text(title: &str) -> Result<String, String> {
+    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return Err("a task to add needs a non-empty title".to_string());
+    }
+    Ok(trimmed.chars().take(TITLE_CAP).collect())
+}

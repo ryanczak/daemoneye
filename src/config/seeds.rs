@@ -116,6 +116,7 @@ impl Config {
         seed_agent("reviewer", AGENT_REVIEWER)?;
         seed_agent("factory-architect", AGENT_FACTORY_ARCHITECT)?;
         seed_agent("factory-reviewer", AGENT_FACTORY_REVIEWER)?;
+        seed_agent("factory-executor", AGENT_FACTORY_EXECUTOR)?;
 
         Ok(())
     }
@@ -385,6 +386,8 @@ const AGENT_FACTORY_ARCHITECT: &str =
     include_str!("../../assets/agents/factory-architect/config.toml");
 const AGENT_FACTORY_REVIEWER: &str =
     include_str!("../../assets/agents/factory-reviewer/config.toml");
+const AGENT_FACTORY_EXECUTOR: &str =
+    include_str!("../../assets/agents/factory-executor/config.toml");
 
 #[cfg(test)]
 mod tests {
@@ -433,9 +436,9 @@ mod tests {
         );
     }
 
-    /// `ensure_dirs` seeds exactly the four example agents, `architect`,
-    /// `reviewer`, `factory-architect` and `factory-reviewer`, each of which
-    /// parses as an agent config.
+    /// `ensure_dirs` seeds exactly the five example agents, `architect`,
+    /// `reviewer`, `factory-architect`, `factory-reviewer` and
+    /// `factory-executor`, each of which parses as an agent config.
     #[test]
     fn ensure_dirs_seeds_the_agents() {
         let (guard, dir) = crate::test_home();
@@ -452,6 +455,7 @@ mod tests {
             [
                 "architect",
                 "factory-architect",
+                "factory-executor",
                 "factory-reviewer",
                 "reviewer"
             ],

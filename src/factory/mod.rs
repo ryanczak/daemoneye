@@ -27,6 +27,7 @@ pub mod state;
 pub mod step_dir;
 pub mod step_git;
 pub mod step_outcome;
+pub mod tasks;
 pub mod view;
 pub mod workspace;
 

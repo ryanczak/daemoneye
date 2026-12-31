@@ -1,7 +1,7 @@
 # Phase 02: The role
 
 **Milestone:** M55 Native executor
-**Status:** todo
+**Status:** in-progress
 **Depends on:** 01
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -87,3 +87,38 @@ Each has to fail without the code it is about. At least:
 - [ ] The Update Log has, for `a_bad_update_changes_nothing` and `a_brief_after_a_bounce`, the failure with the code they guard taken out, copied from the run. It names no test that is not in the tree.
 
 ## Update Log
+
+### Update — 2026-12-30 22:36 (progress)
+
+Work has begun: the phase's status is `in-progress`. Starting with `tasks.rs` (behaviour 1),
+then `update_tasks` and `WithTasks`, the executor's brief, and the `roles.executor` key.
+
+### Update — 2026-12-31 06:31 (progress)
+
+All four behaviours are in. The gates were run, and the two guarded tests were
+re-run with the code they guard taken out, as the Definition of Done asks. Both
+falsified; their failures, copied from the run:
+
+`a_bad_update_changes_nothing`, with the refusal in `update_tasks` replaced by
+`let _ = apply_update(list, args); list.render()`:
+
+```
+thread 'factory::tasks::tests::a_bad_update_changes_nothing' (1202679) panicked at src/factory/tasks_tests.rs:123:32:
+an unknown id: the answer refuses: [ ] 1. One
+[ ] 2. Two
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+```
+
+`a_brief_after_a_bounce`, with the earlier-attempt paragraph of
+`execute_brief` taken out:
+
+```
+thread 'factory::execute::tests::a_brief_after_a_bounce' (1203374) panicked at src/factory/execute_tests.rs:131:10:
+the earlier attempt
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+```
+
+Both tests pass again with their code back in place. `cargo fmt --all`,
+`cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and
+`cargo test` all pass.

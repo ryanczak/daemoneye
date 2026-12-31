@@ -4,9 +4,79 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::factory::escalation::{PhaseInHand, gate_lines};
+use crate::factory::roles::quote_block;
+
 #[cfg(test)]
 #[path = "execute_tests.rs"]
 mod tests;
+
+/// What the executor is told of the repository's standards doc: its path and
+/// its text, when the checkout has one.
+pub struct Standards {
+    pub path: String,
+    pub text: String,
+}
+
+/// The brief the executor's step starts from. Everything is given; the
+/// function reads no file.
+pub fn execute_brief(
+    phase: &PhaseInHand,
+    tasks: &crate::factory::tasks::TaskList,
+    gates: &[(&str, &str)],
+    protected: &[String],
+    manifests: &[String],
+    standards: Option<&Standards>,
+) -> String {
+    let mut out = String::new();
+    if let Some(standards) = standards {
+        out.push_str("## The repository's standards\n\n");
+        out.push_str(&format!("At `{}`:\n\n", standards.path));
+        out.push_str(&quote_block(&standards.text));
+        out.push('\n');
+    }
+    out.push_str(&phase.sections());
+    out.push_str("## Your task\n\n");
+    let tried = !phase.changed.is_empty() || phase.gates.is_some();
+    if tried {
+        out.push_str(
+            "An earlier attempt at this phase came back. Its commits are on the branch. The \
+             newest entry of the phase doc's Update Log says what is left to do; it comes \
+             first.\n\n",
+        );
+    }
+    out.push_str("Do what the phase doc's `## Spec` asks, and nothing else.\n\n");
+    out.push_str("Your task list, as it stands now:\n\n");
+    out.push_str(&quote_block(&tasks.render()));
+    out.push_str(
+        "\n`update_tasks` keeps it: mark a task `in_progress` when you begin it and `done` \
+         when it is done.\n\n",
+    );
+    out.push_str("When the step ends, the driver runs these gates in a fresh checkout:\n\n");
+    out.push_str(&gate_lines(gates));
+    out.push('\n');
+    if !protected.is_empty() {
+        out.push_str("A change to a protected path stops the run for a person to look at it:\n\n");
+        for p in protected {
+            out.push_str(&format!("- `{p}`\n"));
+        }
+        out.push('\n');
+    }
+    if !manifests.is_empty() {
+        out.push_str(
+            "A change to a dependency manifest stops the run for a person to look at it:\n\n",
+        );
+        for m in manifests {
+            out.push_str(&format!("- `{m}`\n"));
+        }
+        out.push('\n');
+    }
+    out.push_str(
+        "The driver writes the phase doc's Update Log and makes the commit: you do neither. \
+         End the step with `submit_work`.\n",
+    );
+    out
+}
 
 /// How an executor's step ended, in its own words.
 #[derive(Debug, Clone, PartialEq)]

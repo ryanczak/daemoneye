@@ -106,6 +106,10 @@ pub struct FactoryRoles {
     /// `"factory-reviewer"`.
     #[serde(default = "default_reviewer")]
     pub reviewer: String,
+    /// The agent name the executor role runs as. Default:
+    /// `"factory-executor"`. No run uses it yet.
+    #[serde(default = "default_executor")]
+    pub executor: String,
     /// The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the
     /// repository's own `rexymcp.toml` names the model. Must name an OpenAI-compatible
     /// provider (`openai`, `ollama` or `lmstudio`).
@@ -121,11 +125,16 @@ fn default_reviewer() -> String {
     "factory-reviewer".to_string()
 }
 
+fn default_executor() -> String {
+    "factory-executor".to_string()
+}
+
 impl Default for FactoryRoles {
     fn default() -> Self {
         Self {
             architect: default_architect(),
             reviewer: default_reviewer(),
+            executor: default_executor(),
             executor_model: None,
         }
     }

@@ -9,6 +9,7 @@ use crate::factory::escalation;
 use crate::factory::execute;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
 use crate::factory::scope;
+use crate::factory::tasks;
 
 #[cfg(test)]
 #[path = "roles_tests.rs"]
@@ -150,6 +151,17 @@ impl std::fmt::Display for Severity {
 
 /// The tools one task renders.
 pub fn result_tools(task: Task) -> Vec<DynamicTool> {
+    let mut tools = Vec::new();
+    if task == Task::Execute {
+        let (description, schema) = tasks::update_tasks_schema();
+        tools.push(DynamicTool {
+            name: "update_tasks".to_string(),
+            description: description.to_string(),
+            input_schema: schema,
+            group: "factory".to_string(),
+            always: true,
+        });
+    }
     let (description, schema) = match task {
         Task::Scope => scope::milestone_schema(),
         Task::Escalate => escalation::escalation_schema(),
@@ -234,13 +246,14 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
             }),
         ),
     };
-    vec![DynamicTool {
+    tools.push(DynamicTool {
         name: task.result_tool().to_string(),
         description: description.to_string(),
         input_schema: schema,
         group: "factory".to_string(),
         always: true,
-    }]
+    });
+    tools
 }
 
 #[derive(Deserialize)]
