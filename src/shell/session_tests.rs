@@ -1872,6 +1872,42 @@ async fn a_shell_that_frees_up_is_reused() {
     assert!(asked.elapsed() < Duration::from_secs(3));
 }
 
+/// A remote shell's prompt draws a moment after its command ended. Until then
+/// nothing tells it from a program that holds the terminal, and a new shell
+/// would lose the directory and the variables.
+#[tokio::test]
+async fn a_remote_shell_whose_prompt_is_on_its_way_is_reused() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("on-its-way".into());
+    let host = crate::host::HostId::Named("pinky".into());
+    let limit = Duration::from_secs(15);
+    let (id, socket) = shell_for_owner(
+        &reg,
+        owner.clone(),
+        host.clone(),
+        5,
+        limit,
+        spawn_in_process_host,
+    )
+    .await
+    .expect("the shell spawns");
+    for (typed, picked) in [("sleep 0.5\r", Some(id.as_str())), ("sleep 8\r", None)] {
+        crate::shell::send_input(&socket, typed.as_bytes(), Duration::from_secs(2))
+            .await
+            .expect("it is typed in");
+        let give_up = std::time::Instant::now() + Duration::from_secs(5);
+        while probe_foreground(&reg, &id, PROBE_TIMEOUT).await == Foreground::Prompt {
+            assert!(std::time::Instant::now() < give_up, "it never ran");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let asked = std::time::Instant::now();
+        let got = reusable_shell_for_owner(&reg, owner.clone(), host.clone()).await;
+        assert_eq!(got.as_ref().map(ShellId::as_str), picked, "{typed:?}");
+        assert!(asked.elapsed() < Duration::from_secs(4), "{typed:?}");
+    }
+}
+
 /// `localhost` is a spelling of the implicit daemon host (M52 11d): the
 /// strict lookup refuses it with the same implicit-host sentence `local`
 /// gets — the model is pointed at the local path that already exists, never

@@ -102,19 +102,34 @@ pub async fn reusable_shell_for_owner(
     owner: Owner,
     host: crate::host::HostId,
 ) -> Option<ShellId> {
-    // The first candidate whose live foreground is a prompt — a busy
-    // shell is skipped, never removed, so the program holding it is
-    // untouched. D4: the decision probes live, never the cached
-    // `last_foreground`. A shell whose program is about to end is worth a
-    // short wait: a new one has no directory, variables or sudo authorization.
-    // A TUI or a paused job will not end by itself.
+    let remote = matches!(host, crate::host::HostId::Named(_));
+    let candidates = || reuse_candidates(reg, owner.clone(), host.clone());
+    first_free(reg, candidates, remote).await
+}
+
+/// The first of `candidates` whose live foreground is a prompt. A busy shell is
+/// skipped, never removed, so the program holding it is untouched. D4: the
+/// decision probes live, never the cached `last_foreground`.
+///
+/// A shell whose program is about to end is worth a short wait: a new one has
+/// no directory, variables or sudo authorization. A TUI or a paused job will
+/// not end by itself. A shell that is `remote` (another host's, or a
+/// sandbox's) reads as one for as long as its prompt is on the way after a
+/// command, so it is waited for all the same.
+async fn first_free(
+    reg: &ShellRegistry,
+    candidates: impl Fn() -> Vec<ShellId>,
+    remote: bool,
+) -> Option<ShellId> {
     let give_up = tokio::time::Instant::now() + BUSY_SHELL_WAIT;
     loop {
         let mut may_free_up = false;
-        for id in reuse_candidates(reg, owner.clone(), host.clone()) {
+        for id in candidates() {
             match probe_foreground(reg, &id, PROBE_TIMEOUT).await {
                 crate::shell::Foreground::Prompt => return Some(id),
-                crate::shell::Foreground::Program { tui: false, .. } => may_free_up = true,
+                crate::shell::Foreground::Program { tui, .. } if remote || !tui => {
+                    may_free_up = true
+                }
                 _ => {}
             }
         }
@@ -233,38 +248,31 @@ where
     // `shell_for_owner` excludes them, and a match whose host is dead
     // is removed so it is not handed to the next caller as a live shell.
     let owner_key = owner.key();
-    let candidates: Vec<ShellId> = with_shells(reg, |store| {
-        let mut matches: Vec<ShellId> = store
-            .values()
-            .filter(|record| {
-                !record.dedicated
-                    && record.owner.key() == owner_key
-                    && record.sandbox.as_deref() == Some(sandbox)
-            })
-            .map(|record| record.id.clone())
-            .collect();
-        matches.sort_by_key(|id| id.index());
-        matches.retain(|id| {
-            if host_is_alive(&launch::lock_path(id.as_str())) {
-                true
-            } else {
-                store.remove(id.as_str());
-                false
-            }
-        });
-        matches
-    });
+    let candidates = || {
+        with_shells(reg, |store| {
+            let mut matches: Vec<ShellId> = store
+                .values()
+                .filter(|record| {
+                    !record.dedicated
+                        && record.owner.key() == owner_key
+                        && record.sandbox.as_deref() == Some(sandbox)
+                })
+                .map(|record| record.id.clone())
+                .collect();
+            matches.sort_by_key(|id| id.index());
+            matches.retain(|id| {
+                if host_is_alive(&launch::lock_path(id.as_str())) {
+                    true
+                } else {
+                    store.remove(id.as_str());
+                    false
+                }
+            });
+            matches
+        })
+    };
 
-    // The same probe rule: the first candidate at a prompt is reused, a busy
-    // one is skipped and never removed.
-    let mut idle: Option<ShellId> = None;
-    for id in &candidates {
-        if probe_foreground(reg, id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
-            idle = Some(id.clone());
-            break;
-        }
-    }
-    if let Some(id) = idle {
+    if let Some(id) = first_free(reg, candidates, true).await {
         let socket = launch::socket_path(id.as_str());
         return Ok((id, socket));
     }

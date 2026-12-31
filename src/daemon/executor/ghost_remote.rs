@@ -349,17 +349,6 @@ mod tests {
         .await;
         let (first, first_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(first_exit, 0, "the export ran cleanly: {first:?}");
-        // On a slow machine the shell can look busy for longer than the reuse
-        // rule waits, and the next command rightly gets a new one.
-        let host = HostId::Named("e2e-host".into());
-        let give_up = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-        while crate::shell::reusable_shell_for_owner(&reg, owner.clone(), host.clone())
-            .await
-            .is_none()
-        {
-            assert!(tokio::time::Instant::now() < give_up, "it is never free");
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
         let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
