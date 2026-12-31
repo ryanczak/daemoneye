@@ -182,11 +182,14 @@ runs across all configured repos.
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
 | `factory.cost_cap_usd` | number | `5.0` | reload | The spend cap per run, in USD: a run that reaches it parks for a person. 0 means no cap. Default: 5. |
+| `factory.executor.allow_host` | boolean | `false` | reload | Whether the executor, and an architect who takes a phase over, may work without a sandbox: on the daemon's host, as its user, with nobody asked before a command. Only read while `[sandbox] enabled` is off, when no run starts without it. Default: false. |
+| `factory.executor.max_turns` | integer ≥ 0 | `1200` | reload | Model turns DaemonEye's executor may take for a phase before the architect looks at it. Default: 1200. |
+| `factory.executor.native` | boolean | `false` | reload | Whether DaemonEye itself is the executor, as the agent that `factory.roles.executor` names. Off, rexyMCP is. Not finished yet, so leave it off. Default: false. |
 | `factory.max_assists` | integer ≥ 0 | `3` | reload | Escalation round trips a phase may take before the run parks. Default: 3. |
 | `factory.max_concurrent_runs` | integer ≥ 0 | `1` | reload | How many factory runs may execute at once; further starts wait. Default: 1. |
-| `factory.max_step_turns` | integer ≥ 0 | `200` | reload | Model turns one role step may take before the run parks. Default: 200. |
+| `factory.max_step_turns` | integer ≥ 0 | `200` | reload | Model turns one step of the architect or the reviewer may take before the run parks. Default: 200. |
 | `factory.roles.architect` | string | `factory-architect` | reload | The agent name the architect role runs as. Default: `"factory-architect"`. |
-| `factory.roles.executor` | string | `factory-executor` | reload | The agent name the executor role runs as. Default: `"factory-executor"`. No run uses it yet. |
+| `factory.roles.executor` | string | `factory-executor` | reload | The agent name the executor role runs as. Default: `"factory-executor"`. Used while `factory.executor.native` is on. |
 | `factory.roles.executor_model` | string | none | reload | The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the repository's own `rexymcp.toml` names the model. Must name an OpenAI-compatible provider (`openai`, `ollama` or `lmstudio`). |
 | `factory.roles.reviewer` | string | `factory-reviewer` | reload | The agent name the reviewer role runs as. Default: `"factory-reviewer"`. |
 | `factory.sandboxes.cache_max` | `ByteSize` | `40GiB` | reload | The most disk space of each of a repository's three build caches, such as `"40GiB"`. A local sandbox of a factory run has its cache at `/cache`, so that a build is not from the beginning each time. It is `.cache/<repository>-<hash>/checks` or `…/executor` or `…/architect` under `workspace_root`, and is emptied before a sandbox opens when it holds more. `"0B"` means no cache. Default: `"40GiB"`. |

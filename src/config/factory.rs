@@ -28,13 +28,16 @@ pub struct FactoryConfig {
     /// Default: 3.
     #[serde(default = "default_max_assists")]
     pub max_assists: usize,
-    /// Model turns one role step may take before the run parks.
-    /// Default: 200.
+    /// Model turns one step of the architect or the reviewer may take before
+    /// the run parks. Default: 200.
     #[serde(default = "default_max_step_turns")]
     pub max_step_turns: usize,
     /// The role agents (`[factory.roles]`).
     #[serde(default)]
     pub roles: FactoryRoles,
+    /// The executor's step (`[factory.executor]`).
+    #[serde(default)]
+    pub executor: FactoryExecutor,
     /// The sandbox placement (`[factory.sandboxes]`).
     #[serde(default)]
     pub sandboxes: FactorySandboxes,
@@ -70,6 +73,7 @@ impl Default for FactoryConfig {
             max_assists: default_max_assists(),
             max_step_turns: default_max_step_turns(),
             roles: FactoryRoles::default(),
+            executor: FactoryExecutor::default(),
             sandboxes: FactorySandboxes::default(),
         }
     }
@@ -93,7 +97,63 @@ impl FactoryConfig {
     }
 }
 
-/// The factory's role agents (`[factory.roles]`). The two default agents are
+/// The executor's step (`[factory.executor]`).
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FactoryExecutor {
+    /// Whether DaemonEye itself is the executor, as the agent that
+    /// `factory.roles.executor` names. Off, rexyMCP is. Not finished yet, so
+    /// leave it off. Default: false.
+    #[serde(default)]
+    pub native: bool,
+    /// Model turns DaemonEye's executor may take for a phase before the
+    /// architect looks at it. Default: 1200.
+    #[serde(default = "default_executor_turns")]
+    pub max_turns: usize,
+    /// Whether the executor, and an architect who takes a phase over, may work
+    /// without a sandbox: on the daemon's host, as its user, with nobody asked
+    /// before a command. Only read while `[sandbox] enabled` is off, when no
+    /// run starts without it. Default: false.
+    #[serde(default)]
+    pub allow_host: bool,
+}
+
+fn default_executor_turns() -> usize {
+    1200
+}
+
+impl Default for FactoryExecutor {
+    fn default() -> Self {
+        Self {
+            native: false,
+            max_turns: default_executor_turns(),
+            allow_host: false,
+        }
+    }
+}
+
+/// What a person is told when the code is written without a sandbox.
+pub const WORKS_ON_HOST: &str = "the executor's commands run on this host as you, with no sandbox \
+     ([factory.executor] allow_host)";
+
+/// Whether the commands of those who write code run on this host. An error
+/// says that they may not, and what a person can do.
+pub fn code_is_written_on_host(cfg: &Config) -> Result<bool, String> {
+    if cfg.sandbox.enabled {
+        return Ok(false);
+    }
+    if cfg.factory.executor.allow_host {
+        return Ok(true);
+    }
+    Err(
+        "[sandbox] is off, and the executor's commands need one: turn it on with [sandbox] \
+         enabled = true, or let them run on this host as you with [factory.executor] \
+         allow_host = true"
+            .to_string(),
+    )
+}
+
+/// The factory's role agents (`[factory.roles]`). The default agents are
 /// seeded; a start refuses a name that has none.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -107,7 +167,7 @@ pub struct FactoryRoles {
     #[serde(default = "default_reviewer")]
     pub reviewer: String,
     /// The agent name the executor role runs as. Default:
-    /// `"factory-executor"`. No run uses it yet.
+    /// `"factory-executor"`. Used while `factory.executor.native` is on.
     #[serde(default = "default_executor")]
     pub executor: String,
     /// The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the
@@ -235,6 +295,18 @@ pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnost
             file,
             text,
             "max_step_turns = 0 — a role step needs at least one model turn".to_string(),
+        ));
+    }
+    if factory.executor.max_turns == 0 {
+        out.push(pathed(
+            Severity::Error,
+            KeyPath::new()
+                .key("factory")
+                .key("executor")
+                .key("max_turns"),
+            file,
+            text,
+            "max_turns = 0 — the executor needs at least one model turn".to_string(),
         ));
     }
     out.extend(executor_model_diagnostics(cfg, file, text));
@@ -424,6 +496,8 @@ mod tests {
         assert_eq!(factory.roles.reviewer, "factory-reviewer");
         assert_eq!(factory.roles.executor, "factory-executor");
         assert_eq!(factory.roles.executor_model, None);
+        assert_eq!(factory.executor.max_turns, 1200);
+        assert!(!factory.executor.native && !factory.executor.allow_host);
         assert_eq!(factory.sandboxes.local_profile, "factory");
         assert_eq!(factory.sandboxes.local, 2);
         assert_eq!(factory.sandboxes.cloud_profile, None);
@@ -444,6 +518,10 @@ mod tests {
                reviewer = \"r1\"\n\
                executor = \"e1\"\n\
                executor_model = \"m1\"\n\
+               [factory.executor]\n\
+               native = true\n\
+               max_turns = 7\n\
+               allow_host = true\n\
                [factory.sandboxes]\n\
                local_profile = \"ci\"\n\
                local = 7\n\
@@ -462,6 +540,8 @@ mod tests {
         assert_eq!(factory.roles.architect, "a1");
         assert_eq!(factory.roles.reviewer, "r1");
         assert_eq!(factory.roles.executor, "e1");
+        let executor = &factory.executor;
+        assert!(executor.native && executor.allow_host && executor.max_turns == 7);
         assert_eq!(factory.roles.executor_model.as_deref(), Some("m1"));
         assert_eq!(factory.sandboxes.local_profile, "ci");
         assert_eq!(factory.sandboxes.local, 7);
@@ -520,6 +600,10 @@ mod tests {
             ),
             ("factory.max_step_turns", "[factory]\nmax_step_turns = 0\n"),
             ("factory.cost_cap_usd", "[factory]\ncost_cap_usd = -1.0\n"),
+            (
+                "factory.executor.max_turns",
+                "[factory.executor]\nmax_turns = 0\n",
+            ),
         ] {
             let text = format!("{BASE}{table}");
             let found = errors(&text);
@@ -644,6 +728,26 @@ mod tests {
             configured.is_empty(),
             "a configured profile is fine: {configured:?}"
         );
+    }
+
+    #[test]
+    fn code_is_written_in_a_sandbox_or_where_a_person_said() {
+        let mut cfg = Config::default();
+        for (sandbox, allowed, expected) in [
+            (true, false, Some(false)),
+            (true, true, Some(false)),
+            (false, true, Some(true)),
+            (false, false, None),
+        ] {
+            cfg.sandbox.enabled = sandbox;
+            cfg.factory.executor.allow_host = allowed;
+            let found = code_is_written_on_host(&cfg);
+            assert_eq!(found.clone().ok(), expected, "{sandbox} {allowed}");
+            if let Err(e) = found {
+                assert!(e.contains("[sandbox] enabled = true"), "{e}");
+                assert!(e.contains("[factory.executor] allow_host = true"), "{e}");
+            }
+        }
     }
 
     #[test]

@@ -52,7 +52,10 @@ pub use approvals::*;
 pub use chat::*;
 pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
 pub use edit::masked_text;
-pub use factory::{FactoryConfig, FactoryRoles, FactorySandboxes, factory_diagnostics};
+pub use factory::{
+    FactoryConfig, FactoryExecutor, FactoryRoles, FactorySandboxes, WORKS_ON_HOST,
+    code_is_written_on_host, factory_diagnostics,
+};
 pub use factory_repo::{
     RepoConfig, RepoPreset, detect_preset, load_factory_repo, resolve_factory_repo,
 };

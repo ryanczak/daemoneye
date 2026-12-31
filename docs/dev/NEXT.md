@@ -37,7 +37,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none.
+**Active phase:** M55 phase 03 the step
+([`phase-03-step.md`](milestones/M55-native-executor/phase-03-step.md)),
+in review (written by the architect, no dispatch).
 M54 phase 12 the live close
 ([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md))
 done 2026-12-30, escalated (done by the architect, no dispatch).

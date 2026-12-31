@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tokio::io::AsyncBufReadExt;
 
 use crate::ai::mask_sensitive;
+use crate::config::{WORKS_ON_HOST, code_is_written_on_host};
 use crate::daemon::factory::control;
 use crate::daemon::factory::{Aim, StartOutcome};
 use crate::daemon::state::DaemonState;
@@ -126,16 +127,16 @@ async fn start_response(state: &Arc<DaemonState>, repo: &str, aim: Aim<'_>) -> R
         Ok(path) => path,
         Err(e) => return Response::Error(e),
     };
-    match crate::daemon::factory::start_proven(state, &path, aim).await {
-        Ok(StartOutcome::Running(run)) => Response::FactoryStarted {
-            run: run.as_str().to_string(),
-            queued: false,
-        },
-        Ok(StartOutcome::Queued(run)) => Response::FactoryStarted {
-            run: run.as_str().to_string(),
-            queued: true,
-        },
-        Err(e) => Response::Error(e),
+    let (run, queued) = match crate::daemon::factory::start_proven(state, &path, aim).await {
+        Ok(StartOutcome::Running(run)) => (run, false),
+        Ok(StartOutcome::Queued(run)) => (run, true),
+        Err(e) => return Response::Error(e),
+    };
+    let on_host = code_is_written_on_host(&state.config.current()) == Ok(true);
+    Response::FactoryStarted {
+        run: run.as_str().to_string(),
+        queued,
+        note: on_host.then(|| WORKS_ON_HOST.to_string()),
     }
 }
 

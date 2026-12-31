@@ -645,6 +645,25 @@ async fn the_real_rexymcp_runs_a_phase() {
     dispatches_twice(&mut real_executor_fixture().await).await;
 }
 
+/// `fx` with the sandbox on, over the `sbx` of this host, which gets the real
+/// `HOME`. Gives the `PATH` to put back afterwards.
+pub(super) fn over_real_sbx(fx: Fixture, real_home: &str, sbx: &str) -> (Fixture, String) {
+    let (mut fx, _fake) = super::gates::sandboxed(fx);
+    let mut config = (*fx.runner.config.current()).clone();
+    config.sandbox.profile.clear();
+    fx.runner.config = Arc::new(ConfigHandle::new(config));
+    let wrapper = format!("#!/bin/sh\nHOME='{real_home}' exec '{sbx}' \"$@\"\n");
+    let bin = fx.dir.path().join("sbx-bin");
+    put(&bin, "sbx", &wrapper);
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(bin.join("sbx"), mode).expect("chmod");
+    let path = std::env::var("PATH").expect("PATH");
+    unsafe { std::env::set_var("PATH", format!("{}:{path}", bin.display())) };
+    let state = Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default());
+    fx.runner.checks = Arc::new(RunSandboxes::new(state));
+    (fx, path)
+}
+
 /// The same in a real sandbox. It needs a running local sbx daemon, makes one
 /// sandbox and removes it. `sbx` gets the real `HOME`, where its login is.
 #[tokio::test(flavor = "multi_thread")]
@@ -659,20 +678,8 @@ async fn the_real_rexymcp_runs_a_phase_in_a_sandbox() {
     let (_guard, _home) = crate::test_home();
     let fx = real_executor_fixture().await;
     let connect = Arc::clone(&fx.runner.connect_executor);
-    let (mut fx, _fake) = super::gates::sandboxed(fx);
+    let (mut fx, path) = over_real_sbx(fx, &real_home, &sbx);
     fx.runner.connect_executor = connect;
-    let mut config = (*fx.runner.config.current()).clone();
-    config.sandbox.profile.clear();
-    fx.runner.config = Arc::new(ConfigHandle::new(config));
-    let wrapper = format!("#!/bin/sh\nHOME='{real_home}' exec '{sbx}' \"$@\"\n");
-    let bin = fx.dir.path().join("sbx-bin");
-    put(&bin, "sbx", &wrapper);
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(bin.join("sbx"), mode).expect("chmod");
-    let path = std::env::var("PATH").expect("PATH");
-    unsafe { std::env::set_var("PATH", format!("{}:{path}", bin.display())) };
-    let state = Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default());
-    fx.runner.checks = Arc::new(RunSandboxes::new(state));
 
     let start = std::time::Instant::now();
     let done = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(

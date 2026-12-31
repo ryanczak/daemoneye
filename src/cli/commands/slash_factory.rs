@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::cli::commands::factory_overview::render_overview;
-use crate::cli::commands::factory_run::{Front, answer_word, project_or_repo};
+use crate::cli::commands::factory_run::{Front, answer_word, project_or_repo, started_text};
 
 /// What a `/factory …` line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -174,13 +174,7 @@ fn request_for(action: FactoryAction) -> Result<Request, String> {
 /// started or happened, or the daemon's refusal in its own words.
 fn factory_reply_line(reply: Response) -> String {
     match reply {
-        Response::FactoryStarted { run, queued } => {
-            if queued {
-                format!("queued {run} (waits for a free slot)")
-            } else {
-                format!("started {run}")
-            }
-        }
+        Response::FactoryStarted { run, queued, note } => started_text(&run, queued, note),
         Response::FactoryDone { message } => message,
         Response::Error(message) => format!("✗ {message}"),
         other => format!("✗ unexpected reply from daemon ({})", other.kind()),

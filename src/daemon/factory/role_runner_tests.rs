@@ -20,6 +20,8 @@ const DOC: &str = "docs/dev/milestones/M1/phase-01.md";
 
 #[path = "role_runner/escalate_tests.rs"]
 mod escalation;
+#[path = "role_runner/execute_tests.rs"]
+mod executing;
 #[path = "role_runner/dispatch_tests.rs"]
 mod executor;
 #[path = "role_runner/gates_tests.rs"]
@@ -154,6 +156,7 @@ fn fixture_with(
     .expect("the config");
     config.factory.workspace_root = "~/runs".into();
     config.factory.cost_cap_usd = 0.0;
+    config.factory.executor.allow_host = true;
     let worktree = run_worktree_path(&home.join("runs"), &repo, RUN);
     create_run_worktree(&repo, &worktree, BRANCH, &base).expect("the worktree");
 
@@ -178,7 +181,7 @@ fn fixture_with(
             ("HOME".into(), home.to_string_lossy().into_owned()),
         ],
         load_agent: Arc::new(move |name| {
-            assert!(name == "factory-architect" || name == "factory-reviewer");
+            assert!(["architect", "reviewer", "executor"].contains(&&name["factory-".len()..]));
             agent.clone()
         }),
         make_client: Arc::new(move |entry| {
@@ -628,7 +631,7 @@ fn an_agent_can_only_lower_the_turns() {
             max_turns: own,
             ..an_agent()
         };
-        assert_eq!(max_turns(&config, &agent), turns, "{own:?}");
+        assert_eq!(max_turns(&config, Task::Draft, &agent), turns, "{own:?}");
     }
 }
 

@@ -1,21 +1,24 @@
 //! A phase that came back, in the architect's hands: the step that decides
 //! what to do with it, and the takeover. The driver writes what the architect
-//! says into the phase doc and commits it with the work.
+//! says into the phase doc and commits it with the work, and so it does with
+//! the executor's.
 
 use std::path::{Path, PathBuf};
 
+use super::execute::gates_of;
 use super::{About, Place, Ready, RoleRunner, earlier_session, fresh_home};
 use super::{not_put_back, open_dir, put_back, with_what_was_said};
 use crate::ai::filter::{mask_json_value, mask_sensitive};
-use crate::config::{Config, RepoConfig};
+use crate::config::{Config, ModelEntry, RepoConfig};
 use crate::factory::checkout_file::{append_checkout_file, check_plain_file, read_checkout_file};
 use crate::factory::diffcheck;
 use crate::factory::escalation::{
     EscalationResult, PhaseInHand, TakeoverResult, escalation_brief, escalation_log_entry,
-    takeover_brief, takeover_log_entry,
+    takeover_brief, takeover_log_entry, work_log_entry,
 };
+use crate::factory::execute::WorkResult;
 use crate::factory::gates::make_step_home;
-use crate::factory::ledger::{OutcomeResult, StepKind};
+use crate::factory::ledger::{DispatchStatus, OutcomeResult, StepKind};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::Task;
 use crate::factory::run_facts::{current_draft, last_gates, taken_over_since};
@@ -29,11 +32,11 @@ use super::review::phase_base;
 /// The most bytes of the executor's own words a brief carries.
 const EXECUTOR_CAP: usize = 20_000;
 
-/// The phase the architect has in hand.
+/// The phase that the architect or the executor has in hand.
 pub(super) struct PhaseWork {
     phase_id: String,
     doc: PathBuf,
-    /// The architect's model, for the entry in the phase doc.
+    /// The step's model, for the entry in the phase doc.
     model: String,
     kind: StepKind,
 }
@@ -81,12 +84,7 @@ impl RoleRunner {
             gates: last_gates(state),
             continues: !session.is_empty(),
         };
-        let gates = [
-            ("format", repo_config.format.as_str()),
-            ("build", &repo_config.build),
-            ("lint", &repo_config.lint),
-            ("test", &repo_config.test),
-        ];
+        let gates = gates_of(&repo_config);
         let brief = match task {
             Task::Takeover => takeover_brief(&phase, &gates),
             _ => {
@@ -103,12 +101,7 @@ impl RoleRunner {
             .map_err(|e| format!("cannot make the step's home {}: {e}", home.display()))?;
         Ok(Ready {
             root: place.worktree.clone(),
-            about: About::Phase(PhaseWork {
-                phase_id,
-                doc: doc_path,
-                model: model.model.clone(),
-                kind: step.kind,
-            }),
+            about: About::Phase(PhaseWork::new(phase_id, doc_path, &model, step.kind)),
             place,
             repo_config,
             agent,
@@ -117,6 +110,7 @@ impl RoleRunner {
             session,
             brief,
             home,
+            tasks: None,
         })
     }
 }
@@ -154,7 +148,36 @@ pub(in crate::daemon::factory) fn executor_words(
     Some(text)
 }
 
+/// How a step of the executor counts, and what the architect is told of one
+/// that failed. `None` for an end that says nothing of the work: the step is
+/// done again.
+fn dispatch_end(end: &StepEnd) -> Option<(DispatchStatus, String)> {
+    let failed = |why: &str| Some((DispatchStatus::HardFail, why.to_string()));
+    match end {
+        StepEnd::Work(WorkResult::Done { .. }) => Some((DispatchStatus::Complete, String::new())),
+        StepEnd::Work(WorkResult::Blocked { blocker }) => failed(blocker),
+        StepEnd::InvalidResult(e) => {
+            failed(&format!("it submitted an invalid result two times: {e}"))
+        }
+        StepEnd::NoResult => failed("it made two replies in a row with no tool call"),
+        StepEnd::TurnBudget => Some((
+            DispatchStatus::BudgetExceeded,
+            "it used all its turns ([factory.executor] max_turns) without a result".to_string(),
+        )),
+        _ => None,
+    }
+}
+
 impl PhaseWork {
+    pub(super) fn new(phase_id: String, doc: PathBuf, model: &ModelEntry, kind: StepKind) -> Self {
+        PhaseWork {
+            phase_id,
+            doc,
+            model: model.model.clone(),
+            kind,
+        }
+    }
+
     /// The outcome of a step that ended as `end`. What stays of its work is on
     /// the branch afterwards, and the rest is in a patch.
     pub(super) fn end(
@@ -168,7 +191,17 @@ impl PhaseWork {
             Ok(dir) => dir,
             Err(e) => return not_put_back(place, start, &e),
         };
-        let dropped = match self.leaves(end) {
+        let mut outcome = step_outcome(end, None);
+        if self.kind == StepKind::Dispatch
+            && let Some((status, why)) = dispatch_end(end)
+        {
+            outcome = OutcomeResult::Dispatched { status };
+            let said = serde_json::json!({ "status": status, "briefing": why });
+            if let Err(e) = dir.write_executor(&said) {
+                log::warn!("the executor's result is not kept: {e}");
+            }
+        }
+        let dropped = match self.leaves(end, outcome) {
             None => step_outcome(end, None),
             Some(leaves) => match self.commit(place, &dir, start, leaves, repo_config) {
                 Ok(outcome) => return outcome,
@@ -178,11 +211,12 @@ impl PhaseWork {
         put_back(place, &dir, start, dropped)
     }
 
-    /// `None` for an escalation without a decision, of which nothing stays. A
-    /// takeover's work stays however it ended: the next try goes on from it.
-    fn leaves(&self, end: &StepEnd) -> Option<Leaves> {
+    /// `None` for an escalation without a decision, of which nothing stays. The
+    /// work of the executor and of a takeover stays however the step ended: the
+    /// next try goes on from it.
+    fn leaves(&self, end: &StepEnd, outcome: OutcomeResult) -> Option<Leaves> {
         let today = chrono::Local::now().date_naive();
-        let (id, outcome) = (&self.phase_id, step_outcome(end, None));
+        let id = &self.phase_id;
         let (entry, message) = match end {
             StepEnd::Escalation(decision) => {
                 let word = match decision {
@@ -196,7 +230,13 @@ impl PhaseWork {
                 Some(takeover_log_entry(summary, today, &self.model)),
                 format!("feat: phase {id}"),
             ),
-            _ if self.kind == StepKind::Takeover => (None, format!("wip: phase {id}")),
+            StepEnd::Work(WorkResult::Done { summary, notes }) => {
+                let entry = work_log_entry(summary, notes.as_deref(), today, &self.model);
+                (Some(entry), format!("feat: phase {id}"))
+            }
+            _ if matches!(self.kind, StepKind::Takeover | StepKind::Dispatch) => {
+                (None, format!("wip: phase {id}"))
+            }
             _ => return None,
         };
         Some(Leaves {

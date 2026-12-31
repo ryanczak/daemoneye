@@ -1669,9 +1669,10 @@ fn factory_requests_round_trip() {
     let started = Response::FactoryStarted {
         run: "r20261227-000000-abcd".to_string(),
         queued: true,
+        note: None,
     };
     match roundtrip_resp(&started) {
-        Response::FactoryStarted { run, queued } => {
+        Response::FactoryStarted { run, queued, .. } => {
             assert_eq!(run, "r20261227-000000-abcd");
             assert!(queued);
         }

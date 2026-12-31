@@ -96,6 +96,25 @@ impl Fixture {
         ran.expect("runs")
     }
 
+    /// [`run`](Self::run) of a command that succeeds and says nothing.
+    async fn runs_well(&self, command: &str) {
+        let ran = self.run(command).await;
+        let there = self.checkout_now();
+        assert_eq!(ran, (Some(0), String::new()), "{command}: {there}");
+    }
+
+    /// What is in the sandbox's checkout, for a failed assertion.
+    fn checkout_now(&self) -> String {
+        let look = "ls -laR --time-style=full-iso; cat .gitignore; df . | tail -n 1; \
+                    tr '\\0' '\\n' <.git/factory-shared";
+        let out = std::process::Command::new("sh")
+            .args(["-c", look])
+            .current_dir(&self.checkout)
+            .output()
+            .expect("the look");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
     fn write(&self, name: &str, text: &str) {
         std::fs::write(self.tree.join(name), text).expect("write");
     }
@@ -421,18 +440,20 @@ async fn an_old_copy_does_not_come_back_over_a_newer_one() {
     fx.write("lib/code", "v2\n");
     std::fs::remove_file(fx.tree.join("lib/other")).expect("remove");
     // What a build made stays there, and only there.
-    assert_eq!(fx.run("cat lib/*").await.1, "built\nv2\n");
+    let (code, said) = fx.run("cat lib/*").await;
+    let there = fx.checkout_now();
+    assert_eq!((code, said.as_str()), (Some(0), "built\nv2\n"), "{there}");
     assert_eq!(fx.read("lib/built"), None);
-    fx.run("sed -i /lib/d .gitignore").await;
+    fx.runs_well("sed -i /lib/d .gitignore").await;
     assert_eq!(fx.read("lib/code").as_deref(), Some("v2\n"));
     assert_eq!(fx.read("lib/other"), None);
     // The same for one that a command made, removed and made again.
-    fx.run("echo a > made").await;
-    fx.run("echo made >> .gitignore; rm made").await;
-    fx.run("echo b > made").await;
+    fx.runs_well("echo a > made").await;
+    fx.runs_well("echo made >> .gitignore; rm made").await;
+    fx.runs_well("echo b > made").await;
     assert_eq!(fx.read("made").as_deref(), Some("b\n"));
     fx.write("made", "c\n");
-    fx.run("sed -i /made/d .gitignore").await;
+    fx.runs_well("sed -i /made/d .gitignore").await;
     assert_eq!(fx.read("made").as_deref(), Some("c\n"));
 }
 

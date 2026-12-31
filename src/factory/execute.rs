@@ -18,8 +18,9 @@ pub struct Standards {
     pub text: String,
 }
 
-/// The brief the executor's step starts from. Everything is given; the
-/// function reads no file.
+/// The brief the executor's step starts from. `sent_back` is whether the
+/// architect looked at the last attempt. Everything is given; the function
+/// reads no file.
 pub fn execute_brief(
     phase: &PhaseInHand,
     tasks: &crate::factory::tasks::TaskList,
@@ -27,6 +28,7 @@ pub fn execute_brief(
     protected: &[String],
     manifests: &[String],
     standards: Option<&Standards>,
+    sent_back: bool,
 ) -> String {
     let mut out = String::new();
     if let Some(standards) = standards {
@@ -40,9 +42,18 @@ pub fn execute_brief(
     let tried = !phase.changed.is_empty() || phase.gates.is_some() || phase.executor.is_some();
     if tried {
         out.push_str(
-            "This phase was tried before, and what was done is on the branch. When the newest \
-             entry of the phase doc's Update Log says what is left to do, that comes first.\n\n",
+            "This phase was tried before, and what was done is on the branch: go on from it.",
         );
+        if sent_back {
+            out.push_str(
+                " The architect looked at the last attempt and sent the phase back to you. Its \
+                 entry at the end of the phase doc's Update Log says what is left to do. That \
+                 comes first.",
+            );
+        } else if matches!(phase.gates, Some((false, _))) {
+            out.push_str(" The gates failed on it, as shown above. Fix the cause first.");
+        }
+        out.push_str("\n\n");
     }
     out.push_str("Do what the phase doc's `## Spec` asks, and nothing else.\n\n");
     out.push_str("Your task list, as it stands now:\n\n");

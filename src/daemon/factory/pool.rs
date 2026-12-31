@@ -71,8 +71,10 @@ pub struct ForExecutor<'a> {
     /// The profile that the repository's own configuration names.
     pub profile: Option<&'a str>,
     pub cache: Option<BuildCache>,
-    /// The network rule that lets it reach its model.
-    pub model: &'a str,
+    /// The network rule that lets rexyMCP reach its model from in there.
+    /// `None` for DaemonEye's executor, whose model is called from this host:
+    /// then only its commands are in the sandbox, which can be a cloud one.
+    pub model: Option<&'a str>,
 }
 
 /// A run's place for its checks, taken before its sandbox is there.
@@ -84,6 +86,7 @@ struct Slot {
 
 /// A run's place for its executor.
 struct ExecutorSlot {
+    cloud: bool,
     /// See [`made_with`].
     made_with: String,
     /// Whether a step works in it, or it is being made.
@@ -96,9 +99,9 @@ struct ExecutorSlot {
 
 /// What an executor's sandbox is made with. One that was made with something
 /// else is not used again.
-fn made_with(config: &Config, profile: &str, model: &str) -> String {
+fn made_with(config: &Config, profile: &str, model: Option<&str>) -> String {
     let entry = config.sandbox.factory_profile(profile);
-    format!("{profile} {model} {entry:?}")
+    format!("{profile} {model:?} {entry:?}")
 }
 
 /// An executor's place that is given up. It is free when this value goes.
@@ -210,14 +213,15 @@ impl RunSandboxes {
         self.release_executor(wanted.run).await;
         let take =
             |config: &Config, profiles: &Profiles| self.take_executor(config, profiles, wanted);
-        let with_model = |profile: &mut SandboxProfile| match &mut profile.network {
-            SandboxNetwork::None => {
+        let with_model = |profile: &mut SandboxProfile| match (&mut profile.network, wanted.model) {
+            (_, None) => Ok(()),
+            (SandboxNetwork::None, _) => {
                 Err("sandbox unavailable: its profile has network = \"none\", \
                  so the executor cannot reach its model"
                     .to_string())
             }
-            SandboxNetwork::Proxy(rules) => {
-                rules.allow.push(wanted.model.to_string());
+            (SandboxNetwork::Proxy(rules), Some(model)) => {
+                rules.allow.push(model.to_string());
                 Ok(())
             }
         };
@@ -337,9 +341,13 @@ impl RunSandboxes {
         config: &Config,
         wanted: &ForExecutor<'_>,
     ) -> Option<Arc<FactorySandbox>> {
-        let profile = Profiles::of(config, wanted.profile).ok()?.local?;
+        let profiles = Profiles::of(config, wanted.profile).ok()?;
         let mut slots = self.slots();
         let slot = slots.executors.get_mut(wanted.run)?;
+        let profile = match slot.cloud {
+            true => profiles.cloud?,
+            false => profiles.local?,
+        };
         if slot.busy || slot.made_with != made_with(config, &profile, wanted.model) {
             return None;
         }
@@ -419,29 +427,41 @@ impl RunSandboxes {
         Ok(Some(profile))
     }
 
-    /// The executor never goes to the cloud: its model may be on a network
-    /// that only this host reaches.
+    /// rexyMCP never goes to the cloud: its model may be on a network that only
+    /// this host reaches.
     fn take_executor(
         &self,
         config: &Config,
         profiles: &Profiles,
         wanted: &ForExecutor<'_>,
     ) -> Result<Option<String>, String> {
-        let profile = profiles.local.clone().ok_or(
-            "the executor needs a local sandbox, and [factory.sandboxes] or the repository's \
-             own profile gives it none",
-        )?;
-        if let Some(why) = refusal(config, &profile, &[]) {
-            return Err(format!(
-                "a sandbox of the profile {profile} can never start: {why}"
-            ));
+        if wanted.model.is_some() {
+            let profile = profiles.local.as_ref().ok_or(
+                "the executor needs a local sandbox, and [factory.sandboxes] or the repository's \
+                 own profile gives it none",
+            )?;
+            if let Some(why) = refusal(config, profile, &[]) {
+                return Err(format!(
+                    "a sandbox of the profile {profile} can never start: {why}"
+                ));
+            }
         }
         let mut slots = self.slots();
         let (limits, held, local_fits) = self.room(config, profiles, &slots);
-        if place_executor(&limits, &held, local_fits) != Placement::Local {
+        let placed = match wanted.model {
+            Some(_) => place_executor(&limits, &held, local_fits),
+            None => place(&limits, &held, local_fits),
+        };
+        let (cloud, profile) = match placed {
+            Placement::Local => (false, profiles.local.clone()),
+            Placement::Cloud => (true, profiles.cloud.clone()),
+            Placement::Wait => return Ok(None),
+        };
+        let Some(profile) = profile else {
             return Ok(None);
-        }
+        };
         let slot = ExecutorSlot {
+            cloud,
             made_with: made_with(config, &profile, wanted.model),
             busy: true,
             leaving: false,
@@ -459,11 +479,16 @@ impl RunSandboxes {
         profiles: &Profiles,
         slots: &Slots,
     ) -> (SandboxLimits, Held, bool) {
-        let cloud = slots.checks.values().filter(|slot| slot.cloud).count();
-        let held = Held {
-            local: slots.checks.len() - cloud + slots.executors.len(),
-            cloud,
-        };
+        let kinds = (slots.checks.values().map(|slot| slot.cloud))
+            .chain(slots.executors.values().map(|slot| slot.cloud));
+        let mut held = Held::default();
+        for cloud in kinds {
+            *(if cloud {
+                &mut held.cloud
+            } else {
+                &mut held.local
+            }) += 1;
+        }
         let limits = SandboxLimits {
             local: config.factory.sandboxes.local,
             cloud: config.factory.sandboxes.cloud,

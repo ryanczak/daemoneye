@@ -21,6 +21,9 @@ pub struct TaskItem {
     /// The task's title, control-free and at most 120 characters.
     pub title: String,
     pub state: TaskState,
+    /// Whether the executor added it. The others are the doc's.
+    #[serde(default)]
+    pub added: bool,
 }
 
 /// How far a task is.
@@ -93,6 +96,7 @@ impl TaskList {
                     id: items.len() + 1,
                     title: title_of(rest),
                     state: TaskState::Todo,
+                    added: false,
                 });
             }
         }
@@ -101,9 +105,27 @@ impl TaskList {
                 id: 1,
                 title: THE_WHOLE_DOC.to_string(),
                 state: TaskState::Todo,
+                added: false,
             });
         }
         TaskList { items }
+    }
+
+    /// This list, with what an earlier try at the phase did of it: a task of
+    /// the same title is as far as it was, and what was added then is still
+    /// there.
+    pub fn going_on_from(mut self, earlier: &TaskList) -> Self {
+        for old in &earlier.items {
+            match self.items.iter_mut().find(|t| t.title == old.title) {
+                Some(task) => task.state = old.state,
+                None if old.added => self.items.push(TaskItem {
+                    id: self.items.len() + 1,
+                    ..old.clone()
+                }),
+                None => {}
+            }
+        }
+        self
     }
 
     /// One line for each task: `[ ] 1. Name`.
@@ -138,6 +160,7 @@ impl TaskList {
                 id: staged.len() + 1,
                 title: title_text(title)?,
                 state: TaskState::Todo,
+                added: true,
             });
         }
         self.items = staged;

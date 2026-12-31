@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory::ledger::OutcomeResult;
 use crate::factory::session::Transcript;
+use crate::factory::tasks::TaskList;
 
 #[cfg(test)]
 #[path = "step_dir_tests.rs"]
@@ -100,6 +101,12 @@ impl StepDir {
         write_atomic(&self.path, "executor.json", &bytes)
     }
 
+    /// Writes `tasks.json`, the executor's task list as its step left it.
+    pub fn write_tasks(&self, tasks: &TaskList) -> io::Result<()> {
+        let bytes = serde_json::to_vec(tasks).map_err(io::Error::other)?;
+        write_atomic(&self.path, "tasks.json", &bytes)
+    }
+
     /// The first free `dropped-<n>.patch` number, from 1.
     pub fn next_drop_number(&self) -> usize {
         let mut n = 1;
@@ -125,6 +132,11 @@ pub fn start_of(run_dir: &Path, step: &str) -> io::Result<Option<String>> {
 /// nothing.
 pub fn executor_of(run_dir: &Path, step: &str) -> io::Result<Option<serde_json::Value>> {
     read_json(&run_dir.join("steps").join(step).join("executor.json"))
+}
+
+/// The task list that another step left, or `None` when it kept none.
+pub fn tasks_of(run_dir: &Path, step: &str) -> io::Result<Option<TaskList>> {
+    read_json(&run_dir.join("steps").join(step).join("tasks.json"))
 }
 
 /// The conversation of another step of the run, or `None` when it kept none.

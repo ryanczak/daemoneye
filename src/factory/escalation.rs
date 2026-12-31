@@ -188,6 +188,20 @@ pub fn escalation_log_entry(
     Some(log_entry("Escalation", &line, reason, date, model))
 }
 
+/// What the phase doc says of the executor's finished work.
+pub fn work_log_entry(
+    summary: &str,
+    notes: Option<&str>,
+    date: chrono::NaiveDate,
+    model: &str,
+) -> String {
+    let text = match notes {
+        Some(notes) => format!("{summary}\n\nFor the reviewer: {notes}"),
+        None => summary.to_string(),
+    };
+    log_entry("Executor", "", &text, date, model)
+}
+
 /// What the phase doc says of a finished takeover.
 pub fn takeover_log_entry(summary: &str, date: chrono::NaiveDate, model: &str) -> String {
     log_entry("Takeover", "", summary, date, model)

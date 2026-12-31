@@ -57,13 +57,17 @@ struct Role {
     entry: Result<ModelEntry, String>,
 }
 
-/// The architect and the reviewer, as the configuration has them.
+/// The roles that are agents, as the configuration has them: all three, unless
+/// rexyMCP is the executor.
 fn agent_roles(config: &Config, load_agent: &LoadAgent) -> Vec<Role> {
     let roles = &config.factory.roles;
+    let executor = (config.factory.executor.native).then_some(("executor", &roles.executor));
     [
         ("architect", &roles.architect),
         ("reviewer", &roles.reviewer),
     ]
+    .into_iter()
+    .chain(executor)
     .map(|(name, agent)| {
         let found = agent_model(config, load_agent, agent);
         let model = found.as_ref().ok().and_then(|(a, _)| a.model.clone());
@@ -74,7 +78,7 @@ fn agent_roles(config: &Config, load_agent: &LoadAgent) -> Vec<Role> {
             entry: found.map(|(_, entry)| entry),
         }
     })
-    .into()
+    .collect()
 }
 
 /// `text` without the entry's key, which a provider can quote and which need
@@ -96,6 +100,9 @@ pub fn roles_present(config: &Config, has_rexymcp: bool) -> Vec<(String, Result<
         .into_iter()
         .map(|role| (role.name.to_string(), role.entry.map(|_| role.model)))
         .collect();
+    if config.factory.executor.native {
+        return found;
+    }
     let executor = match executor_model(config) {
         _ if !has_rexymcp => Err("rexymcp is not on the PATH".to_string()),
         Err(e) => Err(e),
@@ -177,7 +184,9 @@ impl RoleRunner {
 
     async fn all_roles(&self, config: &Config, repo: Option<&Path>) -> Vec<Role> {
         let mut roles = agent_roles(config, self.load_agent.as_ref());
-        roles.push(self.executor_role(config, repo).await);
+        if !config.factory.executor.native {
+            roles.push(self.executor_role(config, repo).await);
+        }
         roles
     }
 

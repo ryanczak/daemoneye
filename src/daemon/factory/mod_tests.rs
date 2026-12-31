@@ -59,6 +59,7 @@ fn fixture(max_runs: usize, runner: Arc<dyn StepRunner + Send + Sync>) -> Fixtur
     let root = tempfile::tempdir().expect("root");
     let workspace = tempfile::tempdir().expect("workspace");
     let mut config = Config::default();
+    config.factory.executor.allow_host = true;
     config.factory.workspace_root = workspace.path().to_string_lossy().into_owned();
     config.factory.max_concurrent_runs = max_runs;
     let mut state = DaemonState::new_for_test(config);
@@ -721,4 +722,41 @@ async fn another_projects_runs_leave_the_number_free() {
     let facts = fold(&ledger).expect("folds").facts.expect("facts");
     assert_eq!(facts.milestone, "docs/dev/milestones/M1-a-page");
     fx.state.factory.stop_all();
+}
+
+#[tokio::test]
+async fn a_start_needs_a_place_for_the_executors_commands() {
+    let (_guard, _home) = crate::test_home();
+    let repos = tempfile::tempdir().expect("repos");
+    let repo = repo(repos.path(), "app", true);
+    let runner = Arc::new(ProbedRunner(None, Mutex::new(0)));
+    let mut fx = fixture(1, Arc::clone(&runner) as _);
+    let aim = || Aim::Milestone("milestones/M1");
+    let shown = startable(&fx.state, &repo, aim()).expect("it can start");
+    assert!(shown.on_host);
+    let mut config = (*fx.state.config.current()).clone();
+    config.factory.executor.allow_host = false;
+    fx.set(config.clone());
+    let refused = start_proven(&fx.state, &repo, aim()).await;
+    let refused = refused.expect_err("nowhere to run");
+    for way_out in ["[sandbox] enabled = true", "allow_host = true"] {
+        assert!(refused.contains(way_out), "{refused}");
+    }
+    assert_eq!(*runner.1.lock().expect("probes"), 0, "no model is called");
+    assert!(!fx.root.path().join("factory").exists(), "no ledger");
+
+    // Not where the person was asked about.
+    config.sandbox.enabled = true;
+    fx.set(config);
+    let refused = start_shown(&fx.state, &shown, aim()).expect_err("it has changed");
+    assert!(refused.contains("has changed"), "{refused}");
+    let now = startable(&fx.state, &repo, aim()).expect("it can start");
+    assert!(!now.on_host);
+}
+
+impl Fixture {
+    fn set(&mut self, config: Config) {
+        let state = Arc::get_mut(&mut self.state).expect("no run is live");
+        state.config = Arc::new(crate::config::ConfigHandle::new(config));
+    }
 }

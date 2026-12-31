@@ -6,6 +6,15 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [Unreleased]
+
+### Changed
+- **With the sandbox off, a factory run starts only when you allow it.** The
+  executor's commands would run on your host, as you, with nobody asked. Turn
+  the sandbox on (`[sandbox] enabled = true`), or set `[factory.executor]
+  allow_host = true`. A run that is under way parks at its next executor step
+  or takeover. `daemoneye doctor` warns.
+
 ## [2.26.1] — 2026-12-30
 
 ### Fixed

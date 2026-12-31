@@ -1,8 +1,9 @@
 //! The runner of the role steps. The architect agent drafts in the run's
 //! worktree, and what it leaves is committed, proposed to a person, or
 //! undone. A phase that came back is in `escalate`, the reviewer's part in
-//! `review`, the executor's in `dispatch` and the gates' in `gates`. A step's outcome is kept in its directory, so a
-//! step that ended before a crash is not run again.
+//! `review`, the executor's in `execute`, or in `dispatch` while that is
+//! rexyMCP, and the gates' in `gates`. A step's outcome is kept in its
+//! directory, so a step that ended before a crash is not run again.
 //!
 //! What only a person can put right parks as a blocker, since an infra park
 //! retries itself. A sandbox or an executor that does not start can work
@@ -17,7 +18,7 @@ use async_trait::async_trait;
 use crate::agents::AgentConfig;
 use crate::ai::filter::mask_sensitive;
 use crate::ai::{AiClient, Message};
-use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig};
+use crate::config::{Config, ConfigHandle, ModelEntry, RepoConfig, code_is_written_on_host};
 use crate::cost::spend::SpendLedger;
 use crate::daemon::factory::cache::Part;
 use crate::daemon::factory::pool::{InCheckout, RunSandboxes};
@@ -43,12 +44,14 @@ use crate::factory::step_dir::{
 };
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
+use crate::factory::tasks::{TaskList, WithTasks};
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 use crate::ipc::FactoryKeyProbe;
 
 mod dispatch;
 pub(super) mod escalate;
+mod execute;
 mod gates;
 pub mod probe;
 mod review;
@@ -99,7 +102,8 @@ struct Place {
 /// What a step works on, for its end.
 enum About {
     Draft,
-    /// A phase that came back, in the architect's hands.
+    /// A phase in the hands of the executor or, when it came back, the
+    /// architect.
     Phase(escalate::PhaseWork),
     Review(review::Review),
 }
@@ -119,6 +123,8 @@ struct Ready {
     brief: String,
     /// The step's own throwaway home.
     home: PathBuf,
+    /// The executor's task list.
+    tasks: Option<TaskList>,
 }
 
 impl RoleRunner {
@@ -172,6 +178,14 @@ impl RoleRunner {
         note: Option<&str>,
     ) -> StepReport {
         let config = self.config.current();
+        if matches!(task, Task::Takeover | Task::Execute)
+            && let Err(e) = code_is_written_on_host(&config)
+        {
+            return StepReport {
+                cost_usd: 0.0,
+                result: blocked(&e),
+            };
+        }
         let setup = {
             let (runner, config) = (self.clone(), Arc::clone(&config));
             let (state, step) = (state.clone(), step.clone());
@@ -181,7 +195,7 @@ impl RoleRunner {
                 Task::Escalate | Task::Takeover => {
                     runner.set_up_phase_work(&config, &state, &step, task)
                 }
-                Task::Execute => Err("the executor's step does not start here".to_string()),
+                Task::Execute => runner.set_up_execute(&config, &state, &step),
                 Task::Review => runner.set_up_review(&config, &state, &step),
             })
             .await
@@ -201,7 +215,7 @@ impl RoleRunner {
         } else {
             None
         };
-        let max_turns = max_turns(&config, &ready.agent);
+        let max_turns = max_turns(&config, task, &ready.agent);
         let role_step = RoleStep {
             task,
             system_prompt: role_system_prompt(
@@ -246,21 +260,27 @@ impl RoleRunner {
             run_id: &ready.place.run,
         };
         let client = (self.make_client)(&ready.model);
-        let ended = match sandbox {
-            None => run_role_step(client.as_ref(), &tools, &role_step, &cost).await,
-            Some(Ok(place)) => {
-                let tools = tools.with_commands_in(place);
-                run_role_step(client.as_ref(), &tools, &role_step, &cost).await
-            }
-            Some(Err(end)) => role_loop::StepReport {
+        let (tools, no_sandbox) = match sandbox {
+            None => (tools, None),
+            Some(Ok(place)) => (tools.with_commands_in(place), None),
+            Some(Err(end)) => (tools, Some(end)),
+        };
+        let tasks = ready.tasks.map(|list| WithTasks::new(list, &tools));
+        let ended = match (no_sandbox, &tasks) {
+            (Some(end), _) => role_loop::StepReport {
                 end,
                 turns: 0,
                 cost_usd: 0.0,
                 messages: Vec::new(),
             },
+            (None, Some(tools)) => run_role_step(client.as_ref(), tools, &role_step, &cost).await,
+            (None, None) => run_role_step(client.as_ref(), &tools, &role_step, &cost).await,
         };
-        // A review ends the use of the gates' sandbox, whoever made it.
-        if task == Task::Review || config.sandbox.enabled {
+        let tasks = tasks.map(|tools| tools.list());
+        if task == Task::Execute {
+            self.checks.executor_rests(&ready.place.run);
+        } else if task == Task::Review || config.sandbox.enabled {
+            // A review ends the use of the gates' sandbox, whoever made it.
             self.checks.release_checks(&ready.place.run).await;
         }
 
@@ -276,6 +296,9 @@ impl RoleRunner {
             };
             let transcript = Transcript::new(&model, &ended.end, ended.messages, &outcome);
             keep_transcript(&place, &transcript);
+            if let Some(tasks) = tasks {
+                keep_tasks(&place, &tasks);
+            }
             keep_result(&place, &outcome, cost_usd);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
@@ -298,12 +321,21 @@ impl RoleRunner {
     ) -> Result<Arc<dyn CommandPlace>, StepEnd> {
         let work = ready.home.join("sandbox");
         let (place, repo_config) = (&ready.place, &ready.repo_config);
-        let part = match task {
-            Task::Review => Part::Checks,
-            _ => Part::Architect,
-        };
-        let taken = self.sandbox_for(place, repo_config, &ready.start, &work, part);
-        let sandbox = taken.await?;
+        let start = &ready.start;
+        let sandbox = match task {
+            Task::Execute => {
+                self.sandbox_to_write_in(place, repo_config, start, &work)
+                    .await
+            }
+            Task::Review => {
+                self.sandbox_for(place, repo_config, start, &work, Part::Checks)
+                    .await
+            }
+            _ => {
+                self.sandbox_for(place, repo_config, start, &work, Part::Architect)
+                    .await
+            }
+        }?;
         if task == Task::Review {
             return Ok(Arc::new(InCheckout(sandbox)));
         }
@@ -383,6 +415,7 @@ impl RoleRunner {
             session,
             brief,
             home,
+            tasks: None,
         })
     }
 
@@ -437,7 +470,10 @@ impl StepRunner for RoleRunner {
             StepKind::Scope => self.step(Task::Scope, state, step, note).await,
             StepKind::Draft => self.step(Task::Draft, state, step, note).await,
             StepKind::Review => self.step(Task::Review, state, step, note).await,
-            StepKind::Dispatch => self.dispatch(state, step).await,
+            StepKind::Dispatch => match self.config.current().factory.executor.native {
+                true => self.step(Task::Execute, state, step, note).await,
+                false => self.dispatch(state, step).await,
+            },
             StepKind::Gates => self.gates(state, step).await,
             StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
             StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
@@ -565,8 +601,11 @@ fn fresh_home(dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.join("home"))
 }
 
-fn max_turns(config: &Config, agent: &AgentConfig) -> usize {
-    let most = config.factory.max_step_turns;
+fn max_turns(config: &Config, task: Task, agent: &AgentConfig) -> usize {
+    let most = match task {
+        Task::Execute => config.factory.executor.max_turns,
+        _ => config.factory.max_step_turns,
+    };
     match agent.max_turns {
         Some(own) if own > 0 => most.min(own as usize),
         _ => most,
@@ -715,6 +754,14 @@ fn keep_transcript(place: &Place, transcript: &Transcript) {
         open_dir(place).and_then(|dir| dir.write_transcript(transcript).map_err(|e| e.to_string()));
     if let Err(e) = kept {
         log::warn!("the transcript of step {} is not kept: {e}", place.step);
+    }
+}
+
+/// Keeps the executor's task list for the phase's next try.
+fn keep_tasks(place: &Place, tasks: &TaskList) {
+    let kept = open_dir(place).and_then(|dir| dir.write_tasks(tasks).map_err(|e| e.to_string()));
+    if let Err(e) = kept {
+        log::warn!("the task list of step {} is not kept: {e}", place.step);
     }
 }
 

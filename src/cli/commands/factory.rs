@@ -7,7 +7,9 @@ use clap::Subcommand;
 
 use super::factory_overview::render_overview;
 use super::factory_page::render_page;
-use super::factory_run::{Front, answer_word, project_or_repo, render_keys, render_runs};
+use super::factory_run::{
+    Front, answer_word, project_or_repo, render_keys, render_runs, started_text,
+};
 use crate::cli::commands::skill::{confirm, stdin_is_terminal};
 use crate::factory::setup::{self, Choice, SetupPlan};
 use crate::ipc::{Request, Response};
@@ -183,10 +185,9 @@ async fn run_start(
             goal,
         },
         |response| match response {
-            Response::FactoryStarted { run, queued: true } => {
-                Some(format!("queued {run} (waits for a free slot)\n"))
+            Response::FactoryStarted { run, queued, note } => {
+                Some(format!("{}\n", started_text(&run, queued, note)))
             }
-            Response::FactoryStarted { run, queued: false } => Some(format!("started {run}\n")),
             _ => None,
         },
     )

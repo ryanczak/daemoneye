@@ -218,6 +218,7 @@ What can pass without you parks too, and resumes by itself after a minute, then 
 **What you need.**
 
 - A [`[models.<name>]`](#modelsname-sections) entry with a key for the two agents, `factory-architect` (on `[models.opus]`) and `factory-reviewer` (on `[models.openai]`). Each is an ordinary [named agent](#-named-agents--multi-agent-orchestration), so its model is one line in `agents/<name>/config.toml`.
+- A place for the executor's commands: the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in), or your leave to run them on this host (`[factory.executor] allow_host = true`). Without either no run starts.
 - [rexyMCP](https://github.com/ryanczak/rexyMCP) as `rexymcp` on the daemon's `PATH`. It is the executor, on the model that `[factory.roles] executor_model` names.
 - `daemoneye factory check` tries all three with one small call. Every start does the same, and refuses to begin when one fails.
 
@@ -238,7 +239,7 @@ manifests = ["Cargo.toml", "Cargo.lock"]
 **Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout. The run's page names it: to change a file yourself while the run is parked, do it there and commit it. If you then reject the change that the run asks about, your commit is undone with it and kept as a patch in the run's record.
 
 - **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the agents' commands can use cloud sandboxes; the executor needs a local one. When none is free, or `[sandbox] max_memory` has no room for one more, the step waits and `top` says which.
-- **With it off**, they run on this host, as you, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
+- **With it off**, a run starts only when you set `[factory.executor] allow_host = true`, and says so when it starts. Its commands then run on this host, as you, with nobody asked, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
 
 **What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it ($5 by default, then it asks). An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
 
@@ -1569,8 +1570,11 @@ The [software factory](#-software-factory). All of it is optional.
 | `max_step_turns` | integer | `200` | Model turns one step of the architect or the reviewer may take. |
 | `roles.architect` | string | `"factory-architect"` | The agent that plans, designs and takes over. |
 | `roles.reviewer` | string | `"factory-reviewer"` | The agent that reviews. |
-| `roles.executor` | string | `"factory-executor"` | The agent that the executor role runs as. No run uses it yet. |
+| `roles.executor` | string | `"factory-executor"` | The agent that writes the code while `executor.native` is on. |
 | `roles.executor_model` | string | *(none)* | The `[models.<name>]` entry the executor runs on: an `openai`, `ollama` or `lmstudio` one. Without it, the repository's own `rexymcp.toml` names the model. |
+| `executor.native` | bool | `false` | DaemonEye itself writes the code, as the agent `roles.executor`, instead of rexyMCP. Not finished yet: leave it off. |
+| `executor.max_turns` | integer | `1200` | Model turns DaemonEye's executor may take for a phase before the architect looks at it. |
+| `executor.allow_host` | bool | `false` | With `[sandbox]` off, let the executor, and an architect who takes a phase over, run commands on this host as you. Nobody is asked before a command. Without it no run starts then. |
 | `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
 | `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. `[sandbox] max_memory` can allow fewer: each `factory` one takes 8 GiB of it. |
 | `sandboxes.cloud_profile` | string | *(none)* | The profile of cloud sandboxes, one with a `cloud` table. Required when `cloud` is above 0. |

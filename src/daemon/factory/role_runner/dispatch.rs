@@ -21,7 +21,8 @@ use super::{
 };
 use crate::ai::TokenBreakdown;
 use crate::config::{
-    Config, ConfigDuration, McpServerEntry, McpServerTransport, ModelEntry, RepoConfig, StdioServer,
+    Config, ConfigDuration, McpServerEntry, McpServerTransport, ModelEntry, RepoConfig,
+    StdioServer, code_is_written_on_host,
 };
 use crate::cost::spend::SpendPath;
 use crate::cost::{CostAttribution, CostCall, compute_cost, emit_cost};
@@ -189,6 +190,12 @@ impl Ran {
 impl RoleRunner {
     pub(super) async fn dispatch(&self, state: &RunState, step: &StepRef) -> StepReport {
         let config = self.config.current();
+        if let Err(e) = code_is_written_on_host(&config) {
+            return StepReport {
+                cost_usd: 0.0,
+                result: blocked(&e),
+            };
+        }
         if let Err(cap) = self.spend.cost_gate(&config, SpendPath::Factory) {
             return StepReport {
                 cost_usd: 0.0,
@@ -258,7 +265,7 @@ impl RoleRunner {
                 &place.repo,
                 Part::Executor,
             ),
-            model,
+            model: Some(model),
         };
         let work = own_config(place).with_file_name("");
         let bring = Bring {

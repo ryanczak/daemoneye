@@ -162,7 +162,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 |---|---|---|
 | 01 | [model settings](phase-01-model-settings.md): `reasoning_effort` on a model entry, thinking on and off in one key, sent as each provider wants it; a reply cut off at the token limit is known as such | done |
 | 02 | [the role](phase-02-role.md): `Task::Execute`, the agent, the prompt, the brief, the task list, `submit_work` | done |
-| 03 | the step: the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | todo |
+| 03 | [the step](phase-03-step.md): the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | in-progress |
 | 04 | `run_checks`, the format fix and the check after an edit | todo |
 | 05 | the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | todo |
 | 06 | the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | todo |
@@ -204,4 +204,4 @@ Until phase 12 the milestone is built as M54 was: the `/rexymcp` workflow, with 
 
 - **Out of scope:** the Claude Code and Codex runners, several executors on one repository at once, repair of malformed tool calls, and DaemonEye as an MCP server, which comes after this milestone.
 - **For users who run the factory with the sandbox off:** their next start is refused until they choose. The changelog and `docs/` say so, and `doctor`'s factory row warns.
-- **Watch:** `an_old_copy_does_not_come_back_over_a_newer_one` failed once in CI (run 52864539809) for a reason not yet found. It tests `FollowsWorktree`, which the executor will use for every command. Phase 03 settles it.
+- **Watch:** `an_old_copy_does_not_come_back_over_a_newer_one` failed once in CI (run 52864539809) for a reason not yet found. It tests `FollowsWorktree`, which the executor will use for every command. It was not reproduced in 1,130 runs, so phase 03 made it say what it finds; read that at its next failure.

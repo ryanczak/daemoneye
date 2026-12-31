@@ -320,3 +320,22 @@ fn a_rexymcp_toml_that_is_no_plain_file_is_refused() {
         assert!(!error.contains("run_terminal_command"), "{error}");
     }
 }
+
+#[tokio::test]
+async fn daemoneyes_own_executor_is_proven_as_the_agent_it_is() {
+    let (_guard, _home) = crate::test_home();
+    let mut fx = keys_fixture(Does::Answers, Does::Refuses("called"));
+    reconfigure(&mut fx, |config| config.factory.executor.native = true);
+    // rexyMCP is not needed.
+    fx.runner.base_env = vec![("PATH".into(), "/nowhere".into())];
+    let probes = fx.runner.probe(None).await;
+    let roles: Vec<_> = (probes.iter())
+        .map(|p| (p.role.as_str(), p.model.as_str(), p.error.is_none()))
+        .collect();
+    let expected = ["architect", "reviewer", "executor"].map(|role| (role, "opus", true));
+    assert_eq!(roles, expected);
+    let config = fx.runner.config.current();
+    let found = roles_present(&config, false);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[2].0, "executor");
+}

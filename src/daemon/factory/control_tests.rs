@@ -104,6 +104,7 @@ fn fixture_at(
 ) -> Fixture {
     let root = dirs.0.path().join("factory");
     let mut config = Config::default();
+    config.factory.executor.allow_host = true;
     config.factory.max_concurrent_runs = max_runs;
     config.factory.workspace_root = dirs.1.path().to_string_lossy().into_owned();
     let mut state = DaemonState::new_for_test(config);

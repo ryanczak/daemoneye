@@ -563,7 +563,13 @@ pub enum Response {
     /// A factory run started (response to `Request::FactoryStart`, M54 06b).
     /// `queued` is true when the run waits for a free slot rather than
     /// running now.
-    FactoryStarted { run: String, queued: bool },
+    /// `note` is what the person should know of how it works.
+    FactoryStarted {
+        run: String,
+        queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// The factory runs (response to `Request::FactoryStatus`, M54 06b),
     /// newest first.
     FactoryRuns { runs: Vec<FactoryRunSummary> },

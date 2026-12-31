@@ -26,6 +26,19 @@ pub(crate) fn answer_hint(front: Front, name: &str) -> String {
     }
 }
 
+/// What a person is told of a run that has started, or waits to.
+pub(crate) fn started_text(run: &str, queued: bool, note: Option<String>) -> String {
+    let run = safe(run);
+    let mut out = match queued {
+        true => format!("queued {run} (waits for a free slot)"),
+        false => format!("started {run}"),
+    };
+    if let Some(note) = note {
+        out.push_str(&format!("\n{}", safe(&note)));
+    }
+    out
+}
+
 /// How many lines of a park's detail follow its first.
 const MORE_DETAIL_LINES: usize = 4;
 

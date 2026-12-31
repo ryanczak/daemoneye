@@ -12,6 +12,7 @@ use super::knowledge::artifact_gate::{self, Asker};
 use super::{SessionCtx, ToolCallOutcome};
 use crate::ai::mask_sensitive;
 use crate::ai::types::FactoryCall;
+use crate::config::WORKS_ON_HOST;
 use crate::daemon::approval::gate::Gate;
 use crate::daemon::factory::{
     Aim, StartOutcome, Startable, control, home_dir, prove, start_shown, startable,
@@ -377,6 +378,9 @@ async fn look(state: &Arc<DaemonState>, repo: PathBuf, aim: OwnAim) -> Result<As
             return Err(format!("the {} has no usable model: {e}", role.role));
         }
         lines.push(format!("{}: {}", role.role, role.model));
+    }
+    if planned.on_host {
+        lines.push(format!("no sandbox: {WORKS_ON_HOST}"));
     }
     lines.push(match state.config.current().factory.cost_cap() {
         Some(cap) => format!("cost: up to ${cap:.2}, then it asks"),

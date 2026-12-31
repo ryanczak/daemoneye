@@ -40,6 +40,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut config = Config::default();
+    config.factory.executor.allow_host = true;
     config.factory.workspace_root = dir.path().join("runs").to_string_lossy().into_owned();
     let mut state = DaemonState::new_for_test(config);
     let runner = Arc::new(BadKey::default());
@@ -240,10 +241,10 @@ async fn a_start_takes_a_milestone_or_a_goal() {
     };
     assert!(refused.contains("not both"), "{refused}");
     let answer = ask(&fx.state, start("")).await;
-    assert!(
-        matches!(answer, Response::FactoryStarted { .. }),
-        "{answer:?}"
-    );
+    let Response::FactoryStarted { note, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(note.as_deref(), Some(WORKS_ON_HOST));
     fx.state.factory.stop_all();
 }
 

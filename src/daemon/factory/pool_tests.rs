@@ -502,6 +502,14 @@ fn the_built_in_profiles_memory_is_what_a_place_needs() {
 
 impl Fixture {
     async fn executor(&self, run: &str, model: &str) -> Result<Arc<FactorySandbox>, NoSandbox> {
+        self.executor_with(run, Some(model)).await
+    }
+
+    async fn executor_with(
+        &self,
+        run: &str,
+        model: Option<&str>,
+    ) -> Result<Arc<FactorySandbox>, NoSandbox> {
         let wanted = ForExecutor {
             run,
             profile: None,
@@ -588,6 +596,29 @@ async fn memory_makes_an_executor_that_rests_give_way() {
     fx.checks.executor_rests("r1");
     let checks = soon(fx.take("r1", 0)).await.expect("its memory");
     assert_eq!(fx.fake.sandboxes(), [checks.name()]);
+}
+
+#[tokio::test]
+async fn an_executor_whose_model_is_called_from_here_goes_where_there_is_room() {
+    let (_guard, _home) = crate::test_home();
+    let mut both = config(1, 1);
+    both.factory.sandboxes.cloud = 1;
+    let profile = both.sandbox.profile.get_mut("factory");
+    profile.expect("the profile").network = SandboxNetwork::None;
+    let fx = fixture(both);
+    let here = fx.executor_with("r1", None).await.expect("a local one");
+    assert!(!here.name().starts_with("de-cloud-"), "{}", here.name());
+    let there = fx.executor_with("r2", None).await.expect("a cloud one");
+    assert!(there.name().starts_with("de-cloud-"), "{}", there.name());
+    // The cloud's only place is taken.
+    assert!(fx.waits("r3").await);
+    fx.checks.executor_rests("r2");
+    let again = fx.executor_with("r2", None).await.expect("the same");
+    assert_eq!(again.name(), there.name());
+    fx.checks.release("r1").await;
+    fx.checks.release("r2").await;
+    assert_eq!(fx.fake.sandboxes(), [""; 0]);
+    assert_eq!(fx.checks.taken(), 0);
 }
 
 #[tokio::test]

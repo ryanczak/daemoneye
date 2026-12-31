@@ -306,7 +306,8 @@ A factory run works for hours with nobody watching, on text that models wrote.
   run the code under review with it, though, so a build script or a test can
   write what later gates build with. `cache_max = "0B"` under
   `[factory.sandboxes]` keeps no cache.
-- **With the sandbox off, there is no barrier.** The executor, the gates and the
+- **With the sandbox off, no run starts** unless you set `[factory.executor]
+  allow_host = true`, and then there is no barrier. The executor, the gates and the
   roles' commands run as you, on this host, with the network open. A throwaway
   `HOME` and a cleared environment stop accidents, not an attacker.
 

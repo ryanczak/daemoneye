@@ -109,6 +109,7 @@ fn a_doc_without_items_has_one_task() {
                 id: 1,
                 title: "Do what the phase doc asks".to_string(),
                 state: TaskState::Todo,
+                added: false,
             }],
             "{text:?}"
         );
@@ -208,6 +209,21 @@ fn an_update_adds_tasks_and_sets_states() {
         vec![1, 2, 3],
         "no call removes a task"
     );
+}
+
+#[test]
+fn another_try_goes_on_from_the_list_of_the_last() {
+    let mut last = TaskList::from_doc("## Spec\n\n1. A\n2. B\n3. Gone from the doc\n");
+    let done = json!({"tasks": [{"id": 1, "state": "done"}, {"id": 3, "state": "done"}]});
+    update_tasks(&mut last, &done);
+    update_tasks(&mut last, &json!({"add": ["Mine"]}));
+    let doc = TaskList::from_doc("## Spec\n\n1. New\n2. A\n3. B\n");
+    let now = doc.going_on_from(&last);
+    assert_eq!(
+        now.render(),
+        "[ ] 1. New\n[x] 2. A\n[ ] 3. B\n[ ] 4. Mine\n"
+    );
+    assert_eq!(now.clone().going_on_from(&now), now);
 }
 
 #[test]

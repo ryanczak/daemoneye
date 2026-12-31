@@ -1,0 +1,423 @@
+//! DaemonEye's own executor, over a scripted model, and once over a real one.
+
+use super::executor::{commit_in, drafted_fixture, watch_manifest};
+use super::*;
+use crate::daemon::factory::sandbox_fake::FakeSbx;
+use crate::factory::ledger::DispatchStatus;
+
+const FIRST: &str = "p01-dispatch-1";
+const SECOND: &str = "p01-dispatch-2";
+
+fn tool(name: &str, arguments: serde_json::Value) -> AiEvent {
+    AiEvent::Tool(PendingCall {
+        id: name.into(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: name.into(),
+            arguments,
+        },
+    })
+}
+
+fn done() -> AiEvent {
+    tool(
+        "submit_work",
+        json!({"outcome": "done", "summary": "It is there.", "notes": "Look at made.rs."}),
+    )
+}
+
+fn stuck() -> AiEvent {
+    let blocker = "The doc names no file.";
+    tool(
+        "submit_work",
+        json!({"outcome": "blocked", "blocker": blocker}),
+    )
+}
+
+/// A drafted phase, and what the executor's model says.
+fn native(replies: Vec<Vec<AiEvent>>) -> Fixture {
+    let mut fx = drafted_fixture();
+    fx.set(|config| config.factory.executor.native = true);
+    fx.says(replies);
+    fx
+}
+
+impl Fixture {
+    fn set(&mut self, change: impl FnOnce(&mut Config)) {
+        let mut config = (*self.runner.config.current()).clone();
+        change(&mut config);
+        self.runner.config = Arc::new(ConfigHandle::new(config));
+    }
+
+    fn says(&self, replies: Vec<Vec<AiEvent>>) {
+        *self.script.replies.lock().expect("replies") = replies;
+        self.script.sent.lock().expect("sent").clear();
+    }
+
+    /// The run's record has the dispatch that ended with `report`.
+    fn records(&mut self, n: u32, report: StepReport) {
+        let step = format!("p01-dispatch-{n}");
+        self.state.intents.insert((1, StepKind::Dispatch), n);
+        self.state
+            .outcomes
+            .insert(step.clone(), report.result.clone());
+        self.state.finished_steps.push(step);
+    }
+
+    /// What the tools said to the model's first reply.
+    fn told(&self) -> Vec<String> {
+        let sent = self.script.sent.lock().expect("sent");
+        let results = sent[1].last().and_then(|m| m.tool_results.clone());
+        let results = results.expect("results").into_iter();
+        results.map(|r| r.content).collect()
+    }
+}
+
+fn status_of(report: &StepReport) -> DispatchStatus {
+    match report.result {
+        OutcomeResult::Dispatched { status } => status,
+        ref other => panic!("no dispatch: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
+    let (_guard, _home) = crate::test_home();
+    let fx = native(vec![
+        vec![
+            write_doc("made.rs"),
+            command("echo by hand > src.rs; pwd"),
+            tool(
+                "update_tasks",
+                json!({"tasks": [{"id": 1, "state": "done"}]}),
+            ),
+        ],
+        vec![done()],
+    ]);
+    let start = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    assert!((report.cost_usd - 2.0).abs() < 1e-9, "{}", report.cost_usd);
+    let files = [DOC, "made.rs", "src.rs"].map(String::from).to_vec();
+    assert_eq!(fx.last_commit(), (files, start));
+    assert_eq!(fx.subject(), "feat: phase 01 t");
+    assert_eq!(git(&fx.worktree, &["status", "--porcelain"]), "");
+    let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
+    let (_, entry) = doc.split_once("### Executor — ").expect("the entry");
+    for part in ["(factory", ", m)", "It is there.", "Look at made.rs."] {
+        assert!(entry.contains(part), "{part}: {entry}");
+    }
+
+    let seen = fx.script.seen.lock().expect("seen")[0].1.clone();
+    let tools = [
+        "read_file",
+        "edit_file",
+        "run_terminal_command",
+        "submit_work",
+        "update_tasks",
+    ];
+    assert_eq!(seen, tools);
+    let brief = fx.brief(FIRST);
+    for part in [
+        "The plan.",
+        "Be good.",
+        "- test: `true`",
+        "No file changed.",
+    ] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    assert!(!brief.contains("tried before"), "{brief}");
+    let run_dir = fx.dir.path().join("factory").join(RUN);
+    let kept = crate::factory::step_dir::tasks_of(&run_dir, FIRST).expect("read");
+    assert!(kept.expect("the list").render().starts_with("[x] 1. "));
+    // rexyMCP has no part in it.
+    assert!(fx.executor.called("execute_phase").is_empty());
+}
+
+#[tokio::test]
+async fn work_that_did_not_get_done_stays_and_goes_to_the_architect() {
+    let (_guard, _home) = crate::test_home();
+    let bad = || tool("submit_work", json!({"outcome": "maybe"}));
+    let cases = [
+        (vec![vec![stuck()]], "names no file"),
+        (vec![vec![bad()], vec![bad()]], "invalid result"),
+        (vec![vec![], vec![]], "no tool call"),
+    ];
+    let mut all: Vec<_> = (cases.into_iter())
+        .map(|(ends, why)| (ends, why, DispatchStatus::HardFail, 1200))
+        .collect();
+    all.push((
+        vec![],
+        "used all its turns",
+        DispatchStatus::BudgetExceeded,
+        1,
+    ));
+    for (ends, why, status, max_turns) in all {
+        let mut replies = vec![vec![write_doc("half.rs")]];
+        replies.extend(ends);
+        let mut fx = native(replies);
+        fx.set(|config| config.factory.executor.max_turns = max_turns);
+        let report = fx.dispatch(FIRST).await;
+        assert_eq!(status_of(&report), status, "{why}");
+        assert_eq!(fx.last_commit().0, ["half.rs"], "{why}");
+        assert_eq!(fx.subject(), "wip: phase 01 t");
+        fx.records(1, report);
+        let run_dir = fx.dir.path().join("factory").join(RUN);
+        let words = escalate::executor_words(&fx.state, 1, &run_dir);
+        let words = words.expect("its words");
+        assert!(words.contains(why), "{why}: {words}");
+    }
+}
+
+#[tokio::test]
+async fn what_is_not_about_the_work_parks_and_keeps_it() {
+    let (_guard, _home) = crate::test_home();
+    let broken = AiEvent::Error("connection refused".into());
+    for (ends, cap, expected) in [
+        (vec![vec![broken]], 0.0, ParkGate::Infra),
+        (vec![], 1.0, ParkGate::Budget),
+    ] {
+        let mut replies = vec![vec![write_doc("half.rs")]];
+        replies.extend(ends);
+        let mut fx = native(replies);
+        fx.set(|config| config.factory.cost_cap_usd = cap);
+        let report = fx.dispatch(FIRST).await;
+        match &report.result {
+            OutcomeResult::Park { gate, detail } => {
+                assert_eq!(*gate, expected, "{detail}");
+                assert!(detail.contains("the work so far is committed"), "{detail}");
+            }
+            other => panic!("{expected:?}: {other:?}"),
+        }
+        assert_eq!(fx.last_commit().0, ["half.rs"]);
+        assert!(!fx.step_dir(FIRST).join("executor.json").exists());
+    }
+}
+
+#[tokio::test]
+async fn the_next_try_goes_on_from_the_last() {
+    let (_guard, _home) = crate::test_home();
+    let doc = "# Phase 1\nThe plan.\n\n## Spec\n\n1. **One** — a.\n2. **Two** — b.\n";
+    let half = tool(
+        "update_tasks",
+        json!({"tasks": [{"id": 1, "state": "done"}], "add": ["Mine"]}),
+    );
+    let mut fx = native(vec![vec![write_doc("half.rs"), half], vec![stuck()]]);
+    commit_in(&fx.worktree, DOC, doc);
+    let base = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    fx.records(1, report);
+    fx.says(vec![vec![done()]]);
+    let report = fx.dispatch(SECOND).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let brief = fx.brief(SECOND);
+    for part in [
+        &format!("began at commit {base}"),
+        "half.rs",
+        "names no file",
+        "tried before",
+        "[x] 1. One\n[ ] 2. Two\n[ ] 3. Mine\n",
+    ] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_the_executor_changes_waits_for_a_person() {
+    let (_guard, _home) = crate::test_home();
+    let change = || command("echo '[dependencies]' > Cargo.toml; echo 'x = \"1\"' >> Cargo.toml");
+    for end in [done(), stuck()] {
+        let fx = native(vec![vec![change()], vec![end]]);
+        watch_manifest(&fx);
+        let report = fx.dispatch(FIRST).await;
+        let waits = matches!(
+            &report.result,
+            OutcomeResult::Proposed { gate: ParkGate::Dependency, outcome, .. }
+                if matches!(**outcome, OutcomeResult::Dispatched { .. })
+        );
+        assert!(waits, "{report:?}");
+    }
+}
+
+#[tokio::test]
+async fn nobody_writes_code_on_the_host_unless_a_person_said_so() {
+    let (_guard, _home) = crate::test_home();
+    for (step, kind, own) in [
+        (FIRST, StepKind::Dispatch, true),
+        (FIRST, StepKind::Dispatch, false),
+        ("p01-takeover-1", StepKind::Takeover, false),
+    ] {
+        let mut fx = native(vec![]);
+        fx.set(|config| {
+            config.factory.executor.native = own;
+            config.factory.executor.allow_host = false;
+        });
+        let start = fx.head();
+        let report = fx.runner.run(&fx.state, &a_step(step, kind), None).await;
+        let OutcomeResult::Park { gate, detail } = &report.result else {
+            panic!("{kind:?}: {report:?}");
+        };
+        assert_eq!(*gate, ParkGate::Blocker);
+        for way_out in ["[sandbox] enabled = true", "allow_host = true"] {
+            assert!(detail.contains(way_out), "{detail}");
+        }
+        assert_eq!((fx.calls(), fx.head()), (0, start));
+        assert!(fx.executor.called("execute_phase").is_empty());
+    }
+}
+
+/// [`native`] with the sandbox on and no leave for the host.
+fn in_a_sandbox(replies: Vec<Vec<AiEvent>>) -> (Fixture, FakeSbx) {
+    let mut fx = native(replies);
+    fx.set(|config| config.factory.executor.allow_host = false);
+    super::gates::sandboxed(fx)
+}
+
+/// It reads an edit and what the last phase built, then changes a file.
+fn look() -> AiEvent {
+    command("pwd; cat made.rs; ls built 2>&1; touch built; echo by hand > src.rs")
+}
+
+#[tokio::test]
+async fn its_commands_run_in_a_sandbox_that_the_run_keeps() {
+    let (_guard, _home) = crate::test_home();
+    let steps = || vec![vec![write_doc("made.rs"), look()], vec![done()]];
+    let (mut fx, fake) = in_a_sandbox(steps());
+    put(&fx.worktree, ".gitignore", "built\n");
+    commit_in(&fx.worktree, ".gitignore", "built\n");
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    assert_eq!(fx.last_commit().0, [DOC, "made.rs", "src.rs"]);
+    let said = fx.told()[1].clone();
+    assert!(said.contains("/home/checkout\n# Phase 1\n"), "{said}");
+    let first = fake.sandboxes();
+    assert_eq!(first.len(), 1, "it stays for the next phase");
+    let calls = fake.calls.lock().expect("calls").clone();
+    let network = calls
+        .iter()
+        .any(|argv| argv[0] == "policy" && argv[1] == "allow");
+    assert!(!network, "its model is called from this host: {calls:?}");
+    let create = calls.iter().find(|argv| argv[0] == "create");
+    let cache = |arg: &String| arg.ends_with("/executor:/cache");
+    assert!(create.expect("a create").iter().any(cache), "{create:?}");
+
+    // The next one is in the same sandbox, at the branch as it is then.
+    fx.records(1, report);
+    commit_in(&fx.worktree, "made.rs", "newer\n");
+    fx.says(vec![vec![look()], vec![done()]]);
+    let report = fx.dispatch(SECOND).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let said = fx.told()[0].clone();
+    assert!(said.contains("/home/checkout\nnewer\n"), "{said}");
+    assert_eq!(fake.sandboxes(), first);
+
+    // One that is gone is made again.
+    std::fs::remove_dir_all(fake.home(&first[0]).parent().expect("it")).expect("gone");
+    fx.records(2, report);
+    fx.says(vec![vec![look()], vec![done()]]);
+    let report = fx.dispatch("p01-dispatch-3").await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    assert_ne!(fake.sandboxes(), first);
+    fx.runner.release(RUN).await;
+    assert!(fake.sandboxes().is_empty(), "the drive's end removes it");
+}
+
+#[tokio::test]
+async fn its_commands_can_run_in_the_cloud() {
+    let (_guard, _home) = crate::test_home();
+    let (mut fx, fake) = in_a_sandbox(vec![vec![write_doc("made.rs"), look()], vec![done()]]);
+    fx.set(|config| {
+        let sky = crate::config::SandboxProfile {
+            cloud: Some(Default::default()),
+            ..Default::default()
+        };
+        config.sandbox.profile.insert("sky".into(), sky);
+        config.factory.sandboxes.local = 0;
+        config.factory.sandboxes.cloud = 1;
+        config.factory.sandboxes.cloud_profile = Some("sky".into());
+    });
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete, "{report:?}");
+    let files = fx.last_commit().0;
+    assert!(files.contains(&"src.rs".to_string()), "{files:?}");
+    let there = fake.sandboxes();
+    assert!(there[0].starts_with("de-cloud-factory-"), "{there:?}");
+}
+
+#[tokio::test]
+async fn without_the_sandbox_it_needs_the_model_is_not_called() {
+    let (_guard, _home) = crate::test_home();
+    let (mut fx, _fake) = in_a_sandbox(vec![]);
+    fx.set(|config| config.factory.sandboxes.local_profile = "nope".into());
+    let start = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    let parked = matches!(
+        &report.result,
+        OutcomeResult::Park { gate: ParkGate::Blocker, detail } if detail.contains("nope")
+    );
+    assert!(parked, "{report:?}");
+    assert_eq!((fx.calls(), fx.head()), (0, start));
+}
+
+/// A real model does a small phase in a real sandbox. It needs a running local
+/// sbx daemon and an endpoint that speaks OpenAI's protocol and takes any key.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a model and a running sbx daemon"]
+async fn a_real_model_does_a_phase_in_a_sandbox() {
+    let var = |name: &str| std::env::var(name).ok();
+    let (Some(url), Some(model)) = (
+        var("DAEMONEYE_EXECUTOR_URL"),
+        var("DAEMONEYE_EXECUTOR_MODEL"),
+    ) else {
+        println!("skipped: set DAEMONEYE_EXECUTOR_URL and DAEMONEYE_EXECUTOR_MODEL");
+        return;
+    };
+    let real_home = var("HOME").expect("HOME");
+    let sbx = crate::shell::which_sbx().expect("sbx");
+    let (_guard, _home) = crate::test_home();
+    let mut fx = native(vec![]);
+    fx.commit(
+        DOC,
+        "# Phase 1\n\n## Goal\n\nA crate `counts` with one public function in \
+         `src/lib.rs`: `words(text: &str) -> usize`, the number of words between white space.\n\n\
+         ## Spec\n\n1. **The crate** — `Cargo.toml` (edition 2021, no dependency), \
+         `src/lib.rs`, and a `.gitignore` with `/target`.\n2. **The tests** — in `src/lib.rs`: \
+         an empty text, one word, words over several lines.\n\n## Acceptance criteria\n\n\
+         - [ ] `cargo test` passes with three tests.\n\n## Update Log\n",
+    );
+    put(
+        &fx.repo,
+        ".daemoneye/factory.toml",
+        "preset = \"rust\"\n[watch]\nmanifests = []\n",
+    );
+    let agent = include_str!("../../../../assets/agents/factory-executor/config.toml");
+    fx.runner.load_agent = Arc::new(|_| Ok(toml::from_str(agent).expect("the seeded agent")));
+    fx.runner.make_client =
+        RoleRunner::for_roles(Arc::clone(&fx.runner.config), Path::new("")).make_client;
+    let entry = format!(
+        "provider = {{ openai = {{ base_url = \"{url}\" }} }}\nmodel = \"{model}\"\n\
+         api_key = \"k\"\n"
+    );
+    let entry = toml::from_str(&entry).expect("the entry");
+    fx.set(|config| {
+        config.models.insert("executor".into(), entry);
+        config.factory.executor.allow_host = false;
+        config.factory.executor.max_turns = 80;
+    });
+    let (fx, path) = super::executor::over_real_sbx(fx, &real_home, &sbx);
+
+    let start = std::time::Instant::now();
+    let report = fx.dispatch(FIRST).await;
+    println!("{report:?} in {:?}", start.elapsed());
+    let step = fx.step_dir(FIRST);
+    for name in ["tasks.json", "executor.json", "transcript.json"] {
+        let kept = std::fs::read_to_string(step.join(name)).unwrap_or_default();
+        println!("--- {name}\n{kept}");
+    }
+    println!("{}", git(&fx.repo, &["show", BRANCH]));
+    fx.runner.release(RUN).await;
+    unsafe { std::env::set_var("PATH", path) };
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let lib = git(&fx.repo, &["show", &format!("{BRANCH}:src/lib.rs")]);
+    assert!(lib.contains("pub fn words"), "{lib}");
+}

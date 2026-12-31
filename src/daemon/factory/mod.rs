@@ -387,10 +387,13 @@ pub struct Startable {
     /// The milestone's path in it.
     pub milestone: String,
     pub goal: Option<String>,
+    /// Whether the code is written with no sandbox, on this host.
+    pub on_host: bool,
 }
 
 /// What a start would work on, or why there can be none. Nothing is written.
 pub fn startable(state: &Arc<DaemonState>, repo: &Path, aim: Aim<'_>) -> Result<Startable, String> {
+    let on_host = crate::config::code_is_written_on_host(&state.config.current())?;
     let layout = crate::config::load_factory_repo(repo).map_err(|errors| errors.join("; "))?;
     let known = match aim {
         Aim::Milestone(word) => (milestone_at(repo, &layout.docs_root, word)?, None),
@@ -421,6 +424,7 @@ pub fn startable(state: &Arc<DaemonState>, repo: &Path, aim: Aim<'_>) -> Result<
         repo: canonical,
         milestone,
         goal,
+        on_host,
     })
 }
 
@@ -461,6 +465,7 @@ fn start_alone(
         repo: canonical,
         milestone,
         goal,
+        ..
     } = found;
     let repo_text = canonical.to_string_lossy().into_owned();
     let config = state.config.current();

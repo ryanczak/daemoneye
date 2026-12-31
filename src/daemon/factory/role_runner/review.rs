@@ -92,6 +92,7 @@ impl RoleRunner {
             session: Vec::new(),
             brief,
             home,
+            tasks: None,
         })
     }
 }

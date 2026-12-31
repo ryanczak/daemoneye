@@ -67,7 +67,8 @@ fn configured(home: &Path, factory: &str) {
          [models.glm]\nmodel = \"glm\"\n\
          provider = {{ lmstudio = {{ base_url = \"http://localhost:7/v1\" }} }}\n\
          [models.n]\nprovider = \"anthropic\"\napi_key = \"k-123\"\nmodel = \"y\"\n\
-         [factory]\nworkspace_root = \"~/runs\"\n{factory}"
+         [factory]\nworkspace_root = \"~/runs\"\n{factory}\
+         [factory.executor]\nallow_host = true\n"
     );
     put(home, "etc/config.toml", &text);
 }
@@ -766,4 +767,17 @@ async fn the_look_for_a_milestone_fetches_nothing() {
     assert!(!mark.exists(), "nothing was fetched");
     git_says(&["cat-file", "-e", &blob]);
     assert!(mark.exists(), "the control: plain git fetches");
+}
+
+#[tokio::test]
+async fn the_panel_says_that_commands_run_on_the_host() {
+    let (_guard, home) = crate::test_home();
+    let _ask = approvals_guard(ApprovalsConfig::default());
+    let fx = fixture(home.path(), false);
+    let app = repo(fx.dir.path(), "app", true);
+    let start = start_of(&app.to_string_lossy(), None, Some("Sell"));
+    let (text, frames) = call(&fx, start, Some(ApprovalAnswer::Deny), false).await;
+    assert_eq!(frames.len(), 1, "{text}");
+    let said = |line: &String| line.starts_with("no sandbox: ") && line.contains("as you");
+    assert!(frames[0].lines.iter().any(said), "{:?}", frames[0].lines);
 }

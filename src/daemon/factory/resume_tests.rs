@@ -41,6 +41,7 @@ fn fixture(runner: Arc<dyn StepRunner + Send + Sync>) -> Fixture {
     let root_dir = tempfile::tempdir().expect("root");
     let workspace = tempfile::tempdir().expect("workspace");
     let mut config = Config::default();
+    config.factory.executor.allow_host = true;
     config.factory.max_concurrent_runs = 2;
     config.factory.workspace_root = workspace.path().to_string_lossy().into_owned();
     let mut state = DaemonState::new_for_test(config);
