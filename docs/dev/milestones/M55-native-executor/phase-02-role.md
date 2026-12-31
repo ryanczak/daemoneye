@@ -1,7 +1,7 @@
 # Phase 02: The role
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** review
 **Depends on:** 01
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -122,3 +122,136 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 Both tests pass again with their code back in place. `cargo fmt --all`,
 `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and
 `cargo test` all pass.
+
+### Update — 2026-12-31 08:12 (complete, server-authored)
+
+**Summary:** Built the executor's role for M55 phase 02: `src/factory/tasks.rs` (new) holds the pure `TaskList` — tasks parsed from a phase doc's `## Spec` section (numbered lines, bold titles, fenced and indented lines skipped, renumbered from 1, one fallback task when none), `render()` in `[ ]/[~]/[x]` form, serde round-trip, and `update_tasks` which applies `{"tasks": [...], "add": [...]}` atomically, refusing an unknown id, state or key, or an empty title, with the valid ids or states named; `WithTasks` wraps another `RoleTools`, answering `update_tasks` from its mutex-kept list and handing every other call through. `result_tools(Task::Execute)` now offers `update_tasks` before `submit_work`; no other task does. `execute_brief` in `execute.rs` starts with `PhaseInHand::sections` (made `pub(super)`), puts the standards doc in a quoted block before `## Your task`, and under it, in order: the earlier-attempt paragraph when `changed` or `gates` is set, the task, the rendered list with the `update_tasks` note, the gates, the protected paths and manifests each only when present, and the driver-does-the-commit-and-log sentence ending in `submit_work`. `roles.executor` defaults to `factory-executor`, is documented in the schema-generated config reference and README, and the agent is seeded and listed by `daemoneye setup`.
+
+**Notes for review:** All four gates pass (`fmt`, `build`, `clippy -D warnings`, `test` — 5814 lib tests plus suites). The DoD's falsification runs are in the phase doc's Update Log: `a_bad_update_changes_nothing` failed with the refusal logic removed, `a_brief_after_a_bounce` failed with the earlier-attempt paragraph removed; both were restored and pass. One adaptation beyond the spec's letter: `WithTasks` keeps its list behind a `std::sync::Mutex` with `unwrap_or_log()` recovery, because `tests/lock_invariant.rs` forbids `.expect()` on lock sites in production paths — the test reads the list through a `MutexGuard`. Phase doc and milestone README both say `in-progress`; the completion bookkeeping is left to the server. Status: all five Spec tasks done, working tree clean, commit `7b180416`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+efused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 6 tests
+test prompt_eval_live ... ignored
+test the_first_call_decides ... ok
+test route_constraints_judge_the_first_call ... ok
+test the_report_compares_with_a_baseline ... ok
+test load_tools_passes_only_for_an_accepted_group ... ok
+test every_case_names_a_real_tool_or_group ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.26.1 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.94s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-abf579d7ea7257e9)
+kill: (1317203): No such process
+kill: (-1317886): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-a8b7b2f1ac469e5a)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d9932560d9346331)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-72820ea4fcbce738)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f99b614500012079)
+     Running tests/factory_cli.rs (target/debug/deps/factory_cli-4cb7cc263b37941f)
+     Running tests/factory_sandbox_live.rs (target/debug/deps/factory_sandbox_live-67c33aa8e3f7c7ad)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-5a852f0eed5c277f)
+     Running tests/integration.rs (target/debug/deps/integration-994fd7f77e920730)
+     Running tests/isolation.rs (target/debug/deps/isolation-0fd2e86608c8ab41)
+     Running tests/layering.rs (target/debug/deps/layering-9bd0156768706818)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c07f7232367f0990)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-a2e4e46fb7296d1c)
+     Running tests/prompt_eval.rs (target/debug/deps/prompt_eval-305fe653643bd3c6)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-4b5b353d20e89984)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-d2eb541eb34bc611)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a7abb575059059a2)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-21f2def187d8fc95)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +2 -1
+- `assets/memory/knowledge/config-reference.md` — +1 -0
+- `docs/dev/milestones/M55-native-executor/README.md` — +1 -1
+- `docs/dev/milestones/M55-native-executor/phase-02-role.md` — +36 -1
+- `src/cli/commands/setup.rs` — +5 -0
+- `src/config/factory.rs` — +9 -0
+- `src/config/seeds.rs` — +7 -3
+- `src/factory/escalation.rs` — +2 -2
+- `src/factory/execute.rs` — +70 -0
+- `src/factory/execute_tests.rs` — +144 -0
+- `src/factory/mod.rs` — +1 -0
+- `src/factory/roles.rs` — +15 -2
+- `src/factory/tasks.rs` — +350 -0
+- `src/factory/tasks_tests.rs` — +355 -0
+
+**Commit:** 7b180416b759e97e9f794c7498f81799b0562dd9
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
