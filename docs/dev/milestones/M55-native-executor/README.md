@@ -2,7 +2,7 @@
 
 **Goal:** DaemonEye writes the code itself. The factory's executor becomes a role of DaemonEye, beside the architect and the reviewer, and rexyMCP is no longer needed: not by a factory run, and not to build DaemonEye. The executor works in the run's worktree, has its commands run in a local or a cloud sandbox, is told at once when its code does not compile, is stopped when it is stuck, and goes on where it was after a restart.
 
-**Status:** second draft 2026-12-30, after a review of rexyMCP's history. Not final: the questions under "Open for the PE" come first. Nothing is built before the PE approves it.
+**Status:** todo. Behaviour approved by the PE 2026-12-30, after a review of rexyMCP's history. Scoped 2026-12-30 against `9a710bfa` (2.26.1).
 
 **Release:** 2.27.0
 
@@ -16,7 +16,10 @@
 4. **The comparison is six phases**, each built once by either executor.
 5. **Old rexyMCP settings are refused** at load, with the new setting named.
 6. **It is a solution for DaemonEye's factory, not a port.** A feature of rexyMCP comes over only when the factory needs it. A doubtful one is asked about.
-7. **What results are captured, and how, is designed anew** (below).
+7. **What results are captured, and how, is designed anew:** behaviours 21 to 25, approved as written.
+8. **The executor needs a sandbox**, and so does an architect's takeover, unless the user allows the host (behaviour 18).
+9. **Each acceptance criterion names its check:** a test, a command, or "for the reviewer" (behaviour 8).
+10. **The architect is shown the project's own most frequent review findings** before it drafts a phase (behaviour 24). Nothing else of rexyMCP's model profiles comes over.
 
 ## Findings at scoping (2026-12-30, against `9a710bfa`)
 
@@ -76,7 +79,7 @@ Read for this: its CLAUDE.md, REXYMCP.md and architecture, the goal of each of i
 | `symbols`, `patch_lines`, `find_files`, `move_file` | `symbols` was not called once; the others under 0.5% of calls | **Leave** |
 | MCP server, jobs, root check, stop file (M5, M30, M41) | There is no boundary to cross any more | **Leave** |
 
-## Behaviour (proposed)
+## Behaviour
 
 ### The role
 
@@ -93,7 +96,9 @@ Read for this: its CLAUDE.md, REXYMCP.md and architecture, the goal of each of i
 8. **`submit_work` is checked before the step ends:**
    - all gates pass (a result for the same tree counts);
    - every task is done;
-   - for each acceptance criterion of the doc it names the test or the command that shows it. The driver looks that a named test exists and passed, and runs a named command. What it cannot check it marks so for the reviewer.
+   - every acceptance criterion holds. The architect writes each with its check: a named test, a command, or "for the reviewer". The driver looks that the test exists and passed, and runs the command. The rest it lists for the reviewer as not checked.
+
+   A phase doc with a criterion that names no check goes back to the architect when it submits the draft. In a doc from before this rule such a criterion counts as "for the reviewer".
 
    What fails goes back, and the step goes on. The driver still runs its own gates on the commit afterwards, in a fresh checkout. This is for the two most frequent review findings.
 
@@ -107,7 +112,7 @@ Read for this: its CLAUDE.md, REXYMCP.md and architecture, the goal of each of i
     - replies with nothing in them, or cut off.
 
     An ended step goes to the architect with the work so far, the last errors and what was tried.
-11. **Few settings.** `[factory.executor]` has `max_turns` (1200) and `stall_replies`. The other limits are constants, tested against the recorded sessions.
+11. **Few settings.** `[factory.executor]` has `max_turns` (1200), `stall_replies` and `allow_host` (false). The other limits are constants, tested against the recorded sessions.
 
 ### Long runs
 
@@ -120,7 +125,7 @@ Read for this: its CLAUDE.md, REXYMCP.md and architecture, the goal of each of i
 ### Where it runs
 
 17. **Model calls and file edits are on the host**, in the run's worktree. **Commands run in a sandbox** of the run, local first, then cloud, by the limits of `[factory.sandboxes]`. It is kept between phases and gives way to a step that waits, as today.
-18. **With the sandbox off** the commands run on the host as the user. rexyMCP refused a list of dangerous commands there, and it needed to: on 8 November a loop of `kill` ended the PE's session, and in M54 an executor stopped the real daemon. DaemonEye's factory refuses none, for a takeover either. See question 1.
+18. **Without a sandbox there is no executor, unless the user allows it.** With `[sandbox]` off, a start is refused with a message that names both ways out: turn the sandbox on, or set `[factory.executor] allow_host = true`. The same rule holds for a takeover. If the sandbox is turned off during a run, the next such step parks as `blocker`. With `allow_host` the commands run on the host as the user, and the start says so. The reason: on 8 November an executor's loop of `kill` ended the PE's session, and in M54 one stopped the real daemon. There is no list of refused commands, since a command can get past one.
 
 ### What a person sees
 
@@ -151,15 +156,15 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 27. **The workflow docs name the factory.** `REXYMCP.md` becomes `docs/dev/FACTORY.md`, and WORKFLOW.md loses what is only true of rexyMCP. These are contract docs, so the PE approves the text before it is committed.
 28. **The person's part stays:** the scope, the parks, the milestone's end, the merge and the push.
 
-## Phases (proposed)
+## Phases
 
 | # | Phase | Status |
 |---|---|---|
 | 01 | model settings: thinking and reasoning effort on a model entry, sent as each provider wants them; a reply cut off at the token limit is known as such | todo |
 | 02 | the role: `Task::Execute`, the agent, the prompt, the brief, the task list, `submit_work` | todo |
-| 03 | the step: the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox | todo |
+| 03 | the step: the native dispatch behind a setting that is off, with the commit, the diff check and the outcome of today's dispatch; commands in a local or cloud sandbox; the rule for the host, for a takeover too | todo |
 | 04 | `run_checks`, the format fix and the check after an edit | todo |
-| 05 | the checks at `submit_work`: gates, tasks, acceptance criteria | todo |
+| 05 | the checks at `submit_work`: gates, tasks, acceptance criteria; the architect's prompt and the check of its draft | todo |
 | 06 | the four stall rules, with a replay of recorded sessions that shows which runs they would have ended | todo |
 | 07 | long runs: snapshots, going on after a restart, waiting out the network, stop | todo |
 | 08 | results: the ledger's fields, the kinds of finding, `factory results`, the brief's hints | todo |
@@ -181,12 +186,13 @@ Until phase 12 the milestone is built as M54 was: the `/rexymcp` workflow, with 
 
 ## Exit criteria
 
-- A factory run takes a small milestone from its goal to the boundary park with `rexymcp` not installed, with the sandbox off, with it on, and with the executor's commands in the cloud and GLM on the local network.
+- A factory run takes a small milestone from its goal to the boundary park with `rexymcp` not installed, with the sandbox on, with it off and `allow_host` set, and with the executor's commands in the cloud and GLM on the local network.
 - The comparison has passed.
 - A daemon restart in the middle of an executor step goes on with it, and repeats no finished reply.
+- With the sandbox off and `allow_host` not set, a start is refused, and no command of an executor or a takeover runs on the host.
 - A stuck executor is ended by a stall rule and reaches the architect; a long check does not count as a stall, and an edit by a command counts as progress.
 - A reply with several calls has each of them run.
-- `submit_work` with a red gate, an open task or a named test that does not exist goes back to the executor.
+- `submit_work` with a red gate, an open task or a named test that does not exist goes back to the executor; a draft with a criterion that names no check goes back to the architect.
 - `factory results` answers its four questions for the runs of the comparison.
 - A dependency that the executor adds parks the run.
 - With the sandbox on, no model key and no file of the user's is in the sandbox.
@@ -194,14 +200,8 @@ Until phase 12 the milestone is built as M54 was: the `/rexymcp` workflow, with 
 - No production code, setting, seed or user doc needs rexyMCP. History stays as it is.
 - All four gates are green, here and in CI.
 
-## Open for the PE
-
-1. **The executor without a sandbox.** Proposed: a run's executor needs the sandbox. With `[sandbox]` off a start is refused, unless `[factory.executor] allow_host = true`. (A takeover has the same risk today; the same rule would hold for it.) The other choice is a list of refused commands, as rexyMCP has, which a determined or unlucky command gets past.
-2. **Acceptance criteria that the driver can check** (behaviour 8). It asks more of the architect: each criterion in the phase doc names a test, a command, or "for the reviewer". Proposed: yes.
-3. **Results** (behaviours 21 to 25): is anything missing that you want to decide from, or here that you would not use?
-4. **The hint to the architect** (behaviour 24) is the one piece of rexyMCP's model profiles that is kept. Proposed: yes, for the project's own findings only.
-
 ## Notes
 
 - **Out of scope:** the Claude Code and Codex runners, several executors on one repository at once, repair of malformed tool calls, and DaemonEye as an MCP server, which comes after this milestone.
+- **For users who run the factory with the sandbox off:** their next start is refused until they choose. The changelog and `docs/` say so, and `doctor`'s factory row warns.
 - **Watch:** `an_old_copy_does_not_come_back_over_a_newer_one` failed once in CI (run 52864539809) for a reason not yet found. It tests `FollowsWorktree`, which the executor will use for every command. Phase 03 settles it.
