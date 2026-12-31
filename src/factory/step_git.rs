@@ -283,7 +283,7 @@ impl<'a> StepTree<'a> {
 
     /// The commit of `branch`, when the worktree is on it with nothing
     /// half-done.
-    fn on_branch(&self, branch: &str) -> Result<String, String> {
+    pub fn on_branch(&self, branch: &str) -> Result<String, String> {
         if !self.linked() {
             return Err("the worktree's .git no longer leads to its repository".to_string());
         }

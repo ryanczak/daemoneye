@@ -655,7 +655,9 @@ async fn a_phase_that_the_architect_sent_back_says_so() {
 async fn work_that_cannot_be_kept_leaves_no_list() {
     let (_guard, _home) = crate::test_home();
     let away = command("git checkout -q -b elsewhere; echo by hand > src.rs");
-    let fx = native(vec![vec![away], finish()]);
+    // It ends without a word that could be answered.
+    let bad = || tool("submit_work", json!({"outcome": "maybe"}));
+    let fx = native(vec![vec![away], vec![bad()], vec![bad()]]);
     let start = fx.head();
     let report = fx.dispatch(FIRST).await;
     match &report.result {
@@ -818,4 +820,28 @@ async fn work_that_passes_is_read_once_more_before_it_is_done() {
     let fx = native(vec![vec![tool("update_tasks", all), done()]]);
     let report = fx.dispatch(FIRST).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
+}
+
+/// An executor of rexyMCP did all of a phase on a branch of its own, and
+/// nothing of it could be kept.
+#[tokio::test]
+async fn work_on_a_branch_of_its_own_comes_back_to_the_runs() {
+    let (_guard, _home) = crate::test_home();
+    let own = "git checkout -q -b mine && echo 1 > made.rs && git add made.rs && \
+               git -c user.name=a -c user.email=a@example.invalid commit -q -m own";
+    let back = format!("git symbolic-ref HEAD refs/heads/{BRANCH}");
+    let all = json!({"tasks": [{"id": 1, "state": "done"}]});
+    let fx = native(vec![
+        vec![command(own), tool("update_tasks", all), stuck()],
+        vec![command(&back), done(), done()],
+    ]);
+    let start = fx.head();
+    let report = fx.dispatch(FIRST).await;
+    let said = fx.told().pop().expect("an answer");
+    for part in ["HEAD is on mine", &back] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    let files = [DOC, "made.rs"].map(String::from).to_vec();
+    assert_eq!(fx.last_commit(), (files, start));
 }

@@ -66,6 +66,11 @@ pub trait Files: Send + Sync {
     async fn kept(&self) -> Result<Option<String>, String>;
     /// Makes the files those of `to`.
     async fn go_back(&self, to: &str) -> Result<(), String>;
+    /// Why the step's work could not be taken from where the files are now,
+    /// and what puts that right.
+    async fn misplaced(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The description and the schema of `run_checks`.

@@ -512,6 +512,13 @@ impl RoleTools for WithRules<'_> {
     }
 
     async fn refuse_end(&self, end: &StepEnd) -> Option<String> {
+        // What a blocked executor did is kept as well.
+        if matches!(end, StepEnd::Work(_))
+            && let Some(why) = self.files.misplaced().await
+        {
+            self.note("submit_work", String::new(), "submit_work", &why, false);
+            return Some(why);
+        }
         let Some(why) = self.inner.refuse_end(end).await else {
             return self.look_again(end).await;
         };

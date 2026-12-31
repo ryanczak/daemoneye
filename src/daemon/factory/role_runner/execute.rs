@@ -42,6 +42,8 @@ pub(super) struct Work {
     pub(super) criteria: Vec<Criterion>,
     /// The doc's path in the repository.
     pub(super) doc: String,
+    /// The branch that its work is taken from.
+    branch: String,
     /// What it had said when a restart cut it off, and where it goes on.
     so_far: Option<SoFar>,
     log: Conversation,
@@ -121,6 +123,7 @@ impl RoleRunner {
             tasks,
             criteria: criteria_of(&text),
             doc: doc.clone(),
+            branch: place.branch.clone(),
             so_far,
             log: log.map_err(|e| format!("cannot keep the conversation: {e}"))?,
         };
@@ -210,8 +213,9 @@ impl RoleRunner {
     }
 }
 
-/// The files of the worktree that the executor edits, by their git trees.
-struct WorkFiles(Worktree);
+/// The files of the worktree that the executor edits, by their git trees, and
+/// the run's branch.
+struct WorkFiles(Worktree, String);
 
 #[async_trait]
 impl Files for WorkFiles {
@@ -243,6 +247,19 @@ impl Files for WorkFiles {
         let go = move |tree: &StepTree<'_>, start: &str| tree.go_back(start, &to);
         self.0.on_tree(go).await
     }
+
+    async fn misplaced(&self) -> Option<String> {
+        let branch = self.1.clone();
+        let on = move |tree: &StepTree<'_>, _: &str| tree.on_branch(&branch);
+        let why = self.0.on_tree(on).await.err()?;
+        Some(format!(
+            "The driver cannot take the work: {why}. It takes it from the branch that the step \
+             began on, and makes the commit itself. `git symbolic-ref HEAD refs/heads/{}` goes \
+             back to that branch and leaves all files as they are. Do that, end a merge or rebase \
+             that is open, and submit again.",
+            self.1
+        ))
+    }
 }
 
 /// The executor's conversation, with its task list and the repository's checks
@@ -256,7 +273,7 @@ pub(super) async fn run_execute(
     worktree: Worktree,
     work: Work,
 ) -> (StepReport, TaskList) {
-    let files = WorkFiles(worktree);
+    let files = WorkFiles(worktree, work.branch);
     let checks = WithChecks::new(repo_config, tools, tools, &files).that_need(work.criteria);
     let failed = checks.begin().await.map_or(String::new(), |said| {
         format!(
