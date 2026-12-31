@@ -1,5 +1,6 @@
-**Active milestone:** none. DaemonEye as an MCP server is next, to be scoped
-with the PE.
+**Active milestone:** M55 Native executor
+([`README.md`](milestones/M55-native-executor/README.md)), 2.27.0: a draft for
+the PE's review, no phase active. DaemonEye as an MCP server comes after it.
 M54 Factory foundations
 ([`README.md`](milestones/M54-factory/README.md)) closed 2026-12-30 as
 `2.26.0`.
