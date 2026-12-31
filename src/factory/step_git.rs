@@ -558,7 +558,7 @@ impl<'a> StepTree<'a> {
     }
 
     /// The files that differ between two commits or trees.
-    fn names(&self, from: &str, to: &str) -> Result<Vec<String>, String> {
+    pub fn names(&self, from: &str, to: &str) -> Result<Vec<String>, String> {
         let names = self.names_of("ACDMRTUXB", from, to)?;
         Ok(names.iter().map(|n| lossy(n)).collect())
     }

@@ -273,3 +273,48 @@ fn a_watch_entry_that_matches_nothing_is_refused() {
     // What the person did not write is not held against them there.
     assert!(resolve_factory_repo("preset = \"rust\"\n[docs]\nroot = 'docs?'\n").is_ok());
 }
+
+/// The format fix, the quick check and the test filter go with their gates.
+#[test]
+fn a_preset_helps_only_with_its_own_gates() {
+    let aids = |text: &str| {
+        let repo = resolve(text).expect("it resolves");
+        [repo.fix, repo.check, repo.filter]
+    };
+    let rust = ["cargo fmt --all", "cargo check --all-targets", "{}"];
+    assert_eq!(aids(&rust_only()), rust);
+    assert_eq!(
+        aids(
+            "preset = \"custom\"\n[gates]\nformat = \"a\"\nbuild = \"b\"\nlint = \"c\"\ntest = \"d\"\n"
+        ),
+        ["", "", ""]
+    );
+    for preset in ["go", "python", "typescript"] {
+        let aids = aids(&format!("preset = \"{preset}\"\n"));
+        assert!(aids.iter().all(|aid| !aid.is_empty()), "{preset}: {aids:?}");
+        assert!(aids[2].contains("{}"), "{preset}: {aids:?}");
+    }
+    for (gate, left) in [
+        ("format", ["", rust[1], rust[2]]),
+        ("build", [rust[0], "", rust[2]]),
+        ("lint", rust),
+        ("test", [rust[0], rust[1], ""]),
+    ] {
+        let own = aids(&format!(
+            "preset = \"rust\"\n[gates]\n{gate} = \"make {gate}\"\n"
+        ));
+        assert_eq!(own, left, "{gate}");
+    }
+    // The preset's own command, written out, is no other one.
+    let same = "preset = \"rust\"\n[gates]\ntest = \"cargo test\"\n";
+    assert_eq!(aids(same), rust);
+    let own =
+        "preset = \"rust\"\n[gates]\nfix = \"\"\ncheck = \"just check\"\nfilter = \"-k {}\"\n";
+    assert_eq!(aids(own), ["", "just check", "-k {}"]);
+}
+
+#[test]
+fn a_filter_says_where_the_name_goes() {
+    let said = refusals("preset = \"rust\"\n[gates]\nfilter = \"--only\"\n");
+    assert!(said[0].contains("gates.filter `--only`"), "{said:?}");
+}

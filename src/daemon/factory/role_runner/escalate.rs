@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::execute::gates_of;
 use super::{About, Place, Ready, RoleRunner, earlier_session, fresh_home};
 use super::{not_put_back, open_dir, put_back, with_what_was_said};
 use crate::ai::filter::{mask_json_value, mask_sensitive};
@@ -87,7 +86,7 @@ impl RoleRunner {
             gates: last_gates(state),
             continues: !session.is_empty(),
         };
-        let gates = gates_of(&repo_config);
+        let gates = repo_config.gates();
         let brief = match task {
             Task::Takeover => takeover_brief(&phase, &gates),
             _ => {

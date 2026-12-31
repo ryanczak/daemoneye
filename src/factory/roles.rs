@@ -5,6 +5,7 @@
 use serde::Deserialize;
 
 use crate::ai::DynamicTool;
+use crate::factory::checks;
 use crate::factory::escalation;
 use crate::factory::execute;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
@@ -243,14 +244,18 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
         always: true,
     }];
     if task == Task::Execute {
-        let (description, schema) = tasks::update_tasks_schema();
-        tools.push(DynamicTool {
-            name: "update_tasks".to_string(),
-            description: description.to_string(),
-            input_schema: schema,
-            group: "factory".to_string(),
-            always: true,
-        });
+        for (name, (description, schema)) in [
+            ("update_tasks", tasks::update_tasks_schema()),
+            (checks::RUN_CHECKS, checks::run_checks_schema()),
+        ] {
+            tools.push(DynamicTool {
+                name: name.to_string(),
+                description: description.to_string(),
+                input_schema: schema,
+                group: "factory".to_string(),
+                always: true,
+            });
+        }
     }
     tools
 }
@@ -580,7 +585,7 @@ fn quote_close(n: usize) -> String {
 /// Quote `text` in a block whose number cannot close itself: the smallest
 /// number from 1 up for which neither the opening nor the closing line
 /// occurs in the text. The same input gives the same block.
-pub(super) fn quote_block(text: &str) -> String {
+pub(crate) fn quote_block(text: &str) -> String {
     let mut n = 1usize;
     loop {
         let open = quote_open(n);

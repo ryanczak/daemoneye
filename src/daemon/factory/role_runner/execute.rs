@@ -5,25 +5,32 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use super::escalate::{PhaseWork, executor_words};
 use super::review::phase_base;
 use super::{About, Place, Ready, RoleRunner, fresh_home, open_dir, with_what_was_said};
+use crate::ai::AiClient;
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, RepoConfig};
 use crate::daemon::factory::cache::{BuildCache, Part};
 use crate::daemon::factory::pool::{CHECKOUT, ForExecutor, NoSandbox};
 use crate::daemon::factory::sandbox::FactorySandbox;
+use crate::daemon::factory::work_box::Worktree;
 use crate::factory::checkout_file::{check_plain_file, read_checkout_file};
+use crate::factory::checks::{Files, WithChecks};
 use crate::factory::escalation::PhaseInHand;
 use crate::factory::execute::{Standards, execute_brief};
 use crate::factory::gates::make_step_home;
 use crate::factory::ledger::StepKind;
-use crate::factory::role_loop::StepEnd;
+use crate::factory::role_loop::{RoleCost, RoleStep, StepEnd, StepReport, run_role_step};
+use crate::factory::role_tools::HostTools;
+use crate::factory::roles::quote_block;
 use crate::factory::run_facts::{before, current_draft, last_gates, was_undone};
 use crate::factory::state::{RunState, StepRef, step_id};
 use crate::factory::step_dir::tasks_of;
 use crate::factory::step_git::StepTree;
-use crate::factory::tasks::TaskList;
+use crate::factory::tasks::{TaskList, WithTasks};
 
 impl RoleRunner {
     /// All the executor needs before its model is called. An error says what a
@@ -65,9 +72,7 @@ impl RoleRunner {
         let brief = execute_brief(
             &phase,
             &tasks,
-            &gates_of(&repo_config),
-            &repo_config.protected,
-            &repo_config.manifests,
+            &repo_config,
             standards(&place.worktree, &repo_config)?.as_ref(),
             before(state),
         );
@@ -138,14 +143,44 @@ impl RoleRunner {
     }
 }
 
-/// The four gates of the repository, by their names.
-pub(super) fn gates_of(config: &RepoConfig) -> [(&'static str, &str); 4] {
-    [
-        ("format", &config.format),
-        ("build", &config.build),
-        ("lint", &config.lint),
-        ("test", &config.test),
-    ]
+/// The files of the worktree that the executor edits, by their git trees.
+struct WorkFiles(Worktree);
+
+#[async_trait]
+impl Files for WorkFiles {
+    async fn now(&self) -> Result<String, String> {
+        self.0.on_tree(|tree, start| tree.files_now(start)).await
+    }
+
+    async fn changed(&self, from: &str, to: &str) -> Result<Vec<String>, String> {
+        let (from, to) = (from.to_string(), to.to_string());
+        self.0.on_tree(move |tree, _| tree.names(&from, &to)).await
+    }
+}
+
+/// The executor's conversation, with its task list and the repository's checks
+/// over `tools`. Gives the list as it left it.
+pub(super) async fn run_execute(
+    client: &dyn AiClient,
+    tools: &HostTools,
+    mut step: RoleStep,
+    cost: &RoleCost<'_>,
+    repo_config: &RepoConfig,
+    worktree: Worktree,
+    tasks: TaskList,
+) -> (StepReport, TaskList) {
+    let files = WorkFiles(worktree);
+    let checks = WithChecks::new(repo_config, tools, tools, &files);
+    if let Some(said) = checks.begin().await {
+        step.brief.push_str(&format!(
+            "\n\nThe repository's setup failed before you began. When that is not from outside, \
+             it is yours to put right:\n\n{}",
+            quote_block(&said)
+        ));
+    }
+    let tasks = WithTasks::new(tasks, &checks);
+    let ended = run_role_step(client, &tasks, &step, cost).await;
+    (ended, tasks.list())
 }
 
 /// The repository's standards doc in the run's worktree, when it has one.

@@ -58,11 +58,41 @@ fn a_phase() -> PhaseInHand {
     }
 }
 
-fn gates() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("format", "cargo fmt --all -- --check"),
-        ("test", "cargo test"),
-    ]
+fn repo() -> RepoConfig {
+    let mut repo = crate::config::resolve_factory_repo("preset = \"rust\"\n").expect("a config");
+    repo.protected.clear();
+    repo.manifests.clear();
+    repo
+}
+
+/// What runs by itself is told, and nothing of it when it is off.
+#[test]
+fn the_brief_says_what_runs_after_an_edit() {
+    let tasks = crate::factory::tasks::TaskList::from_doc("");
+    let both = "`cargo fmt --all` and then `cargo check --all-targets` run by themselves";
+    for (fix, check, says) in [
+        ("cargo fmt --all", "cargo check --all-targets", both),
+        (
+            "",
+            "cargo check --all-targets",
+            "`cargo check --all-targets` runs by itself",
+        ),
+        ("", "", ""),
+    ] {
+        let repo = RepoConfig {
+            fix: fix.into(),
+            check: check.into(),
+            ..repo()
+        };
+        let brief = execute_brief(&a_phase(), &tasks, &repo, None, Before::Nothing);
+        assert!(brief.contains("`run_checks` runs them"), "{brief}");
+        assert!(brief.contains(says), "{brief}");
+        assert_eq!(
+            brief.contains("After each reply"),
+            !says.is_empty(),
+            "{brief}"
+        );
+    }
 }
 
 #[test]
@@ -71,9 +101,11 @@ fn a_first_brief() {
     let brief = execute_brief(
         &a_phase(),
         &tasks,
-        &gates(),
-        &["docs/dev/STANDARDS.md".to_string()],
-        &["Cargo.toml".to_string()],
+        &RepoConfig {
+            protected: vec!["docs/dev/STANDARDS.md".into()],
+            manifests: vec!["Cargo.toml".into()],
+            ..repo()
+        },
         Some(&Standards {
             path: "docs/dev/STANDARDS.md".into(),
             text: "Be good.".into(),
@@ -126,7 +158,7 @@ fn a_brief_after_a_bounce() {
     phase.gates = Some((false, "test: failed".into()));
     phase.executor = Some("it stalled".into());
     let tasks = crate::factory::tasks::TaskList::from_doc("## Spec\n\n1. **One** — a.\n");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::Tried);
+    let brief = execute_brief(&phase, &tasks, &repo(), None, Before::Tried);
     let task = brief.find("## Your task").expect("task");
     let earlier = brief
         .find("This phase was tried before")
@@ -162,7 +194,7 @@ fn a_brief_of_a_phase_that_the_architect_sent_back() {
     let mut phase = a_phase();
     phase.gates = Some((false, "test: failed".into()));
     let tasks = crate::factory::tasks::TaskList::from_doc("");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::SentBack);
+    let brief = execute_brief(&phase, &tasks, &repo(), None, Before::SentBack);
     assert!(brief.contains("sent the phase back to you"), "{brief}");
     assert!(!brief.contains("Fix the cause first"), "{brief}");
 }
@@ -174,7 +206,7 @@ fn only_an_attempt_is_told_as_one() {
     phase.changed = vec!["phase-01.md".into()];
     let tasks = crate::factory::tasks::TaskList::from_doc("");
     for (before, told) in [(Before::Nothing, false), (Before::Tried, true)] {
-        let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, before);
+        let brief = execute_brief(&phase, &tasks, &repo(), None, before);
         assert_eq!(
             brief.contains("This phase was tried before"),
             told,
@@ -191,7 +223,7 @@ fn the_brief_of_a_fresh_phase_says_nothing_of_an_earlier_one() {
         ..a_phase()
     };
     let tasks = crate::factory::tasks::TaskList::from_doc("");
-    let brief = execute_brief(&phase, &tasks, &gates(), &[], &[], None, Before::Nothing);
+    let brief = execute_brief(&phase, &tasks, &repo(), None, Before::Nothing);
     assert!(!brief.contains("tried before"), "{brief}");
     assert!(
         brief.contains("[ ] 1. Do what the phase doc asks"),

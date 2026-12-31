@@ -337,6 +337,10 @@ impl RoleTools for WithTasks<'_> {
     fn lost(&self) -> Option<String> {
         self.inner.lost()
     }
+
+    async fn after_reply(&self) -> Option<String> {
+        self.inner.after_reply().await
+    }
 }
 
 /// A code block that is open: what a line needs to close it.

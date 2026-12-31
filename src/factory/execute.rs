@@ -4,6 +4,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::config::RepoConfig;
 use crate::factory::escalation::{PhaseInHand, gate_lines};
 use crate::factory::roles::quote_block;
 use crate::factory::run_facts::Before;
@@ -25,9 +26,7 @@ pub struct Standards {
 pub fn execute_brief(
     phase: &PhaseInHand,
     tasks: &crate::factory::tasks::TaskList,
-    gates: &[(&str, &str)],
-    protected: &[String],
-    manifests: &[String],
+    repo: &RepoConfig,
     standards: Option<&Standards>,
     before: Before,
 ) -> String {
@@ -63,20 +62,43 @@ pub fn execute_brief(
          when it is done.\n\n",
     );
     out.push_str("When the step ends, the driver runs these gates in a fresh checkout:\n\n");
-    out.push_str(&gate_lines(gates));
-    out.push('\n');
-    if !protected.is_empty() {
+    out.push_str(&gate_lines(&repo.gates()));
+    out.push_str(
+        "\n`run_checks` runs them for you on the files as they are, all or some, and shows what \
+         failed. Use it and not the commands themselves: it runs nothing twice on the same \
+         files.",
+    );
+    let after_edits: Vec<String> = [&repo.fix, &repo.check]
+        .iter()
+        .filter(|command| !command.is_empty())
+        .map(|command| format!("`{command}`"))
+        .collect();
+    if !after_edits.is_empty() {
+        out.push_str(&format!(
+            " After each reply that changed a file, {} {}, and what is said comes \
+             with the results of the reply. So put all the edits that belong together in one \
+             reply.",
+            after_edits.join(" and then "),
+            if after_edits.len() == 1 {
+                "runs by itself"
+            } else {
+                "run by themselves"
+            }
+        ));
+    }
+    out.push_str("\n\n");
+    if !repo.protected.is_empty() {
         out.push_str("A change to a protected path stops the run for a person to look at it:\n\n");
-        for p in protected {
+        for p in &repo.protected {
             out.push_str(&format!("- `{p}`\n"));
         }
         out.push('\n');
     }
-    if !manifests.is_empty() {
+    if !repo.manifests.is_empty() {
         out.push_str(
             "A change to a dependency manifest stops the run for a person to look at it:\n\n",
         );
-        for m in manifests {
+        for m in &repo.manifests {
             out.push_str(&format!("- `{m}`\n"));
         }
         out.push('\n');

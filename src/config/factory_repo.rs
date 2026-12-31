@@ -54,6 +54,9 @@ struct RawGates {
     build: Option<String>,
     lint: Option<String>,
     test: Option<String>,
+    fix: Option<String>,
+    check: Option<String>,
+    filter: Option<String>,
 }
 
 /// The `[docs]` table as written.
@@ -116,6 +119,14 @@ pub struct RepoConfig {
     pub lint: String,
     /// The test gate.
     pub test: String,
+    /// Puts the files into the format that the format gate wants. It runs
+    /// after each reply of the executor that changed a file; empty for none.
+    pub fix: String,
+    /// The quick check after that; empty for none.
+    pub check: String,
+    /// What the test gate gets at its end to run only some tests, with `{}`
+    /// for their name; empty when that cannot be said.
+    pub filter: String,
     /// The directory holding STANDARDS.md, WORKFLOW.md and milestones/.
     pub docs_root: String,
     /// The architecture doc.
@@ -128,6 +139,18 @@ pub struct RepoConfig {
     pub sandbox_profile: Option<String>,
     /// rexyMCP's stable telemetry id for the repo, when `[executor]` sets one.
     pub project_id: Option<String>,
+}
+
+impl RepoConfig {
+    /// The four gates by their names, in the order in which they run.
+    pub fn gates(&self) -> [(&'static str, &str); 4] {
+        [
+            ("format", &self.format),
+            ("build", &self.build),
+            ("lint", &self.lint),
+            ("test", &self.test),
+        ]
+    }
 }
 
 const DEFAULT_DOCS_ROOT: &str = "docs/dev";
@@ -202,6 +225,18 @@ fn preset_row(
     }
 }
 
+/// What each preset has for the executor's work: the format fix, the quick
+/// check and the test filter. The check looks at the tests' code as well.
+fn preset_aids(preset: RepoPreset) -> [&'static str; 3] {
+    match preset {
+        RepoPreset::Rust => ["cargo fmt --all", "cargo check --all-targets", "{}"],
+        RepoPreset::Go => ["gofmt -w .", "go vet ./...", "-run {}"],
+        RepoPreset::Python => ["ruff format .", "ruff check .", "-k {}"],
+        RepoPreset::TypeScript => ["npx prettier --write .", "npx tsc --noEmit", "-- -t {}"],
+        RepoPreset::Custom => ["", "", ""],
+    }
+}
+
 /// Parse and resolve `factory.toml` text into a fully-filled config. The
 /// refusals each name the dotted key they concern.
 pub fn resolve_factory_repo(text: &str) -> Result<RepoConfig, Vec<String>> {
@@ -245,6 +280,23 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         if command.trim().is_empty() {
             refusals.push(format!("{key} is empty — a gate command must have text"));
         }
+    }
+
+    // Each belongs to a gate. A repository with a gate of its own may keep its
+    // code elsewhere or in another form, so the preset's is not used then.
+    let [preset_fix, preset_check, preset_filter] = preset_aids(preset);
+    let aid = |own: Option<String>, preset: &str, fits: bool| {
+        own.unwrap_or_else(|| if fits { preset } else { "" }.to_string())
+            .trim()
+            .to_string()
+    };
+    let fix = aid(gates.fix, preset_fix, format == preset_format);
+    let check = aid(gates.check, preset_check, build == preset_build);
+    let filter = aid(gates.filter, preset_filter, test == preset_test);
+    if !filter.is_empty() && !filter.contains("{}") {
+        refusals.push(format!(
+            "gates.filter `{filter}` has no `{{}}` — that is where the name of the test goes"
+        ));
     }
 
     let docs = raw.docs.unwrap_or_default();
@@ -294,9 +346,39 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         }
     }
 
+    refusals.extend(pattern_refusals(watch.protected.as_deref(), &manifests));
+
+    if !refusals.is_empty() {
+        return Err(refusals);
+    }
+
+    Ok(RepoConfig {
+        preset,
+        setup: gates
+            .setup
+            .unwrap_or_else(|| preset_setup.map(str::to_string).into_iter().collect()),
+        format,
+        build,
+        lint,
+        test,
+        fix,
+        check,
+        filter,
+        docs_root,
+        docs_architecture,
+        protected,
+        manifests,
+        sandbox_profile: raw.sandbox.and_then(|s| s.profile),
+        project_id: executor.project_id,
+    })
+}
+
+/// Why entries of `[watch]` are not what they stand for.
+fn pattern_refusals(protected: Option<&[String]>, manifests: &[String]) -> Vec<String> {
+    let mut refusals = Vec::new();
     // Neither is a pattern, and one written as such would match nothing. Only
     // what the file has is looked at: the rest is made from `[docs]`.
-    for path in watch.protected.iter().flatten() {
+    for path in protected.iter().copied().flatten() {
         if path.trim() != path || path.starts_with('!') || path.contains(['*', '?', '\\']) {
             refusals.push(format!(
                 "watch.protected `{path}` is not a plain path — name a file, or a directory to \
@@ -304,7 +386,7 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
             ));
         }
     }
-    for name in &manifests {
+    for name in manifests {
         let plain = matches!(
             Path::new(name).components().next(),
             Some(std::path::Component::Normal(_))
@@ -322,27 +404,7 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
             ));
         }
     }
-
-    if !refusals.is_empty() {
-        return Err(refusals);
-    }
-
-    Ok(RepoConfig {
-        preset,
-        setup: gates
-            .setup
-            .unwrap_or_else(|| preset_setup.map(str::to_string).into_iter().collect()),
-        format,
-        build,
-        lint,
-        test,
-        docs_root,
-        docs_architecture,
-        protected,
-        manifests,
-        sandbox_profile: raw.sandbox.and_then(|s| s.profile),
-        project_id: executor.project_id,
-    })
+    refusals
 }
 
 fn path_in_root(root: &str, file: &str) -> String {

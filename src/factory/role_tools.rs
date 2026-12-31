@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use crate::ai::mask_sensitive;
 use crate::ai::{CallKind, FileCall, PendingCall};
 use crate::factory::checkout_file::{Resolved, read_source, replace_file, write_new};
+use crate::factory::checks::{Ran, Shell};
 use crate::factory::gates::gate_env;
 use crate::factory::role_loop::RoleTools;
 
@@ -494,9 +495,18 @@ impl HostTools {
                     commands run as `nice -n 10 bash -c` in the checkout."
                 .to_string();
         }
-        let timeout = timeout_secs
-            .unwrap_or(DEFAULT_TIMEOUT_SECS)
-            .clamp(1, MAX_TIMEOUT_SECS);
+        let secs = timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
+        match self.command(cmd, secs).await {
+            Ok(ran) => format!("{}\n{}", ran.end, ran.output),
+            Err(e) => format!("Error: {e}"),
+        }
+    }
+}
+
+#[async_trait]
+impl Shell for HostTools {
+    async fn command(&self, cmd: &str, secs: u64) -> Result<Ran, String> {
+        let timeout = secs.clamp(1, MAX_TIMEOUT_SECS);
         let out_path = self.home.join(format!(
             "cmd-{}-{}.out",
             std::process::id(),
@@ -507,7 +517,7 @@ impl HostTools {
         ));
         let file = match std::fs::File::create(&out_path) {
             Ok(f) => f,
-            Err(e) => return format!("Error: cannot open the command output file: {e}"),
+            Err(e) => return Err(format!("cannot open the command output file: {e}")),
         };
         let _out_file = RemoveFile(&out_path);
         if let Some(place) = &self.commands {
@@ -519,15 +529,11 @@ impl HostTools {
         // its last bytes are still readable.
         let mut reader = match std::fs::File::open(&out_path) {
             Ok(f) => f,
-            Err(e) => {
-                return format!("Error: cannot open the command output file: {e}");
-            }
+            Err(e) => return Err(format!("cannot open the command output file: {e}")),
         };
         let err_file = match file.try_clone() {
             Ok(f) => f,
-            Err(e) => {
-                return format!("Error: cannot open the command output file: {e}");
-            }
+            Err(e) => return Err(format!("cannot open the command output file: {e}")),
         };
         let mut command = tokio::process::Command::new("nice");
         command.args(["-n", "10", "bash", "-c", cmd]);
@@ -549,11 +555,11 @@ impl HostTools {
         let child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
-                return format!("Error: cannot run the command: {e}");
+                return Err(format!("cannot run the command: {e}"));
             }
         };
         let Some(pgid) = child.id() else {
-            return "Error: the command has no process id.".to_string();
+            return Err("the command has no process id".to_string());
         };
         let mut running = Running {
             pgid,
@@ -568,7 +574,7 @@ impl HostTools {
                 Err(e) => {
                     kill_group(pgid);
                     let _ = running.child.wait().await;
-                    return format!("Error: cannot wait for the command: {e}");
+                    return Err(format!("cannot wait for the command: {e}"));
                 }
             }
             let written = reader.metadata().map(|m| m.len()).unwrap_or(0);
@@ -594,18 +600,17 @@ impl HostTools {
         };
         let output = read_output_file(&mut reader)
             .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
-        let first = match end {
-            End::Exited(status) => match status.code() {
-                Some(code) => format!("exit {code}"),
-                None => {
-                    use std::os::unix::process::ExitStatusExt as _;
-                    format!("exit {}", 128 + status.signal().unwrap_or(0))
-                }
-            },
-            End::TimedOut => format!("timed out after {timeout} s"),
-            End::OverLimit => "stopped: over 64 MiB of output".to_string(),
+        let (code, end) = match end {
+            End::Exited(status) => {
+                use std::os::unix::process::ExitStatusExt as _;
+                let code = status.code();
+                let code = code.unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+                (Some(code), format!("exit {code}"))
+            }
+            End::TimedOut => (None, format!("timed out after {timeout} s")),
+            End::OverLimit => (None, "stopped: over 64 MiB of output".to_string()),
         };
-        format!("{first}\n{output}")
+        Ok(Ran { code, end, output })
     }
 }
 
@@ -617,21 +622,20 @@ async fn run_elsewhere(
     timeout: u64,
     mut out: std::fs::File,
     out_path: &Path,
-) -> String {
-    let (code, output) = match place.run(cmd, Duration::from_secs(timeout)).await {
-        Ok(ran) => ran,
-        Err(e) => return format!("Error: {e}"),
-    };
-    let first = match code {
-        _ if output.len() as u64 >= MAX_OUTPUT_BYTES => "stopped: over 64 MiB of output".into(),
-        Some(code) => format!("exit {code}"),
-        None => format!("timed out after {timeout} s"),
+) -> Result<Ran, String> {
+    let (code, output) = place.run(cmd, Duration::from_secs(timeout)).await?;
+    let (code, end) = match code {
+        _ if output.len() as u64 >= MAX_OUTPUT_BYTES => {
+            (None, "stopped: over 64 MiB of output".into())
+        }
+        Some(code) => (Some(code), format!("exit {code}")),
+        None => (None, format!("timed out after {timeout} s")),
     };
     let output = std::io::Write::write_all(&mut out, output.as_bytes())
         .and_then(|()| std::fs::File::open(out_path))
         .and_then(|mut file| read_output_file(&mut file))
         .unwrap_or_else(|e| format!("[the command output could not be read: {e}]"));
-    format!("{first}\n{output}")
+    Ok(Ran { code, end, output })
 }
 
 /// How a command ended.

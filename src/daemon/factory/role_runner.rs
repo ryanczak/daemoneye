@@ -44,7 +44,7 @@ use crate::factory::step_dir::{
 };
 use crate::factory::step_git::StepTree;
 use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
-use crate::factory::tasks::{TaskList, WithTasks};
+use crate::factory::tasks::TaskList;
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 use crate::ipc::FactoryKeyProbe;
@@ -55,6 +55,8 @@ mod execute;
 mod gates;
 pub mod probe;
 mod review;
+
+use execute::run_execute;
 
 pub use dispatch::{ConnectExecutor, ExecutorLink, LinkError};
 
@@ -125,6 +127,20 @@ struct Ready {
     home: PathBuf,
     /// The executor's task list.
     tasks: Option<TaskList>,
+}
+
+impl Ready {
+    /// The worktree, for what follows its files during the step.
+    fn worktree(&self) -> Worktree {
+        Worktree {
+            repo: self.place.repo.clone(),
+            path: self.place.worktree.clone(),
+            start: self.start.clone(),
+            run_dir: self.place.run_dir.clone(),
+            step: self.place.step.clone(),
+            work: self.home.join("sandbox"),
+        }
+    }
 }
 
 impl RoleRunner {
@@ -216,6 +232,7 @@ impl RoleRunner {
             None
         };
         let max_turns = max_turns(&config, task, &ready.agent);
+        let worktree = ready.worktree();
         let role_step = RoleStep {
             task,
             system_prompt: role_system_prompt(
@@ -265,18 +282,25 @@ impl RoleRunner {
             Some(Ok(place)) => (tools.with_commands_in(place), None),
             Some(Err(end)) => (tools, Some(end)),
         };
-        let tasks = ready.tasks.map(|list| WithTasks::new(list, &tools));
-        let ended = match (no_sandbox, &tasks) {
-            (Some(end), _) => role_loop::StepReport {
-                end,
-                turns: 0,
-                cost_usd: 0.0,
-                messages: Vec::new(),
-            },
-            (None, Some(tools)) => run_role_step(client.as_ref(), tools, &role_step, &cost).await,
-            (None, None) => run_role_step(client.as_ref(), &tools, &role_step, &cost).await,
+        let client = client.as_ref();
+        let (ended, tasks) = match (no_sandbox, ready.tasks) {
+            (Some(end), tasks) => {
+                let ended = role_loop::StepReport {
+                    end,
+                    turns: 0,
+                    cost_usd: 0.0,
+                    messages: Vec::new(),
+                };
+                (ended, tasks)
+            }
+            (None, Some(list)) => {
+                let repo = &ready.repo_config;
+                let (ended, list) =
+                    run_execute(client, &tools, role_step, &cost, repo, worktree, list).await;
+                (ended, Some(list))
+            }
+            (None, None) => (run_role_step(client, &tools, &role_step, &cost).await, None),
         };
-        let tasks = tasks.map(|tools| tools.list());
         if task == Task::Execute {
             self.checks.executor_rests(&ready.place.run);
         } else if task == Task::Review || config.sandbox.enabled {
@@ -340,14 +364,7 @@ impl RoleRunner {
         if task == Task::Review {
             return Ok(Arc::new(InCheckout(sandbox)));
         }
-        let worktree = Worktree {
-            repo: place.repo.clone(),
-            path: place.worktree.clone(),
-            start: ready.start.clone(),
-            run_dir: place.run_dir.clone(),
-            step: place.step.clone(),
-            work,
-        };
+        let worktree = ready.worktree();
         let comes_back = matches!(task, Task::Takeover | Task::Execute);
         Ok(Arc::new(FollowsWorktree::new(
             sandbox, worktree, comes_back,

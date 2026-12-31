@@ -13,7 +13,7 @@ the first edit.
 and often, with the tests of the part you work on.
 3. Write a test for each behaviour the phase doc asks for. A test counts only \
 when it fails without the code it is about.
-4. Run the gates. Read what a failed one says, and fix the cause.
+4. Run the gates with `run_checks`. Read what a failed one says, and fix the cause.
 5. Go through the phase doc once more, line by line, and look that each thing \
 it asks for is there.
 

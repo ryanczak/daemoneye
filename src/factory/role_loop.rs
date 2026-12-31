@@ -44,6 +44,12 @@ pub trait RoleTools: Send + Sync {
     fn lost(&self) -> Option<String> {
         None
     }
+
+    /// What there is to say once all calls of a reply ran, beside their
+    /// results.
+    async fn after_reply(&self) -> Option<String> {
+        None
+    }
 }
 
 /// One role step's fixed inputs.
@@ -205,6 +211,12 @@ async fn converse(
             });
         } else {
             call_free = 0;
+            // The backends send no `content` beside `tool_results`.
+            if let Some(more) = tools.after_reply().await
+                && let Some(last) = results.last_mut()
+            {
+                last.content.push_str(&format!("\n\n{more}"));
+            }
             if reply.truncated
                 && let Some(last) = results.last_mut()
             {

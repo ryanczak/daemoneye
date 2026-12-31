@@ -949,3 +949,48 @@ async fn submitted_work_ends_the_executors_step() {
     assert!(matches!(work, WorkResult::Done { summary, notes: None } if summary == "wrote it"));
     assert_eq!(report.turns, 2, "the first one has no summary");
 }
+
+/// Runs calls, and has a word after each reply.
+struct Watchful(FakeTools);
+
+#[async_trait::async_trait]
+impl RoleTools for Watchful {
+    async fn run(&self, call: &PendingCall) -> String {
+        self.0.run(call).await
+    }
+
+    async fn after_reply(&self) -> Option<String> {
+        let ran = self.0.run_names.lock().unwrap().len();
+        Some(format!("after {ran} calls"))
+    }
+}
+
+/// What the tools say after a reply comes once, with its last result: the
+/// backends drop a text beside results.
+#[tokio::test]
+async fn a_word_after_the_reply_comes_with_its_last_result() {
+    let (_guard, _home) = crate::test_home();
+    let two = vec![read_file_call("a"), read_file_call("b")];
+    let client = ScriptedClient::new(vec![
+        reply_events(two),
+        text_reply(),
+        reply_events(vec![valid_review()]),
+    ]);
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let tools = Watchful(FakeTools::new());
+    let tasks = crate::factory::tasks::TaskList::from_doc("");
+    let tools = crate::factory::tasks::WithTasks::new(tasks, &tools);
+    run_role_step(&client, &tools, &step(), &cost(&entry, &spend, &config)).await;
+    let calls = client.calls.lock().unwrap();
+    let results = calls[1].0.last().unwrap().tool_results.clone().unwrap();
+    assert!(!results[0].content.contains("after"), "{results:?}");
+    assert!(
+        results[1].content.ends_with("\n\nafter 2 calls"),
+        "{results:?}"
+    );
+    let reminder = calls[2].0.last().unwrap();
+    assert!(
+        !reminder.content.contains("after 2"),
+        "no call, no word: {reminder:?}"
+    );
+}

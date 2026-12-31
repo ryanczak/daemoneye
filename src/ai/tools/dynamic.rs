@@ -49,7 +49,7 @@ pub const RESULT_TOOL_NAMES: &[&str] = &[
 
 /// The tools of a factory step that are no result and no `TOOLS` entry. A call
 /// reaches the step's `RoleTools` as a `CallKind::Mcp` pending call.
-pub const STEP_TOOL_NAMES: &[&str] = &["update_tasks"];
+pub const STEP_TOOL_NAMES: &[&str] = &["update_tasks", "run_checks"];
 
 impl ToolSelection {
     /// Is this dynamic tool rendered on this request?

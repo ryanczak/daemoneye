@@ -146,6 +146,22 @@ pub struct Worktree {
     pub work: PathBuf,
 }
 
+impl Worktree {
+    /// Runs `work` on the worktree's git, off the runtime.
+    pub async fn on_tree<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&StepTree<'_>, &str) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let of = self.clone();
+        let done = tokio::task::spawn_blocking(move || {
+            let dir = StepDir::open(&of.run_dir, &of.step).map_err(|e| e.to_string())?;
+            let tree = StepTree::open(&of.repo, &of.path, &dir)?;
+            work(&tree, &of.start)
+        });
+        done.await.map_err(|e| e.to_string())?
+    }
+}
+
 /// What is known of the sandbox's checkout.
 #[derive(Default)]
 struct Known {
@@ -271,18 +287,11 @@ impl FollowsWorktree {
         self.rules.get_or_try_init(read).await.map(String::as_str)
     }
 
-    /// Runs `work` on the worktree's git, off the runtime.
     async fn on_tree<T: Send + 'static>(
         &self,
         work: impl FnOnce(&StepTree<'_>, &str) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let of = self.worktree.clone();
-        let done = tokio::task::spawn_blocking(move || {
-            let dir = StepDir::open(&of.run_dir, &of.step).map_err(|e| e.to_string())?;
-            let tree = StepTree::open(&of.repo, &of.path, &dir)?;
-            work(&tree, &of.start)
-        });
-        done.await.map_err(|e| e.to_string())?
+        self.worktree.on_tree(work).await
     }
 }
 

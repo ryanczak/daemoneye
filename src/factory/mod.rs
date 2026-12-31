@@ -3,6 +3,7 @@
 //! pure sandbox placement rule.
 
 pub mod checkout_file;
+pub mod checks;
 pub mod diffcheck;
 pub mod driver;
 pub mod escalation;

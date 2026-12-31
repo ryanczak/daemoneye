@@ -115,6 +115,7 @@ async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
         "run_terminal_command",
         "submit_work",
         "update_tasks",
+        "run_checks",
     ];
     assert_eq!(seen, tools);
     let brief = fx.brief(FIRST);
@@ -357,6 +358,53 @@ async fn without_the_sandbox_it_needs_the_model_is_not_called() {
     );
     assert!(parked, "{report:?}");
     assert_eq!((fx.calls(), fx.head()), (0, start));
+}
+
+/// The fix and the check follow a reply that changed a file, on the worktree
+/// itself, and `run_checks` knows what they left.
+#[tokio::test]
+async fn the_repositorys_checks_run_while_it_works() {
+    let (_guard, _home) = crate::test_home();
+    let checks = |args| tool("run_checks", args);
+    let fx = native(vec![
+        vec![write_doc("made.rs")],
+        vec![checks(json!({})), checks(json!({"checks": ["lint"]}))],
+        vec![done()],
+    ]);
+    put(
+        &fx.repo,
+        ".daemoneye/factory.toml",
+        "preset = \"custom\"\n[gates]\nformat = \"test -f formatted.rs\"\nbuild = \"true\"\n\
+         lint = \"echo a wrong name; exit 7\"\ntest = \"true\"\n\
+         fix = \"touch formatted.rs\"\ncheck = \"ls *.rs; exit 1\"\n",
+    );
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+
+    let told = fx.told();
+    for part in [
+        "\n\n[After this reply's changes]\n`touch formatted.rs` changed the format of `formatted.rs`",
+        "check (`ls *.rs; exit 1`): FAILED, exit 1",
+        "formatted.rs\nmade.rs",
+    ] {
+        assert!(told[0].contains(part), "{part} in {told:?}");
+    }
+    let sent = fx.script.sent.lock().expect("sent")[2].clone();
+    let results = sent.last().and_then(|m| m.tool_results.clone());
+    let results = results.expect("results");
+    for part in [
+        "format (`test -f formatted.rs`): passed",
+        "a wrong name",
+        "test: not run",
+    ] {
+        assert!(results[0].content.contains(part), "{part} in {results:?}");
+    }
+    assert!(
+        results[1].content.starts_with("Nothing changed since"),
+        "{results:?}"
+    );
+    assert!(!results[1].content.contains("[After"), "{results:?}");
+    assert!(fx.last_commit().0.contains(&"formatted.rs".to_string()));
 }
 
 /// A real model does a small phase in a real sandbox. It needs a running local
