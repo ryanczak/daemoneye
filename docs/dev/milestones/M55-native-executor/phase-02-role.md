@@ -1,7 +1,7 @@
 # Phase 02: The role
 
 **Milestone:** M55 Native executor
-**Status:** review
+**Status:** done
 **Depends on:** 01
 **Estimated diff:** ~450 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=m
@@ -33,8 +33,8 @@ Commit `47693e10` is the skeleton. Read `git show 47693e10` first. It has:
 - `result_tools(Task::Execute)` offers it after `submit_work`. No other task offers it.
 - `WithTasks` in `tasks.rs` is a `RoleTools` over another `RoleTools`. It answers `update_tasks` from its list and hands every other call on unchanged. Its list can be read out after the step.
 
-**3. The brief.** `execute_brief` in `execute.rs`. It starts with the sections of `PhaseInHand` (`src/factory/escalation.rs`; make `sections` visible to the module's siblings), and under `## Your task` says, in this order:
-- when the phase was tried before (`changed` is not empty, or `gates` is set): that an earlier attempt came back, that its commits are on the branch, and that the newest entry of the Update Log says what is left and comes first;
+**3. The brief.** `execute_brief` in `execute.rs`. It starts with the repository's standards doc, its path and its text in a quoted block, when there is one. Then come the sections of `PhaseInHand` (`src/factory/escalation.rs`; make `sections` visible to the module's siblings), which end with the heading `## Your task`. Under it the brief says, in this order:
+- when the phase was tried before (`changed` is not empty, or `gates` or `executor` is set): that it was, that what was done is on the branch, and that what the newest entry of the Update Log says is left comes first;
 - the task: do what the phase doc's `## Spec` asks;
 - the task list as it is now, in a quoted block, and that `update_tasks` keeps it;
 - the gates that the driver runs afterwards, a name and a command each, as the takeover's brief lists them;
@@ -42,7 +42,7 @@ Commit `47693e10` is the skeleton. Read `git show 47693e10` first. It has:
 - that the driver writes the Update Log and makes the commit, so the executor does neither;
 - that the step ends with `submit_work`.
 
-Before `## Your task` stands the repository's standards doc, its path and its text in a quoted block, when there is one. All texts are given to the function; it reads no file.
+All texts are given to the function; it reads no file.
 
 **4. The configuration.** `[factory.roles] executor`, a string, by default `factory-executor`: the agent that the executor role runs as. Its description says that no run uses it yet. The agent is seeded like the other two, and `daemoneye setup` lists it. Nothing else reads the key in this phase: not the probe, not the workspace check, not `doctor`.
 
@@ -82,9 +82,9 @@ Each has to fail without the code it is about. At least:
 
 ## Definition of Done
 
-- [ ] `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass.
-- [ ] `git diff --stat HEAD` names only files of the closed list.
-- [ ] The Update Log has, for `a_bad_update_changes_nothing` and `a_brief_after_a_bounce`, the failure with the code they guard taken out, copied from the run. It names no test that is not in the tree.
+- [x] `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` pass.
+- [x] `git diff --stat HEAD` names only files of the closed list.
+- [x] The Update Log has, for `a_bad_update_changes_nothing` and `a_brief_after_a_bounce`, the failure with the code they guard taken out, copied from the run. It names no test that is not in the tree.
 
 ## Update Log
 
@@ -255,3 +255,12 @@ kill: (-1317886): No such process
 **Commit:** 7b180416b759e97e9f794c7498f81799b0562dd9
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-31
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1, fixed by the architect
+- **Bugs filed:** bug-02-1, bug-02-2, bug-02-3
+- **Executor:** GLM-5.3-Flash, 246 turns
+- **Scope deviations:** none. The doc asked for an order of the brief that could not be had; behaviour 3 above now says what is built.
+- **Calibration:** read the function that a brief builds on before giving the order of its parts.

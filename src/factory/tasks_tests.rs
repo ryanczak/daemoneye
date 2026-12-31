@@ -91,7 +91,7 @@ fn a_title_is_the_whole_bold_text_or_the_whole_line() {
         assert_eq!(titles(spec), [title], "{spec}");
     }
     let mut list = TaskList::from_doc("## Spec\n\n1. A\n");
-    update_tasks(&mut list, &json!({"add": ["a\nb"]}));
+    update_tasks(&mut list, &json!({"add": ["a\n\u{7} b"]}));
     assert_eq!(list.items()[1].title, "a b");
 }
 

@@ -360,11 +360,11 @@ fn title_text(title: &str) -> Result<String, String> {
 /// A title as the list keeps it: on one line, without control characters and
 /// at most 120 characters. `None` when nothing is left.
 fn tidy(title: &str) -> Option<String> {
-    let one_line = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let kept: String = one_line
+    let kept: String = title
         .chars()
-        .filter(|c| !c.is_control())
-        .take(TITLE_CAP)
+        .filter(|c| c.is_whitespace() || !c.is_control())
         .collect();
-    (!kept.trim().is_empty()).then_some(kept)
+    let one_line = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = one_line.chars().take(TITLE_CAP).collect();
+    (!cut.is_empty()).then(|| cut.trim_end().to_string())
 }
