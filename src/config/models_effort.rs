@@ -46,7 +46,7 @@ pub fn effort_diagnostics(cfg: &super::types::Config, file: &str) -> Vec<Diagnos
                     .key("reasoning_effort"),
                 file,
                 format!(
-                    "the {provider} provider has no `{word}` reasoning effort; \
+                    "model '{name}': the {provider} provider has no `{word}` reasoning effort; \
                      its levels are {levels}",
                     provider = entry.provider.name(),
                     levels = levels

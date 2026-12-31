@@ -76,6 +76,11 @@ fn the_diagnostic_names_the_entry_and_its_path() {
         out[0].path
     );
     assert_eq!(out[0].file, "config.toml");
+    assert!(
+        out[0].message.contains("model 'brain'"),
+        "{}",
+        out[0].message
+    );
 }
 
 #[test]

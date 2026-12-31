@@ -729,6 +729,35 @@ mod tests {
         }
     }
 
+    /// What one `message_delta` with this stop reason sends.
+    fn events_of_stop_reason(reason: &str) -> Vec<AiEvent> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let frame = json!({
+            "type": "message_delta",
+            "delta": {"stop_reason": reason},
+            "usage": {"output_tokens": 8192}
+        });
+        AnthropicFrameHandler::new("claude-opus-5-6")
+            .on_frame(&frame, &tx, &mut false, &mut TokenBreakdown::default())
+            .expect("handled");
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn a_reply_cut_off_at_max_tokens_is_truncated_and_no_notice() {
+        let events = events_of_stop_reason("max_tokens");
+        assert!(matches!(events[..], [AiEvent::Truncated]), "{events:?}");
+    }
+
+    #[test]
+    fn a_refusal_stays_a_notice() {
+        let events = events_of_stop_reason("refusal");
+        assert!(
+            matches!(&events[..], [AiEvent::Notice(n)] if n.contains("refusal")),
+            "{events:?}"
+        );
+    }
+
     #[test]
     fn flush_unknown_tool_sends_notice() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
