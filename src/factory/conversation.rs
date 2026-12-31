@@ -134,6 +134,27 @@ pub fn so_far(dir: &Path) -> io::Result<Option<SoFar>> {
     Ok(Some(so_far).filter(|s| !s.messages.is_empty()))
 }
 
+/// Adds what the last reply's calls were told, once the step has ended: only
+/// then is it known what became of its result. `told` is the last message of
+/// its transcript.
+pub fn close(dir: &Path, told: Option<&Message>) -> io::Result<()> {
+    let so_far = so_far(dir)?.unwrap_or_default();
+    let last = so_far.messages.last().and_then(|m| m.tool_calls.as_ref());
+    let is_of =
+        |r: &ToolResult| last.is_some_and(|calls| calls.iter().any(|c| c.id == r.tool_call_id));
+    let results = told.and_then(|m| m.tool_results.as_ref());
+    if let (Some(told), Some(true)) = (told, results.map(|r| r.iter().any(is_of))) {
+        let counted = Counted {
+            turns: so_far.turns,
+            cost_usd: so_far.cost_usd,
+            used: &so_far.used,
+            changed_at: None,
+        };
+        Conversation::go_on(dir)?.keep(std::slice::from_ref(told), &counted);
+    }
+    Ok(())
+}
+
 /// What the whole lines of the file say, and how many bytes they are.
 fn read(path: &PathBuf) -> io::Result<(SoFar, u64)> {
     let mut so_far = SoFar::default();

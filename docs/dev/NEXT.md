@@ -44,7 +44,7 @@ runs under way, and
 ([`phase-08-results.md`](milestones/M55-native-executor/phase-08-results.md)) and
 09 what a person sees
 ([`phase-09-what-a-person-sees.md`](milestones/M55-native-executor/phase-09-what-a-person-sees.md)),
-bounced once each, fixed 2026-12-31 and in review.
+bounced twice each, fixed 2026-12-31 and in review.
 M55 phase 05 done means that it holds
 ([`phase-05-done.md`](milestones/M55-native-executor/phase-05-done.md))
 done 2026-12-31, approved_after_2, 06 when it is stuck

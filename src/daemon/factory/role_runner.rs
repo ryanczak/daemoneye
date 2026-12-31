@@ -340,6 +340,8 @@ impl RoleRunner {
                 keep_tasks(&place, &tasks);
             }
             keep_result(&place, &outcome, cost_usd, kept);
+            // Not before: a step without a result can go on with it.
+            close_conversation(&place, &transcript);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
             }
@@ -520,6 +522,7 @@ impl StepRunner for RoleRunner {
         let config = self.config.current();
         let is_own = step.kind == StepKind::Dispatch && config.factory.executor.native;
         if let Ok(place) = self.place(&config, state, step)
+            && let place_of_step = place.clone()
             && let Err(outcome) =
                 blocking(move || match is_own && go_on::cut_off(&place).is_some() {
                     true => Ok(()),
@@ -528,7 +531,7 @@ impl StepRunner for RoleRunner {
                 .await
                 .unwrap_or_else(|e| Err(blocked(&e)))
         {
-            return StepReport::without_model(outcome);
+            return go_on::with_what_it_used(place_of_step, outcome).await;
         }
         match step.kind {
             StepKind::Scope => self.step(Task::Scope, state, step, note).await,
@@ -760,6 +763,16 @@ fn keep_tasks(place: &Place, tasks: &TaskList) {
     let kept = open_dir(place).and_then(|dir| dir.write_tasks(tasks).map_err(|e| e.to_string()));
     if let Err(e) = kept {
         log::warn!("the task list of step {} is not kept: {e}", place.step);
+    }
+}
+
+fn close_conversation(place: &Place, transcript: &Transcript) {
+    let closed = open_dir(place).and_then(|dir| {
+        crate::factory::conversation::close(dir.path(), transcript.messages.last())
+            .map_err(|e| e.to_string())
+    });
+    if let Err(e) = closed {
+        log::warn!("the log of step {} lacks its end: {e}", place.step);
     }
 }
 

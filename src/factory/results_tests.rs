@@ -432,6 +432,7 @@ fn a_takeover_is_help_and_an_approved_change_counts() {
 
     // A step has one outcome, as the run's state has it.
     let mut twice = run.0.clone();
-    twice.push(run.0[4].clone());
+    let dispatched = |r: &&LedgerRecord| matches!(r, LedgerRecord::StepOutcome { facts: Some(f), .. } if f.model == "glm");
+    twice.push(run.0.iter().find(dispatched).expect("one").clone());
     assert_eq!(results_of(&twice).phases[0].ends, ["blocked"]);
 }

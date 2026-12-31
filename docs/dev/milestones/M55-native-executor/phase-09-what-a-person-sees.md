@@ -48,3 +48,4 @@ The conversation in `top`. A step of rexyMCP, which keeps none here.
 
 - `bugs/bug-09-1.md` is fixed.
 - A reply without a call is kept in the conversation now, for the model too.
+- The second review bounced it again: `bugs/bug-09-1.md` has the rest, fixed.

@@ -445,7 +445,12 @@ pub fn load_factory_repo(repo: &Path) -> Result<RepoConfig, Vec<String>> {
         Unreadable::NotRegular => vec![format!("{shown} is not a regular file")],
         Unreadable::TooBig => vec![format!("{shown} is over 1 MiB")],
     })?;
-    resolve_factory_repo(&String::from_utf8_lossy(&bytes))
+    resolve_factory_repo(&String::from_utf8_lossy(&bytes)).map_err(|mut problems| {
+        if let Some(first) = problems.first_mut() {
+            *first = format!("{shown}: {first}");
+        }
+        problems
+    })
 }
 
 /// The toolchain a repo directory carries, from the first marker file

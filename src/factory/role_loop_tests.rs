@@ -1232,6 +1232,9 @@ async fn the_conversation_has_every_reply() {
     let replies: Vec<_> = kept.iter().filter(|m| m.role == "assistant").collect();
     assert_eq!(replies.len(), 3, "{kept:?}");
     assert!(!replies[0].content.is_empty() && replies[2].tool_calls.is_some());
+    // The providers take no empty list of calls.
+    let sent = report.messages.iter().find(|m| m.role == "assistant");
+    assert!(sent.expect("one").tool_calls.is_none());
 }
 
 /// Slow checks, after a reply and when the work is submitted.

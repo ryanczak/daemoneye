@@ -362,3 +362,61 @@ async fn a_draft_that_a_restart_cut_off_begins_again_with_its_costs() {
     let facts = report.facts.expect("facts");
     assert_eq!((facts.turns, facts.used.calls), (3, 2));
 }
+
+/// What it cost before is not lost when it cannot begin again.
+#[tokio::test]
+async fn a_draft_that_cannot_begin_again_says_what_it_cost() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(vec![vec![command("true")]]);
+    fx.script.hangs.store(true, Ordering::SeqCst);
+    tokio::select! {
+        report = fx.draft("p01-draft-1") => panic!("it ended: {report:?}"),
+        () = fx.is_called(2) => {}
+    }
+    fx.script.hangs.store(false, Ordering::SeqCst);
+    put(&fx.repo, ".daemoneye/factory.toml", "[");
+    let report = fx.draft("p01-draft-1").await;
+    assert!(blocker_of(&report).contains("factory.toml"), "{report:?}");
+    assert!((report.cost_usd - 1.0).abs() < 1e-9, "{report:?}");
+    let facts = report.facts.expect("facts");
+    assert_eq!((facts.turns, facts.used.calls), (1, 1));
+}
+
+/// The last reply's calls have their results in the log, and the step's
+/// submission what became of it.
+#[tokio::test]
+async fn the_conversation_ends_with_what_became_of_the_step() {
+    let (_guard, _home) = crate::test_home();
+    let last = vec![write_doc(DOC), command("echo last-$((40+2))"), submit_doc()];
+    let fx = fixture(vec![last]);
+    let report = fx.draft("p01-draft-1").await;
+    assert_eq!(report.result, the_draft());
+    let so_far = crate::factory::conversation::so_far(&fx.step_dir("p01-draft-1"));
+    let so_far = so_far.expect("read").expect("some");
+    let told = so_far.messages.last().and_then(|m| m.tool_results.clone());
+    let told = told.expect("results");
+    assert_eq!(told.len(), 3, "{told:?}");
+    assert!(told[1].content.contains("last-42"), "{told:?}");
+    assert_eq!(told[2].content, "Accepted.");
+    assert_eq!((so_far.turns, so_far.cost_usd), (1, 1.0));
+    assert_eq!(so_far.messages.len(), 3, "once: {:?}", so_far.messages);
+}
+
+/// A step whose result cannot be read begins anew; its work is in a patch.
+#[tokio::test]
+async fn an_ended_step_is_not_gone_on_with() {
+    let (_guard, _home) = crate::test_home();
+    let mut work = vec![write_doc("made.rs")];
+    work.extend(finish());
+    let fx = native(vec![work]);
+    fx.dispatch(FIRST).await;
+    std::fs::write(fx.step_dir(FIRST).join("result.json"), "{").expect("write");
+    let mut work = vec![write_doc("other.rs")];
+    work.extend(finish());
+    fx.says(vec![work]);
+    let report = fx.dispatch(FIRST).await;
+    assert_eq!(status_of(&report), DispatchStatus::Complete);
+    assert_eq!(fx.script.sent.lock().expect("sent")[0].len(), 1, "anew");
+    assert_eq!(fx.last_commit().0, [DOC, "other.rs"]);
+    assert!(fx.step_dir(FIRST).join("dropped-1.patch").exists());
+}

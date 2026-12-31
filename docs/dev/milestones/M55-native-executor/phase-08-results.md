@@ -60,3 +60,5 @@ A page for the results in `top`. rexyMCP's turns, time and end, of which its led
 - `bugs/bug-08-1.md` and `bugs/bug-08-2.md` are fixed.
 - A step's time is from its start to its end, with the hours in which the daemon was down.
 - A step that parked the run is not under failures: it says nothing of the work.
+- The second review bounced it again: `bugs/bug-08-1.md` has the rest, fixed.
+- A `factory.toml` that cannot be read is named in the error now.

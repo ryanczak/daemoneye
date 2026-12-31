@@ -684,7 +684,6 @@ fn tool_result(call: &PendingCall, content: String) -> ToolResult {
     }
 }
 
-/// The reply with its first `calls` calls.
 /// The reply with the first `calls` of its calls. The providers take no empty
 /// list of them.
 fn assistant_message(reply: &Reply, calls: usize) -> Message {

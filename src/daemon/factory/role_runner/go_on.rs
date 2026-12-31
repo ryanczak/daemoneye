@@ -11,6 +11,7 @@ use crate::config::ModelEntry;
 use crate::factory::conversation::{SoFar, so_far};
 use crate::factory::driver::StepReport;
 use crate::factory::facts::{StepFacts, end_word};
+use crate::factory::ledger::OutcomeResult;
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::Task;
 use crate::factory::run_facts::current_draft;
@@ -68,11 +69,36 @@ impl RoleRunner {
         let nothing = StepReport::without_model(blocked(&why));
         let place = match self.place(&self.config.current(), state, step) {
             Ok(place) if task == Task::Execute => place,
-            _ => return nothing,
+            Ok(place) => return with_what_it_used(place, nothing.result).await,
+            Err(_) => return nothing,
         };
         let (state, step) = (state.clone(), step.clone());
         let kept = blocking(move || keep_cut_off(&place, &state, &step, why)).await;
         kept.ok().flatten().unwrap_or(nothing)
+    }
+}
+
+/// The report of a step that does not begin again after a restart, with what it
+/// used until then.
+pub(super) async fn with_what_it_used(place: Place, result: OutcomeResult) -> StepReport {
+    let read = blocking(move || so_far(open_dir(&place).ok()?.path()).ok().flatten()).await;
+    let Some(so_far) = read.ok().flatten() else {
+        return StepReport::without_model(result);
+    };
+    StepReport {
+        cost_usd: so_far.cost_usd,
+        result,
+        facts: Some(Box::new(facts_until(&so_far))),
+    }
+}
+
+/// The model can be the reason that it does not go on, so it is not named.
+fn facts_until(so_far: &SoFar) -> StepFacts {
+    StepFacts {
+        ended: Some(end_word(&StepEnd::Rejected(String::new()))),
+        turns: so_far.turns,
+        used: so_far.used.clone(),
+        ..StepFacts::default()
     }
 }
 
@@ -85,13 +111,7 @@ fn keep_cut_off(
 ) -> Option<StepReport> {
     let CutOff { start, so_far } = cut_off(place)?;
     let cost_usd = so_far.cost_usd;
-    // The model can be the reason that it does not go on.
-    let facts = Some(Box::new(StepFacts {
-        ended: Some(end_word(&StepEnd::Rejected(String::new()))),
-        turns: so_far.turns,
-        used: so_far.used.clone(),
-        ..StepFacts::default()
-    }));
+    let facts = Some(Box::new(facts_until(&so_far)));
     let known = current_draft(state)
         .ok_or_else(|| "the run's record has no phase doc".to_string())
         .and_then(|draft| {
