@@ -67,6 +67,14 @@ pub trait Files: Send + Sync {
     async fn now(&self) -> Result<String, String>;
     /// The files that differ between two of those.
     async fn changed(&self, from: &str, to: &str) -> Result<Vec<String>, String>;
+    /// The files that the step began with.
+    async fn first(&self) -> Result<String, String>;
+    /// Notes `files` as the ones to go back to.
+    async fn keep(&self, files: &str) -> Result<(), String>;
+    /// The last ones noted.
+    async fn kept(&self) -> Result<Option<String>, String>;
+    /// Makes the files those of `to`.
+    async fn go_back(&self, to: &str) -> Result<(), String>;
 }
 
 /// The description and the schema of `run_checks`.
@@ -91,6 +99,13 @@ pub fn run_checks_schema() -> (&'static str, Value) {
                     "type": "string",
                     "description": "Run only the tests with this name or this part of a name. It \
                                     goes with `test` alone."
+                },
+                "go_back": {
+                    "type": "boolean",
+                    "description": "Runs nothing: puts all the repository's files back to where \
+                                    the quick check or the build last passed. For a way that led \
+                                    nowhere, or files that a command threw away. What you did \
+                                    since then is lost."
                 }
             }
         }),
@@ -102,6 +117,9 @@ pub fn run_checks_schema() -> (&'static str, Value) {
 struct Args {
     checks: Option<Vec<String>>,
     filter: Option<String>,
+    /// Answered before the rest is looked at.
+    #[serde(rename = "go_back")]
+    _go_back: Option<bool>,
 }
 
 /// One check.
@@ -201,6 +219,10 @@ struct State {
     known: HashMap<String, Known>,
     /// The setup commands ran well.
     is_set_up: bool,
+    /// The files that the step began with.
+    first: Option<String>,
+    /// The files when the quick check or the build last passed.
+    good: Option<String>,
 }
 
 /// The step's tools, with `run_checks` and with what runs after a reply.
@@ -244,6 +266,11 @@ impl<'a> WithChecks<'a> {
         let mut state = self.state.lock().await;
         let said = self.set_up(&mut state).await.err();
         state.seen = self.files.now().await.ok();
+        state.first = self.files.first().await.ok();
+        state.good = self.files.kept().await.unwrap_or_else(|e| {
+            log::warn!("the executor has no state to go back to: {e}");
+            None
+        });
         said
     }
 
@@ -325,7 +352,9 @@ impl<'a> WithChecks<'a> {
         if let Some(known) = state.known.get(&check.command)
             && before.as_ref() == Some(&known.files)
         {
-            return (known.said.clone(), true);
+            let said = known.said.clone();
+            self.note_good(state, check, &said, before).await;
+            return (said, true);
         }
         let said = self.run_one(check).await;
         // A check can write a file, as a lock file. What it said is of those
@@ -334,6 +363,7 @@ impl<'a> WithChecks<'a> {
         if before.is_some() && state.seen == before {
             state.seen = after.clone();
         }
+        self.note_good(state, check, &said, after.clone()).await;
         match after {
             Some(files) if said.whole => {
                 let said = said.clone();
@@ -347,7 +377,57 @@ impl<'a> WithChecks<'a> {
         (said, false)
     }
 
+    /// Notes `files` when code that compiles was all that `check` wants.
+    async fn note_good(
+        &self,
+        state: &mut State,
+        check: &Check,
+        said: &Said,
+        files: Option<String>,
+    ) {
+        let compiles = [&self.config.check, &self.config.build].contains(&&check.command);
+        let Some(files) = files.filter(|_| compiles && said.passed) else {
+            return;
+        };
+        // Work that is thrown away compiles too.
+        if [&state.good, &state.first].contains(&&Some(files.clone())) {
+            return;
+        }
+        if let Err(e) = self.files.keep(&files).await {
+            log::warn!("the state that passed is not noted: {e}");
+        }
+        state.good = Some(files);
+    }
+
+    async fn go_back(&self) -> String {
+        let mut state = self.state.lock().await;
+        let Some(good) = state.good.clone() else {
+            return "Error: neither the quick check nor the build has passed in this step yet, so \
+                    there is nothing to go back to."
+                .to_string();
+        };
+        let before = self.files.now().await;
+        if before.as_ref() == Ok(&good) {
+            return "The files are as they were when the check last passed.".to_string();
+        }
+        if let Err(e) = self.files.go_back(&good).await {
+            return format!("Error: the files could not all be put back: {e}");
+        }
+        state.touched = true;
+        let names = match before {
+            Ok(before) => self.files.changed(&before, &good).await,
+            Err(e) => Err(e),
+        };
+        format!(
+            "The files are as they were when the check last passed. That changed {}.",
+            some_of(&names.unwrap_or_default())
+        )
+    }
+
     async fn run_checks(&self, args: &Value) -> String {
+        if args["go_back"] == true {
+            return self.go_back().await;
+        }
         let checks = match asked(self.config, args) {
             Ok(checks) => checks,
             Err(e) => return format!("Error: {e}"),
@@ -518,6 +598,13 @@ impl<'a> WithChecks<'a> {
     async fn after(&self) -> Option<String> {
         let mut state = self.state.lock().await;
         let (mut out, mut not_fixed) = self.fix(&mut state).await?;
+        // A `git checkout .` or a `git stash` takes hours of work with it.
+        if state.good.is_some() && state.seen.is_some() && state.seen == state.first {
+            out.push_str(
+                "All that you changed in this step is gone from the files. If you did not mean \
+                 that, `run_checks` with `go_back` brings back what last passed the check.\n",
+            );
+        }
         let check = &self.config.check;
         if !check.is_empty() && !self.gates_said_it(&state) {
             let check = Check::new("check", check);

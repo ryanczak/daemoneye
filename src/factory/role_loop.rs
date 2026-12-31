@@ -6,6 +6,7 @@
 //! step ended; the driver maps each end to a ledger outcome or a park.
 
 use async_trait::async_trait;
+use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::ai::retry_class::{FailureKind, provider_failure};
@@ -15,6 +16,7 @@ use crate::ai::{
 use crate::config::{Config, ModelEntry};
 use crate::cost::spend::{SpendLedger, SpendPath};
 use crate::cost::{CostAttribution, CostCall, emit_cost};
+use crate::factory::conversation::{Conversation, SoFar};
 use crate::factory::escalation::{
     EscalationResult, TakeoverResult, parse_escalation_result, parse_takeover_result,
 };
@@ -24,6 +26,7 @@ use crate::factory::roles::{
     result_tools,
 };
 use crate::factory::scope::parse_milestone_result;
+use crate::factory::stop::StopSignal;
 
 #[cfg(test)]
 #[path = "role_loop_tests.rs"]
@@ -73,7 +76,33 @@ pub struct RoleStep {
     pub cost_left_usd: Option<f64>,
     /// The milestone directory, for `parse_architect_result`.
     pub milestone_dir: String,
+    pub run: Run,
 }
+
+/// How a step runs that can take hours.
+#[derive(Default)]
+pub struct Run {
+    /// What it had said when a restart of the daemon cut it off. The brief is
+    /// in it.
+    pub so_far: Option<SoFar>,
+    /// Where the conversation goes as it grows.
+    pub log: Conversation,
+    /// A person's stop.
+    pub stop: StopSignal,
+    /// How long to wait after each failure of the network in a row. The one
+    /// after the last of them ends the step.
+    pub waits: &'static [Duration],
+}
+
+/// The waits of a real step: 13 minutes in all.
+pub const NETWORK_WAITS: &[Duration] = &[
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+    Duration::from_secs(300),
+];
 
 /// What the run's cap leaves for the step's cost accounting.
 pub struct RoleCost<'a> {
@@ -102,6 +131,8 @@ pub enum StepEnd {
     NoResult,
     /// It goes round in a circle, though it was told so.
     Stuck(String),
+    /// A person stopped the run.
+    Stopped,
     /// `max_turns` reached with no end.
     TurnBudget,
     /// The run's cost cap was reached.
@@ -135,19 +166,25 @@ pub async fn run_role_step(
     cost: &RoleCost<'_>,
 ) -> StepReport {
     let mut history = step.session.clone();
-    history.push(Message {
-        role: "user".to_string(),
-        content: step.brief.clone(),
-        tool_calls: None,
-        tool_results: None,
-        turn: Some(1),
-    });
     let mut report = StepReport {
         end: StepEnd::TurnBudget,
         turns: 0,
         cost_usd: 0.0,
         messages: Vec::new(),
     };
+    if let Some(so_far) = &step.run.so_far {
+        history.extend_from_slice(&so_far.messages);
+        (report.turns, report.cost_usd) = (so_far.turns, so_far.cost_usd);
+    } else {
+        history.push(Message {
+            role: "user".to_string(),
+            content: step.brief.clone(),
+            tool_calls: None,
+            tool_results: None,
+            turn: Some(1),
+        });
+        step.run.log.keep(&history[step.session.len()..], 0, 0.0);
+    }
     report.end = converse(client, tools, step, cost, &mut history, &mut report).await;
     report.messages = history.split_off(step.session.len());
     report
@@ -174,14 +211,17 @@ async fn converse(
         compact_history(history, ROLE_HISTORY_CAP);
         report.turns += 1;
 
-        let events = match call_model(client, step, history).await {
-            Ok(events) => events,
-            Err(end) => return end,
-        };
-        let reply = match finish_turn(cost, step, events, &mut report.cost_usd) {
+        let reply = match next_reply(client, step, cost, history, &mut report.cost_usd).await {
             Ok(reply) => reply,
             Err(end) => return end,
         };
+        let keep = |said: &Message| {
+            let said = std::slice::from_ref(said);
+            step.run.log.keep(said, report.turns, report.cost_usd);
+        };
+        if !reply.calls.is_empty() {
+            keep(&assistant_message(&reply, reply.calls.len()));
+        }
 
         let mut results =
             match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
@@ -215,13 +255,15 @@ async fn converse(
             } else {
                 call_free_reminder(result_tool)
             };
-            history.push(Message {
+            let reminder = Message {
                 role: "user".to_string(),
                 content: reminder,
                 tool_calls: None,
                 tool_results: None,
                 turn: None,
-            });
+            };
+            keep(&reminder);
+            history.push(reminder);
         } else {
             call_free = 0;
             // The backends send no `content` beside `tool_results`.
@@ -237,7 +279,9 @@ async fn converse(
                     .push_str(&truncation_reminder(max_tokens, true));
             }
             history.push(assistant_message(&reply, reply.calls.len()));
-            history.push(results_message(&results));
+            let told = results_message(&results);
+            keep(&told);
+            history.push(told);
             if let Some(end) = tools.over() {
                 return end;
             }
@@ -258,6 +302,44 @@ async fn converse(
         }
     }
     StepEnd::TurnBudget
+}
+
+/// The model's next reply. A failure of the network is waited out, for as long
+/// as the step's waits last.
+async fn next_reply(
+    client: &dyn AiClient,
+    step: &RoleStep,
+    cost: &RoleCost<'_>,
+    history: &[Message],
+    cost_usd: &mut f64,
+) -> Result<Reply, StepEnd> {
+    let stop = &step.run.stop;
+    let mut waits = step.run.waits.iter();
+    loop {
+        if stop.is_set() {
+            return Err(StepEnd::Stopped);
+        }
+        let asked = tokio::select! {
+            events = call_model(client, step, history) => events,
+            () = stop.wait() => return Err(StepEnd::Stopped),
+        };
+        let why = match asked.and_then(|events| finish_turn(cost, step, events, cost_usd)) {
+            Err(StepEnd::Infra(why)) => why,
+            done => return done,
+        };
+        let Some(wait) = waits.next() else {
+            return Err(StepEnd::Infra(why));
+        };
+        log::warn!(
+            "run {}: the model did not answer, tried again in {} s: {why}",
+            cost.run_id,
+            wait.as_secs()
+        );
+        tokio::select! {
+            () = tokio::time::sleep(*wait) => {}
+            () = stop.wait() => return Err(StepEnd::Stopped),
+        }
+    }
 }
 
 /// One model call, drained. The events are buffered: nothing streams to a

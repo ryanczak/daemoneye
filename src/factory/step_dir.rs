@@ -107,6 +107,18 @@ impl StepDir {
         write_atomic(&self.path, "tasks.json", &bytes)
     }
 
+    /// Writes `good.json`, the tree of the files when the quick check last
+    /// passed.
+    pub fn write_good(&self, tree: &str) -> io::Result<()> {
+        let bytes = serde_json::to_vec(tree).map_err(io::Error::other)?;
+        write_atomic(&self.path, "good.json", &bytes)
+    }
+
+    /// Reads `good.json`. A file that is not there gives `None`.
+    pub fn read_good(&self) -> io::Result<Option<String>> {
+        read_json(&self.path.join("good.json"))
+    }
+
     /// The first free `dropped-<n>.patch` number, from 1.
     pub fn next_drop_number(&self) -> usize {
         let mut n = 1;

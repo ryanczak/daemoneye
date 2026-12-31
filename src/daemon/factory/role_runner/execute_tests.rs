@@ -5,10 +5,10 @@ use super::*;
 use crate::daemon::factory::sandbox_fake::FakeSbx;
 use crate::factory::ledger::DispatchStatus;
 
-const FIRST: &str = "p01-dispatch-1";
-const SECOND: &str = "p01-dispatch-2";
+pub(super) const FIRST: &str = "p01-dispatch-1";
+pub(super) const SECOND: &str = "p01-dispatch-2";
 
-fn tool(name: &str, arguments: serde_json::Value) -> AiEvent {
+pub(super) fn tool(name: &str, arguments: serde_json::Value) -> AiEvent {
     AiEvent::Tool(PendingCall {
         id: name.into(),
         thought_signature: None,
@@ -19,7 +19,7 @@ fn tool(name: &str, arguments: serde_json::Value) -> AiEvent {
     })
 }
 
-fn done() -> AiEvent {
+pub(super) fn done() -> AiEvent {
     tool(
         "submit_work",
         json!({"outcome": "done", "summary": "It is there.", "notes": "Look at made.rs."}),
@@ -27,7 +27,7 @@ fn done() -> AiEvent {
 }
 
 /// The reply that ends a phase of one task.
-fn finish() -> Vec<AiEvent> {
+pub(super) fn finish() -> Vec<AiEvent> {
     let all = json!({"tasks": [{"id": 1, "state": "done"}]});
     vec![tool("update_tasks", all), done()]
 }
@@ -41,7 +41,7 @@ fn stuck() -> AiEvent {
 }
 
 /// A drafted phase, and what the executor's model says.
-fn native(replies: Vec<Vec<AiEvent>>) -> Fixture {
+pub(super) fn native(replies: Vec<Vec<AiEvent>>) -> Fixture {
     let mut fx = drafted_fixture();
     fx.set(|config| config.factory.executor.native = true);
     fx.says(replies);
@@ -49,19 +49,19 @@ fn native(replies: Vec<Vec<AiEvent>>) -> Fixture {
 }
 
 impl Fixture {
-    fn set(&mut self, change: impl FnOnce(&mut Config)) {
+    pub(super) fn set(&mut self, change: impl FnOnce(&mut Config)) {
         let mut config = (*self.runner.config.current()).clone();
         change(&mut config);
         self.runner.config = Arc::new(ConfigHandle::new(config));
     }
 
-    fn says(&self, replies: Vec<Vec<AiEvent>>) {
+    pub(super) fn says(&self, replies: Vec<Vec<AiEvent>>) {
         *self.script.replies.lock().expect("replies") = replies;
         self.script.sent.lock().expect("sent").clear();
     }
 
     /// The run's record has the dispatch that ended with `report`.
-    fn records(&mut self, n: u32, report: StepReport) {
+    pub(super) fn records(&mut self, n: u32, report: StepReport) {
         let step = format!("p01-dispatch-{n}");
         self.state.intents.insert((1, StepKind::Dispatch), n);
         self.state
@@ -71,7 +71,7 @@ impl Fixture {
     }
 
     /// What the tools said to the model's first reply.
-    fn told(&self) -> Vec<String> {
+    pub(super) fn told(&self) -> Vec<String> {
         let sent = self.script.sent.lock().expect("sent");
         let results = sent[1].last().and_then(|m| m.tool_results.clone());
         let results = results.expect("results").into_iter();
@@ -79,7 +79,7 @@ impl Fixture {
     }
 }
 
-fn status_of(report: &StepReport) -> DispatchStatus {
+pub(super) fn status_of(report: &StepReport) -> DispatchStatus {
     match report.result {
         OutcomeResult::Dispatched { status } => status,
         ref other => panic!("no dispatch: {other:?}"),
@@ -275,7 +275,7 @@ async fn nobody_writes_code_on_the_host_unless_a_person_said_so() {
 }
 
 /// [`native`] with the sandbox on and no leave for the host.
-fn in_a_sandbox(replies: Vec<Vec<AiEvent>>) -> (Fixture, FakeSbx) {
+pub(super) fn in_a_sandbox(replies: Vec<Vec<AiEvent>>) -> (Fixture, FakeSbx) {
     let mut fx = native(replies);
     fx.set(|config| config.factory.executor.allow_host = false);
     super::gates::sandboxed(fx)

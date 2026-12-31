@@ -59,7 +59,7 @@ pub trait StepRunner {
     }
 
     /// Whether a person has stopped the run: a step that only waits for
-    /// something then gives up. A step at work goes on to its end.
+    /// something then gives up, and a role at work ends with what it has.
     fn stopping(&self, _run: &str, _yes: bool) {}
 
     /// The run's drive has ended, by a park, a stop or its finish: what is
@@ -82,8 +82,8 @@ impl DriveControl {
         }
     }
 
-    /// Asks the drive to stop before its next action; a step in flight is
-    /// not interrupted.
+    /// Asks the drive to stop before its next action. A step in flight is told
+    /// by [`StepRunner::stopping`].
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }

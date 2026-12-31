@@ -26,6 +26,8 @@ mod executing;
 mod executor;
 #[path = "role_runner/gates_tests.rs"]
 mod gates;
+#[path = "role_runner/go_on_tests.rs"]
+mod going_on;
 #[path = "role_runner/probe_tests.rs"]
 mod keys;
 
@@ -41,6 +43,9 @@ struct Script {
     systems: Mutex<Vec<String>>,
     /// Every message of each call.
     sent: Mutex<Vec<Vec<Message>>>,
+    /// A call without a reply left never ends, as that of a daemon which is
+    /// about to go down.
+    hangs: std::sync::atomic::AtomicBool,
 }
 
 struct ScriptedClient(Arc<Script>);
@@ -55,14 +60,17 @@ impl AiClient for ScriptedClient {
         _use_tools: bool,
         tools: ToolSelection,
     ) -> anyhow::Result<()> {
-        let mut systems = self.0.systems.lock().expect("systems");
-        systems.push(system_prompt.to_string());
-        drop(systems);
+        let system = system_prompt.to_string();
+        self.0.systems.lock().expect("systems").push(system);
         let mut names = tools.only.unwrap_or_default();
         names.extend(tools.dynamic.into_iter().map(|t| t.name));
         let brief = messages[0].content.clone();
         self.0.seen.lock().expect("seen").push((brief, names));
         self.0.sent.lock().expect("sent").push(messages);
+        let hangs = self.0.hangs.load(std::sync::atomic::Ordering::SeqCst);
+        if hangs && self.0.replies.lock().expect("replies").is_empty() {
+            std::future::pending::<()>().await;
+        }
         for event in self.0.replies.lock().expect("replies").remove(0) {
             tx.send(event).expect("the loop listens");
         }
@@ -169,6 +177,8 @@ fn fixture_with(
     let connected = Arc::clone(&executor);
     let bin = executor::a_program(dir.path());
     let runner = RoleRunner {
+        stops: Arc::default(),
+        waits: &[],
         root: dir.path().join("factory"),
         config: Arc::new(ConfigHandle::new(config)),
         spend: Arc::new(SpendLedger::new()),

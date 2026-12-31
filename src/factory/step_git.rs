@@ -25,6 +25,7 @@ use crate::factory::git_cmd::{
 use crate::factory::ignore_rules::rules_from_top;
 use crate::factory::step_dir::StepDir;
 
+mod keep;
 mod look;
 mod take;
 

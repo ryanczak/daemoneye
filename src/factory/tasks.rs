@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::ai::{CallKind, PendingCall};
+use crate::ai::{CallKind, Message, PendingCall};
 use crate::factory::execute::WorkResult;
 use crate::factory::role_loop::{RoleTools, StepEnd};
 use crate::util::UnpoisonExt;
@@ -111,6 +111,25 @@ impl TaskList {
                     ..old.clone()
                 }),
                 None => {}
+            }
+        }
+        self
+    }
+
+    /// This list after the updates that a conversation which began with it has.
+    /// One without an answer may not have been made.
+    pub fn after(mut self, messages: &[Message]) -> Self {
+        for pair in messages.windows(2) {
+            let answers = pair[1].tool_results.iter().flatten();
+            let answered: Vec<&str> = answers.map(|r| r.tool_call_id.as_str()).collect();
+            for call in pair[0].tool_calls.iter().flatten() {
+                if call.name == UPDATE_TASKS
+                    && answered.contains(&call.id.as_str())
+                    && let Ok(args) = serde_json::from_str(&call.arguments)
+                {
+                    // What was refused then is refused now.
+                    update_tasks(&mut self, &args);
+                }
             }
         }
         self

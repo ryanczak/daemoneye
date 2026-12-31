@@ -4,6 +4,7 @@
 
 pub mod checkout_file;
 pub mod checks;
+pub mod conversation;
 pub mod criteria;
 pub mod diffcheck;
 pub mod driver;
@@ -30,6 +31,7 @@ pub mod state;
 pub mod step_dir;
 pub mod step_git;
 pub mod step_outcome;
+pub mod stop;
 pub mod tasks;
 pub mod view;
 pub mod workspace;

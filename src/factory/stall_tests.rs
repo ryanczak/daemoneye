@@ -150,6 +150,22 @@ impl Files for World {
             .into(),
         ])
     }
+
+    async fn first(&self) -> Result<String, String> {
+        Err("not asked".into())
+    }
+
+    async fn keep(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn kept(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    async fn go_back(&self, _: &str) -> Result<(), String> {
+        Err("not asked".into())
+    }
 }
 
 #[async_trait]

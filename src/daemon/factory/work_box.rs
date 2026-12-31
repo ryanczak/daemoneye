@@ -18,6 +18,7 @@ use crate::daemon::utils::sh_single_quote;
 use crate::factory::role_tools::CommandPlace;
 use crate::factory::step_dir::StepDir;
 use crate::factory::step_git::{Files, NOW_BRANCH, StepTree, WORK_BRANCH};
+use crate::factory::stop::StopSignal;
 use crate::shell::sbx::{command_exec_args, stage_cp_args};
 
 #[cfg(test)]
@@ -179,6 +180,7 @@ pub struct FollowsWorktree {
     comes_back: bool,
     known: tokio::sync::Mutex<Known>,
     rules: tokio::sync::OnceCell<String>,
+    stop: StopSignal,
 }
 
 impl FollowsWorktree {
@@ -189,7 +191,15 @@ impl FollowsWorktree {
             comes_back,
             known: tokio::sync::Mutex::default(),
             rules: tokio::sync::OnceCell::new(),
+            stop: StopSignal::default(),
         }
+    }
+
+    /// The same, whose commands end when `stop` is set. The way of the files
+    /// does not: half of it would be neither state.
+    pub fn that_stops_at(mut self, stop: StopSignal) -> Self {
+        self.stop = stop;
+        self
     }
 
     /// Makes the sandbox's files those of the worktree. Gives them.
@@ -308,7 +318,9 @@ impl CommandPlace for FollowsWorktree {
             return Err(format!("the command did not run: {why}"));
         }
         let ran = self.run_here(command, limit).await;
-        if let Err(e) = &ran {
+        if let Err(e) = &ran
+            && !self.stop.is_set()
+        {
             self.sandbox.look_after(e).await;
         }
         ran
@@ -332,7 +344,10 @@ impl FollowsWorktree {
         })?;
         known.is_at = false;
         let command = format!("exec bash -c {}", sh_single_quote(command));
-        let ran = self.sandbox.exec(CHECKOUT, &command, limit).await;
+        let ran = self
+            .sandbox
+            .exec_until(&self.stop, CHECKOUT, &command, limit);
+        let ran = ran.await;
         let ran = ran.map_err(|e| match self.comes_back {
             true => format!("{e}\nWhat it changed did not come back into the worktree."),
             false => e,

@@ -24,6 +24,7 @@ use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::utils::sh_single_quote;
 use crate::factory::placement::place_executor;
 use crate::factory::role_tools::CommandPlace;
+use crate::factory::stop::StopSignal;
 use crate::factory::{Held, Placement, SandboxLimits, place};
 use crate::shell::sbx::{SandboxKind, sandbox_name};
 use crate::util::UnpoisonExt;
@@ -717,14 +718,16 @@ fn refusal(config: &Config, profile: &str, running: &[(String, u64)]) -> Option<
 }
 
 /// A reviewer's commands, in the checkout of its sandbox.
-pub struct InCheckout(pub Arc<FactorySandbox>);
+pub struct InCheckout(pub Arc<FactorySandbox>, pub StopSignal);
 
 #[async_trait]
 impl CommandPlace for InCheckout {
     async fn run(&self, command: &str, limit: Duration) -> Result<(Option<i32>, String), String> {
         let command = format!("exec bash -c {}", sh_single_quote(command));
-        let ran = self.0.exec(CHECKOUT, &command, limit).await;
-        if let Err(e) = &ran {
+        let ran = self.0.exec_until(&self.1, CHECKOUT, &command, limit).await;
+        if let Err(e) = &ran
+            && !self.1.is_set()
+        {
             self.0.look_after(e).await;
         }
         ran.map(|ran| (ran.code, ran.output))

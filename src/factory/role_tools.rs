@@ -20,6 +20,10 @@ use crate::factory::criteria::problem_with_draft;
 use crate::factory::gates::gate_env;
 use crate::factory::role_loop::{RoleTools, StepEnd};
 use crate::factory::roles::ArchitectResult;
+use crate::factory::stop::{STOPPED, StopSignal};
+
+mod process_group;
+use process_group::{Running, kill_group};
 
 /// What a step may edit: files under `root`, but for the protected ones. Both
 /// are repo-relative, and `.` is the whole checkout.
@@ -38,6 +42,7 @@ pub struct HostTools {
     scope: Option<EditScope>,
     base_env: Vec<(String, String)>,
     commands: Option<Arc<dyn CommandPlace>>,
+    stop: StopSignal,
 }
 
 /// Where a step's commands run when that is not this host.
@@ -77,9 +82,6 @@ const MASK_MARGIN_BYTES: usize = 64 * 1024;
 /// masked text at that edge is never shown: more than any key's length.
 const MASK_EDGE_BYTES: usize = 16 * 1024;
 
-/// How long a killed process group is waited for.
-const KILL_WAIT: Duration = Duration::from_secs(1);
-
 /// How often a running command is polled for exit, timeout and output size.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -96,7 +98,15 @@ impl HostTools {
             scope,
             base_env,
             commands: None,
+            stop: StopSignal::default(),
         }
+    }
+
+    /// The same tools, which end when `stop` is set. A place for the commands
+    /// has it for itself.
+    pub fn that_stop_at(mut self, stop: StopSignal) -> Self {
+        self.stop = stop;
+        self
     }
 
     /// The same tools, with the commands at `place`.
@@ -191,6 +201,9 @@ impl RoleTools for HostTools {
     }
 
     fn over(&self) -> Option<StepEnd> {
+        if self.stop.is_set() {
+            return Some(StepEnd::Stopped);
+        }
         self.commands.as_ref()?.lost().map(StepEnd::Infra)
     }
 
@@ -586,6 +599,10 @@ impl Shell for HostTools {
                     return Err(format!("cannot wait for the command: {e}"));
                 }
             }
+            if self.stop.is_set() {
+                running.kill_and_wait();
+                return Err(STOPPED.to_string());
+            }
             let written = reader.metadata().map(|m| m.len()).unwrap_or(0);
             if written > MAX_OUTPUT_BYTES {
                 kill_group(pgid);
@@ -652,61 +669,6 @@ enum End {
     Exited(std::process::ExitStatus),
     TimedOut,
     OverLimit,
-}
-
-/// Kill the command's whole process group, so a forked child that outlives
-/// the command does not outlive the call. False when no process was left.
-fn kill_group(pgid: u32) -> bool {
-    signal_group(pgid, "KILL")
-}
-
-fn signal_group(pgid: u32, signal: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-s", signal, "--", &format!("-{pgid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-/// The command's process group and its `bash`, killed and reaped on every way
-/// out of the call. The guard owns the child so its `Drop` can reap `bash`
-/// with `try_wait` — without it, a dropped call leaves `bash` a zombie in its
-/// own group and the wait for the group blocks for `KILL_WAIT`.
-struct Running {
-    pgid: u32,
-    child: tokio::process::Child,
-    /// The group was killed and waited for. Its id may belong to another
-    /// process by now, so it is never signalled again.
-    ended: bool,
-}
-
-impl Running {
-    /// Kills what is left of the group and waits for it to be gone, so
-    /// nothing writes any more. Only the first call does anything.
-    fn kill_and_wait(&mut self) {
-        if std::mem::replace(&mut self.ended, true) {
-            return;
-        }
-        if !kill_group(self.pgid) {
-            return;
-        }
-        let deadline = Instant::now() + KILL_WAIT;
-        loop {
-            // Reaps `bash` without blocking: a zombie keeps its group alive.
-            let _ = self.child.try_wait();
-            if !signal_group(self.pgid, "0") || Instant::now() >= deadline {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.kill_and_wait();
-    }
 }
 
 /// Removes the command's output file on every way out of the call.

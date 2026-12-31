@@ -15,6 +15,7 @@ use crate::daemon::executor::ghost_sandbox::{
 };
 use crate::daemon::executor::sbx_lifecycle::Teardown;
 use crate::factory::gates::{GateOutcome, GateReport, GateRun, gate_log, gate_steps, gate_tail};
+use crate::factory::stop::{STOPPED, StopSignal};
 use crate::factory::workspace::bundle_branch;
 use crate::shell::sbx::{ExecOpts, SandboxKind, command_exec_args, stage_cp_args};
 use crate::shell::{SbxRunner, VmRun};
@@ -252,6 +253,24 @@ impl FactorySandbox {
             output: format!("{}{stderr}", ran.stdout),
             duration,
         })
+    }
+
+    /// [`exec`](Self::exec), given up when `stop` is set. What the command does
+    /// then ends with the sandbox, which a stopped run gives back.
+    pub async fn exec_until(
+        &self,
+        stop: &StopSignal,
+        dir: &str,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<SandboxRun, String> {
+        if stop.is_set() {
+            return Err(STOPPED.to_string());
+        }
+        tokio::select! {
+            ran = self.exec(dir, command, timeout) => ran,
+            () = stop.wait() => Err(STOPPED.to_string()),
+        }
     }
 
     /// Puts the checkout at `$HOME/<dir>` back to `commit`. Files that git

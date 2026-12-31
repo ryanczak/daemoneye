@@ -8,6 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::escalate::{PhaseWork, executor_words};
+use super::go_on::{CutOff, cut_off};
 use super::review::phase_base;
 use super::{About, Place, Ready, RoleRunner, fresh_home, open_dir, with_what_was_said};
 use crate::ai::AiClient;
@@ -19,6 +20,7 @@ use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::factory::work_box::Worktree;
 use crate::factory::checkout_file::{check_plain_file, read_checkout_file};
 use crate::factory::checks::{Files, WithChecks};
+use crate::factory::conversation::{Conversation, SoFar};
 use crate::factory::criteria::{Criterion, criteria_of};
 use crate::factory::escalation::PhaseInHand;
 use crate::factory::execute::{Standards, execute_brief};
@@ -30,7 +32,7 @@ use crate::factory::roles::quote_block;
 use crate::factory::run_facts::{before, current_draft, last_gates, was_undone};
 use crate::factory::stall::WithRules;
 use crate::factory::state::{RunState, StepRef, step_id};
-use crate::factory::step_dir::tasks_of;
+use crate::factory::step_dir::{StepDir, tasks_of};
 use crate::factory::step_git::StepTree;
 use crate::factory::tasks::{TaskList, WithTasks};
 
@@ -40,7 +42,21 @@ pub(super) struct Work {
     pub(super) criteria: Vec<Criterion>,
     /// The doc's path in the repository.
     pub(super) doc: String,
+    /// What it had said when a restart cut it off, and where it goes on.
+    so_far: Option<SoFar>,
+    log: Conversation,
 }
+
+impl Work {
+    pub(super) fn said(&mut self) -> (Option<SoFar>, Conversation) {
+        (self.so_far.take(), std::mem::take(&mut self.log))
+    }
+}
+
+/// What a step that was cut off is told when it goes on.
+const RESTARTED: &str = "[The daemon was restarted here. The repository's files and your task list \
+                         are as you left them. Commands run in a new place: files outside the \
+                         repository, and what git ignores in it, can be gone.]";
 
 impl RoleRunner {
     /// All the executor needs before its model is called. An error says what a
@@ -60,19 +76,39 @@ impl RoleRunner {
 
         let dir = open_dir(&place)?;
         let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
-        let start = tree.begin(&place.branch)?;
+        let (start, so_far) = match cut_off(&place) {
+            Some(CutOff { start, so_far }) => {
+                tree.clear_locks(&place.branch)?;
+                (start, Some(so_far))
+            }
+            None => (tree.begin(&place.branch)?, None),
+        };
+        let goes_on = so_far.is_some();
         let base = phase_base(state, step.phase, &place.run_dir)?.unwrap_or_else(|| start.clone());
         let doc_path = PathBuf::from(&doc);
-        check_plain_file(&place.worktree, &doc_path).map_err(|e| format!("the phase doc: {e}"))?;
-        let text = mask_sensitive(&read_checkout_file(&place.worktree, &doc_path)?);
-        let tasks = match earlier_tasks(state, step, &place.run_dir) {
-            Some(earlier) => TaskList::from_doc(&text).going_on_from(&earlier),
-            None => TaskList::from_doc(&text),
+        // Of the start, not what the executor made of it since.
+        let text = if goes_on {
+            tree.text_at(&start, &doc_path)
+        } else {
+            check_plain_file(&place.worktree, &doc_path)
+                .map_err(|e| e.to_string())
+                .and_then(|()| read_checkout_file(&place.worktree, &doc_path))
+        };
+        let text = mask_sensitive(&text.map_err(|e| format!("the phase doc: {e}"))?);
+        let mut tasks = first_tasks(state, step, &place.run_dir, &text);
+        if let Some(so_far) = &so_far {
+            tasks = tasks.after(&so_far.messages);
+        }
+        let log = match goes_on {
+            true => Conversation::go_on(dir.path()),
+            false => Conversation::begin(dir.path()),
         };
         let work = Work {
             tasks,
             criteria: criteria_of(&text),
             doc: doc.clone(),
+            so_far,
+            log: log.map_err(|e| format!("cannot keep the conversation: {e}"))?,
         };
         let phase = PhaseInHand {
             phase_id: phase_id.clone(),
@@ -92,8 +128,10 @@ impl RoleRunner {
             before(state),
         );
         let brief = with_what_was_said(brief, state, false);
-        dir.write_brief(&brief)
-            .map_err(|e| format!("cannot keep the brief: {e}"))?;
+        if !goes_on {
+            dir.write_brief(&brief)
+                .map_err(|e| format!("cannot keep the brief: {e}"))?;
+        }
 
         let home = fresh_home(dir.path());
         make_step_home(&home, &self.base_env)
@@ -171,6 +209,26 @@ impl Files for WorkFiles {
         let (from, to) = (from.to_string(), to.to_string());
         self.0.on_tree(move |tree, _| tree.names(&from, &to)).await
     }
+
+    async fn first(&self) -> Result<String, String> {
+        self.0.on_tree(|tree, start| tree.tree_at(start)).await
+    }
+
+    async fn keep(&self, files: &str) -> Result<(), String> {
+        let dir = StepDir::open(&self.0.run_dir, &self.0.step).map_err(|e| e.to_string())?;
+        dir.write_good(files).map_err(|e| e.to_string())
+    }
+
+    async fn kept(&self) -> Result<Option<String>, String> {
+        let dir = StepDir::open(&self.0.run_dir, &self.0.step).map_err(|e| e.to_string())?;
+        dir.read_good().map_err(|e| e.to_string())
+    }
+
+    async fn go_back(&self, to: &str) -> Result<(), String> {
+        let to = to.to_string();
+        let go = move |tree: &StepTree<'_>, start: &str| tree.go_back(start, &to);
+        self.0.on_tree(go).await
+    }
 }
 
 /// The executor's conversation, with its task list and the repository's checks
@@ -186,12 +244,16 @@ pub(super) async fn run_execute(
 ) -> (StepReport, TaskList) {
     let files = WorkFiles(worktree);
     let checks = WithChecks::new(repo_config, tools, tools, &files).that_need(work.criteria);
-    if let Some(said) = checks.begin().await {
-        step.brief.push_str(&format!(
+    let failed = checks.begin().await.map_or(String::new(), |said| {
+        format!(
             "\n\nThe repository's setup failed before you began. When that is not from outside, \
              it is yours to put right:\n\n{}",
             quote_block(&said)
-        ));
+        )
+    });
+    match &mut step.run.so_far {
+        Some(so_far) => so_far.go_on(&format!("{RESTARTED}{failed}"), &step.run.log),
+        None => step.brief.push_str(&failed),
     }
     let tasks = WithTasks::new(work.tasks, &checks);
     let most = cost.config.factory.executor.stall_replies;
@@ -214,6 +276,21 @@ fn standards(worktree: &Path, config: &RepoConfig) -> Result<Option<Standards>, 
         path: path.to_string_lossy().into_owned(),
         text: mask_sensitive(&text),
     }))
+}
+
+/// The task list a step begins with: that of the doc, as far as the earlier
+/// tries got.
+pub(super) fn first_tasks(
+    state: &RunState,
+    step: &StepRef,
+    run_dir: &Path,
+    text: &str,
+) -> TaskList {
+    let list = TaskList::from_doc(text);
+    match earlier_tasks(state, step, run_dir) {
+        Some(earlier) => list.going_on_from(&earlier),
+        None => list,
+    }
 }
 
 /// The task list that the phase's newest earlier try left, of those whose work

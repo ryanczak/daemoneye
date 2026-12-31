@@ -90,7 +90,7 @@ fn answer(messages: &mut Vec<Message>, call: ToolCall, content: String) {
 
 /// Masks a message's text, its results and the string values inside its calls'
 /// arguments, which stay valid JSON.
-fn mask(m: &mut Message) {
+pub(crate) fn mask(m: &mut Message) {
     m.content = mask_sensitive(&m.content);
     for call in m.tool_calls.iter_mut().flatten() {
         let mut arguments = serde_json::from_str(&call.arguments)

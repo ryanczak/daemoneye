@@ -796,7 +796,7 @@ async fn a_reviewers_command_says_when_its_sandbox_is_gone() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(config(1, 0));
     let sandbox = fx.take("r1", 0).await.expect("a sandbox");
-    let place = InCheckout(Arc::clone(&sandbox));
+    let place = InCheckout(Arc::clone(&sandbox), StopSignal::default());
     let limit = Duration::from_secs(20);
     place.run("false", limit).await.expect("it ran");
     assert_eq!(place.lost(), None);

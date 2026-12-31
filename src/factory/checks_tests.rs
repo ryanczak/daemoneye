@@ -18,6 +18,7 @@ struct World {
     does: Mutex<VecDeque<Does>>,
     /// What `edit_file` leaves the files as.
     edits: Mutex<VecDeque<&'static str>>,
+    good: Mutex<Option<String>>,
 }
 
 impl World {
@@ -76,6 +77,24 @@ impl Files for World {
 
     async fn changed(&self, _: &str, to: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{to}.rs")])
+    }
+
+    async fn first(&self) -> Result<String, String> {
+        Ok("begin".into())
+    }
+
+    async fn keep(&self, files: &str) -> Result<(), String> {
+        *self.good.lock().unwrap() = Some(files.into());
+        Ok(())
+    }
+
+    async fn kept(&self) -> Result<Option<String>, String> {
+        Ok(self.good.lock().unwrap().clone())
+    }
+
+    async fn go_back(&self, to: &str) -> Result<(), String> {
+        *self.files.lock().unwrap() = to.into();
+        Ok(())
     }
 }
 
@@ -606,4 +625,45 @@ async fn a_check_runs_as_a_gate_does_and_keeps_its_log() {
     assert_eq!(ran.output, "it's sh\nwrong\n");
     let log = std::fs::read_to_string(home.join("checks/lint.log")).unwrap();
     assert_eq!(log, ran.output);
+}
+
+#[tokio::test]
+async fn the_files_go_back_to_where_the_check_last_passed() {
+    let (world, repo) = (World::at("begin"), repo("[gates]\nfix = \"\"\n"));
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    checks.begin().await;
+    let back = run_checks(json!({"go_back": true}));
+    let said = checks.run(&back).await;
+    assert!(said.starts_with("Error: neither"), "{said}");
+
+    world.edits.lock().unwrap().extend(["good", "bad", "begin"]);
+    checks.run(&edit()).await;
+    let said = checks.after_reply().await.expect("the check");
+    assert!(!said.contains("is gone"), "{said}");
+    world.does("cargo check", "", Some(1), "error: no");
+    checks.run(&edit()).await;
+    checks.after_reply().await;
+    assert_eq!(world.good.lock().unwrap().as_deref(), Some("good"));
+    let said = checks.run(&back).await;
+    assert!(said.contains("That changed `good.rs`"), "{said}");
+    assert_eq!(world.files.lock().unwrap().as_str(), "good");
+    let said = checks.run(&back).await;
+    assert_eq!(
+        said,
+        "The files are as they were when the check last passed."
+    );
+
+    // What a command throws away is told, and is not lost, not even over a
+    // restart.
+    checks.run(&edit()).await;
+    let said = checks.after_reply().await.expect("a word");
+    assert!(said.contains("is gone from the files"), "{said}");
+    let checks = WithChecks::new(&repo, &world, &world, &world);
+    *world.good.lock().unwrap() = Some("good".into());
+    checks.begin().await;
+    checks.run(&back).await;
+    assert_eq!(world.files.lock().unwrap().as_str(), "good");
+    // A model that fills in every field.
+    let all = run_checks(json!({"go_back": false, "filter": "", "checks": []}));
+    assert!(checks.run(&all).await.contains("test (`"));
 }

@@ -9,9 +9,11 @@
 //! retries itself. A sandbox or an executor that does not start can work
 //! later, so it parks as infra.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -27,7 +29,9 @@ use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::gates::{make_step_home, text_env};
 use crate::factory::ledger::{OutcomeResult, ParkGate, StepKind};
-use crate::factory::role_loop::{self, RoleCost, RoleStep, StepEnd, run_role_step};
+use crate::factory::role_loop::{
+    self, NETWORK_WAITS, RoleCost, RoleStep, Run, StepEnd, run_role_step,
+};
 use crate::factory::role_prompt::{RolePlace, role_system_prompt, role_tool_names};
 use crate::factory::role_tools::{CommandPlace, EditScope, HostTools};
 use crate::factory::roles::{
@@ -38,23 +42,26 @@ use crate::factory::scope::{ScopeBrief, scope_brief};
 use crate::factory::session::{SESSION_CAP, Transcript, carried};
 use crate::factory::setup::quoted;
 use crate::factory::state::{RunState, StepRef};
-use crate::factory::step_dir::{
-    StepDir, StepRecord, clear_unsettled, read_undone, read_unsettled, start_of, transcript_of,
-    write_undone, write_unsettled,
-};
+use crate::factory::step_dir::{StepDir, StepRecord, transcript_of};
 use crate::factory::step_git::StepTree;
-use crate::factory::step_outcome::{NOT_PUT_BACK, blocked, proposed, step_outcome};
+use crate::factory::step_outcome::{blocked, proposed, step_outcome};
+use crate::factory::stop::StopSignal;
 use crate::factory::tasks::TaskList;
 use crate::factory::workspace::run_worktree_path;
 use crate::factory::{RunId, diffcheck, run_dir};
 use crate::ipc::FactoryKeyProbe;
+use crate::util::UnpoisonExt;
 
 mod dispatch;
 pub(super) mod escalate;
 mod execute;
 mod gates;
+mod go_on;
 pub mod probe;
+mod put_back;
 mod review;
+
+use put_back::{not_put_back, put_back, recover, undo_rejected};
 
 use execute::run_execute;
 
@@ -87,6 +94,10 @@ pub struct RoleRunner {
     connect_executor: Arc<ConnectExecutor>,
     /// Where the gates and the roles' commands run with the sandbox on.
     checks: Arc<RunSandboxes>,
+    /// The stop of each run, which its step at work sees.
+    stops: Arc<Mutex<BTreeMap<String, StopSignal>>>,
+    /// How long a step waits for the network.
+    waits: &'static [Duration],
 }
 
 /// The places and names of one step.
@@ -173,7 +184,14 @@ impl RoleRunner {
             }),
             connect_executor: Arc::new(dispatch::connect_rexymcp),
             checks,
+            stops: Arc::default(),
+            waits: NETWORK_WAITS,
         }
+    }
+
+    fn stop_of(&self, run: &str) -> StopSignal {
+        let mut stops = self.stops.lock().unwrap_or_log();
+        stops.entry(run.to_string()).or_default().clone()
     }
 
     /// A runner that is only asked about its roles, with `path` as its PATH.
@@ -197,10 +215,7 @@ impl RoleRunner {
         if matches!(task, Task::Takeover | Task::Execute)
             && let Err(e) = code_is_written_on_host(&config)
         {
-            return StepReport {
-                cost_usd: 0.0,
-                result: blocked(&e),
-            };
+            return self.not_begun(task, state, step, e).await;
         }
         let setup = {
             let (runner, config) = (self.clone(), Arc::clone(&config));
@@ -216,24 +231,29 @@ impl RoleRunner {
             })
             .await
         };
-        let ready = match setup.and_then(|ready| ready) {
+        let mut ready = match setup.and_then(|ready| ready) {
             Ok(ready) => ready,
-            Err(e) => {
-                return StepReport {
-                    cost_usd: 0.0,
-                    result: blocked(&e),
-                };
-            }
+            Err(e) => return self.not_begun(task, state, step, e).await,
         };
+        let stop = self.stop_of(&ready.place.run);
 
         let sandbox = if config.sandbox.enabled {
-            Some(self.commands_place(task, &ready).await)
+            Some(self.commands_place(task, &ready, &stop).await)
         } else {
             None
         };
         let max_turns = max_turns(&config, task, &ready.agent);
         let worktree = ready.worktree();
-        let role_step = RoleStep {
+        let tools = self.tools(task, &ready, stop.clone());
+        let work = ready.work.as_mut();
+        let (so_far, log) = work.map(execute::Work::said).unwrap_or_default();
+        let mut role_step = RoleStep {
+            run: Run {
+                so_far,
+                log,
+                stop,
+                waits: self.waits,
+            },
             task,
             system_prompt: role_system_prompt(
                 &ready.agent.prompt,
@@ -258,18 +278,6 @@ impl RoleRunner {
             ),
             milestone_dir: ready.place.milestone.clone(),
         };
-        let tools = HostTools::new(
-            ready.root.clone(),
-            ready.home.clone(),
-            (task != Task::Review).then(|| EditScope {
-                root: match task {
-                    Task::Takeover | Task::Execute => ".".to_string(),
-                    _ => ready.repo_config.docs_root.clone(),
-                },
-                protected: ready.repo_config.protected.clone(),
-            }),
-            self.base_env.clone(),
-        );
         let cost = RoleCost {
             model_entry: &ready.model,
             spend: &self.spend,
@@ -285,11 +293,12 @@ impl RoleRunner {
         let client = client.as_ref();
         let (ended, tasks) = match (no_sandbox, ready.work) {
             (Some(end), work) => {
+                let so_far = role_step.run.so_far.take().unwrap_or_default();
                 let ended = role_loop::StepReport {
                     end,
-                    turns: 0,
-                    cost_usd: 0.0,
-                    messages: Vec::new(),
+                    turns: so_far.turns,
+                    cost_usd: so_far.cost_usd,
+                    messages: so_far.messages,
                 };
                 (ended, work.map(|work| work.tasks))
             }
@@ -325,6 +334,7 @@ impl RoleRunner {
                 keep_tasks(&place, &tasks);
             }
             keep_result(&place, &outcome, cost_usd);
+            forget_conversation(&place);
             if let Err(e) = std::fs::remove_dir_all(&home) {
                 log::warn!("cannot remove the step's home {}: {e}", home.display());
             }
@@ -337,12 +347,29 @@ impl RoleRunner {
         }
     }
 
+    fn tools(&self, task: Task, ready: &Ready, stop: StopSignal) -> HostTools {
+        HostTools::new(
+            ready.root.clone(),
+            ready.home.clone(),
+            (task != Task::Review).then(|| EditScope {
+                root: match task {
+                    Task::Takeover | Task::Execute => ".".to_string(),
+                    _ => ready.repo_config.docs_root.clone(),
+                },
+                protected: ready.repo_config.protected.clone(),
+            }),
+            self.base_env.clone(),
+        )
+        .that_stop_at(stop)
+    }
+
     /// Where the step's commands run, in the run's sandbox. The reviewer has
     /// the checkout to itself; the architect's follows the worktree it edits.
     async fn commands_place(
         &self,
         task: Task,
         ready: &Ready,
+        stop: &StopSignal,
     ) -> Result<Arc<dyn CommandPlace>, StepEnd> {
         let work = ready.home.join("sandbox");
         let (place, repo_config) = (&ready.place, &ready.repo_config);
@@ -362,13 +389,12 @@ impl RoleRunner {
             }
         }?;
         if task == Task::Review {
-            return Ok(Arc::new(InCheckout(sandbox)));
+            return Ok(Arc::new(InCheckout(sandbox, stop.clone())));
         }
         let worktree = ready.worktree();
         let comes_back = matches!(task, Task::Takeover | Task::Execute);
-        Ok(Arc::new(FollowsWorktree::new(
-            sandbox, worktree, comes_back,
-        )))
+        let place = FollowsWorktree::new(sandbox, worktree, comes_back);
+        Ok(Arc::new(place.that_stops_at(stop.clone())))
     }
 
     /// All a draft of a phase or a milestone needs before its model is called.
@@ -474,8 +500,14 @@ fn with_what_was_said(brief: String, state: &RunState, rejected: bool) -> String
 #[async_trait]
 impl StepRunner for RoleRunner {
     async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
-        if let Ok(place) = self.place(&self.config.current(), state, step)
-            && let Err(outcome) = blocking(move || recover(&place))
+        let config = self.config.current();
+        let is_own = step.kind == StepKind::Dispatch && config.factory.executor.native;
+        if let Ok(place) = self.place(&config, state, step)
+            && let Err(outcome) =
+                blocking(move || match is_own && go_on::cut_off(&place).is_some() {
+                    true => Ok(()),
+                    false => recover(&place),
+                })
                 .await
                 .unwrap_or_else(|e| Err(blocked(&e)))
         {
@@ -512,6 +544,11 @@ impl StepRunner for RoleRunner {
 
     fn stopping(&self, run: &str, yes: bool) {
         self.checks.stopping(run, yes);
+        if yes {
+            self.stop_of(run).set();
+        } else {
+            self.stops.lock().unwrap_or_log().remove(run);
+        }
     }
 
     async fn release(&self, run: &str) {
@@ -547,64 +584,9 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("the step's file work did not finish: {e}"))
 }
 
-/// Undoes what an earlier try left, before anything can end this step: a try
-/// of the same step that a crash cut off, or another step that could not put
-/// the worktree back. No later step would know that this work was never
-/// checked. A step that finds neither leaves the worktree as it is.
-fn recover(place: &Place) -> Result<(), OutcomeResult> {
-    dispatch::forget_key(place);
-    let cannot_tell = |e: io::Error| blocked(&format!("cannot tell what an earlier try left: {e}"));
-    let unsettled = read_unsettled(&place.run_dir).map_err(cannot_tell)?;
-    let own = start_of(&place.run_dir, &place.step).map_err(cannot_tell)?;
-    let Some(start) = unsettled.or(own) else {
-        return Ok(());
-    };
-    let put_back = || {
-        let dir = open_dir(place)?;
-        let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
-        if !tree.holds(&start, dispatch::REXY_DIR)? {
-            dispatch::set_log_aside(&place.worktree, &dir)?;
-        }
-        tree.restore(&place.branch, &start)?;
-        clear_unsettled(&place.run_dir).map_err(|e| e.to_string())
-    };
-    put_back().map_err(|e: String| not_put_back(place, &start, &e))
-}
-
-/// The park of a step whose work is still in the worktree or on the branch.
-/// The next step undoes it before it does anything else.
-fn not_put_back(place: &Place, start: &str, why: &str) -> OutcomeResult {
-    if let Err(e) = write_unsettled(&place.run_dir, start) {
-        log::error!(
-            "run {}: cannot keep that its worktree is not put back: {e}",
-            place.run
-        );
-    }
-    blocked(&format!(
-        "{NOT_PUT_BACK}: {why}\nThe next step undoes to {start} before it starts."
-    ))
-}
-
 fn open_dir(place: &Place) -> Result<StepDir, String> {
     StepDir::open(&place.run_dir, &place.step)
         .map_err(|e| format!("cannot open the directory of step {}: {e}", place.step))
-}
-
-/// Undoes the change a person rejected, unless an earlier step did. The undo
-/// is kept only once it is done, so one that a crash cut off runs again.
-fn undo_rejected(place: &Place, state: &RunState, tree: &StepTree<'_>) -> Result<(), String> {
-    if state.undo_to.is_none() {
-        return Ok(());
-    }
-    let undone = read_undone(&place.run_dir)
-        .map_err(|e| format!("cannot tell which changes are undone: {e}"))?;
-    let Some(undo_to) = state.undo_due(&undone) else {
-        return Ok(());
-    };
-    tree.restore(&place.branch, undo_to)
-        .map_err(|e| format!("the rejected change could not be undone: {e}"))?;
-    write_undone(&place.run_dir, &state.rejected())
-        .map_err(|e| format!("cannot keep that the change is undone: {e}"))
 }
 
 /// A home nothing was in. What a crash left is removed, or passed over when
@@ -648,23 +630,6 @@ fn end_draft(place: &Place, start: &str, end: &StepEnd, repo_config: &RepoConfig
         Err(outcome) => outcome,
     };
     put_back(place, &dir, start, dropped)
-}
-
-/// Restores the worktree to `start`, then gives `dropped`, the outcome of a
-/// step whose work does not stay.
-fn put_back(place: &Place, dir: &StepDir, start: &str, dropped: OutcomeResult) -> OutcomeResult {
-    let restored = StepTree::open(&place.repo, &place.worktree, dir)
-        .and_then(|tree| tree.restore(&place.branch, start));
-    match restored {
-        Ok(()) => dropped,
-        Err(e) => {
-            let why = match &dropped {
-                OutcomeResult::Park { detail, .. } => detail.as_str(),
-                _ => "the step was not kept",
-            };
-            not_put_back(place, start, &format!("{e}\nThe step had ended: {why}"))
-        }
-    }
 }
 
 /// Commits what a finished draft left. The error is the outcome of a step
@@ -780,6 +745,14 @@ fn keep_tasks(place: &Place, tasks: &TaskList) {
     let kept = open_dir(place).and_then(|dir| dir.write_tasks(tasks).map_err(|e| e.to_string()));
     if let Err(e) = kept {
         log::warn!("the task list of step {} is not kept: {e}", place.step);
+    }
+}
+
+/// The transcript has it by now, and the step's result is kept.
+fn forget_conversation(place: &Place) {
+    match open_dir(place) {
+        Ok(dir) => crate::factory::conversation::forget(dir.path()),
+        Err(e) => log::warn!("{e}"),
     }
 }
 

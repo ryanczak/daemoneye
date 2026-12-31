@@ -345,7 +345,7 @@ pub fn answer(
     ))
 }
 
-/// Stops a run. A live run stops after its current step; a parked run's
+/// Stops a run. A live run stops in its step, which keeps what it wrote; a parked run's
 /// park is answered with `Stop`; a queued run finishes at once. A person's
 /// stop finishes the run, so a restart never resumes it.
 pub fn stop(state: &Arc<DaemonState>, run: &str) -> Result<String, String> {
@@ -362,7 +362,8 @@ pub fn stop(state: &Arc<DaemonState>, run: &str) -> Result<String, String> {
             return Err(format!("run {run} just left the live set; try again"));
         }
         return Ok(format!(
-            "run {run} stops after its current step; it finishes and will not resume"
+            "run {run} stops now and will not resume; what an executor or a takeover wrote so far is \
+             kept on the run's branch. A gate that runs goes to its end first"
         ));
     }
     if let Some(open) = folded.open_park {

@@ -181,6 +181,7 @@ fn step() -> RoleStep {
         max_turns: 6,
         cost_left_usd: None,
         milestone_dir: "docs/dev/milestones/M54-factory".to_string(),
+        run: Run::default(),
     }
 }
 
@@ -1049,4 +1050,118 @@ async fn replies_that_are_cut_off_again_and_again_end_the_step() {
         other => panic!("{other:?}"),
     }
     assert_eq!(report.turns, 8, "a whole one begins the count again");
+}
+
+fn cannot_connect() -> Reply {
+    Reply::Err(anyhow::anyhow!("connection refused"))
+}
+
+#[tokio::test]
+async fn a_failure_of_the_network_is_waited_out() {
+    let (_guard, _home) = crate::test_home();
+    const WAITS: &[Duration] = &[Duration::from_millis(1), Duration::from_millis(2)];
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let cost = cost(&entry, &spend, &config);
+    let patient = || RoleStep {
+        run: Run {
+            waits: WAITS,
+            ..Run::default()
+        },
+        ..step()
+    };
+    // The count begins again with each reply.
+    let client = ScriptedClient::new(vec![
+        cannot_connect(),
+        Reply::Events(vec![AiEvent::Token("half a".into())]),
+        reply_events(vec![read_file_call("a")]),
+        cannot_connect(),
+        cannot_connect(),
+        reply_events(vec![valid_review()]),
+    ]);
+    let report = run_role_step(&client, &FakeTools::new(), &patient(), &cost).await;
+    assert!(matches!(report.end, StepEnd::Review(_)), "{:?}", report.end);
+    assert_eq!((report.turns, client.called()), (2, 6));
+    let asked = |at: usize| client.calls.lock().unwrap()[at].0.len();
+    assert_eq!(asked(3), asked(5), "the same is asked again");
+
+    let client = ScriptedClient::new((0..3).map(|_| cannot_connect()).collect());
+    let report = run_role_step(&client, &FakeTools::new(), &patient(), &cost).await;
+    assert!(matches!(report.end, StepEnd::Infra(_)), "{:?}", report.end);
+    assert_eq!(client.called(), 3);
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_wait_for_the_network_and_for_the_model() {
+    let (_guard, _home) = crate::test_home();
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let cost = cost(&entry, &spend, &config);
+    let stop = StopSignal::default();
+    let step = RoleStep {
+        run: Run {
+            waits: NETWORK_WAITS,
+            stop: stop.clone(),
+            ..Run::default()
+        },
+        ..step()
+    };
+    let client = ScriptedClient::new(vec![cannot_connect()]);
+    let tools = FakeTools::new();
+    let (report, ()) = tokio::join!(run_role_step(&client, &tools, &step, &cost), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        stop.set();
+    });
+    assert!(matches!(report.end, StepEnd::Stopped), "{:?}", report.end);
+    let report = run_role_step(&client, &tools, &step, &cost).await;
+    assert!(matches!(report.end, StepEnd::Stopped), "{:?}", report.end);
+    assert_eq!(client.called(), 1, "nobody is asked after a stop");
+}
+
+#[tokio::test]
+async fn a_step_goes_on_with_what_it_had_said() {
+    let (_guard, _home) = crate::test_home();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let cost = cost(&entry, &spend, &config);
+    let first = RoleStep {
+        max_turns: 2,
+        run: Run {
+            log: Conversation::begin(dir.path()).expect("begin"),
+            ..Run::default()
+        },
+        ..step()
+    };
+    let replies = vec![
+        reply_events(vec![read_file_call("a")]),
+        reply_events(vec![]),
+    ];
+    let client = ScriptedClient::new(replies);
+    let report = run_role_step(&client, &FakeTools::new(), &first, &cost).await;
+    assert!(
+        matches!(report.end, StepEnd::TurnBudget),
+        "{:?}",
+        report.end
+    );
+    let texts = |messages: &[Message]| serde_json::to_string(messages).expect("json");
+    let so_far = crate::factory::conversation::so_far(dir.path()).expect("read");
+    let so_far = so_far.expect("a conversation");
+    assert_eq!(texts(&so_far.messages), texts(&report.messages));
+    assert_eq!(so_far.turns, 2);
+
+    let next = RoleStep {
+        max_turns: 3,
+        run: Run {
+            so_far: Some(so_far),
+            log: Conversation::go_on(dir.path()).expect("go on"),
+            ..Run::default()
+        },
+        ..step()
+    };
+    let client = ScriptedClient::new(vec![reply_events(vec![read_file_call("b")])]);
+    let last = run_role_step(&client, &FakeTools::new(), &next, &cost).await;
+    assert_eq!(last.turns, 3, "its turns are counted on");
+    assert_eq!(
+        texts(&client.calls.lock().unwrap()[0].0),
+        texts(&report.messages)
+    );
+    assert_eq!(last.messages.len(), report.messages.len() + 2);
 }

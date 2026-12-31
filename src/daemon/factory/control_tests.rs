@@ -418,7 +418,7 @@ async fn a_stop_finishes_a_live_run_after_its_step() {
     })
     .await;
     let message = stop(&fx.state, run.as_str()).expect("stop");
-    assert!(message.contains("current step"), "{message}");
+    assert!(message.contains("stops now"), "{message}");
 
     let state = Arc::clone(&fx.state);
     let id = run.as_str().to_string();

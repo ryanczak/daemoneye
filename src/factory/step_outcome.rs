@@ -8,6 +8,7 @@ use crate::factory::execute::WorkResult;
 use crate::factory::ledger::{DispatchStatus, OutcomeResult, ParkGate};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::{ArchitectResult, ReviewerResult, architect_outcome, review_outcome};
+use crate::factory::stop::STOPPED;
 
 /// The most bytes a park's detail carries.
 const DETAIL_CAP: usize = 2000;
@@ -42,6 +43,7 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
             "the step made two replies in a row without calling its result tool",
         ),
         StepEnd::Stuck(why) => park(ParkGate::Blocker, format!("the step was stuck: {why}")),
+        StepEnd::Stopped => park(ParkGate::Blocker, STOPPED),
         StepEnd::Rejected(detail) => park(ParkGate::Blocker, detail),
         StepEnd::TurnBudget => park(
             ParkGate::Budget,
