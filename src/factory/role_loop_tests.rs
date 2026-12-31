@@ -132,6 +132,16 @@ fn reply_events(calls: Vec<AiEvent>) -> Reply {
     Reply::Events(events)
 }
 
+/// A reply whose stream was cut off at the token limit: `Truncated` arrives
+/// before `Done`.
+fn truncated_reply(calls: Vec<AiEvent>) -> Reply {
+    let mut events = vec![AiEvent::Token("working".to_string())];
+    events.extend(calls);
+    events.push(AiEvent::Truncated);
+    events.push(AiEvent::Done(TokenBreakdown::default()));
+    Reply::Events(events)
+}
+
 fn text_reply() -> Reply {
     reply_events(vec![])
 }
@@ -794,4 +804,125 @@ fn a_compaction_keeps_earlier_outcomes() {
     assert_eq!(kept(1, 0), outcome);
     assert!(kept(1, 1).starts_with("[elided: 400 bytes"));
     assert!(kept(3, 0).starts_with("[elided: 400 bytes"));
+}
+
+// ── A cut-off reply is told to the model ─────────────────────────────────
+
+#[tokio::test]
+async fn a_cut_off_reply_without_calls_is_reminded_to_write_less() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        truncated_reply(vec![]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "a call-free truncated reply still counts as call-free, got {:?}",
+        report.end
+    );
+    let calls = client.calls.lock().unwrap();
+    let second = &calls[1].0;
+    let reminder = second.last().unwrap();
+    assert_eq!(reminder.role, "user");
+    assert!(
+        reminder.content.starts_with(
+            "Your reply was cut off at the limit of 8192 tokens. Write less before the next call."
+        ),
+        "the reminder names the limit and says to write less: {}",
+        reminder.content
+    );
+    assert!(
+        reminder.content.contains("submit_review"),
+        "today's sentence follows: {}",
+        reminder.content
+    );
+}
+
+#[tokio::test]
+async fn a_cut_off_reply_with_calls_appends_to_the_last_tool_result() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        truncated_reply(vec![read_file_call("docs/a.md")]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "got {:?}",
+        report.end
+    );
+    let calls = client.calls.lock().unwrap();
+    let second = &calls[1].0;
+    let results = second[2].tool_results.as_ref().unwrap();
+    let last = results.last().unwrap();
+    assert!(
+        last.content.ends_with(
+            "\n\nYour reply was cut off at the limit of 8192 tokens; \
+             a call after this one did not arrive."
+        ),
+        "the last tool result carries the reminder: {}",
+        last.content
+    );
+    assert!(
+        second[2].content.is_empty(),
+        "the message's own content stays empty: {:?}",
+        second[2].content
+    );
+}
+
+#[tokio::test]
+async fn a_refused_result_in_a_cut_off_reply_does_not_count_as_a_refusal() {
+    let (_home, _dir) = crate::test_home();
+    let client = ScriptedClient::new(vec![
+        truncated_reply(vec![invalid_review(), read_file_call("docs/a.md")]),
+        reply_events(vec![invalid_review()]),
+        reply_events(vec![valid_review()]),
+    ]);
+    let tools = FakeTools::new();
+    let entry = priced_entry();
+    let cfg = config();
+    let spend = SpendLedger::new();
+    let step = step();
+    let report = run_role_step(&client, &tools, &step, &cost(&entry, &spend, &cfg)).await;
+    assert!(
+        matches!(end_of(&report), StepEnd::Review(_)),
+        "the truncated step's refusal does not end it: got {:?}",
+        report.end
+    );
+    let calls = client.calls.lock().unwrap();
+    let second = &calls[1].0;
+    let results = second[2].tool_results.as_ref().unwrap();
+    assert!(
+        results.iter().any(|r| r.content.starts_with("Error:")),
+        "the refused result still gets its error: {results:?}"
+    );
+    assert_eq!(
+        results.len(),
+        2,
+        "the refused result and the read both ran: {results:?}"
+    );
+}
+
+#[test]
+fn the_reminder_names_the_entrys_own_limit() {
+    assert_eq!(
+        truncation_reminder(4096, false),
+        "Your reply was cut off at the limit of 4096 tokens. Write less before the next call."
+    );
+    assert_eq!(
+        truncation_reminder(65536, true),
+        "\n\nYour reply was cut off at the limit of 65536 tokens; \
+         a call after this one did not arrive."
+    );
 }

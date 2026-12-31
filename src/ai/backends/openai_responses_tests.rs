@@ -1,4 +1,5 @@
 use super::*;
+use crate::ai::ReasoningEffort;
 use crate::ai::types::ToolCall;
 
 /// Feed every `data: ` payload of a fixture `.sse` file, parsed, to
@@ -208,18 +209,10 @@ fn an_incomplete_response_says_why() {
     let events: Vec<AiEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert_eq!(usage.input_tokens, 4000, "the usage is taken");
     assert_eq!(usage.output_tokens, 8192);
-    let notices: Vec<&String> = events
-        .iter()
-        .filter_map(|e| match e {
-            AiEvent::Notice(n) => Some(n),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(notices.len(), 1, "one notice, got {events:?}");
+    assert_eq!(events.len(), 1, "exactly one event: {events:?}");
     assert!(
-        notices[0].contains("max_output_tokens"),
-        "the notice says why: {}",
-        notices[0]
+        matches!(events[0], AiEvent::Truncated),
+        "exactly one Truncated, no Notice: {events:?}"
     );
 }
 
@@ -321,11 +314,16 @@ fn the_responses_body_is_stateless_and_flat() {
         }],
         8192,
         Some(&chat_tools),
+        None,
     );
     assert_eq!(body["store"], false);
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
     assert_eq!(body["instructions"], "You are a terse assistant.");
     assert_eq!(body["max_output_tokens"], 8192);
+    assert!(
+        body.get("reasoning").is_none(),
+        "an unset effort sends no reasoning key: {body}"
+    );
     let rendered = serde_json::to_string(&body).expect("serialises");
     for absent in [
         "messages",
@@ -354,9 +352,40 @@ fn the_responses_body_is_stateless_and_flat() {
         );
     }
 
-    let bare = request_body("gpt-6.3-astra", "sys", vec![], 8192, None);
+    let bare = request_body("gpt-6.3-astra", "sys", vec![], 8192, None, None);
     assert!(bare.get("tools").is_none(), "no tools key without tools");
     assert!(bare.get("include").is_none(), "no include without tools");
+}
+
+#[test]
+fn a_set_effort_is_sent_as_the_reasoning_object() {
+    let body = request_body(
+        "gpt-6.3-astra",
+        "sys",
+        vec![],
+        8192,
+        None,
+        Some(ReasoningEffort::Medium),
+    );
+    assert_eq!(
+        body["reasoning"],
+        json!({"effort": "medium"}),
+        "the effort goes out as reasoning.effort: {body}"
+    );
+    assert!(bare_keys_absent(&body, &["tools", "include"]));
+}
+
+#[test]
+fn an_unset_effort_sends_no_reasoning_key() {
+    let body = request_body("gpt-6.3-astra", "sys", vec![], 8192, None, None);
+    assert!(
+        body.get("reasoning").is_none(),
+        "an unset effort leaves the model's default: {body}"
+    );
+}
+
+fn bare_keys_absent(body: &Value, keys: &[&str]) -> bool {
+    keys.iter().all(|k| body.get(*k).is_none())
 }
 
 #[test]

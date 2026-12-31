@@ -607,6 +607,20 @@ pub(crate) fn parse_provider(word: &str) -> ModelProvider {
     wrapper.provider
 }
 
+/// Parse a bare effort word through the same deserialize path a config file
+/// takes. Test fixtures build entries exactly as production does.
+#[cfg(test)]
+pub(crate) fn parse_effort(word: &str) -> crate::ai::ReasoningEffort {
+    #[derive(serde::Deserialize)]
+    struct Wrapper {
+        reasoning_effort: crate::ai::ReasoningEffort,
+    }
+    let text = format!("reasoning_effort = \"{word}\"");
+    let wrapper: Wrapper =
+        toml::from_str(&text).unwrap_or_else(|err| panic!("valid effort word `{word}`: {err}"));
+    wrapper.reasoning_effort
+}
+
 #[cfg(test)]
 mod provider_tests {
     use super::*;

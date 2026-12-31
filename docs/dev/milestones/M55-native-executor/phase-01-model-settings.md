@@ -1,7 +1,7 @@
 # Phase 01: Model settings
 
 **Milestone:** M55 Native executor
-**Status:** todo
+**Status:** in-progress
 **Depends on:** none
 **Estimated diff:** ~300 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=s
@@ -80,3 +80,10 @@ Each new behaviour has a test that fails without it. At least:
 - [ ] The Update Log has, for one test each of behaviours 2, 3 and 4, its failure with the new code taken out, pasted from the run.
 
 ## Update Log
+
+### Update — 2026-12-31 03:30 (progress)
+
+Work has begun: reading the skeleton commit, the four backend bodies, the
+config diagnostics and the role loop. Starting with task 1 — the Responses,
+Anthropic and Gemini bodies and `make_client` — then the load diagnostic,
+the `Truncated` events, and the role-loop reminders.

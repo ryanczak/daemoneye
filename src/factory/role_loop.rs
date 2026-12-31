@@ -156,29 +156,52 @@ async fn converse(
             Err(end) => return end,
         };
 
-        let results = match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
-            CallsOutcome::Ended(end) => return end,
-            CallsOutcome::Submitted {
-                end,
-                calls,
-                results,
-            } => {
-                history.push(assistant_message(&reply, calls));
-                if !results.is_empty() {
-                    history.push(results_message(&results));
+        let mut results =
+            match run_calls(tools, step, result_tool, &reply, &mut result_errors).await {
+                CallsOutcome::Ended(end) => return end,
+                CallsOutcome::Submitted {
+                    end,
+                    calls,
+                    results,
+                } => {
+                    history.push(assistant_message(&reply, calls));
+                    if !results.is_empty() {
+                        history.push(results_message(&results));
+                    }
+                    return end;
                 }
-                return end;
-            }
-            CallsOutcome::Ran(results) => results,
-        };
+                CallsOutcome::Ran(results) => results,
+            };
+        let max_tokens = cost.model_entry.effective_max_tokens();
         if results.is_empty() {
             call_free += 1;
             if call_free >= 2 {
                 return StepEnd::NoResult;
             }
-            history.push(remind_message(result_tool));
+            let reminder = if reply.truncated {
+                format!(
+                    "{}\n\n{}",
+                    truncation_reminder(max_tokens, false),
+                    call_free_reminder(result_tool)
+                )
+            } else {
+                call_free_reminder(result_tool)
+            };
+            history.push(Message {
+                role: "user".to_string(),
+                content: reminder,
+                tool_calls: None,
+                tool_results: None,
+                turn: None,
+            });
         } else {
             call_free = 0;
+            if reply.truncated
+                && let Some(last) = results.last_mut()
+            {
+                last.content
+                    .push_str(&truncation_reminder(max_tokens, true));
+            }
             history.push(assistant_message(&reply, reply.calls.len()));
             history.push(results_message(&results));
         }
@@ -232,6 +255,27 @@ fn drain(rx: &mut UnboundedReceiver<AiEvent>) -> Vec<AiEvent> {
 struct Reply {
     content: String,
     calls: Vec<PendingCall>,
+    /// The reply was cut off at the entry's token limit.
+    truncated: bool,
+}
+
+/// The reminder a cut-off reply adds. With N the entry's
+/// `effective_max_tokens()`: a reply with no call gets its own user message,
+/// one with calls gets the sentence appended to the last tool result's
+/// content — the backends do not send a message's `content` beside
+/// `tool_results`.
+pub(crate) fn truncation_reminder(max_tokens: u32, with_calls: bool) -> String {
+    if with_calls {
+        format!(
+            "\n\nYour reply was cut off at the limit of {max_tokens} tokens; \
+             a call after this one did not arrive."
+        )
+    } else {
+        format!(
+            "Your reply was cut off at the limit of {max_tokens} tokens. \
+             Write less before the next call."
+        )
+    }
 }
 
 /// Turn the buffered events into the reply, emitting the turn's cost record
@@ -244,6 +288,7 @@ fn finish_turn(
 ) -> Result<Reply, StepEnd> {
     let mut content = String::new();
     let mut calls = Vec::new();
+    let mut truncated = false;
     let mut done = false;
     for ev in events {
         match ev {
@@ -285,7 +330,10 @@ fn finish_turn(
                 timeout_secs,
             )),
             AiEvent::Tool(call) => calls.push(call),
-            AiEvent::Truncated => log::info!("factory role step: the reply was cut off"),
+            AiEvent::Truncated => {
+                truncated = true;
+                log::info!("factory role step: the reply was cut off");
+            }
             AiEvent::Notice(m) => log::info!("factory role step notice: {m}"),
         }
     }
@@ -294,7 +342,11 @@ fn finish_turn(
             "the model stream ended without finishing (no Done event)".into(),
         ));
     }
-    Ok(Reply { content, calls })
+    Ok(Reply {
+        content,
+        calls,
+        truncated,
+    })
 }
 
 /// `run_terminal_command` collected from an `AiEvent::ToolCall`: a foreground
@@ -391,10 +443,13 @@ async fn run_calls(
                         results,
                     };
                 }
-                Err(e) => match refuse_result(call, e, &mut results, result_errors) {
-                    Some(end) => return CallsOutcome::Ended(end),
-                    None => continue,
-                },
+                Err(e) => {
+                    let counted = !reply.truncated;
+                    match refuse_result(call, e, &mut results, result_errors, counted) {
+                        Some(end) => return CallsOutcome::Ended(end),
+                        None => continue,
+                    }
+                }
             }
         }
         if !step.tools.contains(&name) {
@@ -411,16 +466,21 @@ async fn run_calls(
 }
 
 /// The first refused result becomes that call's `Error:` result and the loop
-/// goes on; a second one ends the step `InvalidResult`.
+/// goes on; a second one ends the step `InvalidResult`. A refusal in a
+/// cut-off reply gets its error but is never counted — the reply was not the
+/// model's whole word, so it must not end the step.
 fn refuse_result(
     call: &PendingCall,
     e: String,
     results: &mut Vec<ToolResult>,
     result_errors: &mut usize,
+    counted: bool,
 ) -> Option<StepEnd> {
-    *result_errors += 1;
-    if *result_errors >= 2 {
-        return Some(StepEnd::InvalidResult(e));
+    if counted {
+        *result_errors += 1;
+        if *result_errors >= 2 {
+            return Some(StepEnd::InvalidResult(e));
+        }
     }
     results.push(tool_result(call, format!("Error: {e}")));
     None
@@ -462,14 +522,8 @@ fn results_message(results: &[ToolResult]) -> Message {
     }
 }
 
-fn remind_message(result_tool: &str) -> Message {
-    Message {
-        role: "user".to_string(),
-        content: format!("Call the `{result_tool}` tool with your result to end this step."),
-        tool_calls: None,
-        tool_results: None,
-        turn: None,
-    }
+fn call_free_reminder(result_tool: &str) -> String {
+    format!("Call the `{result_tool}` tool with your result to end this step.")
 }
 
 /// Measure a message's contribution to the history's byte total: the content,

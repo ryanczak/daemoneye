@@ -340,6 +340,7 @@ impl AiClient for OpenAiClient {
                 messages,
                 self.max_tokens,
                 chat_tools.as_ref(),
+                self.effort,
             );
             return drive_sse_stream(
                 || {

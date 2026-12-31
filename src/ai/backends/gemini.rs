@@ -5,7 +5,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ai::tools::{ToolSelection, dispatch_tool_event, get_gemini_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
-use crate::ai::{AiClient, http, next_tool_id};
+use crate::ai::{AiClient, ReasoningEffort, http, next_tool_id};
 
 use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_value};
 
@@ -216,10 +216,7 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
                         "Gemini response truncated: finishReason=MAX_TOKENS for model {}",
                         self.model
                     );
-                    let _ = tx.send(AiEvent::Notice(
-                        "response truncated: the model hit its max_tokens limit — the answer may be incomplete"
-                            .to_string(),
-                    ));
+                    let _ = tx.send(AiEvent::Truncated);
                 }
                 Some("SAFETY") => {
                     log::warn!(
@@ -299,6 +296,7 @@ pub struct GeminiClient {
     api_key: String,
     model: String,
     max_tokens: u32,
+    effort: Option<ReasoningEffort>,
 }
 
 impl GeminiClient {
@@ -308,7 +306,16 @@ impl GeminiClient {
             api_key,
             model,
             max_tokens,
+            effort: None,
         }
+    }
+
+    /// Set the entry's `reasoning_effort`, sent as
+    /// `generationConfig.thinkingConfig.thinkingLevel`. `none` and `max` are
+    /// refused at config load — Gemini has no word for them.
+    pub fn with_effort(mut self, effort: Option<ReasoningEffort>) -> Self {
+        self.effort = effort;
+        self
     }
 
     pub(crate) fn convert_messages(&self, messages: Vec<Message>) -> Vec<Value> {
@@ -382,21 +389,7 @@ impl AiClient for GeminiClient {
         use_tools: bool,
         tools: ToolSelection,
     ) -> Result<()> {
-        let converted = self.convert_messages(messages);
-        let mut body = json!({
-            "system_instruction": {"parts": [{"text": system}]},
-            "contents": converted,
-            "generationConfig": {"maxOutputTokens": self.max_tokens},
-        });
-        if use_tools {
-            body["tools"] = json!([{"function_declarations": get_gemini_tool_definition(&tools)}]);
-        } else {
-            // Explicitly disable function calling so the model is forced to
-            // respond with plain text (e.g. watchdog analysis calls).
-            body["toolConfig"] = json!({
-                "functionCallingConfig": {"mode": "NONE"}
-            });
-        }
+        let body = self.chat_body(system, messages, use_tools, tools);
 
         drive_sse_stream(
             || gemini_stream_request(http(), &self.model, &self.api_key, &body),
@@ -407,11 +400,80 @@ impl AiClient for GeminiClient {
     }
 }
 
+impl GeminiClient {
+    /// Build the JSON request body for a chat turn. A set effort goes out as
+    /// `generationConfig.thinkingConfig.thinkingLevel`; an unset one leaves
+    /// the model's default.
+    pub(crate) fn chat_body(
+        &self,
+        system: &str,
+        messages: Vec<Message>,
+        use_tools: bool,
+        tools: ToolSelection,
+    ) -> Value {
+        let converted = self.convert_messages(messages);
+        let mut generation_config = json!({"maxOutputTokens": self.max_tokens});
+        if let Some(effort) = self.effort {
+            generation_config["thinkingConfig"] = json!({"thinkingLevel": effort.as_str()});
+        }
+        let mut body = json!({
+            "system_instruction": {"parts": [{"text": system}]},
+            "contents": converted,
+            "generationConfig": generation_config,
+        });
+        if use_tools {
+            body["tools"] = json!([{"function_declarations": get_gemini_tool_definition(&tools)}]);
+        } else {
+            // Explicitly disable function calling so the model is forced to
+            // respond with plain text (e.g. watchdog analysis calls).
+            body["toolConfig"] = json!({
+                "functionCallingConfig": {"mode": "NONE"}
+            });
+        }
+        body
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ai::ShellCall;
     use crate::ai::ToolResult;
+
+    fn client_with(effort: Option<ReasoningEffort>) -> GeminiClient {
+        GeminiClient::new("key".to_string(), "gemini-2.0-flash".to_string(), 4096)
+            .with_effort(effort)
+    }
+
+    // ── chat_body: the entry's reasoning_effort ─────────────────────────
+
+    #[test]
+    fn a_set_effort_is_sent_as_the_thinking_level() {
+        let body = client_with(Some(ReasoningEffort::Medium)).chat_body(
+            "sys",
+            vec![],
+            true,
+            ToolSelection::default(),
+        );
+        assert_eq!(
+            body["generationConfig"],
+            json!({
+                "maxOutputTokens": 4096,
+                "thinkingConfig": {"thinkingLevel": "medium"}
+            }),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn an_unset_effort_sends_no_thinking_config() {
+        let body = client_with(None).chat_body("sys", vec![], true, ToolSelection::default());
+        assert_eq!(
+            body["generationConfig"],
+            json!({"maxOutputTokens": 4096}),
+            "{body}"
+        );
+    }
 
     /// Whether a Gemini SSE frame counts as real output (a non-empty text part or a
     /// `functionCall` part) for first-token purposes.
@@ -703,7 +765,7 @@ mod tests {
         assert!(first_token_seen);
         assert_eq!(usage.input_tokens, 80);
         assert_eq!(usage.output_tokens, 20);
-        assert!(matches!(rx.try_recv(), Ok(AiEvent::Notice(n)) if n.contains("truncated")));
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Truncated)));
         assert!(matches!(rx.try_recv(), Ok(AiEvent::Token(t)) if t == "hello"));
         assert!(matches!(
             rx.try_recv(),

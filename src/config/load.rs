@@ -261,6 +261,9 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
             diagnostics.extend(pricing_diagnostics(cfg, &file, text));
             diagnostics.extend(compaction_diagnostics(cfg, &file, text));
             diagnostics.extend(budget_diagnostics(cfg, &file, text));
+            for d in super::models_effort::effort_diagnostics(cfg, &file) {
+                diagnostics.push(at_path(d, text));
+            }
         }
         diagnostics.extend(host_diagnostics(cfg, &file, text));
         diagnostics.extend(mcp_diagnostics(cfg, &file, text));

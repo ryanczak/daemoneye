@@ -6,7 +6,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ai::tools::{ToolSelection, get_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
-use crate::ai::{AiClient, http};
+use crate::ai::{AiClient, ReasoningEffort, http};
 
 use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_raw_json};
 
@@ -205,10 +205,7 @@ impl SseFrameHandler for AnthropicFrameHandler<'_> {
                             "Anthropic response truncated: stop_reason=max_tokens for model {}",
                             self.model
                         );
-                        let _ = tx.send(AiEvent::Notice(
-                            "response truncated: the model hit its max_tokens limit — the answer may be incomplete"
-                                .to_string(),
-                        ));
+                        let _ = tx.send(AiEvent::Truncated);
                     }
                     Some("refusal") => {
                         log::warn!(
@@ -253,6 +250,7 @@ pub struct AnthropicClient {
     api_key: String,
     model: String,
     max_tokens: u32,
+    effort: Option<ReasoningEffort>,
 }
 
 impl AnthropicClient {
@@ -262,7 +260,15 @@ impl AnthropicClient {
             api_key,
             model,
             max_tokens,
+            effort: None,
         }
+    }
+
+    /// Set the entry's `reasoning_effort`: `low`–`max` turns adaptive thinking
+    /// on, `none` turns thinking off, `minimal` is refused at config load.
+    pub fn with_effort(mut self, effort: Option<ReasoningEffort>) -> Self {
+        self.effort = effort;
+        self
     }
 
     /// Convert the internal `Message` history into Anthropic's JSON format.
@@ -352,6 +358,16 @@ impl AnthropicClient {
             "max_tokens": self.max_tokens,
             "stream": true,
         });
+        match self.effort {
+            Some(ReasoningEffort::None) => {
+                body["thinking"] = json!({"type": "disabled"});
+            }
+            Some(effort) => {
+                body["output_config"] = json!({"effort": effort.as_str()});
+                body["thinking"] = json!({"type": "adaptive"});
+            }
+            None => {}
+        }
         if tools.is_some() {
             body["tools"] = json!(tools);
             if !system.is_empty() {
@@ -527,6 +543,36 @@ mod tests {
     }
     fn client() -> AnthropicClient {
         AnthropicClient::new("key".to_string(), "model".to_string(), 4096)
+    }
+
+    fn client_with(effort: Option<ReasoningEffort>) -> AnthropicClient {
+        client().with_effort(effort)
+    }
+
+    // ── request_body: the entry's reasoning_effort ───────────────────────
+
+    #[test]
+    fn a_set_effort_turns_adaptive_thinking_on() {
+        let body = client_with(Some(ReasoningEffort::High)).request_body("sys", vec![], None);
+        assert_eq!(body["output_config"], json!({"effort": "high"}));
+        assert_eq!(body["thinking"], json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn an_effort_of_none_disables_thinking_without_an_output_config() {
+        let body = client_with(Some(ReasoningEffort::None)).request_body("sys", vec![], None);
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+        assert!(
+            body.get("output_config").is_none(),
+            "none sends no output_config: {body}"
+        );
+    }
+
+    #[test]
+    fn an_unset_effort_sends_neither_key() {
+        let body = client_with(None).request_body("sys", vec![], None);
+        assert!(body.get("output_config").is_none(), "{body}");
+        assert!(body.get("thinking").is_none(), "{body}");
     }
 
     #[test]

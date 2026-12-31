@@ -439,8 +439,8 @@ pub fn make_client(
         "openai" | "ollama" | "lmstudio" => {
             Box::new(OpenAiClient::new(api_key, model, base_url, max_tokens).with_effort(effort))
         }
-        "gemini" => Box::new(GeminiClient::new(api_key, model, max_tokens)),
-        _ => Box::new(AnthropicClient::new(api_key, model, max_tokens)),
+        "gemini" => Box::new(GeminiClient::new(api_key, model, max_tokens).with_effort(effort)),
+        _ => Box::new(AnthropicClient::new(api_key, model, max_tokens).with_effort(effort)),
     }
 }
 

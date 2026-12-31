@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::ai::ReasoningEffort;
 use crate::ai::backends::{SseFrameHandler, TransientProviderError, emit_tool_call_raw_json};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 
@@ -92,14 +93,15 @@ pub(crate) fn convert_input(messages: Vec<Message>) -> Vec<Value> {
 
 /// Build the Responses request body. Stateless: `store: false`, the whole
 /// history replayed in `input`. `tools` and `include` are sent only when the
-/// request carries tools; no `reasoning` field, so the model's default effort
-/// applies.
+/// request carries tools; a set `effort` goes out as `reasoning.effort`, an
+/// unset one leaves the model's default.
 pub(crate) fn request_body(
     model: &str,
     system: &str,
     messages: Vec<Message>,
     max_tokens: u32,
     chat_tools: Option<&Value>,
+    effort: Option<ReasoningEffort>,
 ) -> Value {
     let mut body = json!({
         "model": model,
@@ -109,6 +111,9 @@ pub(crate) fn request_body(
         "input": convert_input(messages),
         "max_output_tokens": max_tokens,
     });
+    if let Some(effort) = effort {
+        body["reasoning"] = json!({"effort": effort.as_str()});
+    }
     if let Some(chat_tools) = chat_tools {
         body["include"] = json!(["reasoning.encrypted_content"]);
         body["tools"] = convert_tools(chat_tools);
@@ -224,14 +229,21 @@ impl SseFrameHandler for ResponsesFrameHandler {
                         .as_str()
                         .unwrap_or("unknown");
                     log::warn!("OpenAI response incomplete: {reason}");
-                    let notice = match reason {
+                    match reason {
                         "max_output_tokens" => {
-                            "response truncated: the model hit its max_output_tokens limit — the answer may be incomplete"
+                            let _ = tx.send(AiEvent::Truncated);
                         }
-                        "content_filter" => "the provider stopped this response (content_filter)",
-                        other => &format!("the provider stopped this response early ({other})"),
-                    };
-                    let _ = tx.send(AiEvent::Notice(notice.to_string()));
+                        "content_filter" => {
+                            let _ = tx.send(AiEvent::Notice(
+                                "the provider stopped this response (content_filter)".to_string(),
+                            ));
+                        }
+                        other => {
+                            let _ = tx.send(AiEvent::Notice(format!(
+                                "the provider stopped this response early ({other})"
+                            )));
+                        }
+                    }
                 }
             }
             "response.failed" => {

@@ -21,6 +21,7 @@ mod lifecycle;
 mod load;
 pub mod mcp;
 mod models;
+pub mod models_effort;
 pub mod path_audit;
 pub mod prompt_seed;
 pub mod reference;
