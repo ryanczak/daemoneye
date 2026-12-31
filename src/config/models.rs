@@ -916,3 +916,78 @@ mod provider_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod effort_load_tests {
+    use crate::config::diagnostic::Severity;
+
+    fn check(text: &str) -> crate::config::ConfigCheck {
+        crate::config::check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    #[test]
+    fn an_effort_the_provider_has_no_word_for_is_refused_at_its_path() {
+        let out =
+            check("[models.brain]\nprovider = \"anthropic\"\nreasoning_effort = \"minimal\"\n");
+        assert!(
+            out.config.is_none(),
+            "an Error at load means no config: {:?}",
+            out.diagnostics
+        );
+        let error = out
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .expect("one Error");
+        assert_eq!(
+            error.path.to_string(),
+            "models.brain.reasoning_effort",
+            "{error}"
+        );
+        assert!(
+            error.message.contains("`minimal`") && error.message.contains("anthropic"),
+            "the message names the level and the provider: {error}"
+        );
+        assert!(
+            error.location.is_some(),
+            "the key is located in the file: {error}"
+        );
+    }
+
+    #[test]
+    fn each_refused_level_is_one_error_and_medium_is_refused_by_no_provider() {
+        for (provider, effort, refused) in [
+            ("anthropic", "minimal", true),
+            ("anthropic", "medium", false),
+            ("gemini", "none", true),
+            ("gemini", "max", true),
+            ("gemini", "medium", false),
+            ("openai", "none", false),
+            ("openai", "max", false),
+            ("openai", "medium", false),
+            ("ollama", "max", false),
+            ("lmstudio", "max", false),
+        ] {
+            let out = check(&format!(
+                "[models.brain]\nprovider = \"{provider}\"\nreasoning_effort = \"{effort}\"\n"
+            ));
+            let errors: Vec<_> = out
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert_eq!(
+                errors.len(),
+                usize::from(refused),
+                "{provider} `{effort}`: {errors:?}"
+            );
+            if refused {
+                assert_eq!(
+                    errors[0].path.to_string(),
+                    "models.brain.reasoning_effort",
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+}
