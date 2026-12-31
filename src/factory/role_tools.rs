@@ -63,9 +63,10 @@ pub trait CommandPlace: Send + Sync {
 const DEFAULT_LIMIT: u64 = 200;
 const MAX_LIMIT: u64 = 500;
 
-/// A command's wall-clock bound: 600 s by default, held to 1 through 3600.
+/// A command's wall-clock bound: 600 s by default, held to 1 through 1800, which
+/// is what a gate has.
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
-const MAX_TIMEOUT_SECS: u64 = 3600;
+const MAX_TIMEOUT_SECS: u64 = 1800;
 
 /// A command that has written more than this many bytes of output is ended.
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
@@ -520,7 +521,13 @@ impl HostTools {
         let secs = timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
         match self.command(cmd, secs).await {
             Ok(ran) if ran.end.starts_with("timed out") => {
-                format!("{}\n{}\n{HANGS}", ran.end, ran.output.trim_end())
+                let said = ran.output.trim_end();
+                let unseen = if said.is_empty() && cmd.contains('|') {
+                    UNSEEN
+                } else {
+                    ""
+                };
+                format!("{}\n{said}\n{HANGS}{unseen}", ran.end)
             }
             Ok(ran) => format!("{}\n{}", ran.end, ran.output),
             Err(e) => format!("Error: {e}"),
@@ -674,6 +681,11 @@ const HANGS: &str = "[Its limit ended it. More often than it is slow, such a com
                      that does not end. Do not run it again with a longer limit before you know \
                      that it gets on. For a test of yours, look at what it takes and waits for, \
                      and compare it with one beside it that ends.]";
+
+/// What is said as well when it had shown nothing.
+const UNSEEN: &str = "\n[What it wrote before that is lost: `tail`, and most that a pipe leads to, \
+                      show nothing until the command ends. Write it to a file with `> FILE 2>&1`, \
+                      and read the file after it.]";
 
 /// How a command ended.
 enum End {

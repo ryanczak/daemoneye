@@ -472,8 +472,13 @@ async fn a_timed_out_command_keeps_its_output() {
     );
     assert!(result.contains("timed out after 1 s"), "{result}");
     assert!(result.contains("early\n[Its limit ended it."), "{result}");
+    assert!(!result.contains("is lost"), "{result}");
     let quick = f.tools.run(&cmd_call("echo early", None, None, None)).await;
     assert!(!quick.contains("limit"), "{quick}");
+    let piped = "(echo early; sleep 60) | tail -5";
+    let result = f.tools.run(&cmd_call(piped, None, None, Some(1))).await;
+    assert!(!result.contains("early"), "{result}");
+    assert!(result.contains("is lost: `tail`"), "{result}");
 }
 
 #[tokio::test]
