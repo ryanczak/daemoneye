@@ -1,7 +1,7 @@
 # Phase 03: The step
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 02
 **Estimated diff:** ~900 lines, more than half tests
 **Tags:** language=rust, kind=feature, size=l
@@ -73,3 +73,14 @@ The work is kept in every case, as `wip` when it is not done.
 - Bounced with three findings, all fixed: `bugs/bug-03-1.md` to `bug-03-3.md`.
 - A phase doc that the step moved or deleted is written again from the step's start, so its work is kept (`a_phase_doc_that_the_step_moved_comes_back`). Secrets in the phase doc and the standards stay out of the brief (`a_secret_stays_out_of_what_the_executor_is_given`).
 - **Not changed:** when the sandbox is turned off during a run, the gates and the reviewer's commands go on on this host, as this doc has it. That is the PE's to decide. A process that a command puts in a session of its own can live on in a kept sandbox until the next step.
+
+### Review verdict — 2026-12-31
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1, fixed by the architect
+- **Bugs filed:** bug-03-1, bug-03-2, bug-03-3
+- **Executor:** none, written by the architect
+- **Scope deviations:** none
+- **Fixed after the approval:** a phase doc that a step moved comes back also when the step did not finish; a sandbox that is lost in the reply that ends the step is seen; five gaps in the tests.
+- **Open:** a phase whose own command always kills its sandbox is tried again as `infra`, and only the cost cap ends it. Phase 07 has the bounds of waiting.
+- **Calibration:** for each thing that a step leaves for the next, ask what becomes of it when the step's work is undone.

@@ -1,7 +1,7 @@
 **Active milestone:** M55 Native executor
 ([`README.md`](milestones/M55-native-executor/README.md)), 2.27.0: approved by
-the PE 2026-12-30, phases 01 and 02 done, next is
-03, the step, which the architect writes. DaemonEye as an MCP server comes after it.
+the PE 2026-12-30, phases 01 to 03 done; 04 (checks while it works) and
+05 (done means that it holds) are written by the architect and in review. DaemonEye as an MCP server comes after it.
 M54 Factory foundations
 ([`README.md`](milestones/M54-factory/README.md)) closed 2026-12-30 as
 `2.26.0`.
@@ -37,9 +37,20 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M55 phase 03 the step
-([`phase-03-step.md`](milestones/M55-native-executor/phase-03-step.md)),
+**Active phase:** M55 phase 04 checks while it works
+([`phase-04-checks.md`](milestones/M55-native-executor/phase-04-checks.md)) and
+05 done means that it holds
+([`phase-05-done.md`](milestones/M55-native-executor/phase-05-done.md)),
 in review (written by the architect, no dispatch).
+M55 phase 03 the step
+([`phase-03-step.md`](milestones/M55-native-executor/phase-03-step.md))
+done 2026-12-31, approved_after_1 (written by the architect, no dispatch).
+M55 phase 02 the role
+([`phase-02-role.md`](milestones/M55-native-executor/phase-02-role.md))
+done 2026-12-31, approved_after_1 (GLM-5.3-Flash).
+M55 phase 01 the model settings
+([`phase-01-model-settings.md`](milestones/M55-native-executor/phase-01-model-settings.md))
+done (GLM-5.3-Flash).
 M54 phase 12 the live close
 ([`phase-12-live-close.md`](milestones/M54-factory/phase-12-live-close.md))
 done 2026-12-30, escalated (done by the architect, no dispatch).
