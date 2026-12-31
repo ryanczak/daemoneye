@@ -87,3 +87,15 @@ Work has begun: reading the skeleton commit, the four backend bodies, the
 config diagnostics and the role loop. Starting with task 1 — the Responses,
 Anthropic and Gemini bodies and `make_client` — then the load diagnostic,
 the `Truncated` events, and the role-loop reminders.
+
+### Update — 2026-12-31 04:20 (progress)
+
+Behaviour 2's refusal is pinned end-to-end through the real
+`check_config_text` (`config::models::effort_load_tests`, two tests), and the
+mutation that takes the `effort_diagnostics` call out of the loader fails
+both. The four gates are green: `cargo fmt --all` (clean check), `cargo
+build` (no warnings), `cargo clippy --all-targets --all-features -- -D
+warnings` (clean), `cargo test` (5802 lib tests, 0 failed; all integration
+suites green, one ignored live test per suite as before). The full end-to-end
+transcripts — including the three mutation runs — are captured in
+`.rexymcp/e2e-notes.md`. Working tree committed; `git status` clean.
