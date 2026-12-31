@@ -79,10 +79,8 @@ pub fn parse_iso_duration(s: &str) -> Option<u64> {
     let mut secs = 0u64;
 
     // Parse date part: nD
-    for (suffix, multiplier) in [('D', 86400u64)] {
-        if let Some(val) = extract_component(date_part, suffix) {
-            secs = secs.checked_add(val.checked_mul(multiplier)?)?;
-        }
+    if let Some(days) = extract_component(date_part, 'D') {
+        secs = secs.checked_add(days.checked_mul(86400)?)?;
     }
 
     // Parse time part: nH, nM, nS

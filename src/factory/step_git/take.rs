@@ -173,7 +173,7 @@ impl StepTree<'_> {
             WORK,
         ];
         let changes = nul_names(&run(self.own_git().args(raw), &raw)?);
-        for change in changes.chunks_exact(2) {
+        for change in changes.as_chunks::<2>().0 {
             // `:<old mode> <new mode> …`, then the name.
             if change[0].split(|b| *b == b' ').nth(1) == Some(b"160000") {
                 return Err(nested_error(&change[1]));

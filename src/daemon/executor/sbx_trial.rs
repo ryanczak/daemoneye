@@ -307,11 +307,11 @@ pub async fn run_trial(
 ) -> TrialReport {
     let prepared = match prepare(run, input.draft, input.trial_id, input.kits_dir, input.home).await
     {
-        Err(report) => return report,
+        Err(report) => return *report,
         Ok(prepared) => prepared,
     };
     let mut report = match create(run, cfg, sandboxes, &prepared).await {
-        Err(report) => return report,
+        Err(report) => return *report,
         Ok(report) => report,
     };
     if stage_and_exec(run, input, &prepared.name, &prepared.profile, &mut report).await {
@@ -329,7 +329,7 @@ async fn prepare(
     trial_id: &str,
     kits_dir: &Path,
     home: &Path,
-) -> Result<Prepared, TrialReport> {
+) -> Result<Prepared, Box<TrialReport>> {
     let target = draft.target.to_string();
     let validation = validate_draft(run, draft, home).await;
     let refused_only = |validation: DraftReport| TrialReport {
@@ -351,12 +351,12 @@ async fn prepare(
         teardown: None,
     };
     if !validation.is_valid() {
-        return Err(refused_only(validation));
+        return Err(Box::new(refused_only(validation)));
     }
     if let Err(reason) = preflight(run).await {
         let mut report = refused_only(validation);
         report.refused = Some(sbx::describe_unavailable(&reason));
-        return Err(report);
+        return Err(Box::new(report));
     }
     // A validated draft's profile parses (P1); a failure here is refused,
     // never a panic.
@@ -365,7 +365,7 @@ async fn prepare(
         Err(e) => {
             let mut report = refused_only(validation);
             report.refused = Some(format!("profile.toml: {e}"));
-            return Err(report);
+            return Err(Box::new(report));
         }
     };
     let mut notes = Vec::new();
@@ -417,7 +417,7 @@ async fn create(
     cfg: &SandboxConfig,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     prepared: &Prepared,
-) -> Result<TrialReport, TrialReport> {
+) -> Result<TrialReport, Box<TrialReport>> {
     let name = &prepared.name;
     let mut report = prepared.report.clone();
     let budget_gate = super::sbx_budget::budget_gate(sandboxes).await;
@@ -431,7 +431,7 @@ async fn create(
         drop(budget_gate);
         report.refused = Some(reason);
         report.teardown = Some(teardown_sandbox(run, name).await);
-        return Err(report);
+        return Err(Box::new(report));
     }
     let created = create_with(
         run,
@@ -467,7 +467,7 @@ async fn create(
             report.refused = Some(mask(&e.to_string()));
             report.teardown = Some(teardown_sandbox(run, name).await);
             super::sbx_budget::forget_record(sandboxes, name);
-            Err(report)
+            Err(Box::new(report))
         }
     }
 }
@@ -548,11 +548,11 @@ pub async fn run_runbook_trial(
 ) -> TrialReport {
     let prepared = match prepare(run, input.draft, input.trial_id, input.kits_dir, input.home).await
     {
-        Err(report) => return report,
+        Err(report) => return *report,
         Ok(prepared) => prepared,
     };
     let mut report = match create(run, cfg, sandboxes, &prepared).await {
-        Err(report) => return report,
+        Err(report) => return *report,
         Ok(report) => report,
     };
     let outcome = ghost(TrialGhostStart {

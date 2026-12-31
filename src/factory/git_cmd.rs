@@ -126,7 +126,9 @@ pub(super) fn own_excludes(git: impl Fn() -> Command) -> Result<Option<PathBuf>,
     }
     let fields: Vec<&[u8]> = out.stdout.split(|b| *b == 0).collect();
     let named = fields
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .rfind(|pair| pair[0] == b"global" || pair[0] == b"system")
         .map(|pair| pair[1]);
     let Some(named) = named else {

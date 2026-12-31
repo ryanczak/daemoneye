@@ -83,7 +83,7 @@ impl GhostCounters {
 
     pub fn dec_active(&self) {
         self.active
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                 Some(v.saturating_sub(1))
             })
             .ok();
@@ -523,7 +523,7 @@ impl GhostSlot {
         metrics
             .ghosts
             .active
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                 (v < max).then_some(v + 1)
             })
             .ok()?;

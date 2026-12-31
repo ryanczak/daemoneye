@@ -120,9 +120,9 @@ impl Bucket {
             n_runs: self.n_runs,
             pass_rate: self.passes as f64 / n,
             tool_success_rate_mean: (self.tool_success_rate_n > 0)
-                .then(|| self.tool_success_rate_sum / self.tool_success_rate_n as f64),
+                .then_some(self.tool_success_rate_sum / self.tool_success_rate_n as f64),
             parse_failure_rate_mean: (self.parse_failure_rate_n > 0)
-                .then(|| self.parse_failure_rate_sum / self.parse_failure_rate_n as f64),
+                .then_some(self.parse_failure_rate_sum / self.parse_failure_rate_n as f64),
             turns_mean: self.turns as f64 / n,
             wall_clock_s_mean: self.wall_clock_s / n,
             cost_usd_mean: self.cost_usd / n,
