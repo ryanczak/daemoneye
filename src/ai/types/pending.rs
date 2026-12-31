@@ -644,6 +644,7 @@ impl PendingCall {
             | AiEvent::Token(_)
             | AiEvent::Error(_)
             | AiEvent::Notice(_)
+            | AiEvent::Truncated
             | AiEvent::Done(_) => None,
         }
     }

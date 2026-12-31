@@ -1,6 +1,10 @@
 use super::PendingCall;
 use super::wire::TokenBreakdown;
 
+/// What a person reads when a reply was cut off.
+pub const TRUNCATED_NOTICE: &str =
+    "response truncated: the model hit its max_tokens limit — the answer may be incomplete";
+
 #[derive(Debug)]
 pub enum AiEvent {
     Token(String),
@@ -21,6 +25,10 @@ pub enum AiEvent {
     /// a call to a known tool whose arguments failed schema validation).
     Tool(PendingCall),
     Done(TokenBreakdown),
+    /// The reply was cut off at the model's output limit (`max_tokens`). Not
+    /// terminal: the calls that arrived whole and `Done` still follow. The
+    /// chat shows [`TRUNCATED_NOTICE`].
+    Truncated,
     Error(String),
     /// Non-terminal advisory the user should see (truncation, refusal,
     /// dropped/unknown tool call, malformed provider frames). Forwarded to the

@@ -285,6 +285,7 @@ fn finish_turn(
                 timeout_secs,
             )),
             AiEvent::Tool(call) => calls.push(call),
+            AiEvent::Truncated => log::info!("factory role step: the reply was cut off"),
             AiEvent::Notice(m) => log::info!("factory role step notice: {m}"),
         }
     }

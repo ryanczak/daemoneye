@@ -200,6 +200,12 @@ pub struct ModelEntry {
     /// reasoning tokens count against the output budget.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// How much the model reasons before it answers: `"none"`, `"minimal"`,
+    /// `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Absent = nothing
+    /// is sent and the provider's default applies. Which levels a model takes
+    /// is the provider's rule.
+    #[serde(default)]
+    pub reasoning_effort: Option<crate::ai::ReasoningEffort>,
     /// Per-1M-token input cost in USD. None = unknown (will log warning).
     /// Local providers (lmstudio, ollama) are free by default; set a rate
     /// here to price a self-hosted model.
@@ -258,6 +264,7 @@ impl Default for ModelEntry {
             model: default_model(),
             context_window_tokens: None,
             max_tokens: None,
+            reasoning_effort: None,
             input_cost_per_mtok: None,
             output_cost_per_mtok: None,
             cache_read_cost_per_mtok: None,

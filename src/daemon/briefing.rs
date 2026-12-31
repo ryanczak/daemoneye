@@ -99,6 +99,7 @@ async fn do_generate_briefing(
         model_entry.model.clone(),
         model_entry.effective_base_url(),
         model_entry.effective_max_tokens(),
+        model_entry.reasoning_effort,
     );
 
     let system_prompt = "Summarize this session in ≤ 500 tokens for the next invocation of this agent. \

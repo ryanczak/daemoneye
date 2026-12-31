@@ -126,6 +126,10 @@ where
                 AiEvent::Notice(n) => {
                     send_response_split(tx, Response::SystemMsg(format!("⚠ {n}"))).await?;
                 }
+                AiEvent::Truncated => {
+                    let n = crate::ai::types::TRUNCATED_NOTICE;
+                    send_response_split(tx, Response::SystemMsg(format!("⚠ {n}"))).await?;
+                }
                 AiEvent::Done(usage) => {
                     match handle_chat_done_event(
                         &mut ctx,

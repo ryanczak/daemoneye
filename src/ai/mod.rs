@@ -1,4 +1,5 @@
 pub mod backends;
+pub mod effort;
 pub mod filter;
 pub mod retry_class;
 pub mod tools;
@@ -24,6 +25,7 @@ mod sse_counters {
 #[cfg(test)]
 use sse_counters::SSE_BYTES_MOVED;
 
+pub use effort::ReasoningEffort;
 pub use filter::{mask_json_value, mask_sensitive};
 pub use tools::{DynamicTool, RESULT_TOOL_NAMES, ToolSelection, dynamic_catalog_lines};
 pub use types::{
@@ -422,6 +424,8 @@ async fn send_with_retry_inner(
 /// for providers that ignore it (Anthropic, Gemini).
 /// `max_tokens` caps the tokens generated per response
 /// (`ModelEntry::effective_max_tokens()` at daemon call sites).
+/// `effort` is the entry's `reasoning_effort`; `None` sends nothing, so the
+/// provider's default applies.
 /// Defaults to Anthropic for any unrecognised provider string.
 pub fn make_client(
     provider: &str,
@@ -429,10 +433,11 @@ pub fn make_client(
     model: String,
     base_url: String,
     max_tokens: u32,
+    effort: Option<ReasoningEffort>,
 ) -> Box<dyn AiClient> {
     match provider {
         "openai" | "ollama" | "lmstudio" => {
-            Box::new(OpenAiClient::new(api_key, model, base_url, max_tokens))
+            Box::new(OpenAiClient::new(api_key, model, base_url, max_tokens).with_effort(effort))
         }
         "gemini" => Box::new(GeminiClient::new(api_key, model, max_tokens)),
         _ => Box::new(AnthropicClient::new(api_key, model, max_tokens)),
@@ -558,6 +563,7 @@ mod tests {
             "model".to_string(),
             String::new(),
             4096,
+            None,
         );
     }
 
@@ -569,6 +575,7 @@ mod tests {
             "gpt-4o".to_string(),
             String::new(),
             4096,
+            None,
         );
     }
 
@@ -580,6 +587,7 @@ mod tests {
             "gemini-2.0-flash".to_string(),
             String::new(),
             4096,
+            None,
         );
     }
 
@@ -591,6 +599,7 @@ mod tests {
             "llama3.2".to_string(),
             "http://localhost:11434/v1".to_string(),
             4096,
+            None,
         );
     }
 
@@ -602,6 +611,7 @@ mod tests {
             "some-model".to_string(),
             "http://localhost:1234/v1".to_string(),
             4096,
+            None,
         );
     }
 

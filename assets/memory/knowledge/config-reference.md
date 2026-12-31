@@ -304,6 +304,7 @@ be present; it is used when no session-level override is active.
 | `models.<name>.model` | string | `claude-sonnet-4-6` | reload | Model identifier passed to the API (e.g. `"claude-sonnet-4-6"`, `"gpt-4o"`, `"gemini-2.5-pro"`, `"llama3:70b"`). |
 | `models.<name>.output_cost_per_mtok` | number | none | reload | Per-1M-token output cost in USD. |
 | `models.<name>.provider` | `ModelProvider` | `anthropic` | reload | The provider: `"anthropic"`, `"openai"`, `"gemini"`, `"ollama"` or `"lmstudio"`; the OpenAI-compatible ones may carry options: `provider = { openai = { base_url = "…" } }`. |
+| `models.<name>.reasoning_effort` | `ReasoningEffort` | none | reload | How much the model reasons before it answers: `"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Absent = nothing is sent and the provider's default applies. Which levels a model takes is the provider's rule. |
 
 ## `[notifications]`
 
@@ -507,6 +508,10 @@ The total memory the daemon's running local sandboxes may hold: "auto" (half the
 ### `ModelProvider`
 
 The model's provider: the bare word, or for the three OpenAI-compatible providers a table with their options
+
+### `ReasoningEffort`
+
+The levels, in the words of the OpenAI-compatible APIs.
 
 ### `RouteSink`
 

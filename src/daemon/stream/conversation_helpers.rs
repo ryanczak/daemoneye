@@ -64,6 +64,7 @@ pub(super) fn spawn_chat_model_task(
         active_entry.model.clone(),
         active_entry.effective_base_url(),
         active_entry.effective_max_tokens(),
+        active_entry.reasoning_effort,
     );
     let sys_prompt_turn = ctx.sys_prompt.clone();
     let messages_clone = ctx.messages.clone();

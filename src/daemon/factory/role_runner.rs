@@ -146,6 +146,7 @@ impl RoleRunner {
                     entry.model.clone(),
                     entry.effective_base_url(),
                     entry.effective_max_tokens(),
+                    entry.reasoning_effort,
                 )
             }),
             connect_executor: Arc::new(dispatch::connect_rexymcp),

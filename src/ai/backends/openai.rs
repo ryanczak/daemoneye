@@ -5,7 +5,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ai::tools::{ToolSelection, get_openai_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
-use crate::ai::{AiClient, http};
+use crate::ai::{AiClient, ReasoningEffort, http};
 
 use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_raw_json};
 
@@ -173,10 +173,7 @@ impl SseFrameHandler for OpenAiFrameHandler<'_> {
                         "OpenAI response truncated: finish_reason=length (max_tokens reached) for model {}",
                         self.model
                     );
-                    let _ = tx.send(AiEvent::Notice(
-                        "response truncated: the model hit its max_tokens limit — the answer may be incomplete"
-                            .to_string(),
-                    ));
+                    let _ = tx.send(AiEvent::Truncated);
                 }
                 "content_filter" => {
                     log::warn!(
@@ -220,9 +217,16 @@ pub struct OpenAiClient {
     model: String,
     base_url: String,
     max_tokens: u32,
+    effort: Option<ReasoningEffort>,
 }
 
 impl OpenAiClient {
+    /// Send this `reasoning_effort` with each request.
+    pub fn with_effort(mut self, effort: Option<ReasoningEffort>) -> Self {
+        self.effort = effort;
+        self
+    }
+
     /// Create a new OpenAI-compatible client.
     /// `base_url` should be the full base URL including `/v1`, e.g.
     /// `https://api.openai.com/v1` or `http://localhost:11434/v1`.
@@ -237,7 +241,41 @@ impl OpenAiClient {
             model,
             base_url: resolved_url,
             max_tokens,
+            effort: None,
         }
+    }
+
+    /// The `/chat/completions` request body.
+    fn chat_body(&self, system: &str, messages: Vec<Message>, chat_tools: Option<Value>) -> Value {
+        let converted = self.convert_messages(messages);
+        let mut full_messages = vec![json!({"role": "system", "content": system})];
+        full_messages.extend(converted);
+
+        let mut body = json!({
+            "model": self.model,
+            "stream": true,
+            "stream_options": { "include_usage": true },
+            "messages": full_messages,
+        });
+        // api.openai.com rejects the legacy `max_tokens` on reasoning models
+        // and expects `max_completion_tokens`; local OpenAI-compatible servers
+        // (Ollama, LM Studio, vLLM) predate the new name, so pick by host.
+        let max_tokens_key = if self.base_url.starts_with("https://api.openai.com") {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body[max_tokens_key] = json!(self.max_tokens);
+        if let Some(chat_tools) = chat_tools {
+            body["tools"] = chat_tools;
+        }
+        if let Some(effort) = self.effort {
+            body["reasoning_effort"] = json!(effort.as_str());
+        }
+        // With no `tools` in the body the model cannot call any; sending
+        // `tool_choice` without `tools` is a 400 on api.openai.com, so the
+        // use_tools=false case simply omits both.
+        body
     }
 
     pub(crate) fn convert_messages(&self, messages: Vec<Message>) -> Vec<Value> {
@@ -315,32 +353,7 @@ impl AiClient for OpenAiClient {
             )
             .await;
         }
-        let converted = self.convert_messages(messages);
-        let mut full_messages = vec![json!({"role": "system", "content": system})];
-        full_messages.extend(converted);
-
-        let mut body = json!({
-            "model": self.model,
-            "stream": true,
-            "stream_options": { "include_usage": true },
-            "messages": full_messages,
-        });
-        // api.openai.com rejects the legacy `max_tokens` on reasoning models
-        // and expects `max_completion_tokens`; local OpenAI-compatible servers
-        // (Ollama, LM Studio, vLLM) predate the new name, so pick by host.
-        let max_tokens_key = if self.base_url.starts_with("https://api.openai.com") {
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        };
-        body[max_tokens_key] = json!(self.max_tokens);
-        if let Some(chat_tools) = chat_tools {
-            body["tools"] = chat_tools;
-        }
-        // With no `tools` in the body the model cannot call any; sending
-        // `tool_choice` without `tools` is a 400 on api.openai.com, so the
-        // use_tools=false case simply omits both.
-
+        let body = self.chat_body(system, messages, chat_tools);
         drive_sse_stream(
             || {
                 http()
@@ -424,6 +437,19 @@ mod tests {
             "1 + 2 stall retries"
         );
         assert!(res.is_err(), "an exhausted stall budget fails the call");
+    }
+
+    /// A set effort is sent in the API's own word; an unset one is not sent.
+    #[test]
+    fn the_chat_body_carries_the_set_effort_only() {
+        let client = |effort| {
+            OpenAiClient::new("k".into(), "glm".into(), "http://brain:8000/v1".into(), 16)
+                .with_effort(effort)
+        };
+        let body = client(Some(ReasoningEffort::Medium)).chat_body("sys", vec![], None);
+        assert_eq!(body["reasoning_effort"], "medium");
+        let body = client(None).chat_body("sys", vec![], None);
+        assert!(body.get("reasoning_effort").is_none(), "{body}");
     }
 
     #[test]
@@ -587,7 +613,7 @@ mod tests {
             .unwrap();
         assert_eq!(usage.input_tokens, 50);
         assert_eq!(usage.output_tokens, 10);
-        assert!(matches!(rx.try_recv(), Ok(AiEvent::Notice(n)) if n.contains("truncated")));
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Truncated)));
 
         handler.on_stream_end(&tx);
         assert!(matches!(

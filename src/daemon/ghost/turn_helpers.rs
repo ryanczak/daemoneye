@@ -31,6 +31,7 @@ pub(super) fn resolve_ghost_client(
         model_entry.model.clone(),
         model_entry.effective_base_url(),
         model_entry.effective_max_tokens(),
+        model_entry.reasoning_effort,
     ));
     (model_entry.clone(), client)
 }

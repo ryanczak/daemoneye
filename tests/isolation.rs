@@ -221,6 +221,7 @@ async fn stub_returns_canned_response_via_make_client() {
         "test-model".to_string(),
         env.stub_base_url(),
         4096,
+        None,
     );
 
     let system = "You are a watchdog.";
@@ -417,6 +418,7 @@ max_ghost_turns: 1
             cache_write_cost_per_mtok: Some(3.75),
             context_window_tokens: None,
             max_tokens: None,
+            reasoning_effort: None,
         },
     );
 
@@ -683,6 +685,7 @@ ssh_target: e2e-host
             cache_write_cost_per_mtok: Some(3.75),
             context_window_tokens: None,
             max_tokens: None,
+            reasoning_effort: None,
         },
     );
 

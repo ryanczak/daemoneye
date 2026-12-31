@@ -353,6 +353,7 @@ async fn prompt_eval_live() {
         entry.model.clone(),
         entry.effective_base_url(),
         entry.effective_max_tokens(),
+        entry.reasoning_effort,
     );
     let role = var("DAEMONEYE_PROMPT_EVAL_ROLE", &config.ai.role);
     let system_prompt = daemoneye::config::system_prompt(&role);

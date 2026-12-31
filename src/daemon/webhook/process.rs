@@ -402,6 +402,7 @@ pub(crate) async fn run_watchdog_query(
         model_entry.model.clone(),
         model_entry.effective_base_url(),
         model_entry.effective_max_tokens(),
+        model_entry.reasoning_effort,
     );
 
     let (ai_tx, mut ai_rx) = tokio::sync::mpsc::unbounded_channel::<AiEvent>();
