@@ -18,6 +18,7 @@ use crate::cost::{CostAttribution, CostCall, emit_cost};
 use crate::factory::escalation::{
     EscalationResult, TakeoverResult, parse_escalation_result, parse_takeover_result,
 };
+use crate::factory::execute::{WorkResult, parse_work_result};
 use crate::factory::roles::{
     ArchitectResult, ReviewerResult, Task, parse_architect_result, parse_review_result,
     result_tools,
@@ -71,6 +72,7 @@ pub enum StepEnd {
     Architect(ArchitectResult),
     Escalation(EscalationResult),
     Takeover(TakeoverResult),
+    Work(WorkResult),
     Review(ReviewerResult),
     /// The result tool refused twice.
     InvalidResult(String),
@@ -418,6 +420,7 @@ async fn run_calls(
     reply: &Reply,
     result_errors: &mut usize,
 ) -> CallsOutcome {
+    let step_tools = result_tools(step.task);
     let mut results = Vec::new();
     for (i, call) in reply.calls.iter().enumerate() {
         let name = call.wire_name().to_string();
@@ -433,6 +436,7 @@ async fn run_calls(
                 }
                 Task::Escalate => parse_escalation_result(&arguments).map(StepEnd::Escalation),
                 Task::Takeover => parse_takeover_result(&arguments).map(StepEnd::Takeover),
+                Task::Execute => parse_work_result(&arguments).map(StepEnd::Work),
                 Task::Review => parse_review_result(&arguments).map(StepEnd::Review),
             };
             match parsed {
@@ -452,7 +456,8 @@ async fn run_calls(
                 }
             }
         }
-        if !step.tools.contains(&name) {
+        let of_the_step = step_tools.iter().any(|tool| tool.name == name);
+        if !of_the_step && !step.tools.contains(&name) {
             results.push(tool_result(
                 call,
                 format!("{name} is not available in this step"),

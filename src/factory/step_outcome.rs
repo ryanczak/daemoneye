@@ -4,7 +4,8 @@
 
 use crate::ai::filter::mask_sensitive;
 use crate::factory::escalation::{EscalationResult, TakeoverResult};
-use crate::factory::ledger::{OutcomeResult, ParkGate};
+use crate::factory::execute::WorkResult;
+use crate::factory::ledger::{DispatchStatus, OutcomeResult, ParkGate};
 use crate::factory::role_loop::StepEnd;
 use crate::factory::roles::{ArchitectResult, ReviewerResult, architect_outcome, review_outcome};
 
@@ -27,6 +28,13 @@ pub fn step_outcome(end: &StepEnd, commit: Option<String>) -> OutcomeResult {
         | StepEnd::Takeover(TakeoverResult::Blocked { blocker }) => {
             park(ParkGate::Blocker, blocker)
         }
+        StepEnd::Work(WorkResult::Done { .. }) => OutcomeResult::Dispatched {
+            status: DispatchStatus::Complete,
+        },
+        // The architect looks at it before a person is asked.
+        StepEnd::Work(WorkResult::Blocked { .. }) => OutcomeResult::Dispatched {
+            status: DispatchStatus::HardFail,
+        },
         StepEnd::Review(result) => review_outcome(result, commit),
         StepEnd::InvalidResult(detail) => park(ParkGate::Blocker, detail),
         StepEnd::NoResult => park(

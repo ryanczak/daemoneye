@@ -926,3 +926,26 @@ fn the_reminder_names_the_entrys_own_limit() {
          a call after this one did not arrive."
     );
 }
+
+/// The executor submits its work as the other roles submit theirs.
+#[tokio::test]
+async fn submitted_work_ends_the_executors_step() {
+    let (_home, _dir) = crate::test_home();
+    let mut execute = step();
+    execute.task = Task::Execute;
+    let client = ScriptedClient::new(vec![
+        reply_events(vec![mcp_call("submit_work", json!({"outcome": "done"}))]),
+        reply_events(vec![mcp_call(
+            "submit_work",
+            json!({"outcome": "done", "summary": "wrote it"}),
+        )]),
+    ]);
+    let (entry, spend, config) = (priced_entry(), SpendLedger::default(), config());
+    let cost = cost(&entry, &spend, &config);
+    let report = run_role_step(&client, &FakeTools::new(), &execute, &cost).await;
+    let StepEnd::Work(work) = report.end else {
+        panic!("not the end of the work: {:?}", report.end);
+    };
+    assert!(matches!(work, WorkResult::Done { summary, notes: None } if summary == "wrote it"));
+    assert_eq!(report.turns, 2, "the first one has no summary");
+}

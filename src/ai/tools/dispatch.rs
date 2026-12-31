@@ -1,5 +1,5 @@
 use super::args::*;
-use super::dynamic::RESULT_TOOL_NAMES;
+use super::dynamic::{RESULT_TOOL_NAMES, STEP_TOOL_NAMES};
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
 use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall, SkillCall};
@@ -33,6 +33,14 @@ fn factory_event(id: &str, name: &str, args: Value, ts: Option<String>) -> Optio
         thought_signature: ts,
         kind: CallKind::Factory(call),
     }))
+}
+
+/// Whether a call is no `TOOLS` entry and goes on as it came: an MCP server's
+/// tool, or one of a factory step.
+fn is_passed_on(name: &str) -> bool {
+    name.starts_with("mcp__")
+        || RESULT_TOOL_NAMES.contains(&name)
+        || STEP_TOOL_NAMES.contains(&name)
 }
 
 /// Given a tool call ID, name, and parsed arguments, produce the corresponding
@@ -167,15 +175,7 @@ pub fn dispatch_tool_event(
             kind: CallKind::Artifact(ArtifactCall::DeleteAgent { name: nm }),
         }),
         "await_agent_result" => dispatch::<AwaitAgentResultArgs>(id, args, ts),
-        name if RESULT_TOOL_NAMES.contains(&name) => Some(AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Mcp {
-                name: name.to_string(),
-                arguments: args.clone(),
-            },
-        })),
-        _ if name.starts_with("mcp__") => Some(AiEvent::Tool(PendingCall {
+        _ if is_passed_on(name) => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
             kind: CallKind::Mcp {

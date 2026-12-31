@@ -181,6 +181,7 @@ impl RoleRunner {
                 Task::Escalate | Task::Takeover => {
                     runner.set_up_phase_work(&config, &state, &step, task)
                 }
+                Task::Execute => Err("the executor's step does not start here".to_string()),
                 Task::Review => runner.set_up_review(&config, &state, &step),
             })
             .await
@@ -231,7 +232,7 @@ impl RoleRunner {
             ready.home.clone(),
             (task != Task::Review).then(|| EditScope {
                 root: match task {
-                    Task::Takeover => ".".to_string(),
+                    Task::Takeover | Task::Execute => ".".to_string(),
                     _ => ready.repo_config.docs_root.clone(),
                 },
                 protected: ready.repo_config.protected.clone(),
@@ -314,7 +315,7 @@ impl RoleRunner {
             step: place.step.clone(),
             work,
         };
-        let comes_back = task == Task::Takeover;
+        let comes_back = matches!(task, Task::Takeover | Task::Execute);
         Ok(Arc::new(FollowsWorktree::new(
             sandbox, worktree, comes_back,
         )))

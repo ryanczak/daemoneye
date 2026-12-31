@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::ai::DynamicTool;
 use crate::factory::escalation;
+use crate::factory::execute;
 use crate::factory::ledger::{OutcomeResult, ParkGate, ReviewVerdict};
 use crate::factory::scope;
 
@@ -16,7 +17,7 @@ mod tests;
 /// The cap on the diff shown to the reviewer, in bytes.
 pub const REVIEW_DIFF_CAP: usize = 200_000;
 
-/// What one step asks of a DaemonEye agent. All but the last are the
+/// What one step asks of a DaemonEye agent. All but the last two are the
 /// architect's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
@@ -24,6 +25,7 @@ pub enum Task {
     Draft,
     Escalate,
     Takeover,
+    Execute,
     Review,
 }
 
@@ -32,6 +34,7 @@ impl Task {
     pub fn agent_name(self) -> &'static str {
         match self {
             Task::Scope | Task::Draft | Task::Escalate | Task::Takeover => "factory-architect",
+            Task::Execute => "factory-executor",
             Task::Review => "factory-reviewer",
         }
     }
@@ -43,6 +46,7 @@ impl Task {
             Task::Draft => "submit_phase_doc",
             Task::Escalate => "submit_escalation",
             Task::Takeover => "submit_takeover",
+            Task::Execute => "submit_work",
             Task::Review => "submit_review",
         }
     }
@@ -150,6 +154,7 @@ pub fn result_tools(task: Task) -> Vec<DynamicTool> {
         Task::Scope => scope::milestone_schema(),
         Task::Escalate => escalation::escalation_schema(),
         Task::Takeover => escalation::takeover_schema(),
+        Task::Execute => execute::work_schema(),
         Task::Draft => (
             "Submit the outcome of this step: the phase doc you drafted, \
              that the milestone is complete, or that you are blocked. \

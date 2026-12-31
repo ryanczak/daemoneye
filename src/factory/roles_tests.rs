@@ -393,7 +393,8 @@ fn every_tasks_result_tool_is_dispatched() {
         Task::Scope => Some(Task::Draft),
         Task::Draft => Some(Task::Escalate),
         Task::Escalate => Some(Task::Takeover),
-        Task::Takeover => Some(Task::Review),
+        Task::Takeover => Some(Task::Execute),
+        Task::Execute => Some(Task::Review),
         Task::Review => None,
     };
     let mut from_tasks: Vec<&str> = std::iter::successors(Some(Task::Scope), |task| next(*task))

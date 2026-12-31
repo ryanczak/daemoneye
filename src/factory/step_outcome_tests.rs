@@ -138,6 +138,27 @@ fn every_step_end_has_an_outcome() {
     }
 }
 
+/// A blocked executor is no park: the architect looks at it first.
+#[test]
+fn an_executors_end_is_a_dispatch() {
+    let done = WorkResult::Done {
+        summary: "s".into(),
+        notes: None,
+    };
+    let blocked = WorkResult::Blocked {
+        blocker: "b".into(),
+    };
+    for (work, status) in [
+        (done, DispatchStatus::Complete),
+        (blocked, DispatchStatus::HardFail),
+    ] {
+        assert_eq!(
+            step_outcome(&StepEnd::Work(work), None),
+            OutcomeResult::Dispatched { status }
+        );
+    }
+}
+
 #[test]
 fn a_secret_in_a_detail_is_masked() {
     let _masking =

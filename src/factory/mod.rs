@@ -7,6 +7,7 @@ pub mod diffcheck;
 pub mod driver;
 pub mod escalation;
 pub mod evidence;
+pub mod execute;
 pub mod executor;
 pub mod gates;
 mod git_cmd;

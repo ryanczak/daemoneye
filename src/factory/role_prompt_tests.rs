@@ -178,7 +178,13 @@ fn the_seeded_factory_agents_match_their_roles() {
 
 #[test]
 fn one_blank_line_separates_the_parts() {
-    for task in [Task::Draft, Task::Escalate, Task::Takeover, Task::Review] {
+    for task in [
+        Task::Draft,
+        Task::Escalate,
+        Task::Takeover,
+        Task::Execute,
+        Task::Review,
+    ] {
         let prompt = role_system_prompt("The agent.\n", &place(task, "/repo", &["a.md"]));
         assert!(!prompt.contains("\n\n\n"), "{task:?}: two blank lines");
         assert!(
@@ -194,6 +200,10 @@ fn each_seeded_factory_agent_lists_its_tools() {
         (
             Task::Draft,
             include_str!("../../assets/agents/factory-architect/config.toml"),
+        ),
+        (
+            Task::Execute,
+            include_str!("../../assets/agents/factory-executor/config.toml"),
         ),
         (
             Task::Review,
@@ -262,18 +272,42 @@ fn each_architect_step_is_told_its_own_rule() {
 }
 
 #[test]
+fn the_executor_is_told_its_own_rule() {
+    let agent: AgentConfig = toml::from_str(include_str!(
+        "../../assets/agents/factory-executor/config.toml"
+    ))
+    .expect("the agent parses");
+    assert_eq!(agent.name, Task::Execute.agent_name());
+    let prompt = role_system_prompt(&agent.prompt, &place(Task::Execute, "/repo", &["a.md"]));
+    for part in [
+        "several tool calls in one reply",
+        "ends with `submit_work`",
+        "`edit_file` writes anywhere in the checkout.",
+        "a dependency manifest (Cargo.toml) waits for a person",
+        "submit `blocked` naming it",
+        "do not run `git commit`",
+    ] {
+        assert!(prompt.contains(part), "{part}");
+    }
+    for part in ["only under the docs root", "The executor makes"] {
+        assert!(!prompt.contains(part), "{part}");
+    }
+}
+
+#[test]
 fn a_sandboxed_step_is_told_where_its_commands_run() {
     let mut place = place(Task::Review, "/x", &[]);
     assert!(!role_system_prompt("", &place).contains("run in a sandbox"));
     place.sandboxed = true;
     let prompt = role_system_prompt("", &place);
     assert!(prompt.contains("- Your commands run in a sandbox, in another checkout"));
-    // Only a takeover keeps what a command changes, and each is told.
+    // Only a step that writes code keeps what a command changes, and each is told.
     for (task, kept) in [
         (Task::Scope, false),
         (Task::Draft, false),
         (Task::Escalate, false),
         (Task::Takeover, true),
+        (Task::Execute, true),
     ] {
         place.task = task;
         let prompt = role_system_prompt("", &place);

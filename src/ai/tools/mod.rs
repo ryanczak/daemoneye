@@ -13,7 +13,8 @@ pub use dispatch::{
     dispatch_tool_event, invalid_args_event, invalid_args_log_line, malformed_args_event,
 };
 pub use dynamic::{
-    DynamicTool, Provider, RESULT_TOOL_NAMES, ToolSelection, clean_schema, dynamic_catalog_lines,
+    DynamicTool, Provider, RESULT_TOOL_NAMES, STEP_TOOL_NAMES, ToolSelection, clean_schema,
+    dynamic_catalog_lines,
 };
 pub use schema::{
     Category, ParamDef, ParamTy, ToolDef, category_of, deferred_catalog_text,

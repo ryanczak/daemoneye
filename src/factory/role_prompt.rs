@@ -18,12 +18,12 @@ const FACTORY_RULES: &str = include_str!("../../assets/prompts/factory.md");
 
 /// The host tools each role may call. The step's result tool is added by the
 /// role loop and is not listed here.
-const ARCHITECT_TOOLS: &[&str] = &["read_file", "edit_file", "run_terminal_command"];
+const WRITER_TOOLS: &[&str] = &["read_file", "edit_file", "run_terminal_command"];
 const REVIEWER_TOOLS: &[&str] = &["read_file", "run_terminal_command"];
 
 fn base_tool_names(task: Task) -> &'static [&'static str] {
     match task {
-        Task::Scope | Task::Draft | Task::Escalate | Task::Takeover => ARCHITECT_TOOLS,
+        Task::Scope | Task::Draft | Task::Escalate | Task::Takeover | Task::Execute => WRITER_TOOLS,
         Task::Review => REVIEWER_TOOLS,
     }
 }
@@ -89,6 +89,10 @@ const TAKEOVER_WORK: &str = "You finish a phase that its executor could not. In 
 write product code, tests and docs, in the whole checkout. Keep to the phase doc: do what it \
 asks and nothing else. You do not judge your own work; a reviewer does.";
 
+const EXECUTE_WORK: &str = "You write the product code, the tests and the docs of one phase, in \
+the whole checkout. The phase doc in the brief is your order: do what it asks and nothing else. You \
+do not judge your own work; the driver runs the gates and a reviewer reads the commit.";
+
 fn step_section(place: &RolePlace) -> String {
     let role_name = place.task.agent_name();
     let work = match place.task {
@@ -102,6 +106,7 @@ fn step_section(place: &RolePlace) -> String {
         }
         Task::Escalate => ESCALATE_WORK,
         Task::Takeover => TAKEOVER_WORK,
+        Task::Execute => EXECUTE_WORK,
         Task::Review => "You review a commit you did not write. This step changes no file.",
     };
     let mut section = format!(
@@ -122,7 +127,7 @@ fn step_section(place: &RolePlace) -> String {
                  there. `read_file` does not see what a command writes, so have the command \
                  print it.\n"
             }
-            Task::Takeover => {
+            Task::Takeover | Task::Execute => {
                 "- Your commands run in a sandbox, in a checkout that has your edits. Use \
                  relative paths: the path above is not there. What a command changes in the \
                  checkout comes back when it ends. A new file that git ignores goes neither way.\n"
@@ -137,10 +142,11 @@ fn step_section(place: &RolePlace) -> String {
     }
     if place.task != Task::Review {
         section.push_str(match place.task {
-            Task::Takeover => "- `edit_file` writes anywhere in the checkout.\n",
+            Task::Takeover | Task::Execute => "- `edit_file` writes anywhere in the checkout.\n",
             _ => "- `edit_file` writes only under the docs root.\n",
         });
-        if place.task == Task::Takeover && !place.manifests.is_empty() {
+        let writes_code = matches!(place.task, Task::Takeover | Task::Execute);
+        if writes_code && !place.manifests.is_empty() {
             section.push_str(&format!(
                 "- A change to a dependency manifest ({}) waits for a person when the step ends. \
                  Do without one when you can; when you cannot, \
@@ -158,7 +164,7 @@ fn step_section(place: &RolePlace) -> String {
             for p in &place.protected {
                 section.push_str(&format!("  - `{p}`\n"));
             }
-            if place.task == Task::Takeover {
+            if writes_code {
                 section.push_str(
                     "  When what the person wrote already allows such a change, do not ask again: \
                      make it with a command, since `edit_file` refuses it. The run stops when the \
