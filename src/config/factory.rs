@@ -262,10 +262,9 @@ impl Default for FactorySandboxes {
     }
 }
 
-/// Every `[factory]` diagnostic: the impossible limits, the executor model
-/// that names no OpenAI-compatible entry, the cloud placement with no cloud
-/// profile, and the dangling local profile (a warning). Each names its
-/// dotted key, as the other load diagnostics do.
+/// Every `[factory]` diagnostic: the impossible limits, the cloud placement
+/// with no cloud profile, and the dangling local profile (a warning). Each
+/// names its dotted key, as the other load diagnostics do.
 pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
     let factory = &cfg.factory;
     let mut out = Vec::new();

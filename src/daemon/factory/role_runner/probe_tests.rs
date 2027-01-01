@@ -221,3 +221,12 @@ async fn an_executor_without_a_key_is_named() {
     });
     assert_eq!(errors(&fx).await[2], None, "a local model needs none");
 }
+
+#[test]
+fn doctor_sees_every_role() {
+    let (_guard, _home) = crate::test_home();
+    let found = super::probe::roles_present(&Config::default());
+    let names: Vec<_> = found.iter().map(|(role, _)| role.as_str()).collect();
+    assert_eq!(names, ["architect", "reviewer", "executor"]);
+    assert!(found.iter().all(|(_, model)| model.is_err()), "{found:?}");
+}

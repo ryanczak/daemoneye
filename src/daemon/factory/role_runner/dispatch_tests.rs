@@ -173,8 +173,11 @@ async fn a_dispatch_from_before_the_switch_begins_again() {
         let look = command("ls > seen.txt");
         let fx = drafted_with(vec![vec![look], finish()]);
         let start = cut_off_before(&fx, committed);
+        put(&fx.step_dir(FIRST), "rexymcp.toml", "api_key = \"k\"\n");
         let report = fx.dispatch(FIRST).await;
         assert_eq!(status_of(&report), DispatchStatus::Complete, "{report:?}");
+        let old_key = fx.step_dir(FIRST).join("rexymcp.toml");
+        assert!(!old_key.exists(), "its key does not stay");
         let files = [DOC, "seen.txt"].map(String::from).to_vec();
         assert_eq!(fx.last_commit(), (files, start), "{committed}");
         let seen = git(&fx.repo, &["show", &format!("{BRANCH}:seen.txt")]);

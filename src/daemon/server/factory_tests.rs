@@ -7,7 +7,7 @@ use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::state::{RunState, StepRef};
 use crate::ipc::FactoryKeyProbe;
 
-/// Its reviewer's model refuses. It keeps the repositories it was asked about.
+/// Its reviewer's model refuses.
 #[derive(Default)]
 struct BadKey;
 

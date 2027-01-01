@@ -37,7 +37,7 @@ History stays as it is. The workflow docs are phase 12's.
 
 ## Acceptance criteria
 
-- [ ] No production code names rexyMCP. Check: `! git grep -il rexymcp -- src assets README.md ':!*_tests.rs' ':!src/skills' ':!src/config/key_changes.rs' ':!src/ipc/run/result.rs'`
+- [ ] No production code names rexyMCP. Check: `! git grep -il rexymcp -- src assets README.md ':!*_tests.rs' ':!src/skills' ':!src/config/key_changes.rs' ':!src/ipc/run/result.rs' ':!src/daemon/factory/role_runner/put_back.rs'`
 - [ ] A dispatch runs the agent with no setting. Check: test `the_executors_work_is_one_commit_with_its_word_in_the_doc`
 - [ ] The old key says what to do. Check: test `the_executor_model_key_says_where_the_model_goes`
 - [ ] A dispatch of before, cut off by a restart, begins again. Check: test `a_dispatch_from_before_the_switch_begins_again`
@@ -58,4 +58,14 @@ rexyMCP's code, settings and user docs are gone, and a dispatch is always the ag
 - `factory check` takes no name any more, so a word after it is an error. The request is still `{"FactoryCheck":{}}`, and one of an older client is understood.
 - Every project that 2.26.0 set up has an `[executor]` table in its `factory.toml`. It is refused with what to do, as every removed key is.
 
-Known and left: an old step that a crash cut off can have a `rexymcp.toml` with a key in its directory, which nothing removes now. Ledgers of before keep "(rexyMCP)" in a model's name.
+- A step that 2.26 left cut off can have a `rexymcp.toml` with a model's key in its directory. The next try of the step removes it (`put_back.rs`, the one place that still knows the name).
+
+Known and left: ledgers of before keep "(rexyMCP)" in a model's name.
+
+### Review verdict — 2027-01-01
+
+- **Verdict:** approved_first_try
+- **Reviewer:** Claude Opus, independent, at `f8db9bda`: all gates green, and eleven of twelve mutations caught.
+- **Found, both minor, and fixed after it:** the key file above stayed on disk; no test held `doctor` to the executor (`doctor_sees_every_role`). Three comments were out of date.
+- **Not checked:** a real upgrade from 2.26, and the cloud. Phase 13 does both.
+- **Open:** the two lines of `docs/architecture.md`, which wait for the PE. The phase is done with them.
