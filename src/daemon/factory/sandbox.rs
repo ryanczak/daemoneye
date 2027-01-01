@@ -50,7 +50,8 @@ printf '\n%s %s\n' "$4" "$code" >&2"#;
 const OUTPUT_BYTES: &str = "67108864";
 
 /// Makes `$HOME/$1` a fresh checkout of the commit `$4`, from the branch `$3`
-/// in the bundle `$2`.
+/// in the bundle `$2`. Git's upkeep is off there: it runs on beside the next
+/// script, and makes again what that one just removed.
 const CHECKOUT_SCRIPT: &str = r#"set -e
 trap 'rm -f "$2"' EXIT
 rm -rf "$HOME/$1" 2>/dev/null || {
@@ -58,7 +59,7 @@ rm -rf "$HOME/$1" 2>/dev/null || {
     chmod -R u+rwX "$HOME/$1"
     rm -rf "$HOME/$1"
 }
-git clone -q -n -b "$3" "$2" "$HOME/$1"
+git clone -q -n -c maintenance.auto=false -c gc.auto=0 -b "$3" "$2" "$HOME/$1"
 git -C "$HOME/$1" checkout -q --detach "$4""#;
 
 /// The most seconds the checkout may take.

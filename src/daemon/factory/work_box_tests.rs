@@ -675,6 +675,17 @@ async fn changes_that_are_too_large_do_not_come_back() {
     fx.assert_tidy();
 }
 
+/// It would go on beside the next script, which makes `.git/info` anew.
+#[tokio::test]
+async fn git_starts_no_upkeep_in_a_checkout() {
+    let (_guard, _home) = crate::test_home();
+    let fx = fixture(true).await;
+    let fetch = "GIT_TRACE=1 git fetch -q . HEAD 2>&1 | grep -E 'trace|maintenance'";
+    let said = fx.run(fetch).await.1;
+    assert!(said.contains("git fetch"), "{said}");
+    assert!(!said.contains("maintenance"), "{said}");
+}
+
 /// What did not come back is not one of the files that both sides had, so an
 /// ignore rule is enough to have the next changes come back.
 #[tokio::test]

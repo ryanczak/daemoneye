@@ -51,7 +51,7 @@ export LC_ALL=C
 cd "$HOME/$1"
 start=$2
 rm -rf .git/info
-mkdir .git/info
+mkdir -p .git/info
 printf '%s' "$3" >.git/info/exclude
 shift 3
 export GIT_INDEX_FILE="$PWD/.git/factory-index"
@@ -98,7 +98,7 @@ again() {
 /// build's.
 const BRING_SCRIPT: &str = r#"[ -z "$2" ] || {
     trap 'rm -f "$2"' EXIT
-    git fetch -q --no-tags "$2" "+$3:$3"
+    git fetch -q --no-tags --no-auto-maintenance "$2" "+$3:$3"
 }
 share "$start"
 share "$4"
