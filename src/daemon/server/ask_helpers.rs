@@ -701,7 +701,20 @@ mod off_runtime_tests {
                 Vec::new(),
             ))
             .expect("off-runtime assembly succeeds in tests");
-        assert_eq!(off.user_prompt, inline.user_prompt, "user prompt matches");
+        // The clock can tick between the two.
+        let timeless = |prompt: &str| {
+            let (timed, rest): (Vec<_>, Vec<_>) = prompt
+                .lines()
+                .map(String::from)
+                .partition(|line| line.starts_with("[Current time: "));
+            assert_eq!(timed.len(), 1, "{prompt}");
+            rest
+        };
+        assert_eq!(
+            timeless(&off.user_prompt),
+            timeless(&inline.user_prompt),
+            "user prompt matches"
+        );
         assert_eq!(off.sys_prompt, inline.sys_prompt, "system prompt matches");
         assert_eq!(
             off.is_ghost_session, inline.is_ghost_session,
