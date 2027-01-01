@@ -285,7 +285,7 @@ A factory run works for hours with nobody watching, on text that models wrote.
     first, unless YOLO is on, `commands = "allow"`, or commands are approved for
     the session.
   - A role's commands on this host pass no gate at all: with the sandbox off,
-    that is the executor's, the gates' and both agents'. With it on, there are
+    that is the gates' and all three agents'. With it on, there are
     none.
 - **The driver checks; it takes no model's word.** It runs the gates itself and
   compares files through a git directory of its own, so neither the
@@ -298,8 +298,8 @@ A factory run works for hours with nobody watching, on text that models wrote.
   instruction; it does not remove it.
 - **With the sandbox on,** a commit goes in as a git bundle and work comes out
   as one, which is only read as data. The repository is not mounted. The
-  executor, the gates, and the architect's and the reviewer's commands run
-  there, so no command of a run is on this host. The two agents' model calls,
+  gates and the three agents' commands run there, so no command of a run is on
+  this host. The agents' model calls,
   file reads and file edits are, held to the run's checkout. A repository's
   runs share its build caches. The checks have one of their own, which no
   command of the executor or the architect reaches. The gates and the reviewer
@@ -307,8 +307,8 @@ A factory run works for hours with nobody watching, on text that models wrote.
   write what later gates build with. `cache_max = "0B"` under
   `[factory.sandboxes]` keeps no cache.
 - **With the sandbox off, no run starts** unless you set `[factory.executor]
-  allow_host = true`, and then there is no barrier. The executor, the gates and the
-  roles' commands run as you, on this host, with the network open. A throwaway
+  allow_host = true`, and then there is no barrier. The gates and the
+  agents' commands run as you, on this host, with the network open. A throwaway
   `HOME` and a cleared environment stop accidents, not an attacker.
 
 ---

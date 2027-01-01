@@ -101,12 +101,7 @@ impl FactoryConfig {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FactoryExecutor {
-    /// Whether DaemonEye itself is the executor, as the agent that
-    /// `factory.roles.executor` names. Off, rexyMCP is. Not finished yet, so
-    /// leave it off. Default: false.
-    #[serde(default)]
-    pub native: bool,
-    /// Model turns DaemonEye's executor may take for a phase before the
+    /// Model turns the executor may take for a phase before the
     /// architect looks at it. Default: 1200.
     #[serde(default = "default_executor_turns")]
     pub max_turns: usize,
@@ -136,7 +131,6 @@ fn default_stall_replies() -> usize {
 impl Default for FactoryExecutor {
     fn default() -> Self {
         Self {
-            native: false,
             max_turns: default_executor_turns(),
             stall_replies: default_stall_replies(),
             allow_host: false,
@@ -179,14 +173,9 @@ pub struct FactoryRoles {
     #[serde(default = "default_reviewer")]
     pub reviewer: String,
     /// The agent name the executor role runs as. Default:
-    /// `"factory-executor"`. Used while `factory.executor.native` is on.
+    /// `"factory-executor"`.
     #[serde(default = "default_executor")]
     pub executor: String,
-    /// The `[models.<name>]` entry the rexyMCP executor runs on. Unset: the
-    /// repository's own `rexymcp.toml` names the model. Must name an OpenAI-compatible
-    /// provider (`openai`, `ollama` or `lmstudio`).
-    #[serde(default)]
-    pub executor_model: Option<String>,
 }
 
 fn default_architect() -> String {
@@ -207,7 +196,6 @@ impl Default for FactoryRoles {
             architect: default_architect(),
             reviewer: default_reviewer(),
             executor: default_executor(),
-            executor_model: None,
         }
     }
 }
@@ -321,47 +309,8 @@ pub fn factory_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnost
             "max_turns = 0 — the executor needs at least one model turn".to_string(),
         ));
     }
-    out.extend(executor_model_diagnostics(cfg, file, text));
     out.extend(sandbox_diagnostics(cfg, file, text));
     out
-}
-
-/// The `factory.roles.executor_model` diagnostics: the name must resolve to
-/// a `[models.*]` entry whose provider speaks the OpenAI-compatible API.
-fn executor_model_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
-    let Some(name) = &cfg.factory.roles.executor_model else {
-        return Vec::new();
-    };
-    let path = KeyPath::new()
-        .key("factory")
-        .key("roles")
-        .key("executor_model");
-    let Some(entry) = cfg.models.get(name) else {
-        return vec![pathed(
-            Severity::Error,
-            path,
-            file,
-            text,
-            format!("executor_model `{name}` names no [models.{name}] entry"),
-        )];
-    };
-    if matches!(
-        entry.provider,
-        crate::config::ModelProvider::Anthropic | crate::config::ModelProvider::Gemini
-    ) {
-        return vec![pathed(
-            Severity::Error,
-            path,
-            file,
-            text,
-            format!(
-                "executor_model `{name}` uses provider {}, which rexyMCP cannot \
-                 speak — use an OpenAI-compatible one (openai, ollama or lmstudio)",
-                entry.provider.name()
-            ),
-        )];
-    }
-    Vec::new()
 }
 
 /// The `factory.sandboxes` diagnostics: a cloud count with no usable cloud
@@ -507,10 +456,9 @@ mod tests {
         assert_eq!(factory.roles.architect, "factory-architect");
         assert_eq!(factory.roles.reviewer, "factory-reviewer");
         assert_eq!(factory.roles.executor, "factory-executor");
-        assert_eq!(factory.roles.executor_model, None);
         assert_eq!(factory.executor.max_turns, 1200);
         assert_eq!(factory.executor.stall_replies, 100);
-        assert!(!factory.executor.native && !factory.executor.allow_host);
+        assert!(!factory.executor.allow_host);
         assert_eq!(factory.sandboxes.local_profile, "factory");
         assert_eq!(factory.sandboxes.local, 2);
         assert_eq!(factory.sandboxes.cloud_profile, None);
@@ -530,9 +478,7 @@ mod tests {
                architect = \"a1\"\n\
                reviewer = \"r1\"\n\
                executor = \"e1\"\n\
-               executor_model = \"m1\"\n\
                [factory.executor]\n\
-               native = true\n\
                max_turns = 7\n\
                stall_replies = 8\n\
                allow_host = true\n\
@@ -540,10 +486,7 @@ mod tests {
                local_profile = \"ci\"\n\
                local = 7\n\
                cloud_profile = \"cloudy\"\n\
-               cloud = 3\n\
-               [models.m1]\n\
-               provider = { openai = { base_url = \"http://x/v1\" } }\n\
-               model = \"m\"\n";
+               cloud = 3\n";
         let cfg: Config = toml::from_str(&text).expect("every key parses");
         let factory = &cfg.factory;
         assert_eq!(factory.workspace_root, "/srv/factory");
@@ -555,9 +498,8 @@ mod tests {
         assert_eq!(factory.roles.reviewer, "r1");
         assert_eq!(factory.roles.executor, "e1");
         let executor = &factory.executor;
-        assert!(executor.native && executor.allow_host && executor.max_turns == 7);
+        assert!(executor.allow_host && executor.max_turns == 7);
         assert_eq!(executor.stall_replies, 8);
-        assert_eq!(factory.roles.executor_model.as_deref(), Some("m1"));
         assert_eq!(factory.sandboxes.local_profile, "ci");
         assert_eq!(factory.sandboxes.local, 7);
         assert_eq!(factory.sandboxes.cloud_profile.as_deref(), Some("cloudy"));
@@ -638,36 +580,18 @@ mod tests {
     }
 
     #[test]
-    fn the_executor_model_must_be_openai_compatible() {
-        let unknown = errors(&format!(
-            "{BASE}[factory.roles]\nexecutor_model = \"no-such\"\n"
-        ));
-        assert_eq!(unknown.len(), 1, "{unknown:?}");
-        assert!(
-            unknown[0].contains("factory.roles.executor_model") && unknown[0].contains("no-such"),
-            "{unknown:?}"
-        );
-
-        let anthropic = errors(&format!(
+    fn the_executor_model_key_says_where_the_model_goes() {
+        let old = errors(&format!(
             "{BASE}[factory.roles]\nexecutor_model = \"default\"\n"
         ));
-        assert_eq!(anthropic.len(), 1, "{anthropic:?}");
-        assert!(
-            anthropic[0].contains("anthropic"),
-            "the error names the refused provider: {anthropic:?}"
-        );
-
-        let text = BASE.to_string()
-            + "[models.local]\n\
-               provider = { lmstudio = { base_url = \"http://localhost:1234/v1\" } }\n\
-               model = \"m\"\n\
-               [factory.roles]\n\
-               executor_model = \"local\"\n";
-        assert!(
-            errors(&text).is_empty(),
-            "an lmstudio executor model is fine: {:?}",
-            errors(&text)
-        );
+        assert_eq!(old.len(), 1, "{old:?}");
+        for part in [
+            "factory.roles.executor_model",
+            "agents/factory-executor/config.toml",
+            "delete this line",
+        ] {
+            assert!(old[0].contains(part), "{part}: {old:?}");
+        }
     }
 
     #[test]

@@ -373,7 +373,7 @@ async fn look(state: &Arc<DaemonState>, repo: PathBuf, aim: OwnAim) -> Result<As
         Some(_) => format!("milestone: {}, planned from the goal", planned.milestone),
         None => format!("milestone: {}", planned.milestone),
     }];
-    for role in state.factory.roles(&planned.repo).await {
+    for role in state.factory.roles().await {
         if let Some(e) = role.error {
             return Err(format!("the {} has no usable model: {e}", role.role));
         }
@@ -405,7 +405,7 @@ async fn start_asked(
     asked: &Asked,
     aim: &OwnAim,
 ) -> Result<StartOutcome, String> {
-    prove(state, &asked.planned.repo).await?;
+    prove(state).await?;
     let now = look(state, asked.planned.repo.clone(), aim.clone()).await?;
     if now != *asked {
         let place = one_line(&now.planned.repo.display().to_string());

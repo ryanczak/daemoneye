@@ -48,3 +48,14 @@ History stays as it is. The workflow docs are phase 12's.
 The workflow docs (phase 12), the live close (phase 13), this repository's own `rexymcp.toml`.
 
 ## Update Log
+
+### Written by the architect, 2027-01-01
+
+rexyMCP's code, settings and user docs are gone, and a dispatch is always the agent's. Notes for the review:
+
+- The tests of the old dispatch that were about the factory and not about rexyMCP run against the executor now: `dispatch_tests.rs` is new under its old name.
+- `StepTree::take` had no caller left. Its tests are about `take_back`, which reads the same untrusted bundle.
+- `factory check` takes no name any more, so a word after it is an error. The request is still `{"FactoryCheck":{}}`, and one of an older client is understood.
+- Every project that 2.26.0 set up has an `[executor]` table in its `factory.toml`. It is refused with what to do, as every removed key is.
+
+Known and left: an old step that a crash cut off can have a `rexymcp.toml` with a key in its directory, which nothing removes now. Ledgers of before keep "(rexyMCP)" in a model's name.

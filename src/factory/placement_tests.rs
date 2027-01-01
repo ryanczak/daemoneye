@@ -1,6 +1,6 @@
 // Included by `placement.rs` behind `#[cfg(test)]`, so this file is test code
 // even though it has no `#[cfg(test)]` of its own.
-use super::{Held, Placement, SandboxLimits, place, place_executor};
+use super::{Held, Placement, SandboxLimits, place};
 
 fn limits(local: usize, cloud: usize) -> SandboxLimits {
     SandboxLimits { local, cloud }
@@ -37,22 +37,5 @@ fn placement_follows_the_limits() {
         place(&both, &Held { local: 1, cloud: 1 }, false),
         Placement::Wait,
         "no memory room and no cloud room is a wait"
-    );
-
-    let cloud_free = limits(2, 1);
-    assert_eq!(
-        place_executor(&cloud_free, &Held::default(), false),
-        Placement::Wait,
-        "the executor waits rather than going to the cloud"
-    );
-    assert_eq!(
-        place_executor(&cloud_free, &Held::default(), true),
-        Placement::Local,
-        "the executor takes a local slot that fits"
-    );
-    assert_eq!(
-        place_executor(&cloud_free, &Held { local: 2, cloud: 0 }, true),
-        Placement::Wait,
-        "the executor waits when local is full, cloud or not"
     );
 }

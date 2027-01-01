@@ -16,7 +16,7 @@ pub struct DynamicTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
-    /// The `load_tools` group name that loads this tool, e.g. `mcp:rexymcp`.
+    /// The `load_tools` group name that loads this tool, e.g. `mcp:files`.
     pub group: String,
     /// Render on every request, without loading.
     pub always: bool,

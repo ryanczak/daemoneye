@@ -9,8 +9,7 @@ use super::git_cmd::{base_git, bounded, nul_names, remove, run};
 use super::projects::{self, Project};
 use super::roles::tidy_path;
 use crate::config::{
-    RepoPreset, detect_preset, generate_factory_toml, import_rexymcp_toml, load_factory_repo,
-    resolve_factory_repo,
+    RepoPreset, detect_preset, generate_factory_toml, load_factory_repo, resolve_factory_repo,
 };
 use crate::util::escape_line;
 
@@ -109,7 +108,7 @@ pub fn plan_new(root: &Path, directory: &Path, choice: Choice) -> Result<SetupPl
             return Err("a new project has no gates for `custom`: name a toolchain".to_string());
         }
     };
-    let text = config_text(preset, None, None)?;
+    let text = generate_factory_toml(preset)?;
     let mut files = vec![
         (CONFIG.to_string(), text.clone()),
         (".gitignore".to_string(), ignored.to_string()),
@@ -335,16 +334,8 @@ fn preset_called(name: &str) -> Result<RepoPreset, String> {
     }
 }
 
-/// The configuration proposed for a repository that has none, with what its
-/// `rexymcp.toml` says when it has one.
+/// The configuration proposed for a repository that has none.
 fn proposed_config(repo: &Path, preset: Option<&str>) -> Result<String, String> {
-    let imported = match is_there(repo, "rexymcp.toml") {
-        true => {
-            let text = read_checkout_file(repo, Path::new("rexymcp.toml"))?;
-            import_rexymcp_toml(&text).map_err(|e| e.join("; "))?
-        }
-        false => Default::default(),
-    };
     let preset = match preset {
         Some(name) => preset_called(name)?,
         None => detect_preset(repo).ok_or_else(|| {
@@ -355,21 +346,7 @@ fn proposed_config(repo: &Path, preset: Option<&str>) -> Result<String, String> 
             )
         })?,
     };
-    config_text(
-        preset,
-        imported.commands.as_ref(),
-        imported.project_id.as_deref(),
-    )
-}
-
-fn config_text(
-    preset: RepoPreset,
-    commands: Option<&[String; 4]>,
-    project_id: Option<&str>,
-) -> Result<String, String> {
-    let fresh = uuid::Uuid::new_v4().to_string();
-    let id = project_id.unwrap_or(&fresh);
-    generate_factory_toml(preset, commands, Some(id)).map_err(|e| e.join("; "))
+    generate_factory_toml(preset)
 }
 
 fn docs_root(text: &str) -> Result<String, String> {

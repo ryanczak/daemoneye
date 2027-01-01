@@ -37,11 +37,11 @@ impl StepRunner for Parks {
         }
     }
 
-    async fn roles(&self, repo: &Path) -> Vec<FactoryKeyProbe> {
-        self.own.roles(repo).await
+    async fn roles(&self) -> Vec<FactoryKeyProbe> {
+        self.own.roles().await
     }
 
-    async fn probe(&self, _: Option<&Path>) -> Vec<FactoryKeyProbe> {
+    async fn probe(&self) -> Vec<FactoryKeyProbe> {
         vec![FactoryKeyProbe {
             role: "reviewer".into(),
             model: "m".into(),
@@ -79,7 +79,7 @@ fn agent(home: &Path, name: &str, model: &str) {
     put(home, &format!("agents/{name}/config.toml"), &text);
 }
 
-const MODELS: &str = "cost_cap_usd = 12.5\n[factory.roles]\nexecutor_model = \"glm\"\n";
+const MODELS: &str = "cost_cap_usd = 12.5\n";
 
 fn fixture(home: &Path, bad_key: bool) -> Fixture {
     fixture_of(home, MODELS, bad_key)
@@ -89,13 +89,12 @@ fn fixture_of(home: &Path, factory: &str, bad_key: bool) -> Fixture {
     configured(home, factory);
     agent(home, "factory-architect", "model = \"m\"");
     agent(home, "factory-reviewer", "model = \"m\"");
+    agent(home, "factory-executor", "model = \"glm\"");
     let identity = "[user]\nname = t\nemail = t@example.invalid\n";
     std::fs::write(home.join(".gitconfig"), identity).expect("write");
     let dir = tempfile::tempdir().expect("tempdir");
-    let bin = dir.path().join("bin");
-    script(&bin.join("rexymcp"), "");
     let mut state = DaemonState::new_for_test(Config::load().expect("the config"));
-    let own = RoleRunner::for_roles(Arc::clone(&state.config), &bin);
+    let own = RoleRunner::for_roles(Arc::clone(&state.config));
     let factory = &mut Arc::get_mut(&mut state).expect("the only one").factory;
     let runner = Parks { bad_key, own };
     factory.replace(dir.path().join("factory"), Arc::new(runner));
@@ -521,18 +520,11 @@ async fn a_link_in_a_repository_shows_no_secret() {
     let ours = repo(fx.dir.path(), "ours", false);
     std::fs::create_dir(ours.join(".daemoneye")).expect("mkdir");
     symlink(&secret, ours.join(".daemoneye/factory.toml")).expect("link");
-    let theirs = repo(fx.dir.path(), "theirs", false);
-    std::fs::write(theirs.join("Cargo.toml"), "").expect("write");
-    symlink(&secret, theirs.join("rexymcp.toml")).expect("link");
-    let whole = repo(fx.dir.path(), "whole", true);
-    symlink(&secret, whole.join("rexymcp.toml")).expect("link");
     configured(home.path(), "");
     fx.state.config.reload();
     for asked in [
         setup_of(&ours.to_string_lossy(), false),
         start_of(&ours.to_string_lossy(), None, Some("Sell")),
-        setup_of(&theirs.to_string_lossy(), false),
-        start_of(&whole.to_string_lossy(), None, Some("Sell")),
     ] {
         let shown = format!("{asked:?}");
         let (text, frames) = call(&fx, asked, None, false).await;
@@ -578,39 +570,13 @@ async fn a_pipe_in_a_repository_holds_nothing_up() {
 async fn an_executor_without_a_model_is_refused_without_a_question() {
     let (_guard, home) = crate::test_home();
     let _ask = approvals_guard(ApprovalsConfig::default());
-    let fx = fixture_of(home.path(), "", false);
-    let app = repo(fx.dir.path(), "app", true);
-    let start = start_of(&app.to_string_lossy(), Some("milestones/M1"), None);
-    let (text, frames) = call(&fx, start, Some(ApprovalAnswer::Once), false).await;
-    assert!(text.contains("executor_model"), "{text}");
-    assert!(frames.is_empty(), "{frames:?}");
-}
-
-#[tokio::test]
-async fn the_panel_names_the_executors_own_model() {
-    let (_guard, home) = crate::test_home();
-    let _ask = approvals_guard(ApprovalsConfig::default());
-    let fx = fixture_of(home.path(), "", false);
-    let app = repo(fx.dir.path(), "app", true);
-    let own = "[executor]\nmodel = \"own-7b\"\nbase_url = \"http://localhost:7/v1\"\n";
-    std::fs::write(app.join("rexymcp.toml"), own).expect("write");
-    let start = start_of(&app.to_string_lossy(), Some("milestones/M1"), None);
-    let (_, frames) = call(&fx, start, Some(ApprovalAnswer::Deny), false).await;
-    let at = "http://localhost:7/v1";
-    let line = format!("executor: own-7b at {at} (the repository's rexymcp.toml)");
-    assert!(frames[0].lines.contains(&line), "{:?}", frames[0].lines);
-}
-
-#[tokio::test]
-async fn without_the_executor_on_the_path_there_is_no_question() {
-    let (_guard, home) = crate::test_home();
-    let _ask = approvals_guard(ApprovalsConfig::default());
     let fx = fixture(home.path(), false);
-    std::fs::remove_file(fx.dir.path().join("bin/rexymcp")).expect("remove");
+    agent(home.path(), "factory-executor", "model = \"gone\"");
     let app = repo(fx.dir.path(), "app", true);
     let start = start_of(&app.to_string_lossy(), Some("milestones/M1"), None);
     let (text, frames) = call(&fx, start, Some(ApprovalAnswer::Once), false).await;
-    assert!(text.contains("PATH"), "{text}");
+    assert!(text.contains("the executor has no usable model"), "{text}");
+    assert!(text.contains("[models.gone]"), "{text}");
     assert!(frames.is_empty(), "{frames:?}");
 }
 

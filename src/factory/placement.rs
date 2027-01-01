@@ -41,13 +41,3 @@ pub fn place(limits: &SandboxLimits, held: &Held, local_fits: bool) -> Placement
     }
     Placement::Wait
 }
-
-/// The executor's own placement: local or wait, never the cloud (M54
-/// behaviour 10: "The executor never goes to the cloud in M54").
-pub fn place_executor(limits: &SandboxLimits, held: &Held, local_fits: bool) -> Placement {
-    if held.local < limits.local && local_fits {
-        Placement::Local
-    } else {
-        Placement::Wait
-    }
-}

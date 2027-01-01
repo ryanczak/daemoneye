@@ -234,8 +234,7 @@ impl StepRunner for ProbedRunner {
         ParkingRunner::default().run(s, step, note).await
     }
 
-    async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
-        assert!(repo.is_some_and(Path::is_absolute));
+    async fn probe(&self) -> Vec<crate::ipc::FactoryKeyProbe> {
         *self.1.lock().expect("probes") += 1;
         let probe = |role: &str, error: Option<&str>| crate::ipc::FactoryKeyProbe {
             role: role.into(),

@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use super::executing::{FIRST, SECOND, done, finish, in_a_sandbox, native, status_of, tool};
+use super::executing::{FIRST, SECOND, done, drafted_with, finish, in_a_sandbox, status_of, tool};
 use super::*;
 use crate::factory::ledger::DispatchStatus;
 
@@ -41,7 +41,7 @@ fn ticks() -> AiEvent {
 #[tokio::test]
 async fn a_step_that_a_restart_cut_off_goes_on() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![vec![write_doc("made.rs"), ticks()]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs"), ticks()]]);
     let start = fx.head();
     fx.cut_off_at(FIRST, 2).await;
     assert!(fx.worktree.join("made.rs").exists());
@@ -117,7 +117,7 @@ async fn the_architects_step_is_followed_while_it_works() {
 async fn a_command_that_a_restart_cut_off_is_told() {
     let (_guard, _home) = crate::test_home();
     let slow = "echo 1 >> ran.txt; sleep 30";
-    let fx = native(vec![vec![write_doc("made.rs"), command(slow)]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs"), command(slow)]]);
     let ran = fx.worktree.join("ran.txt");
     let runs = async {
         while !ran.exists() {
@@ -146,7 +146,7 @@ async fn a_command_that_a_restart_cut_off_is_told() {
 #[tokio::test]
 async fn a_cut_off_step_that_cannot_go_on_keeps_its_work() {
     let (_guard, _home) = crate::test_home();
-    let mut fx = native(vec![vec![write_doc("made.rs"), ticks()]]);
+    let mut fx = drafted_with(vec![vec![write_doc("made.rs"), ticks()]]);
     fx.cut_off_at(FIRST, 2).await;
     fx.set(|config| config.factory.executor.allow_host = false);
     let report = fx.dispatch(FIRST).await;
@@ -183,7 +183,7 @@ async fn a_cut_off_step_that_cannot_go_on_keeps_its_work() {
 #[tokio::test]
 async fn a_step_that_said_nothing_yet_begins_anew() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![vec![write_doc("made.rs"), ticks()]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs"), ticks()]]);
     fx.cut_off_at(FIRST, 2).await;
     std::fs::write(fx.conversation(), "{").expect("torn");
     fx.says(vec![vec![command("ls")], finish()]);
@@ -218,7 +218,7 @@ fn assert_stopped(report: &StepReport) {
 async fn a_stop_ends_a_step_at_work_and_keeps_what_it_wrote() {
     let (_guard, _home) = crate::test_home();
     let slow = || command("touch ran.txt; sleep 30; touch late.txt");
-    let fx = native(vec![vec![write_doc("made.rs"), slow()]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs"), slow()]]);
     let marker = fx.worktree.join("ran.txt");
     let report = stopped_in(&fx, FIRST, StepKind::Dispatch, &marker).await;
     assert_stopped(&report);
@@ -265,7 +265,7 @@ async fn a_draft_that_a_stop_ends_is_undone() {
 #[tokio::test]
 async fn work_that_a_command_threw_away_comes_back() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![
+    let fx = drafted_with(vec![
         vec![write_doc("made.rs"), command("echo by hand > src.rs")],
         vec![command("rm made.rs src.rs")],
         vec![tool("run_checks", json!({"go_back": true}))],
@@ -294,7 +294,7 @@ async fn work_that_a_command_threw_away_comes_back() {
 #[tokio::test]
 async fn the_criteria_after_a_restart_are_those_of_the_start() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![vec![write_doc("made.rs"), ticks()]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs"), ticks()]]);
     let doc =
         |check: &str| format!("# Phase 1\n\n## Acceptance criteria\n\n- One. Check: {check}\n");
     fx.commit(DOC, &doc("run `test -f there`"));
@@ -317,7 +317,7 @@ async fn the_criteria_after_a_restart_are_those_of_the_start() {
 #[tokio::test]
 async fn a_crash_after_the_commit_leaves_one_entry_in_the_doc() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![vec![write_doc("made.rs")]]);
+    let fx = drafted_with(vec![vec![write_doc("made.rs")]]);
     let start = fx.head();
     fx.cut_off_at(FIRST, 2).await;
     let said = std::fs::read(fx.conversation()).expect("the conversation");
@@ -408,7 +408,7 @@ async fn an_ended_step_is_not_gone_on_with() {
     let (_guard, _home) = crate::test_home();
     let mut work = vec![write_doc("made.rs")];
     work.extend(finish());
-    let fx = native(vec![work]);
+    let fx = drafted_with(vec![work]);
     fx.dispatch(FIRST).await;
     std::fs::write(fx.step_dir(FIRST).join("result.json"), "{").expect("write");
     let mut work = vec![write_doc("other.rs")];
@@ -426,7 +426,7 @@ async fn an_ended_step_is_not_gone_on_with() {
 #[tokio::test]
 async fn a_step_without_a_kept_result_can_go_on() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![finish()]);
+    let fx = drafted_with(vec![finish()]);
     std::fs::create_dir_all(fx.step_dir(FIRST).join("result.json/x")).expect("mkdir");
     fx.dispatch(FIRST).await;
     let so_far = crate::factory::conversation::so_far(&fx.step_dir(FIRST));

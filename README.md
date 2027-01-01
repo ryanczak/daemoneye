@@ -217,9 +217,8 @@ What can pass without you parks too, and resumes by itself after a minute, then 
 
 **What you need.**
 
-- A [`[models.<name>]`](#modelsname-sections) entry with a key for the two agents, `factory-architect` (on `[models.opus]`) and `factory-reviewer` (on `[models.openai]`). Each is an ordinary [named agent](#-named-agents--multi-agent-orchestration), so its model is one line in `agents/<name>/config.toml`.
+- A [`[models.<name>]`](#modelsname-sections) entry with a key for each of the three agents: `factory-architect` (on `[models.opus]`), `factory-reviewer` (on `[models.openai]`) and `factory-executor`, which writes the code (on `[models.executor]`). Each is an ordinary [named agent](#-named-agents--multi-agent-orchestration), so its model is one line in `agents/<name>/config.toml`.
 - A place for the executor's commands: the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in), or your leave to run them on this host (`[factory.executor] allow_host = true`). Without either no run starts.
-- [rexyMCP](https://github.com/ryanczak/rexyMCP) as `rexymcp` on the daemon's `PATH`. It is the executor, on the model that `[factory.roles] executor_model` names.
 - `daemoneye factory check` tries all three with one small call. Every start does the same, and refuses to begin when one fails.
 
 **What a project needs** is made for you by `factory new` and `factory add`: `.daemoneye/factory.toml` and the workflow docs, in one commit. `add` overwrites nothing. A preset fills in the gates for `rust`, `go`, `python` or `typescript`; `custom` names its own:
@@ -230,18 +229,29 @@ preset = "rust"
 
 [gates]                                  # each one optional: the preset has it
 test = "cargo test --workspace"
+filter = "{}"                            # where the name of one test goes in it
 
 [watch]                                  # a change to one of these asks you
 protected = ["docs/architecture.md", "docs/dev/STANDARDS.md", "docs/dev/WORKFLOW.md"]
 manifests = ["Cargo.toml", "Cargo.lock"]
 ```
 
+Three more keys of `[gates]` help the executor while it works. Each preset has them, and an empty one is off:
+
+| Key | What it is for | In `rust` |
+|---|---|---|
+| `fix` | Runs after each reply that changed a file, before `check`: it puts the files in the form that `format` wants. | `cargo fmt --all` |
+| `check` | Runs after each such reply: a quick look for what does not build. | `cargo check --all-targets` |
+| `filter` | What is added to `test` to run one test. `{}` is the test's name, which is quoted for you: write no quotes around it. | `{}` |
+
+A preset's `fix` goes with its `format`, `check` with its `build`, and `filter` with its `test`. When you name another command for one of these gates, name its helper too, or there is none.
+
 **Where the work runs.** Every run has a git worktree of its own under `~/src/daemoneye-factory`, never your checkout. The run's page names it: to change a file yourself while the run is parked, do it there and commit it. If you then reject the change that the run asks about, your commit is undone with it and kept as a patch in the run's record.
 
-- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the executor, the gates and the agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. The gates and the agents' commands can use cloud sandboxes; the executor needs a local one, unless `[factory.executor] native = true`. When none is free, or `[sandbox] max_memory` has no room for one more, the step waits and `top` says which.
+- **With the [sandbox](#-sandboxed-agents--docker-sandboxes-opt-in) on**, the gates and the three agents' commands run in Docker Sandboxes: no command of a run is on this host. The agents' file edits are, and they stay inside the run's worktree. A commit goes in as a git bundle, so an ignored `.env` or a login in `.git/config` stays outside. All of them can use cloud sandboxes too. When none is free, or `[sandbox] max_memory` has no room for one more, the step waits and `top` says which.
 - **With it off**, a run starts only when you set `[factory.executor] allow_host = true`, and says so when it starts. Its commands then run on this host, as you, with nobody asked, with a throwaway `HOME` and a cleared environment. That keeps a build from reading your settings by accident. It is not a barrier: turn the sandbox on for code you would not run yourself.
 
-**What it costs.** The architect's and the reviewer's model calls are in `daemoneye costs`, and so are the executor's when `[factory.roles] executor_model` names its model. The run's total is on its page, and `[factory] cost_cap_usd` caps it ($5 by default, then it asks). An executor whose model comes from the repository's `rexymcp.toml` is neither recorded nor counted by the cap, and a model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
+**What it costs.** Every model call of a run is in `daemoneye costs`. The run's total is on its page, and `[factory] cost_cap_usd` caps it ($5 by default, then it asks). A model whose entry has no prices counts as $0. See [`[factory]`](#factory-section) for all settings.
 
 ### 📡 Webhook Alert Ingestion
 
@@ -777,9 +787,11 @@ Critical alerts, failures and dead runs read red; warnings, stale runs, blocked 
 | `daemoneye top` | The live screen: a header, then NEEDS YOU, CHATS, FACTORY, WORKING, JOBS, SPEND and RECENT, fitted to the terminal; `↑↓` select, `Enter` opens a run, alert, job, chat, factory project or whole section, `Enter`/`a` on a shell opens it read-only, `Esc` back, `/` filters RECENT, `q` quits |
 | `daemoneye factory new <dir>` / `factory add <repo>` | Make a new [factory](#-software-factory) project, or an existing repository one: shows the plan, asks, then writes and commits it. `--preset`, `--name`, `--goal "…"` to start a run at once, `--yes` to skip the question |
 | `daemoneye factory start <project> <milestone>` / `--goal "…"` | Start a run for a milestone of the repository, or from a goal |
-| `daemoneye factory check [project]` | Try each role's model with one small call, as a start does |
+| `daemoneye factory check` | Try each role's model with one small call, as a start does |
 | `daemoneye factory status [project]` | Every project by what it needs, or one project's runs |
 | `daemoneye factory show <project>` | A factory project's page, as `Enter` on it in `daemoneye top` shows it: what its run asks and what each answer does, its phases, history and cost |
+| `daemoneye factory log <project> [step]` | What the model of a step said and did, and, while it works, what it does now; `--full` for long texts and arguments. Without a step, the newest |
+| `daemoneye factory results [project]` | How each executor model did: first tries approved, why phases failed, time, cost and size; `--model TEXT` for some of them |
 | `daemoneye factory answer <project> approve\|reject\|stop` | Answer what its run asks, with `--note "…"` for the architect; the reviewer reads the note of an approval too, the executor none |
 | `daemoneye factory stop <project>` | Stop its run; the work stays on the branch |
 | `daemoneye top --once` | One frame of the same page as plain text (width 100 into a pipe) |
@@ -829,7 +841,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/runs` | Recent runs (chat turns and ghost runs) with their state |
 | `/run <id>` | The last records of one run's turn log |
 | `/stop <id>` | Ask a running run to stop (it ends at its next turn boundary) |
-| `/factory [action] [args]` | Every factory project by what it needs, or one project's runs (`/factory [project]`); answer what a project waits for (`/factory answer <project> <word> [note]`, word `approve`/`reject`/`stop`); stop its run (`/factory stop <project>`); start one (`/factory start <project> <milestone>`); try each role's model with a small call, as a start does (`/factory check [project]`). A run's id works for a project's name, and a path to a repository for `start` and `check` |
+| `/factory [action] [args]` | Every factory project by what it needs, or one project's runs (`/factory [project]`); answer what a project waits for (`/factory answer <project> <word> [note]`, word `approve`/`reject`/`stop`); stop its run (`/factory stop <project>`); start one (`/factory start <project> <milestone>`); try each role's model with a small call, as a start does (`/factory check`). A run's id works for a project's name, and a path to a repository for `start` |
 
 At a tool-approval prompt, typing a message instead of `Y`/`A`/`N` redirects the agent. Up/Down navigate the input; at the top or bottom edge they recall history.
 
@@ -1527,15 +1539,13 @@ MCP tool servers the daemon uses as a client: local ones started as a child proc
 The name becomes part of every tool name, `mcp__<name>__<tool>`. Names are 1–32 characters of ASCII letters, digits, `-` and `_`, with no `__`. A server's tools are the deferred group `mcp:<name>`, pulled in with `load_tools` (see [On-Demand Tool Loading](#-on-demand-tool-loading)).
 
 ```toml
-# rexyMCP as a stdio server. rexyMCP checks a repo_path against
-# CLAUDE_PROJECT_DIR (it does not read roots/list), so set it in env.
-[mcp.servers.rexymcp]
-stdio        = { command = "rexymcp",
-                 args = ["serve", "--config", "/home/me/work/myrepo/rexymcp.toml"],
-                 env = { CLAUDE_PROJECT_DIR = "/home/me/work/myrepo" } }
+# A local server over stdio
+[mcp.servers.files]
+stdio        = { command = "npx",
+                 args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/work/myrepo"] }
 roots        = ["/home/me/work/myrepo"]
-auto_approve = ["executor_health", "model_scorecard"]
-timeout = "30m"          # continue_phase can block this long
+auto_approve = ["read_text_file", "list_directory"]
+timeout      = "5m"
 
 # A remote server over Streamable HTTP
 [mcp.servers.remote]
@@ -1565,16 +1575,14 @@ The [software factory](#-software-factory). All of it is optional.
 |---|---|---|---|
 | `workspace_root` | string | `"~/src/daemoneye-factory"` | Where the runs' worktrees go: `<workspace_root>/<repo>/<run>`. |
 | `max_concurrent_runs` | integer | `1` | How many runs work at once. Others wait. |
-| `cost_cap_usd` | number | `5.0` | A run that has cost this much parks. Each approval raises its cap by the same amount. `0` means no cap. It counts only models whose `[models]` entry has a price, and the executor only when `roles.executor_model` is set. |
+| `cost_cap_usd` | number | `5.0` | A run that has cost this much parks. Each approval raises its cap by the same amount. `0` means no cap. It counts only models whose `[models]` entry has a price. |
 | `max_assists` | integer | `3` | How many times a phase may go back before the run parks. |
 | `max_step_turns` | integer | `200` | Model turns one step of the architect or the reviewer may take. |
 | `roles.architect` | string | `"factory-architect"` | The agent that plans, designs and takes over. |
 | `roles.reviewer` | string | `"factory-reviewer"` | The agent that reviews. |
-| `roles.executor` | string | `"factory-executor"` | The agent that writes the code while `executor.native` is on. |
-| `roles.executor_model` | string | *(none)* | The `[models.<name>]` entry the executor runs on: an `openai`, `ollama` or `lmstudio` one. Without it, the repository's own `rexymcp.toml` names the model. |
-| `executor.native` | bool | `false` | DaemonEye itself writes the code, as the agent `roles.executor`, instead of rexyMCP. Not finished yet: leave it off. |
-| `executor.max_turns` | integer | `1200` | Model turns DaemonEye's executor may take for a phase before the architect looks at it. |
-| `executor.stall_replies` | integer | `100` | Replies in a row that change no file but the phase doc, until DaemonEye's executor is stopped and the architect looks at the phase. It is told at half of them. Replies that only run the checks do not count. `0` turns it off. |
+| `roles.executor` | string | `"factory-executor"` | The agent that writes the code. Its model is the one line in its `config.toml`. |
+| `executor.max_turns` | integer | `1200` | Model turns the executor may take for a phase before the architect looks at it. |
+| `executor.stall_replies` | integer | `100` | Replies in a row that change no file but the phase doc, until the executor is stopped and the architect looks at the phase. It is told at half of them. Replies that only run the checks do not count: 45 of those stop it too. `0` turns both off. |
 | `executor.allow_host` | bool | `false` | With `[sandbox]` off, let the executor, and an architect who takes a phase over, run commands on this host as you. Nobody is asked before a command. Without it no run starts then. |
 | `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
 | `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. `[sandbox] max_memory` can allow fewer: each `factory` one takes 8 GiB of it. |
@@ -1586,8 +1594,8 @@ The [software factory](#-software-factory). All of it is optional.
 [factory]
 cost_cap_usd = 25.0
 
-[factory.roles]
-executor_model = "glm"
+[factory.executor]
+max_turns = 600
 ```
 
 ### `[skills]` section

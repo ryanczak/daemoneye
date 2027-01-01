@@ -89,7 +89,6 @@ impl AiClient for ScriptedClient {
 struct Fixture {
     runner: RoleRunner,
     script: Arc<Script>,
-    executor: Arc<executor::FakeExecutor>,
     repo: PathBuf,
     worktree: PathBuf,
     /// The commit the run branch starts at.
@@ -158,10 +157,7 @@ fn fixture_with(
     let mut config: Config = toml::from_str(&format!(
         "[models.default]\nprovider = \"anthropic\"\nmodel = \"other\"\napi_key = \"k\"\n\
          [models.opus]\nprovider = \"anthropic\"\nmodel = \"m\"\n{key}\n\
-         input_cost_per_mtok = 1.0\noutput_cost_per_mtok = 1.0\n\
-         [models.glm]\nprovider = {{ openai = {{ base_url = \"http://localhost:1/v1\" }} }}\n\
-         model = \"glm\"\napi_key = \"glm-key\"\ninput_cost_per_mtok = 1.0\n\
-         [factory.roles]\nexecutor_model = \"glm\"\n"
+         input_cost_per_mtok = 1.0\noutput_cost_per_mtok = 1.0\n"
     ))
     .expect("the config");
     config.factory.workspace_root = "~/runs".into();
@@ -175,9 +171,6 @@ fn fixture_with(
         ..Script::default()
     });
     let client = Arc::clone(&script);
-    let executor = Arc::new(executor::FakeExecutor::default());
-    let connected = Arc::clone(&executor);
-    let bin = executor::a_program(dir.path());
     let runner = RoleRunner {
         stops: Arc::default(),
         waits: &[],
@@ -186,10 +179,7 @@ fn fixture_with(
         spend: Arc::new(SpendLedger::new()),
         home: home.clone(),
         base_env: vec![
-            (
-                "PATH".into(),
-                format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH")),
-            ),
+            ("PATH".into(), std::env::var("PATH").expect("PATH")),
             ("HOME".into(), home.to_string_lossy().into_owned()),
         ],
         load_agent: Arc::new(move |name| {
@@ -200,7 +190,6 @@ fn fixture_with(
             assert_eq!(entry.model, "m", "the agent's own model");
             Box::new(ScriptedClient(Arc::clone(&client)))
         }),
-        connect_executor: Arc::new(move |entry| connected.connect(entry)),
         checks: Arc::default(),
     };
     let state = RunState {
@@ -217,7 +206,6 @@ fn fixture_with(
     Fixture {
         runner,
         script,
-        executor,
         repo,
         worktree,
         base,

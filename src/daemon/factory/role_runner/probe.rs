@@ -1,20 +1,17 @@
 //! The keys, proven before a run starts: each role's model gets one small call
 //! through the client that its steps use.
 
-use std::path::Path;
 use std::time::Duration;
 
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::dispatch::{EXECUTOR, NO_EXECUTOR_MODEL, executor_model, find_program};
 use super::{LoadAgent, RoleRunner};
 use crate::agents::AgentConfig;
 use crate::ai::tools::ToolSelection;
 use crate::ai::{AiEvent, Message, TokenBreakdown, mask_sensitive};
-use crate::config::{CompatibleProvider, Config, ModelEntry, ModelProvider, Secret};
+use crate::config::{Config, ModelEntry};
 use crate::cost::spend::SpendPath;
 use crate::cost::{CostAttribution, CostCall, emit_cost};
-use crate::factory::checkout_file::read_checkout_file;
 use crate::factory::roles::{Task, result_tools};
 use crate::ipc::FactoryKeyProbe;
 
@@ -57,17 +54,15 @@ struct Role {
     entry: Result<ModelEntry, String>,
 }
 
-/// The roles that are agents, as the configuration has them: all three, unless
-/// rexyMCP is the executor.
-fn agent_roles(config: &Config, load_agent: &LoadAgent) -> Vec<Role> {
+/// The three roles as the configuration has them.
+fn all_roles(config: &Config, load_agent: &LoadAgent) -> Vec<Role> {
     let roles = &config.factory.roles;
-    let executor = (config.factory.executor.native).then_some(("executor", &roles.executor));
     [
         ("architect", &roles.architect),
         ("reviewer", &roles.reviewer),
+        ("executor", &roles.executor),
     ]
     .into_iter()
-    .chain(executor)
     .map(|(name, agent)| {
         let found = agent_model(config, load_agent, agent);
         let model = found.as_ref().ok().and_then(|(a, _)| a.model.clone());
@@ -92,120 +87,32 @@ fn without_key(text: &str, entry: &ModelEntry) -> String {
 }
 
 /// What each role lacks, with no call: the role, and its model or what is
-/// missing. The executor's model is the repository's when the configuration
-/// names none.
-pub fn roles_present(config: &Config, has_rexymcp: bool) -> Vec<(String, Result<String, String>)> {
+/// missing.
+pub fn roles_present(config: &Config) -> Vec<(String, Result<String, String>)> {
     let load = |name: &str| crate::agents::load_agent(name).map_err(|e| format!("{e:#}"));
-    let mut found: Vec<_> = agent_roles(config, &load)
+    all_roles(config, &load)
         .into_iter()
         .map(|role| (role.name.to_string(), role.entry.map(|_| role.model)))
-        .collect();
-    if config.factory.executor.native {
-        return found;
-    }
-    let executor = match executor_model(config) {
-        _ if !has_rexymcp => Err("rexymcp is not on the PATH".to_string()),
-        Err(e) => Err(e),
-        Ok(Some(_)) => Ok(config
-            .factory
-            .roles
-            .executor_model
-            .clone()
-            .unwrap_or_default()),
-        Ok(None) => Ok("as the repository's rexymcp.toml says".to_string()),
-    };
-    found.push(("executor".to_string(), executor));
-    found
-}
-
-/// The model that a repository's own `rexymcp.toml` names. A local provider's
-/// entry, since a missing key must never become the person's OpenAI key.
-fn own_model(repo: &Path) -> Result<ModelEntry, String> {
-    let file = repo.join("rexymcp.toml");
-    if file.symlink_metadata().is_err() {
-        return Err(NO_EXECUTOR_MODEL.to_string());
-    }
-    let text = read_checkout_file(repo, Path::new("rexymcp.toml"))?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|_| format!("{} is not TOML", file.display()))?;
-    let word = |key: &str| {
-        let value = table.get("executor").and_then(|executor| executor.get(key));
-        value.and_then(toml::Value::as_str).map(str::to_string)
-    };
-    let needs =
-        |key: &str| word(key).ok_or_else(|| format!("{} has no [executor] {key}", file.display()));
-    Ok(ModelEntry {
-        provider: ModelProvider::Lmstudio(CompatibleProvider {
-            base_url: Some(needs("base_url")?),
-        }),
-        model: needs("model")?,
-        api_key: word("api_key").map(Secret::literal),
-        ..ModelEntry::default()
-    })
+        .collect()
 }
 
 impl RoleRunner {
-    async fn executor_role(&self, config: &Config, repo: Option<&Path>) -> Role {
-        let named = config.factory.roles.executor_model.clone();
-        let entry = match find_program("rexymcp", &self.base_env) {
-            None => Err("rexymcp, the executor, is not on the daemon's PATH".to_string()),
-            Some(_) => match (executor_model(config), repo) {
-                (Err(e), _) => Err(e),
-                (Ok(Some(entry)), _) => Ok(entry),
-                (Ok(None), Some(repo)) => {
-                    let repo = repo.to_path_buf();
-                    // A file of the repository can be on a slow disk.
-                    let read = tokio::task::spawn_blocking(move || own_model(&repo)).await;
-                    read.unwrap_or_else(|e| Err(format!("the look at rexymcp.toml failed: {e}")))
-                }
-                (Ok(None), None) => Err(
-                    "[factory.roles] executor_model names no model; name a repository to check \
-                     the one of its rexymcp.toml"
-                        .to_string(),
-                ),
-            },
-        };
-        Role {
-            name: "executor",
-            payer: EXECUTOR.to_string(),
-            model: named.unwrap_or_else(|| match &entry {
-                // The address too: the code goes there.
-                Ok(entry) => format!(
-                    "{} at {} (the repository's rexymcp.toml)",
-                    entry.model,
-                    entry.effective_base_url()
-                ),
-                Err(_) => "rexymcp.toml".to_string(),
-            }),
-            entry,
-        }
-    }
-
-    async fn all_roles(&self, config: &Config, repo: Option<&Path>) -> Vec<Role> {
-        let mut roles = agent_roles(config, self.load_agent.as_ref());
-        if !config.factory.executor.native {
-            roles.push(self.executor_role(config, repo).await);
-        }
-        roles
-    }
-
-    /// Each role's model in `repo`, or what is missing for it, with no call.
-    pub(super) async fn named_roles(&self, repo: &Path) -> Vec<FactoryKeyProbe> {
+    /// Each role's model, or what is missing for it, with no call.
+    pub(super) fn named_roles(&self) -> Vec<FactoryKeyProbe> {
         let config = self.config.current();
         let named = |role: Role| FactoryKeyProbe {
             role: role.name.to_string(),
             model: role.model,
             error: role.entry.err().map(|e| mask_sensitive(&e)),
         };
-        let roles = self.all_roles(&config, Some(repo)).await;
+        let roles = all_roles(&config, self.load_agent.as_ref());
         roles.into_iter().map(named).collect()
     }
 
     /// Tries each role's model, all at once.
-    pub(super) async fn probe_roles(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
+    pub(super) async fn probe_roles(&self) -> Vec<FactoryKeyProbe> {
         let config = self.config.current();
-        let roles = self.all_roles(&config, repo).await;
+        let roles = all_roles(&config, self.load_agent.as_ref());
         let capped = self.spend.cost_gate(&config, SpendPath::Factory).err();
         let tried = roles.into_iter().map(|role| {
             let capped = capped.clone();

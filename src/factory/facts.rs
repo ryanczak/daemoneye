@@ -275,18 +275,3 @@ pub fn size_tag(doc: &str) -> Option<String> {
         .collect();
     (!size.is_empty()).then_some(size)
 }
-
-/// The facts of a run of rexyMCP, which says less of it than our own executor.
-pub fn rexymcp_facts(
-    model: Option<&ModelEntry>,
-    usage: Option<&TokenBreakdown>,
-) -> Option<Box<StepFacts>> {
-    let mut facts = StepFacts {
-        model: format!("{} (rexyMCP)", model?.model),
-        ..StepFacts::default()
-    };
-    if let Some(usage) = usage {
-        facts.used.add_tokens(usage);
-    }
-    Some(Box::new(facts))
-}

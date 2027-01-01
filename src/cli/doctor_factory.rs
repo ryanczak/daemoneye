@@ -2,7 +2,7 @@
 //! and whether the executor's commands have a sandbox. It makes no call;
 //! `daemoneye factory check` does.
 
-use super::{Check, binary_present};
+use super::Check;
 use crate::config::{Config, FactoryConfig, WORKS_ON_HOST, code_is_written_on_host};
 use crate::daemon::factory::role_runner::probe::roles_present;
 
@@ -22,7 +22,7 @@ impl FactoryForCheck {
     pub(super) fn of(config: &Config) -> Self {
         FactoryForCheck {
             configured: config.factory != FactoryConfig::default(),
-            roles: roles_present(config, binary_present("rexymcp")),
+            roles: roles_present(config),
             on_host: Some(code_is_written_on_host(config)),
         }
     }
@@ -122,7 +122,7 @@ mod tests {
         let (_guard, _home) = crate::test_home();
         assert!(!FactoryForCheck::of(&Config::default()).configured);
         let mut config = Config::default();
-        config.factory.roles.executor_model = Some("glm".into());
+        config.factory.roles.executor = "mine".into();
         assert!(FactoryForCheck::of(&config).configured);
     }
 

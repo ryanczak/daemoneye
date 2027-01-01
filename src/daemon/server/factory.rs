@@ -99,15 +99,9 @@ async fn respond(state: &Arc<DaemonState>, request: &Request) -> Response {
             Ok(message) => Response::FactoryDone { message },
             Err(e) => Response::Error(e),
         },
-        Request::FactoryCheck { repo } => {
-            let repo = repo.as_deref().map(|r| control::repo_called(state, r));
-            match repo.transpose() {
-                Ok(repo) => Response::FactoryKeys {
-                    probes: state.factory.probe(repo.as_deref()).await,
-                },
-                Err(e) => Response::Error(e),
-            }
-        }
+        Request::FactoryCheck {} => Response::FactoryKeys {
+            probes: state.factory.probe().await,
+        },
         _ => Response::Error("not a factory request".to_string()),
     }
 }

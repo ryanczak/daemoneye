@@ -1902,7 +1902,7 @@ fn work_from_a_sandbox_is_taken_as_if_it_was_done_here() {
         std::fs::write(clone.join("new/a.txt"), "a\n").expect("write");
         std::os::unix::fs::symlink("/etc/passwd", clone.join("link")).expect("symlink");
     });
-    tree.take(&bundle, &start).expect("taken");
+    tree.take_back(&bundle, &start).expect("taken");
     assert_eq!(rev_parse(&worktree, "HEAD"), start, "nothing is committed");
     assert!(!worktree.join("gone.txt").exists());
     let link = std::fs::read_link(worktree.join("link")).expect("a link");
@@ -1942,7 +1942,7 @@ fn a_repository_in_the_work_is_refused() {
         git(&inner, &["config", "user.email", "x@example.invalid"]);
         git(&inner, &["commit", "-q", "--allow-empty", "-m", "x"]);
     });
-    let said = tree.take(&bundle, &start).expect_err("refused");
+    let said = tree.take_back(&bundle, &start).expect_err("refused");
     assert!(said.starts_with("inner is a git repository"), "{said}");
     assert_eq!(porcelain(&worktree), "");
 }
@@ -1977,7 +1977,7 @@ fn work_that_would_write_into_the_git_directory_is_refused() {
         .output()
         .expect("bash runs");
     assert!(out.status.success(), "{out:?}");
-    let said = tree.take(&bundle, &start).expect_err("refused");
+    let said = tree.take_back(&bundle, &start).expect_err("refused");
     assert!(said.contains("hasDotgit"), "{said}");
     assert_eq!(std::fs::read(worktree.join(".git")).expect("still"), link);
 }

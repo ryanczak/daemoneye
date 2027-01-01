@@ -16,13 +16,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
-use crate::config::{Config, ConfigHandle, SandboxConfig, SandboxNetwork, SandboxProfile};
+use crate::config::{Config, ConfigHandle, SandboxConfig};
 use crate::daemon::executor::ghost_sandbox::{STARTUP_SWEEP_WAIT, SandboxState};
 use crate::daemon::executor::sbx_budget::{create_refusal, meminfo, running_memory};
 use crate::daemon::factory::cache::BuildCache;
 use crate::daemon::factory::sandbox::FactorySandbox;
 use crate::daemon::utils::sh_single_quote;
-use crate::factory::placement::place_executor;
 use crate::factory::role_tools::CommandPlace;
 use crate::factory::stop::StopSignal;
 use crate::factory::{Held, Placement, SandboxLimits, place};
@@ -72,10 +71,6 @@ pub struct ForExecutor<'a> {
     /// The profile that the repository's own configuration names.
     pub profile: Option<&'a str>,
     pub cache: Option<BuildCache>,
-    /// The network rule that lets rexyMCP reach its model from in there.
-    /// `None` for DaemonEye's executor, whose model is called from this host:
-    /// then only its commands are in the sandbox, which can be a cloud one.
-    pub model: Option<&'a str>,
 }
 
 /// A run's place for its checks, taken before its sandbox is there.
@@ -102,9 +97,9 @@ struct ExecutorSlot {
 
 /// What an executor's sandbox is made with. One that was made with something
 /// else is not used again.
-fn made_with(config: &Config, profile: &str, model: Option<&str>) -> String {
+fn made_with(config: &Config, profile: &str) -> String {
     let entry = config.sandbox.factory_profile(profile);
-    format!("{profile} {model:?} {entry:?}")
+    format!("{profile} {entry:?}")
 }
 
 /// An executor's place that is given up. It is free when this value goes.
@@ -176,18 +171,11 @@ impl RunSandboxes {
         }
         self.release_checks(wanted.run).await;
         let take = |config: &Config, profiles: &Profiles| self.take_place(config, profiles, wanted);
-        let as_it_is = |_: &mut SandboxProfile| Ok(());
         loop {
             let place = self.wait_for_place(config, wanted.run, wanted.profile, &take);
             let (config, profile) = place.await?;
             let opened = self
-                .open(
-                    &config,
-                    wanted.run,
-                    &profile,
-                    wanted.cache.clone(),
-                    &as_it_is,
-                )
+                .open(&config, wanted.run, &profile, wanted.cache.clone())
                 .await;
             match opened {
                 Ok(sandbox) => return self.fill(sandbox, wanted).await,
@@ -216,34 +204,11 @@ impl RunSandboxes {
         self.release_executor(wanted.run).await;
         let take =
             |config: &Config, profiles: &Profiles| self.take_executor(config, profiles, wanted);
-        let with_model = |profile: &mut SandboxProfile| match (&mut profile.network, wanted.model) {
-            (_, None) => Ok(()),
-            (SandboxNetwork::None, _) => {
-                Err("sandbox unavailable: its profile has network = \"none\", \
-                 so the executor cannot reach its model"
-                    .to_string())
-            }
-            (SandboxNetwork::Proxy(rules), Some(model)) => {
-                rules.allow.push(model.to_string());
-                Ok(())
-            }
-        };
         loop {
             let place = self.wait_for_place(config, wanted.run, wanted.profile, &take);
             let (config, profile) = place.await?;
-            let mut entry = config.sandbox.factory_profile(&profile).unwrap_or_default();
-            if let Err(e) = with_model(&mut entry) {
-                self.release_executor(wanted.run).await;
-                return Err(NoSandbox::Blocked(e));
-            }
             let opened = self
-                .open(
-                    &config,
-                    wanted.run,
-                    &profile,
-                    wanted.cache.clone(),
-                    &with_model,
-                )
+                .open(&config, wanted.run, &profile, wanted.cache.clone())
                 .await;
             match opened {
                 Ok(sandbox) => {
@@ -271,26 +236,20 @@ impl RunSandboxes {
         self.changed.notify_waiters();
     }
 
-    /// Opens a sandbox for the run in the place it has. `change` has the last
-    /// word on its profile.
+    /// Opens a sandbox for the run in the place it has.
     async fn open(
         &self,
         config: &Arc<Config>,
         run: &str,
         profile: &str,
         cache: Option<BuildCache>,
-        change: &(dyn Fn(&mut SandboxProfile) -> Result<(), String> + Sync),
     ) -> Result<FactorySandbox, String> {
         // Until then a sandbox of the daemon before this one may still use
         // the cache.
         self.state
             .wait_for_startup_sweep(STARTUP_SWEEP_WAIT)
             .await?;
-        let mut sandbox = with_cache(config, cache, profile).await;
-        if let Some(mut entry) = sandbox.factory_profile(profile) {
-            change(&mut entry)?;
-            sandbox.profile.insert(profile.to_string(), entry);
-        }
+        let sandbox = with_cache(config, cache, profile).await;
         // New for each sandbox: the name of a removed one can live on in sbx's
         // logs.
         let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
@@ -352,7 +311,7 @@ impl RunSandboxes {
             false => profiles.local?,
         };
         let is_old = slot.old_at.is_some_and(|at| Instant::now() >= at);
-        if is_old || slot.busy || slot.made_with != made_with(config, &profile, wanted.model) {
+        if is_old || slot.busy || slot.made_with != made_with(config, &profile) {
             return None;
         }
         let sandbox = slot.sandbox.clone()?;
@@ -431,32 +390,15 @@ impl RunSandboxes {
         Ok(Some(profile))
     }
 
-    /// rexyMCP never goes to the cloud: its model may be on a network that only
-    /// this host reaches.
     fn take_executor(
         &self,
         config: &Config,
         profiles: &Profiles,
         wanted: &ForExecutor<'_>,
     ) -> Result<Option<String>, String> {
-        if wanted.model.is_some() {
-            let profile = profiles.local.as_ref().ok_or(
-                "the executor needs a local sandbox, and [factory.sandboxes] or the repository's \
-                 own profile gives it none",
-            )?;
-            if let Some(why) = refusal(config, profile, &[]) {
-                return Err(format!(
-                    "a sandbox of the profile {profile} can never start: {why}"
-                ));
-            }
-        }
         let mut slots = self.slots();
         let (limits, held, local_fits) = self.room(config, profiles, &slots);
-        let placed = match wanted.model {
-            Some(_) => place_executor(&limits, &held, local_fits),
-            None => place(&limits, &held, local_fits),
-        };
-        let (cloud, profile) = match placed {
+        let (cloud, profile) = match place(&limits, &held, local_fits) {
             Placement::Local => (false, profiles.local.clone()),
             Placement::Cloud => (true, profiles.cloud.clone()),
             Placement::Wait => return Ok(None),
@@ -471,7 +413,7 @@ impl RunSandboxes {
         let slot = ExecutorSlot {
             cloud,
             old_at: ends_after.map(|ttl| Instant::now() + ttl / 2),
-            made_with: made_with(config, &profile, wanted.model),
+            made_with: made_with(config, &profile),
             busy: true,
             leaving: false,
             sandbox: None,

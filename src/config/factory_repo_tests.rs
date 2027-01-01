@@ -199,30 +199,31 @@ fn toolchain_detection_reads_the_marker_files() {
 }
 
 #[test]
-fn a_project_id_must_be_a_uuid() {
-    let text = "preset = \"rust\"\n\
-                [executor]\n\
-                project_id = \"28f9c994-9516-4002-ba8c-ca0d42faa8c8\"\n";
-    let cfg = resolve(text).expect("the file resolves");
-    assert_eq!(
-        cfg.project_id,
-        Some("28f9c994-9516-4002-ba8c-ca0d42faa8c8".to_string())
-    );
+fn an_executor_table_of_before_is_refused_with_what_to_do() {
+    let found = refusals("preset = \"rust\"\n[executor]\nproject_id = \"28f9c994\"\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("delete the table"), "{found:?}");
+}
 
-    let found = refusals("preset = \"rust\"\n[executor]\nproject_id = \"not-a-uuid\"\n");
-    assert!(
-        found.iter().any(|m| m.contains("executor.project_id")),
-        "the refusal names executor.project_id: {found:?}"
-    );
-
-    let cfg = resolve(&rust_only()).expect("no table resolves");
-    assert_eq!(cfg.project_id, None);
-
-    let found = refusals("preset = \"rust\"\n[executor]\nmodel = \"glm\"\n");
-    assert!(
-        found.iter().any(|m| m.contains("model")),
-        "an unknown key under [executor] is refused: {found:?}"
-    );
+#[test]
+fn each_preset_text_resolves_back() {
+    for preset in [
+        RepoPreset::Rust,
+        RepoPreset::Go,
+        RepoPreset::Python,
+        RepoPreset::TypeScript,
+    ] {
+        let text = generate_factory_toml(preset).expect("a toolchain's preset has gates");
+        let gates = text.split_once("[gates]").expect("the gates").1;
+        assert!(
+            gates.contains("lint = "),
+            "they are there to be changed: {text}"
+        );
+        let plain = format!("preset = \"{}\"\n", preset.as_str());
+        assert_eq!(resolve_factory_repo(&text), resolve_factory_repo(&plain));
+    }
+    let refused = generate_factory_toml(RepoPreset::Custom).expect_err("it has none");
+    assert!(refused.contains("[gates]"), "{refused}");
 }
 
 #[test]

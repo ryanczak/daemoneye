@@ -47,15 +47,15 @@ fn factory(args: &[&str], answer: &'static str) -> (Option<i32>, String, String)
 #[test]
 fn factory_check_exits_with_1_when_a_role_fails() {
     let (code, shown, request) = factory(
-        &["check", "app"],
+        &["check"],
         r#"{"FactoryKeys":{"probes":[{"role":"reviewer","model":"openai","error":"401"}]}}"#,
     );
     assert_eq!(code, Some(1), "{shown}");
     assert!(shown.contains("FAIL  reviewer"), "{shown}");
-    assert!(request.contains("/app\""), "an absolute path: {request}");
+    assert_eq!(request.trim(), r#"{"FactoryCheck":{}}"#);
 
     let (code, shown, _) = factory(
-        &["check", "app"],
+        &["check"],
         r#"{"FactoryKeys":{"probes":[{"role":"reviewer","model":"openai","error":null}]}}"#,
     );
     assert_eq!(code, Some(0), "{shown}");

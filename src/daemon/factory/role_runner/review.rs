@@ -110,8 +110,8 @@ impl RoleRunner {
 }
 
 /// The acceptance criteria of `doc` that nothing looked at when the work was
-/// submitted, and the tests that the others name. That is said only of DaemonEye's own executor: nothing is
-/// checked at the end of a takeover or by rexyMCP.
+/// submitted, and the tests that the others name. That is said only of the
+/// executor's work: nothing is checked at the end of a takeover.
 pub(super) fn looked_at(
     state: &RunState,
     phase: u32,

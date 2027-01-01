@@ -9,7 +9,6 @@ pub mod edit;
 pub mod explain;
 mod factory;
 mod factory_repo;
-mod factory_rexymcp;
 pub mod fit_apply;
 pub mod fit_drafts;
 pub mod fit_grants;
@@ -57,10 +56,8 @@ pub use factory::{
     code_is_written_on_host, factory_diagnostics,
 };
 pub use factory_repo::{
-    RepoConfig, RepoPreset, detect_preset, load_factory_repo, resolve_factory_repo,
-};
-pub use factory_rexymcp::{
-    RexymcpImport, generate_factory_toml, generate_rexymcp_toml, import_rexymcp_toml,
+    RepoConfig, RepoPreset, detect_preset, generate_factory_toml, load_factory_repo,
+    resolve_factory_repo,
 };
 pub use handle::*;
 pub use kits::*;

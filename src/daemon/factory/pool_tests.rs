@@ -1,6 +1,7 @@
 //! The places for the checks' sandboxes, over the fake `sbx`.
 
 use super::*;
+use crate::config::SandboxNetwork;
 use crate::config::{SandboxProfile, SandboxSecret};
 use crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx;
 use crate::daemon::executor::sbx_budget::{forget_record, record_created};
@@ -501,20 +502,11 @@ fn the_built_in_profiles_memory_is_what_a_place_needs() {
 }
 
 impl Fixture {
-    async fn executor(&self, run: &str, model: &str) -> Result<Arc<FactorySandbox>, NoSandbox> {
-        self.executor_with(run, Some(model)).await
-    }
-
-    async fn executor_with(
-        &self,
-        run: &str,
-        model: Option<&str>,
-    ) -> Result<Arc<FactorySandbox>, NoSandbox> {
+    async fn executor(&self, run: &str) -> Result<Arc<FactorySandbox>, NoSandbox> {
         let wanted = ForExecutor {
             run,
             profile: None,
             cache: None,
-            model,
         };
         self.checks.executor(&self.config, &wanted).await
     }
@@ -536,25 +528,15 @@ fn executor_config(local: usize) -> Config {
 async fn an_executor_keeps_its_sandbox_from_phase_to_phase() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(executor_config(2));
-    let first = fx.executor("r1", "brain:8000").await.expect("a sandbox");
+    let first = fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
     let checks = fx.take("r1", 0).await.expect("the checks have their own");
     assert_ne!(checks.name(), first.name());
     fx.checks.release_checks("r1").await;
-    let again = fx.executor("r1", "brain:8000").await.expect("the same");
+    let again = fx.executor("r1").await.expect("the same");
     assert_eq!(again.name(), first.name());
-    let calls = fx.fake.calls.lock().expect("calls").clone();
-    let allowed = calls.iter().any(|argv| {
-        argv.first().is_some_and(|word| word == "policy")
-            && argv.ends_with(&[first.name().to_string(), "brain:8000".to_string()])
-    });
-    assert!(allowed, "{calls:?}");
     fx.checks.executor_rests("r1");
 
-    // Another model is another network rule.
-    let other = fx.executor("r1", "x.example:443").await.expect("a new one");
-    assert_ne!(other.name(), first.name());
-    assert_eq!(fx.fake.sandboxes(), [other.name()]);
     fx.checks.release("r1").await;
     assert!(fx.fake.sandboxes().is_empty());
     assert_eq!(fx.checks.taken(), 0);
@@ -570,7 +552,7 @@ async fn soon<T>(place: impl Future<Output = T>) -> T {
 async fn an_executor_that_rests_gives_way() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(executor_config(1));
-    fx.executor("r1", "m:1").await.expect("the only place");
+    fx.executor("r1").await.expect("the only place");
     assert!(fx.waits("r1").await, "a step works in it");
     fx.checks.executor_rests("r1");
     // Its own run's checks, which would wait for ever.
@@ -579,9 +561,9 @@ async fn an_executor_that_rests_gives_way() {
     fx.checks.release_checks("r1").await;
 
     // Another run's executor.
-    fx.executor("r1", "m:1").await.expect("a new one");
+    fx.executor("r1").await.expect("a new one");
     fx.checks.executor_rests("r1");
-    let other = soon(fx.executor("r2", "m:1")).await.expect("its place");
+    let other = soon(fx.executor("r2")).await.expect("its place");
     assert_eq!(fx.fake.sandboxes(), [other.name()]);
     assert_eq!(fx.checks.taken(), 1);
 }
@@ -593,30 +575,28 @@ async fn memory_makes_an_executor_that_rests_give_way() {
     config.sandbox.max_memory = crate::config::MaxMemory::Sized(13 * GIB);
     config.sandbox.limits.memory = crate::config::ByteSize::from_bytes(8 * GIB);
     let fx = fixture(config);
-    fx.executor("r1", "m:1").await.expect("a sandbox");
+    fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
     let checks = soon(fx.take("r1", 0)).await.expect("its memory");
     assert_eq!(fx.fake.sandboxes(), [checks.name()]);
 }
 
 #[tokio::test]
-async fn an_executor_whose_model_is_called_from_here_goes_where_there_is_room() {
+async fn an_executor_goes_where_there_is_room() {
     let (_guard, _home) = crate::test_home();
     let mut both = config(1, 1);
     both.factory.sandboxes.cloud = 1;
     let profile = both.sandbox.profile.get_mut("factory");
     profile.expect("the profile").network = SandboxNetwork::None;
     let fx = fixture(both);
-    let here = fx.executor_with("r1", None).await.expect("a local one");
+    let here = fx.executor("r1").await.expect("a local one");
     assert!(!here.name().starts_with("de-cloud-"), "{}", here.name());
-    let there = soon(fx.executor_with("r2", None))
-        .await
-        .expect("a cloud one");
+    let there = soon(fx.executor("r2")).await.expect("a cloud one");
     assert!(there.name().starts_with("de-cloud-"), "{}", there.name());
     // The cloud's only place is taken.
     assert!(fx.waits("r3").await);
     fx.checks.executor_rests("r2");
-    let again = fx.executor_with("r2", None).await.expect("the same");
+    let again = fx.executor("r2").await.expect("the same");
     assert_eq!(again.name(), there.name());
     fx.checks.release("r1").await;
     fx.checks.release("r2").await;
@@ -627,26 +607,15 @@ async fn an_executor_whose_model_is_called_from_here_goes_where_there_is_room() 
 #[tokio::test]
 async fn an_executor_that_can_have_no_sandbox_is_a_persons() {
     let (_guard, _home) = crate::test_home();
-    let mut shut = executor_config(1);
-    let profile = shut
-        .sandbox
-        .profile
-        .get_mut("factory")
-        .expect("the profile");
-    profile.network = SandboxNetwork::None;
-    let mut only_cloud = config(0, 1);
-    only_cloud.sandbox.max_memory = crate::config::MaxMemory::Sized(64 * GIB);
     let mut small = executor_config(1);
-    small.factory.sandboxes.cloud = 1;
     small.sandbox.max_memory = crate::config::MaxMemory::Sized(GIB);
     small.sandbox.limits.memory = crate::config::ByteSize::from_bytes(2 * GIB);
     for (config, why) in [
-        (shut, "cannot reach its model"),
-        (only_cloud, "needs a local sandbox"),
+        (config(0, 0), "allows no sandbox"),
         (small, "can never start"),
     ] {
         let fx = fixture(config);
-        match fx.executor("r1", "m:1").await {
+        match fx.executor("r1").await {
             Err(NoSandbox::Blocked(said)) => assert!(said.contains(why), "{said}"),
             Err(other) => panic!("{why}: {other:?}"),
             Ok(_) => panic!("{why}: it got a sandbox"),
@@ -689,14 +658,14 @@ async fn a_run_that_comes_back_while_its_sandbox_gives_way_loses_nothing() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(executor_config(2));
     let most = fx.slow_to_remove();
-    let old = fx.executor("r1", "m:1").await.expect("a sandbox");
+    let old = fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
     fx.take("r2", 0).await.expect("the other place");
     let (r3, r1, ()) = tokio::join!(
-        soon(fx.executor("r3", "m:1")),
+        soon(fx.executor("r3")),
         async {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let new = soon(fx.executor("r1", "m:1")).await;
+            let new = soon(fx.executor("r1")).await;
             assert!(!fx.fake.sandboxes().contains(&old.name().to_string()));
             new
         },
@@ -720,9 +689,9 @@ async fn a_release_waits_for_a_sandbox_that_gives_way() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(executor_config(1));
     fx.slow_to_remove();
-    let old = fx.executor("r1", "m:1").await.expect("a sandbox");
+    let old = fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
-    let (new, ()) = tokio::join!(soon(fx.executor("r2", "m:1")), async {
+    let (new, ()) = tokio::join!(soon(fx.executor("r2")), async {
         tokio::time::sleep(Duration::from_millis(300)).await;
         fx.checks.release("r1").await;
         assert!(!fx.fake.sandboxes().contains(&old.name().to_string()));
@@ -738,8 +707,8 @@ async fn its_own_executor_gives_way_before_anothers() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(executor_config(2));
     // Its name is the first in order.
-    let other = fx.executor("a1", "m:1").await.expect("a sandbox");
-    let own = fx.executor("r1", "m:1").await.expect("a sandbox");
+    let other = fx.executor("a1").await.expect("a sandbox");
+    let own = fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("a1");
     fx.checks.executor_rests("r1");
     fx.take("r1", 0).await.expect("its own place");
@@ -752,7 +721,7 @@ async fn its_own_executor_gives_way_before_anothers() {
 async fn a_changed_profile_is_another_sandbox() {
     let (_guard, _home) = crate::test_home();
     let mut fx = fixture(executor_config(1));
-    let first = fx.executor("r1", "m:1").await.expect("a sandbox");
+    let first = fx.executor("r1").await.expect("a sandbox");
     fx.checks.executor_rests("r1");
     let mut config = (*fx.config.current()).clone();
     let profile = config.sandbox.profile.get_mut("factory").expect("it");
@@ -760,7 +729,7 @@ async fn a_changed_profile_is_another_sandbox() {
         rules.deny.push("x.example".to_string());
     }
     fx.config = Arc::new(ConfigHandle::new(config));
-    let second = fx.executor("r1", "m:1").await.expect("a new one");
+    let second = fx.executor("r1").await.expect("a new one");
     assert_ne!(first.name(), second.name());
 }
 
@@ -769,9 +738,9 @@ async fn a_changed_profile_is_another_sandbox() {
 async fn a_cloud_sandbox_near_its_end_is_not_used_again() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture(config(0, 1));
-    let first = soon(fx.executor_with("r1", None)).await.expect("one");
+    let first = soon(fx.executor("r1")).await.expect("one");
     fx.checks.executor_rests("r1");
-    let again = soon(fx.executor_with("r1", None)).await.expect("it");
+    let again = soon(fx.executor("r1")).await.expect("it");
     assert_eq!(again.name(), first.name());
     fx.checks.executor_rests("r1");
     {
@@ -782,12 +751,12 @@ async fn a_cloud_sandbox_near_its_end_is_not_used_again() {
         assert!(left <= half && left > half - Duration::from_secs(60));
         slot.old_at = Some(Instant::now());
     }
-    let next = soon(fx.executor_with("r1", None)).await.expect("another");
+    let next = soon(fx.executor("r1")).await.expect("another");
     assert_ne!(next.name(), first.name());
     assert_eq!(fx.fake.sandboxes(), [next.name()]);
 
     let here = fixture(executor_config(1));
-    here.executor("r1", "m:1").await.expect("a local one");
+    here.executor("r1").await.expect("a local one");
     assert_eq!(here.checks.slots().executors["r1"].old_at, None);
 }
 

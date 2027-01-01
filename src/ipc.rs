@@ -257,14 +257,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         goal: Option<String>,
     },
-    /// Try each factory role's model with one small call (M54 09). `repo`, an
-    /// absolute path, is the repository whose `rexymcp.toml` names the
-    /// executor's model when the configuration does not. Answered with
-    /// `Response::FactoryKeys`.
-    FactoryCheck {
-        #[serde(default)]
-        repo: Option<String>,
-    },
+    /// Try each factory role's model with one small call (M54 09). Answered
+    /// with `Response::FactoryKeys`. It has braces for the peers before 2.27.0,
+    /// whose request named a repository.
+    FactoryCheck {},
     /// Every factory project with the run that says where it stands (M54
     /// 10a). Answered with `Response::FactoryProjects`.
     FactoryProjects,

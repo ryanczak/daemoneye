@@ -70,12 +70,7 @@ pub enum FactoryCommands {
         goal: Option<String>,
     },
     /// Try each role's model with one small call, as a start does.
-    Check {
-        /// The project or repository whose `rexymcp.toml` names the executor's model,
-        /// when `[factory.roles] executor_model` does not
-        #[arg(value_name = "PROJECT")]
-        repo: Option<String>,
-    },
+    Check,
     /// Show every project by what it needs; with a name, that project's runs.
     Status {
         /// A project's name or a run's id
@@ -146,7 +141,7 @@ pub async fn run_factory(cmd: FactoryCommands) -> anyhow::Result<()> {
             milestone,
             goal,
         } => run_start(&repo, milestone, goal).await,
-        FactoryCommands::Check { repo } => run_check(repo.as_deref()).await,
+        FactoryCommands::Check => run_check().await,
         FactoryCommands::Status { run } => run_status(run.as_deref()).await,
         FactoryCommands::Show { project } => run_show(project).await,
         FactoryCommands::Log {
@@ -225,19 +220,20 @@ async fn run_start(
     .await
 }
 
-/// `daemoneye factory check [repo]`. It exits with 1 when a role fails.
-async fn run_check(repo: Option<&str>) -> anyhow::Result<()> {
-    let repo = repo.map(project_or_repo).transpose();
-    let repo = repo.map_err(|m| anyhow::anyhow!("{m}"))?;
+/// `daemoneye factory check`. It exits with 1 when a role fails.
+async fn run_check() -> anyhow::Result<()> {
     let mut failed = false;
-    let request = Request::FactoryCheck { repo };
-    factory_request("check", request, |response| match response {
-        Response::FactoryKeys { probes } => {
-            failed = probes.iter().any(|p| p.error.is_some());
-            Some(render_keys(&probes))
-        }
-        _ => None,
-    })
+    factory_request(
+        "check",
+        Request::FactoryCheck {},
+        |response| match response {
+            Response::FactoryKeys { probes } => {
+                failed = probes.iter().any(|p| p.error.is_some());
+                Some(render_keys(&probes))
+            }
+            _ => None,
+        },
+    )
     .await?;
     if failed {
         std::process::exit(1);

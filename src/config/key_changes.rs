@@ -181,9 +181,29 @@ pub(super) fn removed_key_diagnostics(
                 .to_string(),
         ));
     }
+    out.extend(executor_model_diagnostic(table, &file));
     out.extend(model_base_url_diagnostics(table, &file));
     out.extend(renamed_key_diagnostics(table, &file));
     out
+}
+
+/// `factory.roles.executor_model`, removed in 2.27.0: the executor is an agent,
+/// which names its own model.
+fn executor_model_diagnostic(table: &toml::Table, file: &str) -> Option<Diagnostic> {
+    table.get("factory")?.get("roles")?.get("executor_model")?;
+    Some(Diagnostic::new(
+        Severity::Error,
+        KeyPath::new()
+            .key("factory")
+            .key("roles")
+            .key("executor_model"),
+        file,
+        "[factory.roles] executor_model was removed in 2.27.0. DaemonEye itself is the \
+         executor now, as an agent of its own: set `model` in \
+         ~/.daemoneye/agents/factory-executor/config.toml to the name of the \
+         [models] entry, and delete this line. rexyMCP is not used any more."
+            .to_string(),
+    ))
 }
 
 /// A flat `models.<name>.base_url`, removed in 2.18.0: it moved under the

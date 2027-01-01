@@ -3,7 +3,7 @@
 
 use std::io;
 
-use super::{Place, dispatch, open_dir};
+use super::{Place, open_dir};
 use crate::factory::ledger::OutcomeResult;
 use crate::factory::state::RunState;
 use crate::factory::step_dir::{
@@ -17,7 +17,6 @@ use crate::factory::step_outcome::{NOT_PUT_BACK, blocked};
 /// the worktree back. No later step would know that this work was never
 /// checked. A step that finds neither leaves the worktree as it is.
 pub(super) fn recover(place: &Place) -> Result<(), OutcomeResult> {
-    dispatch::forget_key(place);
     let cannot_tell = |e: io::Error| blocked(&format!("cannot tell what an earlier try left: {e}"));
     let unsettled = read_unsettled(&place.run_dir).map_err(cannot_tell)?;
     let own = start_of(&place.run_dir, &place.step).map_err(cannot_tell)?;
@@ -27,9 +26,6 @@ pub(super) fn recover(place: &Place) -> Result<(), OutcomeResult> {
     let put_back = || {
         let dir = open_dir(place)?;
         let tree = StepTree::open(&place.repo, &place.worktree, &dir)?;
-        if !tree.holds(&start, dispatch::REXY_DIR)? {
-            dispatch::set_log_aside(&place.worktree, &dir)?;
-        }
         tree.restore(&place.branch, &start)?;
         clear_unsettled(&place.run_dir).map_err(|e| e.to_string())
     };

@@ -33,7 +33,7 @@ pub(super) fn finish() -> Vec<AiEvent> {
     vec![tool("update_tasks", all), done(), done()]
 }
 
-fn stuck() -> AiEvent {
+pub(super) fn stuck() -> AiEvent {
     let blocker = "The doc names no file.";
     tool(
         "submit_work",
@@ -42,9 +42,8 @@ fn stuck() -> AiEvent {
 }
 
 /// A drafted phase, and what the executor's model says.
-pub(super) fn native(replies: Vec<Vec<AiEvent>>) -> Fixture {
-    let mut fx = drafted_fixture();
-    fx.set(|config| config.factory.executor.native = true);
+pub(super) fn drafted_with(replies: Vec<Vec<AiEvent>>) -> Fixture {
+    let fx = drafted_fixture();
     fx.says(replies);
     fx
 }
@@ -90,7 +89,7 @@ pub(super) fn status_of(report: &StepReport) -> DispatchStatus {
 #[tokio::test]
 async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![
+    let fx = drafted_with(vec![
         vec![
             write_doc("made.rs"),
             command("echo by hand > src.rs; pwd"),
@@ -138,8 +137,6 @@ async fn the_executors_work_is_one_commit_with_its_word_in_the_doc() {
     let run_dir = fx.dir.path().join("factory").join(RUN);
     let kept = crate::factory::step_dir::tasks_of(&run_dir, FIRST).expect("read");
     assert!(kept.expect("the list").render().starts_with("[x] 1. "));
-    // rexyMCP has no part in it.
-    assert!(fx.executor.called("execute_phase").is_empty());
 }
 
 #[tokio::test]
@@ -163,7 +160,7 @@ async fn work_that_did_not_get_done_stays_and_goes_to_the_architect() {
     for (ends, why, status, max_turns) in all {
         let mut replies = vec![vec![write_doc("half.rs")]];
         replies.extend(ends);
-        let mut fx = native(replies);
+        let mut fx = drafted_with(replies);
         fx.set(|config| config.factory.executor.max_turns = max_turns);
         let report = fx.dispatch(FIRST).await;
         assert_eq!(status_of(&report), status, "{why}");
@@ -187,7 +184,7 @@ async fn what_is_not_about_the_work_parks_and_keeps_it() {
     ] {
         let mut replies = vec![vec![write_doc("half.rs")]];
         replies.extend(ends);
-        let mut fx = native(replies);
+        let mut fx = drafted_with(replies);
         fx.set(|config| config.factory.cost_cap_usd = cap);
         let report = fx.dispatch(FIRST).await;
         match &report.result {
@@ -210,7 +207,7 @@ async fn the_next_try_goes_on_from_the_last() {
         "update_tasks",
         json!({"tasks": [{"id": 1, "state": "done"}], "add": ["Mine"]}),
     );
-    let mut fx = native(vec![vec![write_doc("half.rs"), half], vec![stuck()]]);
+    let mut fx = drafted_with(vec![vec![write_doc("half.rs"), half], vec![stuck()]]);
     commit_in(&fx.worktree, DOC, doc);
     let base = fx.head();
     let report = fx.dispatch(FIRST).await;
@@ -236,7 +233,7 @@ async fn a_manifest_the_executor_changes_waits_for_a_person() {
     let (_guard, _home) = crate::test_home();
     let change = || command("echo '[dependencies]' > Cargo.toml; echo 'x = \"1\"' >> Cargo.toml");
     for end in [finish(), vec![stuck()]] {
-        let fx = native(vec![vec![change()], end]);
+        let fx = drafted_with(vec![vec![change()], end]);
         watch_manifest(&fx);
         let report = fx.dispatch(FIRST).await;
         let waits = matches!(
@@ -251,16 +248,12 @@ async fn a_manifest_the_executor_changes_waits_for_a_person() {
 #[tokio::test]
 async fn nobody_writes_code_on_the_host_unless_a_person_said_so() {
     let (_guard, _home) = crate::test_home();
-    for (step, kind, own) in [
-        (FIRST, StepKind::Dispatch, true),
-        (FIRST, StepKind::Dispatch, false),
-        ("p01-takeover-1", StepKind::Takeover, false),
+    for (step, kind) in [
+        (FIRST, StepKind::Dispatch),
+        ("p01-takeover-1", StepKind::Takeover),
     ] {
-        let mut fx = native(vec![]);
-        fx.set(|config| {
-            config.factory.executor.native = own;
-            config.factory.executor.allow_host = false;
-        });
+        let mut fx = drafted_with(vec![]);
+        fx.set(|config| config.factory.executor.allow_host = false);
         let start = fx.head();
         let report = fx.runner.run(&fx.state, &a_step(step, kind), None).await;
         let OutcomeResult::Park { gate, detail } = &report.result else {
@@ -271,13 +264,12 @@ async fn nobody_writes_code_on_the_host_unless_a_person_said_so() {
             assert!(detail.contains(way_out), "{detail}");
         }
         assert_eq!((fx.calls(), fx.head()), (0, start));
-        assert!(fx.executor.called("execute_phase").is_empty());
     }
 }
 
-/// [`native`] with the sandbox on and no leave for the host.
+/// [`drafted_with`] with the sandbox on and no leave for the host.
 pub(super) fn in_a_sandbox(replies: Vec<Vec<AiEvent>>) -> (Fixture, FakeSbx) {
-    let mut fx = native(replies);
+    let mut fx = drafted_with(replies);
     fx.set(|config| config.factory.executor.allow_host = false);
     super::gates::sandboxed(fx)
 }
@@ -374,7 +366,7 @@ async fn without_the_sandbox_it_needs_the_model_is_not_called() {
 async fn the_repositorys_checks_run_while_it_works() {
     let (_guard, _home) = crate::test_home();
     let checks = |args| tool("run_checks", args);
-    let mut fx = native(vec![
+    let mut fx = drafted_with(vec![
         vec![write_doc("made.rs")],
         vec![checks(json!({})), checks(json!({"checks": ["lint"]}))],
         vec![done()],
@@ -453,7 +445,7 @@ async fn the_repositorys_checks_run_while_it_works() {
     fx.state.finished_steps.push(FIRST.into());
     assert_eq!(left(&fx).len(), 1);
     fx.state.finished_steps.push("p01-dispatch-9".into());
-    assert_eq!(left(&fx), [""; 0], "rexyMCP keeps no task list");
+    assert_eq!(left(&fx), [""; 0], "that one kept no task list");
 }
 
 /// A real model does a small phase in a real sandbox. It needs a running local
@@ -472,7 +464,7 @@ async fn a_real_model_does_a_phase_in_a_sandbox() {
     let real_home = var("HOME").expect("HOME");
     let sbx = crate::shell::which_sbx().expect("sbx");
     let (_guard, _home) = crate::test_home();
-    let mut fx = native(vec![]);
+    let mut fx = drafted_with(vec![]);
     fx.commit(
         DOC,
         "# Phase 1\n\n## Goal\n\nA crate `counts` with one public function in \
@@ -492,8 +484,7 @@ async fn a_real_model_does_a_phase_in_a_sandbox() {
     );
     let agent = include_str!("../../../../assets/agents/factory-executor/config.toml");
     fx.runner.load_agent = Arc::new(|_| Ok(toml::from_str(agent).expect("the seeded agent")));
-    fx.runner.make_client =
-        RoleRunner::for_roles(Arc::clone(&fx.runner.config), Path::new("")).make_client;
+    fx.runner.make_client = RoleRunner::for_roles(Arc::clone(&fx.runner.config)).make_client;
     let entry = format!(
         "provider = {{ openai = {{ base_url = \"{url}\" }} }}\nmodel = \"{model}\"\n\
          api_key = \"k\"\n"
@@ -534,7 +525,7 @@ async fn what_was_undone_is_not_told_to_the_next_try() {
         )
     };
     let change = || command("echo '[dependencies]' > Cargo.toml; echo 'x = \"1\"' >> Cargo.toml");
-    let mut fx = native(vec![vec![change(), ticks()], vec![stuck()]]);
+    let mut fx = drafted_with(vec![vec![change(), ticks()], vec![stuck()]]);
     commit_in(&fx.worktree, DOC, doc);
     watch_manifest(&fx);
     let start = fx.head();
@@ -601,7 +592,7 @@ async fn a_phase_doc_that_the_step_moved_comes_back() {
         (vec![stuck()], DispatchStatus::HardFail),
     ] {
         let away = command(&format!("rm -r {}; echo by hand > src.rs", dir_of(DOC)));
-        let fx = native(vec![vec![away], end]);
+        let fx = drafted_with(vec![vec![away], end]);
         let report = fx.dispatch(FIRST).await;
         assert_eq!(status_of(&report), status, "{report:?}");
         let doc = git(&fx.repo, &["show", &format!("{BRANCH}:{DOC}")]);
@@ -621,7 +612,7 @@ fn dir_of(path: &str) -> String {
 async fn a_secret_stays_out_of_what_the_executor_is_given() {
     let (_guard, _home) = crate::test_home();
     let key = |c: &str| format!("sk-ant-api03-{}", c.repeat(40));
-    let fx = native(vec![finish()]);
+    let fx = drafted_with(vec![finish()]);
     let doc = format!("# Phase 1\nThe plan. {}\n", key("a"));
     commit_in(&fx.worktree, DOC, &doc);
     let standards = format!("Be good. {}\n", key("b"));
@@ -635,7 +626,7 @@ async fn a_secret_stays_out_of_what_the_executor_is_given() {
 #[tokio::test]
 async fn a_phase_that_the_architect_sent_back_says_so() {
     let (_guard, _home) = crate::test_home();
-    let mut fx = native(vec![vec![write_doc("half.rs")], vec![stuck()]]);
+    let mut fx = drafted_with(vec![vec![write_doc("half.rs")], vec![stuck()]]);
     let report = fx.dispatch(FIRST).await;
     fx.records(1, report);
     let step = "p01-escalate-1".to_string();
@@ -657,7 +648,7 @@ async fn work_that_cannot_be_kept_leaves_no_list() {
     let away = command("git checkout -q -b elsewhere; echo by hand > src.rs");
     // It ends without a word that could be answered.
     let bad = || tool("submit_work", json!({"outcome": "maybe"}));
-    let fx = native(vec![vec![away], vec![bad()], vec![bad()]]);
+    let fx = drafted_with(vec![vec![away], vec![bad()], vec![bad()]]);
     let start = fx.head();
     let report = fx.dispatch(FIRST).await;
     match &report.result {
@@ -679,7 +670,7 @@ async fn a_stuck_executor_goes_to_the_architect() {
     let look = |n: usize| vec![command(&format!("echo look {n}"))];
     let mut replies = vec![vec![write_doc("half.rs")]];
     replies.extend((0..9).map(look));
-    let mut fx = native(replies);
+    let mut fx = drafted_with(replies);
     fx.set(|config| config.factory.executor.stall_replies = 6);
     let report = fx.dispatch(FIRST).await;
     assert_eq!(status_of(&report), DispatchStatus::HardFail);
@@ -703,7 +694,7 @@ async fn the_docs_criteria_reach_the_executor_and_the_reviewer() {
     let (_guard, _home) = crate::test_home();
     let easier = "# Phase 1\n\n## Acceptance criteria\n\n- [x] All. Check: gates\n";
     let easier = command(&format!("printf '{easier}' > {DOC}; touch made.rs"));
-    let mut fx = native(vec![
+    let mut fx = drafted_with(vec![
         finish(),
         vec![command("touch there")],
         vec![easier],
@@ -756,7 +747,7 @@ async fn the_docs_criteria_reach_the_executor_and_the_reviewer() {
 #[tokio::test]
 async fn a_setup_that_failed_is_told_at_the_start() {
     let (_guard, _home) = crate::test_home();
-    let fx = native(vec![finish()]);
+    let fx = drafted_with(vec![finish()]);
     put(
         &fx.repo,
         ".daemoneye/factory.toml",
@@ -777,7 +768,7 @@ async fn a_setup_that_failed_is_told_at_the_start() {
 async fn a_command_that_undoes_more_than_the_last_change_is_told() {
     let (_guard, _home) = crate::test_home();
     let commit = "echo 1 > a.rs; echo 1 > b.rs; git add a.rs b.rs; git commit -qm a";
-    let fx = native(vec![
+    let fx = drafted_with(vec![
         vec![command(commit)],
         vec![command("echo fix >> a.rs")],
         vec![command("echo b >> b.rs")],
@@ -802,7 +793,7 @@ async fn a_command_that_undoes_more_than_the_last_change_is_told() {
 async fn work_that_passes_is_read_once_more_before_it_is_done() {
     let (_guard, _home) = crate::test_home();
     let all = json!({"tasks": [{"id": 1, "state": "done"}]});
-    let fx = native(vec![
+    let fx = drafted_with(vec![
         vec![write_doc("made.rs"), tool("update_tasks", all), done()],
         vec![write_doc("edge.rs"), done()],
     ]);
@@ -817,12 +808,12 @@ async fn work_that_passes_is_read_once_more_before_it_is_done() {
 
     // There is nothing to read when nothing changed.
     let all = json!({"tasks": [{"id": 1, "state": "done"}]});
-    let fx = native(vec![vec![tool("update_tasks", all), done()]]);
+    let fx = drafted_with(vec![vec![tool("update_tasks", all), done()]]);
     let report = fx.dispatch(FIRST).await;
     assert_eq!(status_of(&report), DispatchStatus::Complete);
 }
 
-/// An executor of rexyMCP did all of a phase on a branch of its own, and
+/// An executor did all of a phase on a branch of its own, and
 /// nothing of it could be kept.
 #[tokio::test]
 async fn work_on_a_branch_of_its_own_comes_back_to_the_runs() {
@@ -831,7 +822,7 @@ async fn work_on_a_branch_of_its_own_comes_back_to_the_runs() {
                git -c user.name=a -c user.email=a@example.invalid commit -q -m own";
     let back = format!("git symbolic-ref HEAD refs/heads/{BRANCH}");
     let all = json!({"tasks": [{"id": 1, "state": "done"}]});
-    let fx = native(vec![
+    let fx = drafted_with(vec![
         vec![command(own), tool("update_tasks", all), stuck()],
         vec![command(&back), done(), done()],
     ]);

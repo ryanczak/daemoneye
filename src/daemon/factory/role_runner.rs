@@ -1,13 +1,13 @@
 //! The runner of the role steps. The architect agent drafts in the run's
 //! worktree, and what it leaves is committed, proposed to a person, or
 //! undone. A phase that came back is in `escalate`, the reviewer's part in
-//! `review`, the executor's in `execute`, or in `dispatch` while that is
-//! rexyMCP, and the gates' in `gates`. A step's outcome is kept in its
-//! directory, so a step that ended before a crash is not run again.
+//! `review`, the executor's in `execute`, and the gates' in `gates`. A step's
+//! outcome is kept in its directory, so a step that ended before a crash is
+//! not run again.
 //!
 //! What only a person can put right parks as a blocker, since an infra park
-//! retries itself. A sandbox or an executor that does not start can work
-//! later, so it parks as infra.
+//! retries itself. A sandbox that does not start can work later, so it parks
+//! as infra.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -53,7 +53,6 @@ use crate::factory::{RunId, diffcheck, results, run_dir};
 use crate::ipc::FactoryKeyProbe;
 use crate::util::UnpoisonExt;
 
-mod dispatch;
 pub(super) mod escalate;
 mod execute;
 mod gates;
@@ -65,8 +64,6 @@ mod review;
 use put_back::{not_put_back, put_back, recover, undo_rejected};
 
 use execute::run_execute;
-
-pub use dispatch::{ConnectExecutor, ExecutorLink, LinkError};
 
 #[cfg(test)]
 #[path = "role_runner_tests.rs"]
@@ -92,7 +89,6 @@ pub struct RoleRunner {
     base_env: Vec<(String, String)>,
     load_agent: Arc<LoadAgent>,
     make_client: Arc<MakeClient>,
-    connect_executor: Arc<ConnectExecutor>,
     /// Where the gates and the roles' commands run with the sandbox on.
     checks: Arc<RunSandboxes>,
     /// The stop of each run, which its step at work sees.
@@ -183,7 +179,6 @@ impl RoleRunner {
                     entry.reasoning_effort,
                 )
             }),
-            connect_executor: Arc::new(dispatch::connect_rexymcp),
             checks,
             stops: Arc::default(),
             waits: NETWORK_WAITS,
@@ -195,14 +190,12 @@ impl RoleRunner {
         stops.entry(run.to_string()).or_default().clone()
     }
 
-    /// A runner that is only asked about its roles, with `path` as its PATH.
+    /// A runner that is only asked about its roles.
     #[cfg(test)]
-    pub(in crate::daemon) fn for_roles(config: Arc<ConfigHandle>, path: &Path) -> RoleRunner {
+    pub(in crate::daemon) fn for_roles(config: Arc<ConfigHandle>) -> RoleRunner {
         let checks = Arc::new(RunSandboxes::new(Arc::default()));
         let home = PathBuf::new();
-        let mut runner = RoleRunner::new(home.clone(), config, Arc::default(), home, checks);
-        runner.base_env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
-        runner
+        RoleRunner::new(home.clone(), config, Arc::default(), home, checks)
     }
 
     async fn step(
@@ -521,14 +514,16 @@ fn with_what_was_said(brief: String, state: &RunState, rejected: bool) -> String
 impl StepRunner for RoleRunner {
     async fn run(&self, state: &RunState, step: &StepRef, note: Option<&str>) -> StepReport {
         let config = self.config.current();
-        let is_own = step.kind == StepKind::Dispatch && config.factory.executor.native;
+        let can_go_on = step.kind == StepKind::Dispatch;
         if let Ok(place) = self.place(&config, state, step)
             && let place_of_step = place.clone()
             && let Err(outcome) =
-                blocking(move || match is_own && go_on::cut_off(&place).is_some() {
-                    true => Ok(()),
-                    false => recover(&place),
-                })
+                blocking(
+                    move || match can_go_on && go_on::cut_off(&place).is_some() {
+                        true => Ok(()),
+                        false => recover(&place),
+                    },
+                )
                 .await
                 .unwrap_or_else(|e| Err(blocked(&e)))
         {
@@ -538,22 +533,19 @@ impl StepRunner for RoleRunner {
             StepKind::Scope => self.step(Task::Scope, state, step, note).await,
             StepKind::Draft => self.step(Task::Draft, state, step, note).await,
             StepKind::Review => self.step(Task::Review, state, step, note).await,
-            StepKind::Dispatch => match self.config.current().factory.executor.native {
-                true => self.step(Task::Execute, state, step, note).await,
-                false => self.dispatch(state, step).await,
-            },
+            StepKind::Dispatch => self.step(Task::Execute, state, step, note).await,
             StepKind::Gates => self.gates(state, step).await,
             StepKind::Escalate => self.step(Task::Escalate, state, step, note).await,
             StepKind::Takeover => self.step(Task::Takeover, state, step, note).await,
         }
     }
 
-    async fn roles(&self, repo: &Path) -> Vec<FactoryKeyProbe> {
-        self.named_roles(repo).await
+    async fn roles(&self) -> Vec<FactoryKeyProbe> {
+        self.named_roles()
     }
 
-    async fn probe(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
-        self.probe_roles(repo).await
+    async fn probe(&self) -> Vec<FactoryKeyProbe> {
+        self.probe_roles().await
     }
 
     fn waits(&self, run: &str) -> Option<&'static str> {

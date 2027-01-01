@@ -92,15 +92,8 @@ struct RawFactoryRepo {
     docs: Option<RawDocs>,
     watch: Option<RawWatch>,
     sandbox: Option<RawSandbox>,
-    executor: Option<RawExecutor>,
-}
-
-/// The `[executor]` table as written: rexyMCP's stable telemetry id for
-/// the repo.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawExecutor {
-    project_id: Option<String>,
+    /// Nothing reads it since 2.27.0.
+    executor: Option<toml::Value>,
 }
 
 /// A resolved factory configuration: every value filled in, either from the
@@ -137,8 +130,6 @@ pub struct RepoConfig {
     pub manifests: Vec<String>,
     /// The `[sandbox.profile.<name>]` override, if any.
     pub sandbox_profile: Option<String>,
-    /// rexyMCP's stable telemetry id for the repo, when `[executor]` sets one.
-    pub project_id: Option<String>,
 }
 
 impl RepoConfig {
@@ -300,14 +291,12 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
     }
 
     let docs = raw.docs.unwrap_or_default();
-    let executor = raw.executor.unwrap_or_default();
-    if let Some(id) = &executor.project_id
-        && uuid::Uuid::parse_str(id).is_err()
-    {
-        refusals.push(format!(
-            "executor.project_id `{id}` is not a UUID — use rexyMCP's \
-                 telemetry id for the repo"
-        ));
+    if raw.executor.is_some() {
+        refusals.push(
+            "executor was removed in 2.27.0, and nothing reads its project_id any more — delete \
+             the table"
+                .to_string(),
+        );
     }
     let docs_root = docs
         .root
@@ -369,7 +358,6 @@ fn resolve_raw(raw: RawFactoryRepo) -> Result<RepoConfig, Vec<String>> {
         protected,
         manifests,
         sandbox_profile: raw.sandbox.and_then(|s| s.profile),
-        project_id: executor.project_id,
     })
 }
 
@@ -421,6 +409,29 @@ fn path_problem(path: &str) -> Option<&'static str> {
         return Some("has a `..` component");
     }
     None
+}
+
+/// The `factory.toml` text that the setup proposes for a preset: its four
+/// gates, to be seen and changed, and where the docs are. `custom` has no
+/// gates to write.
+pub fn generate_factory_toml(preset: RepoPreset) -> Result<String, String> {
+    if preset == RepoPreset::Custom {
+        return Err(
+            "the preset custom has no gates of its own: write .daemoneye/factory.toml with \
+             preset = \"custom\" and the format, build, lint and test of [gates], then add the \
+             repository"
+                .to_string(),
+        );
+    }
+    let (_, format, build, lint, test, _) = preset_row(preset);
+    Ok(format!(
+        "# .daemoneye/factory.toml — written by `daemoneye factory`.\n\
+         # What is left out has the preset's value.\n\n\
+         preset = \"{}\"\n\n\
+         [gates]\nformat = {format:?}\nbuild = {build:?}\nlint = {lint:?}\ntest = {test:?}\n\n\
+         [docs]\narchitecture = {DEFAULT_DOCS_ARCHITECTURE:?}\nroot = {DEFAULT_DOCS_ROOT:?}\n",
+        preset.as_str()
+    ))
 }
 
 /// The most bytes a `factory.toml` has.

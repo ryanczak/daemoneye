@@ -19,8 +19,8 @@ pub(crate) enum FactoryAction {
     },
     /// `/factory stop <project>`.
     Stop(String),
-    /// `/factory check [project]`.
-    Check(Option<String>),
+    /// `/factory check`.
+    Check,
     /// `/factory start <project> <milestone>`, or `--goal <text>` for the
     /// milestone.
     Start {
@@ -39,9 +39,7 @@ pub(crate) fn factory_action(rest: &str) -> Option<FactoryAction> {
     };
     match head {
         "" => Some(FactoryAction::Status(None)),
-        "check" => Some(FactoryAction::Check(
-            (!tail.is_empty()).then(|| tail.to_string()),
-        )),
+        "check" => tail.is_empty().then_some(FactoryAction::Check),
         "answer" => {
             let (run, tail) = tail.split_once(char::is_whitespace)?;
             let (run, tail) = (run.trim(), tail.trim());
@@ -117,7 +115,7 @@ pub(crate) async fn cmd_factory(ctx: SlashCtx<'_>, rest: &str) {
     };
     if matches!(
         request,
-        Request::FactoryStart { .. } | Request::FactoryCheck { .. }
+        Request::FactoryStart { .. } | Request::FactoryCheck {}
     ) {
         note(ctx.renderer, "trying each role's model…");
     }
@@ -155,9 +153,7 @@ fn request_for(action: FactoryAction) -> Result<Request, String> {
             note,
         },
         FactoryAction::Stop(run) => Request::FactoryStop { run },
-        FactoryAction::Check(repo) => Request::FactoryCheck {
-            repo: repo.as_deref().map(project_or_repo).transpose()?,
-        },
+        FactoryAction::Check => Request::FactoryCheck {},
         FactoryAction::Start {
             repo,
             milestone,
@@ -211,17 +207,13 @@ mod tests {
         let root = crate::factory::factory_root();
         let repo = home.path().canonicalize().expect("real").join("shop");
         std::fs::create_dir(&repo).expect("mkdir");
-        let path = repo.to_string_lossy().into_owned();
         assert!(ask("start shop M1").is_err(), "no project yet");
         crate::factory::projects::register(&root, &repo, None).expect("registered");
         assert!(matches!(
             ask("start shop M1"),
             Ok(Request::FactoryStart { repo, milestone, goal: None }) if repo == "shop" && milestone == "M1"
         ));
-        assert!(matches!(
-            ask(&format!("check {path}")),
-            Ok(Request::FactoryCheck { repo: Some(repo) }) if repo == path
-        ));
+        assert!(matches!(ask("check"), Ok(Request::FactoryCheck {})));
     }
 
     #[test]
@@ -255,13 +247,10 @@ mod tests {
         );
         assert_eq!(
             factory_action("check"),
-            Some(FactoryAction::Check(None)),
+            Some(FactoryAction::Check),
             "not a run of that name"
         );
-        assert_eq!(
-            factory_action("check /repo"),
-            Some(FactoryAction::Check(Some("/repo".to_string())))
-        );
+        assert_eq!(factory_action("check app"), None);
         assert_eq!(
             factory_action("start /repo milestones/M2-chat"),
             Some(FactoryAction::Start {

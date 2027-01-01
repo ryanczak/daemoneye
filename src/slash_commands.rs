@@ -456,10 +456,7 @@ pub static TABLE: [Row; 24] = [
                 "/factory start <project> --goal <text>",
                 "have a milestone planned from a goal first",
             ),
-            (
-                "/factory check [project]",
-                "try each role's model with a small call",
-            ),
+            ("/factory check", "try each role's model with a small call"),
         ],
         completions: NONE_COMPLETIONS,
     },

@@ -12,7 +12,6 @@ pub mod driver;
 pub mod escalation;
 pub mod evidence;
 pub mod execute;
-pub mod executor;
 pub mod facts;
 pub mod gates;
 mod git_cmd;
@@ -43,5 +42,5 @@ pub use ledger::{
     AnswerKind, DispatchStatus, FinishReason, LedgerRecord, OutcomeResult, ParkGate, ReviewVerdict,
     RunId, StepKind, append, factory_root, ledger_path, read_ledger, run_dir,
 };
-pub use placement::{Held, Placement, SandboxLimits, place, place_executor};
+pub use placement::{Held, Placement, SandboxLimits, place};
 pub use state::{Action, BudgetKind, Limits, RunState, StepRef, auto_resume_delay};

@@ -1,8 +1,7 @@
 //! The architect's steps for a phase that came back, over a scripted model.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use super::executor::{commit_in, drafted_fixture, watch_manifest};
+use super::executing::{FIRST, SECOND, drafted_with, finish, stuck, tool};
+use super::executor::{NEEDS_TWO, commit_in, watch_manifest};
 use super::*;
 use crate::factory::driver::DriveEnd;
 use crate::factory::ledger::DispatchStatus;
@@ -37,15 +36,15 @@ fn refine_doc() -> AiEvent {
 /// A run whose first dispatch failed after it wrote `half.rs`, and what the
 /// model says next.
 async fn failed_fixture(replies: Vec<Vec<AiEvent>>) -> Fixture {
-    let mut fx = drafted_fixture();
+    let mut fx = drafted_with(vec![vec![command("echo fn > half.rs")], vec![stuck()]]);
+    let report = fx.dispatch(FIRST).await;
+    // As the executor before DaemonEye's own left them.
     let tried = json!({"what_was_tried": ["everything"], "note": "api_key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"});
     let result = json!({"status": "hard_fail", "briefing": tried, "log_path": "/x/y.jsonl"});
-    fx.executes(result, |tree| put(tree, "half.rs", "fn\n"));
-    let report = fx.dispatch("p01-dispatch-1").await;
-    fx.state.intents.insert((1, StepKind::Dispatch), 1);
-    fx.state
-        .outcomes
-        .insert("p01-dispatch-1".into(), report.result);
+    put(&fx.step_dir(FIRST), "executor.json", &result.to_string());
+    fx.script.seen.lock().expect("seen").clear();
+    fx.script.sent.lock().expect("sent").clear();
+    fx.records(1, report);
     *fx.script.replies.lock().expect("replies") = replies;
     fx
 }
@@ -91,20 +90,14 @@ async fn a_refined_phase_goes_back_to_the_executor() {
     // The executor is pointed at the entry, until a later draft.
     fx.state.outcomes.insert(ESCALATE.into(), report.result);
     fx.state.architect_steps.push(ESCALATE.into());
-    fx.executes(json!({"status": "complete"}), |_| {});
-    fx.dispatch("p01-dispatch-2").await;
+    fx.says(vec![vec![stuck()], vec![stuck()]]);
+    fx.dispatch(SECOND).await;
     fx.state.architect_steps.push("p01-draft-1".into());
     fx.dispatch("p01-dispatch-3").await;
-    let told = fx.executor.called("continue_phase");
-    let sent_back: Vec<bool> = told
-        .iter()
-        .map(|t| {
-            t["guidance"]
-                .as_str()
-                .expect("text")
-                .contains("The architect looked")
-        })
-        .collect();
+    let sent_back = [SECOND, "p01-dispatch-3"].map(|step| {
+        let brief = fx.brief(step);
+        brief.contains("sent the phase back to you")
+    });
     assert_eq!(sent_back, [true, false]);
 }
 
@@ -374,10 +367,14 @@ async fn a_run_goes_through_a_takeover_to_the_end() {
     let fx = fixture(vec![
         vec![write_doc(DOC)],
         vec![submit_doc()],
+        vec![command("echo 1 > one.rs")],
+        vec![stuck()],
         vec![refine_doc()],
         vec![decide(
             json!({"decision": "refine", "reason": "Pinned it."}),
         )],
+        vec![command("echo 2 > one.rs")],
+        finish(),
         vec![decide(
             json!({"decision": "take_over", "reason": "It fails again."}),
         )],
@@ -388,18 +385,7 @@ async fn a_run_goes_through_a_takeover_to_the_end() {
         vec![verdict("approved")],
         vec![submit(json!({"outcome": "milestone_complete"}))],
     ]);
-    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
-                 lint = \"true\"\ntest = \"cat two.rs\"\n";
-    put(&fx.repo, ".daemoneye/factory.toml", gates);
-    let (worktree, tries) = (fx.worktree.clone(), AtomicUsize::new(0));
-    fx.answers(move |tool, _| {
-        if tool != "get_run_status" {
-            put(&worktree, "one.rs", &format!("{tool}\n"));
-            return Ok(json!({"run_id": "r-1"}));
-        }
-        let status = ["hard_fail", "complete"][tries.fetch_add(1, Ordering::SeqCst)];
-        Ok(json!({"state": "done", "result": {"status": status}}))
-    });
+    put(&fx.repo, ".daemoneye/factory.toml", NEEDS_TWO);
     let (steps, records, end) = fx.whole_run().await;
     assert_eq!(
         steps,
@@ -465,9 +451,14 @@ async fn a_run_goes_through_a_takeover_to_the_end() {
 async fn a_new_failure_after_a_takeover_is_told() {
     let (_guard, _home) = crate::test_home();
     let refine = || decide(json!({"decision": "refine", "reason": "Pinned it."}));
+    let fails = |why: &str| {
+        let blocked = json!({"outcome": "blocked", "blocker": why});
+        tool("submit_work", blocked)
+    };
     let fx = fixture(vec![
         vec![write_doc(DOC)],
         vec![submit_doc()],
+        vec![fails("FAILURE-0")],
         vec![decide(
             json!({"decision": "take_over", "reason": "Too hard."}),
         )],
@@ -475,22 +466,11 @@ async fn a_new_failure_after_a_takeover_is_told() {
             json!({"outcome": "done", "summary": "All of it."}),
         )],
         vec![refine()],
+        vec![fails("FAILURE-1")],
         vec![refine()],
+        finish(),
     ]);
-    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
-                 lint = \"true\"\ntest = \"cat two.rs\"\n";
-    put(&fx.repo, ".daemoneye/factory.toml", gates);
-    let (worktree, tries) = (fx.worktree.clone(), AtomicUsize::new(0));
-    fx.answers(move |tool, _| {
-        if tool != "get_run_status" {
-            put(&worktree, "one.rs", &format!("{tool}\n"));
-            return Ok(json!({"run_id": "r-1"}));
-        }
-        let n = tries.fetch_add(1, Ordering::SeqCst);
-        let status = if n < 2 { "hard_fail" } else { "complete" };
-        let result = json!({"status": status, "briefing": format!("FAILURE-{n}")});
-        Ok(json!({"state": "done", "result": result}))
-    });
+    put(&fx.repo, ".daemoneye/factory.toml", NEEDS_TWO);
     let (steps, records, end) = fx.whole_run().await;
     assert_eq!(
         steps,
@@ -529,11 +509,7 @@ async fn a_new_failure_after_a_takeover_is_told() {
         assert!(!brief.contains(hasnt), "{step}, {hasnt}: {brief}");
     }
     // So has what the executor is told.
-    let told = fx.executor.called("continue_phase");
-    let gates_told: Vec<bool> = told
-        .iter()
-        .map(|t| t["guidance"].as_str().expect("text").contains(failed_gate))
-        .collect();
+    let gates_told = [SECOND, "p01-dispatch-3"].map(|step| fx.brief(step).contains(failed_gate));
     assert_eq!(gates_told, [true, false]);
 }
 

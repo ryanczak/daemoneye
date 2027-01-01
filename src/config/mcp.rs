@@ -20,9 +20,7 @@ use super::secret::Secret;
 /// `{ env = … }` or `{ file = … }` to a literal token). `roots` are the
 /// directories the server is told it may work in (`roots/list`). A bad
 /// entry is logged at daemon startup and skipped — it never stops the
-/// daemon. rexyMCP (`rexymcp serve --config <repo>/rexymcp.toml`) checks a
-/// `repo_path` against `CLAUDE_PROJECT_DIR`, not `roots/list`: set it in
-/// `env`.
+/// daemon.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct McpConfig {
@@ -328,8 +326,8 @@ mod tests {
     #[test]
     fn mcp_config_parses_stdio_and_http_servers() {
         let cfg: Config = toml::from_str(
-            "[mcp.servers.rexymcp]\n\
-             stdio = { command = \"rexymcp\", args = [\"serve\"], env = { RUST_LOG = \"warn\" } }\n\
+            "[mcp.servers.files]\n\
+             stdio = { command = \"files\", args = [\"serve\"], env = { RUST_LOG = \"warn\" } }\n\
              \n\
              [mcp.servers.remote]\n\
              http = { url = \"https://mcp.example.com/mcp\", headers = { Authorization = \"Basic dXNlcjpwYXNz\" } }\n",
@@ -337,12 +335,12 @@ mod tests {
         .expect("both servers parse");
         assert_eq!(cfg.mcp.servers.len(), 2);
 
-        let stdio = &cfg.mcp.servers["rexymcp"];
+        let stdio = &cfg.mcp.servers["files"];
         assert_eq!(stdio.transport.kind(), McpTransport::Stdio);
         let McpServerTransport::Stdio(stdio_fields) = &stdio.transport else {
-            panic!("rexymcp is stdio");
+            panic!("files is stdio");
         };
-        assert_eq!(stdio_fields.command, "rexymcp");
+        assert_eq!(stdio_fields.command, "files");
         assert_eq!(stdio_fields.args, vec!["serve"]);
         assert_eq!(
             stdio_fields.env.get("RUST_LOG").map(String::as_str),
@@ -396,8 +394,8 @@ mod tests {
     #[test]
     fn mcp_shape_stdio_and_http_parse() {
         let cfg: Config = toml::from_str(
-            "[mcp.servers.rexymcp]\n\
-             stdio = { command = \"rexymcp\", args = [\"serve\"], \
+            "[mcp.servers.files]\n\
+             stdio = { command = \"files\", args = [\"serve\"], \
              env = { CLAUDE_PROJECT_DIR = \"/home/user/work\" }, \
              env_passthrough = [\"MCP_TOKEN\"], cwd = \"/home/user/work\" }\n\
              roots = [\"/home/user/work\"]\n\
@@ -409,11 +407,11 @@ mod tests {
              bearer_token = { env = \"MCP_REMOTE_TOKEN\" } }\n",
         )
         .expect("both entries parse");
-        let stdio = &cfg.mcp.servers["rexymcp"];
+        let stdio = &cfg.mcp.servers["files"];
         let McpServerTransport::Stdio(stdio_fields) = &stdio.transport else {
-            panic!("rexymcp is stdio");
+            panic!("files is stdio");
         };
-        assert_eq!(stdio_fields.command, "rexymcp");
+        assert_eq!(stdio_fields.command, "files");
         assert_eq!(stdio_fields.args, vec!["serve"]);
         assert_eq!(
             stdio_fields
@@ -555,7 +553,7 @@ mod tests {
         for entry in [
             McpServerEntry {
                 transport: McpServerTransport::Stdio(StdioServer {
-                    command: "rexymcp".to_string(),
+                    command: "files".to_string(),
                     args: vec!["serve".to_string()],
                     env: BTreeMap::from([(
                         "CLAUDE_PROJECT_DIR".to_string(),
@@ -689,8 +687,8 @@ mod tests {
     #[test]
     fn validate_mcp_is_silent_on_clean_entries() {
         let cfg: Config = toml::from_str(
-            "[mcp.servers.rexymcp]\n\
-             stdio = { command = \"rexymcp\", args = [\"serve\"] }\n\
+            "[mcp.servers.files]\n\
+             stdio = { command = \"files\", args = [\"serve\"] }\n\
              roots = [\"/home/user/work\"]\n\
              auto_approve = [\"search\"]\n\
              timeout = \"1m\"\n\

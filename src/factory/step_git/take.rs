@@ -110,10 +110,13 @@ impl StepTree<'_> {
             .collect()
     }
 
-    /// [`take`](Self::take) for a sandbox that follows the worktree: `base` has
-    /// the files that both had. A file of the worktree that the sandbox never
-    /// had, since git ignores it, is not replaced: the work was done without a
-    /// look at it.
+    /// Makes the worktree's files those of the work in `bundle`, from a sandbox
+    /// that follows the worktree: `base` has the files that both had. A file of
+    /// the worktree that the sandbox never had, since git ignores it, is not
+    /// replaced: the work was done without a look at it. Nothing is committed.
+    ///
+    /// The bundle comes from code nobody has looked at. Git checks each object
+    /// of it, and writes no file outside the worktree or into a `.git`.
     pub fn take_back(&self, bundle: &Path, base: &str) -> Result<Files, String> {
         self.fetch_work(bundle, base)?;
         self.fill_index(START, "-u")?;
@@ -136,17 +139,6 @@ impl StepTree<'_> {
         };
         self.share(&files.tree)?;
         Ok(files)
-    }
-
-    /// Makes the worktree's files, which are those of the commit `start`, the ones of
-    /// the work in `bundle`. Nothing is committed: what follows is the same
-    /// as for a step that worked here.
-    ///
-    /// The bundle comes from code nobody has looked at. Git checks each object
-    /// of it, and writes no file outside the worktree or into a `.git`.
-    pub fn take(&self, bundle: &Path, start: &str) -> Result<(), String> {
-        self.fetch_work(bundle, start)?;
-        self.apply_work()
     }
 
     fn fetch_work(&self, bundle: &Path, start: &str) -> Result<(), String> {

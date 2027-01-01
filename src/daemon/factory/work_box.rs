@@ -1,8 +1,8 @@
-//! Where the architect's and the executor's commands run with the sandbox on. The step edits the
-//! run's worktree on this host, and its commands run in a checkout that is
-//! made the same as the worktree before each of them. What a command changes
-//! there comes back when the step writes code, as a git bundle: only data here,
-//! as rexyMCP's work is.
+//! Where the architect's and the executor's commands run with the sandbox on.
+//! The step edits the run's worktree on this host, and its commands run in a
+//! checkout that is made the same as the worktree before each of them. What a
+//! command changes there comes back when the step writes code, as a git bundle.
+//! It is only data here: it is never run, and no link in it is followed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +11,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::ai::filter::mask_sensitive;
-use crate::daemon::factory::executor_box::{FILE_BYTES, NotPacked};
 use crate::daemon::factory::pool::CHECKOUT;
 use crate::daemon::factory::sandbox::{FactorySandbox, succeeded};
 use crate::daemon::utils::sh_single_quote;
@@ -19,7 +18,7 @@ use crate::factory::role_tools::CommandPlace;
 use crate::factory::step_dir::StepDir;
 use crate::factory::step_git::{Files, NOW_BRANCH, StepTree, WORK_BRANCH};
 use crate::factory::stop::StopSignal;
-use crate::shell::sbx::{command_exec_args, stage_cp_args};
+use crate::shell::sbx::{cloud_first, command_exec_args, stage_cp_args};
 
 #[cfg(test)]
 #[path = "work_box_tests.rs"]
@@ -27,6 +26,9 @@ mod tests;
 
 /// The most seconds that each way may take.
 const SYNC_SECS: &str = "600";
+
+/// The most bytes of one file that comes out.
+const FILE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
 
 /// The most bytes of the person's ignore rules that go in: one argument of a
 /// command has a limit.
@@ -254,13 +256,11 @@ impl FollowsWorktree {
             return Ok(());
         }
         let bundle = self.worktree.work.join("work.bundle");
-        let out = self.sandbox.bring_out(&inside, &bundle, "changes").await;
+        let out = self.bring_out(&inside, &bundle).await;
         let name = self.sandbox.name();
         let rm = command_exec_args(name, &["rm", "-f", &inside], self.sandbox.opts());
         self.sandbox.sbx(rm).await;
-        out.map_err(|e| match e {
-            NotPacked::Lost(e) | NotPacked::Refused(e) => e,
-        })?;
+        out?;
         let (file, from) = (bundle.clone(), base.commit.clone());
         let taken = self
             .on_tree(move |tree, _| tree.take_back(&file, &from))
@@ -270,6 +270,24 @@ impl FollowsWorktree {
             has: Some(taken?),
             is_at: true,
         };
+        Ok(())
+    }
+
+    /// Copies the sandbox's file `inside` to `to`. Only a plain file of a size
+    /// that is allowed comes out.
+    async fn bring_out(&self, inside: &str, to: &Path) -> Result<(), String> {
+        let name = self.sandbox.name();
+        let mut copy = cloud_first(name);
+        let from = format!("{name}:{inside}");
+        copy.extend(["cp".to_string(), from, to.to_string_lossy().into_owned()]);
+        // One of an earlier try, which a copy could go into.
+        let _ = std::fs::remove_file(to);
+        succeeded(&self.sandbox.sbx(copy).await)?;
+        let meta = std::fs::symlink_metadata(to).map_err(|e| format!("the changes: {e}"))?;
+        if !meta.is_file() || meta.len() > FILE_BYTES {
+            let _ = std::fs::remove_file(to);
+            return Err("what came out is not a plain file, or too large".to_string());
+        }
         Ok(())
     }
 

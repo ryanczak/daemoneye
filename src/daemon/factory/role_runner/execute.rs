@@ -189,7 +189,6 @@ impl RoleRunner {
                 &place.repo,
                 Part::Executor,
             ),
-            model: None,
         };
         let mut tries = 0;
         loop {

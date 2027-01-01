@@ -77,8 +77,8 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
         {
             // A factory run takes no other model in its place.
             let roles = &cfg.factory.roles;
-            let in_factory = [&roles.architect, &roles.reviewer].contains(&&info.name)
-                || (cfg.factory.executor.native && roles.executor == info.name);
+            let in_factory =
+                [&roles.architect, &roles.reviewer, &roles.executor].contains(&&info.name);
             let configured = cfg.factory != crate::config::FactoryConfig::default();
             let (report, effect): (fn(&str, KeyPath, String) -> Diagnostic, _) = match (
                 in_factory, configured,
@@ -485,10 +485,7 @@ mod tests {
             ("", Severity::Warning),
             ("[factory]\nmax_assists = 2\n", Severity::Error),
             ("[factory.roles]\nreviewer = \"mine\"\n", Severity::Error),
-            (
-                "[factory.roles]\nexecutor = \"mine\"\n[factory.executor]\nnative = true\n",
-                Severity::Error,
-            ),
+            ("[factory.roles]\nexecutor = \"mine\"\n", Severity::Error),
         ] {
             let diags = check_workspace(&config(&format!("{BASE}{factory}")));
             let about = |name: &str| {

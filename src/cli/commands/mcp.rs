@@ -75,7 +75,7 @@ mod tests {
     fn render_mcp_list_shows_state_transport_and_tools() {
         let out = render_mcp_list(&[
             server(
-                "rexymcp",
+                "files",
                 "stdio",
                 "connected",
                 "pid 4242",
@@ -93,7 +93,7 @@ mod tests {
         ]);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(
-            lines[0], "rexymcp  stdio  connected  pid 4242",
+            lines[0], "files  stdio  connected  pid 4242",
             "one line per server: {out}"
         );
         assert_eq!(

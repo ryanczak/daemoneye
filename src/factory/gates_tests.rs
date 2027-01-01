@@ -1,9 +1,7 @@
 use std::time::Duration;
 
 use crate::config::resolve_factory_repo;
-use crate::factory::gates::{
-    GateOptions, GateOutcome, make_executor_home, make_step_home, run_gates,
-};
+use crate::factory::gates::{GateOptions, GateOutcome, make_step_home, run_gates};
 
 const KEY: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -660,24 +658,4 @@ fn an_odd_environment_does_not_stop_the_runner() {
     ];
     let kept = super::text_env(vars.into_iter());
     assert_eq!(kept, [("A".into(), "1".into()), ("B".into(), "3".into())]);
-}
-
-#[test]
-fn an_executors_home_leads_to_the_toolchains() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let person = dir.path().join("person");
-    let base = vec![("HOME".to_string(), person.to_string_lossy().into_owned())];
-    let without = dir.path().join("without");
-    make_executor_home(&without, &base).expect("a home");
-    assert!(without.join(".rustup").symlink_metadata().is_err());
-    assert!(without.join(".gitconfig").is_file());
-
-    let real = person.join(".rustup");
-    std::fs::create_dir_all(&real).expect("mkdir");
-    let home = dir.path().join("home");
-    make_executor_home(&home, &base).expect("a home");
-    assert_eq!(
-        std::fs::read_link(home.join(".rustup")).expect("a link"),
-        real
-    );
 }

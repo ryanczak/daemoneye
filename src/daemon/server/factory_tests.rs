@@ -1,18 +1,15 @@
 //! The factory requests, through their handler.
 
-use std::sync::Mutex;
-
 use super::*;
 use crate::config::Config;
 use crate::daemon::factory::test_support::repo;
 use crate::factory::driver::{StepReport, StepRunner};
 use crate::factory::state::{RunState, StepRef};
 use crate::ipc::FactoryKeyProbe;
-use std::path::Path;
 
 /// Its reviewer's model refuses. It keeps the repositories it was asked about.
 #[derive(Default)]
-struct BadKey(Mutex<Vec<Option<std::path::PathBuf>>>);
+struct BadKey;
 
 #[async_trait::async_trait]
 impl StepRunner for BadKey {
@@ -20,9 +17,7 @@ impl StepRunner for BadKey {
         std::future::pending().await
     }
 
-    async fn probe(&self, repo: Option<&Path>) -> Vec<FactoryKeyProbe> {
-        let asked = repo.map(Path::to_path_buf);
-        self.0.lock().expect("asked").push(asked);
+    async fn probe(&self) -> Vec<FactoryKeyProbe> {
         vec![FactoryKeyProbe {
             role: "reviewer".into(),
             model: "openai".into(),
@@ -33,7 +28,6 @@ impl StepRunner for BadKey {
 
 struct Fixture {
     state: Arc<DaemonState>,
-    runner: Arc<BadKey>,
     dir: tempfile::TempDir,
 }
 
@@ -43,10 +37,9 @@ fn fixture() -> Fixture {
     config.factory.executor.allow_host = true;
     config.factory.workspace_root = dir.path().join("runs").to_string_lossy().into_owned();
     let mut state = DaemonState::new_for_test(config);
-    let runner = Arc::new(BadKey::default());
     let factory = &mut Arc::get_mut(&mut state).expect("the only one").factory;
-    factory.replace(dir.path().join("factory"), Arc::clone(&runner) as _);
-    Fixture { state, runner, dir }
+    factory.replace(dir.path().join("factory"), Arc::new(BadKey));
+    Fixture { state, dir }
 }
 
 async fn ask(state: &Arc<DaemonState>, request: Request) -> Response {
@@ -77,21 +70,20 @@ async fn a_start_request_with_a_bad_key_starts_nothing() {
     assert!(!fx.dir.path().join("runs").exists(), "no worktree");
 }
 
+/// A client of before names a repository in it.
 #[tokio::test]
-async fn a_check_request_is_about_the_repository_it_names() {
+async fn a_check_request_of_any_age_is_answered() {
     let (_guard, _home) = crate::test_home();
     let fx = fixture();
-    for repo in [Some("/some/app"), None] {
-        let repo = repo.map(String::from);
-        let answer = ask(&fx.state, Request::FactoryCheck { repo }).await;
+    for request in [
+        r#"{"FactoryCheck":{"repo":"/some/app"}}"#,
+        r#"{"FactoryCheck":{"repo":null}}"#,
+        r#"{"FactoryCheck":{}}"#,
+    ] {
+        let request = serde_json::from_str(request).expect("it is understood");
+        let answer = ask(&fx.state, request).await;
         assert!(matches!(answer, Response::FactoryKeys { probes } if probes.len() == 1));
     }
-    let relative = Request::FactoryCheck {
-        repo: Some("app".into()),
-    };
-    assert!(matches!(ask(&fx.state, relative).await, Response::Error(_)));
-    let asked = fx.runner.0.lock().expect("asked").clone();
-    assert_eq!(asked, [Some("/some/app".into()), None]);
 }
 
 /// Its models take their time to answer, and are fine.
@@ -103,7 +95,7 @@ impl StepRunner for SlowKey {
         std::future::pending().await
     }
 
-    async fn probe(&self, _: Option<&Path>) -> Vec<FactoryKeyProbe> {
+    async fn probe(&self) -> Vec<FactoryKeyProbe> {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         Vec::new()
     }
@@ -153,14 +145,6 @@ async fn a_request_takes_a_projects_name_for_its_path() {
     assert!(
         matches!(refused, Response::Error(e) if e.contains("milestones/M1") || e.contains("README"))
     );
-    let check = Request::FactoryCheck {
-        repo: Some("app".into()),
-    };
-    assert!(matches!(
-        ask(&fx.state, check).await,
-        Response::FactoryKeys { .. }
-    ));
-    assert_eq!(*fx.runner.0.lock().expect("asked"), [Some(app)]);
     let all = ask(&fx.state, Request::FactoryProjects).await;
     assert!(matches!(all, Response::FactoryProjects { projects } if projects[0].name == "app"));
 }

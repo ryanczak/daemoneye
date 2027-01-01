@@ -85,7 +85,6 @@ fn a_new_project_is_a_repository_with_one_commit() {
     assert_eq!(git(&shop, &["status", "--porcelain"]), "");
     let config = load_factory_repo(&shop).expect("loads");
     assert_eq!(config.preset, RepoPreset::Rust);
-    assert!(config.project_id.is_some());
     let known = projects::load(&place.root()).expect("loads");
     assert_eq!(known, [project]);
 }
@@ -183,26 +182,6 @@ fn a_configuration_that_is_there_is_kept_and_must_load() {
     std::fs::write(&config, "preset = \"cobol\"\n").expect("write");
     let refused = place.add(&repo).expect_err("it does not load");
     assert!(refused.contains("cobol"), "{refused}");
-}
-
-#[test]
-fn a_rexymcp_toml_is_imported() {
-    let place = Place::new();
-    let repo = place.repo("app");
-    let text = "[project]\nid = \"11111111-1111-1111-1111-111111111111\"\n\n[commands]\n\
-                format = \"f\"\nbuild = \"b\"\nlint = \"l\"\ntest = \"t\"\n";
-    std::fs::write(repo.join("rexymcp.toml"), text).expect("write");
-    place.add(&repo).expect("set up");
-    let config = load_factory_repo(&repo).expect("loads");
-    let gates = [&config.format, &config.build, &config.lint, &config.test];
-    assert_eq!(gates, ["f", "b", "l", "t"]);
-    let id = config.project_id.expect("an id");
-    assert_eq!(id, "11111111-1111-1111-1111-111111111111");
-
-    let broken = place.repo("broken");
-    std::fs::write(broken.join("rexymcp.toml"), "[commands\n").expect("write");
-    place.add(&broken).expect_err("it does not parse");
-    assert!(!broken.join(".daemoneye").exists());
 }
 
 #[test]

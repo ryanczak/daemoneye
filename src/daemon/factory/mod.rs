@@ -5,7 +5,6 @@
 pub mod cache;
 pub mod control;
 mod counts;
-pub mod executor_box;
 pub mod notices;
 pub mod pool;
 pub mod role_runner;
@@ -112,13 +111,13 @@ impl FactoryRuns {
     }
 
     /// Each role's model. See [`StepRunner::roles`].
-    pub async fn roles(&self, repo: &Path) -> Vec<crate::ipc::FactoryKeyProbe> {
-        self.runner.roles(repo).await
+    pub async fn roles(&self) -> Vec<crate::ipc::FactoryKeyProbe> {
+        self.runner.roles().await
     }
 
     /// Tries each role's model. See [`StepRunner::probe`].
-    pub async fn probe(&self, repo: Option<&Path>) -> Vec<crate::ipc::FactoryKeyProbe> {
-        self.runner.probe(repo).await
+    pub async fn probe(&self) -> Vec<crate::ipc::FactoryKeyProbe> {
+        self.runner.probe().await
     }
 
     /// The name of a run's project.
@@ -233,13 +232,13 @@ pub async fn start_proven(
     aim: Aim<'_>,
 ) -> Result<StartOutcome, String> {
     startable(state, repo, aim)?;
-    prove(state, repo).await?;
+    prove(state).await?;
     start(state, repo, aim)
 }
 
 /// Tries each role's model with one small call.
-pub async fn prove(state: &Arc<DaemonState>, repo: &Path) -> Result<(), String> {
-    let probes = state.factory.probe(Some(repo)).await;
+pub async fn prove(state: &Arc<DaemonState>) -> Result<(), String> {
+    let probes = state.factory.probe().await;
     let failed: Vec<String> = probes
         .iter()
         .filter_map(|p| Some(format!("{} ({}): {}", p.role, p.model, p.error.as_ref()?)))

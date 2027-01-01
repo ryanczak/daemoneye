@@ -2,7 +2,7 @@
 //! declares the roots capability and answers `roots/list` from config.
 #![allow(
     deprecated,
-    reason = "rmcp 3.12 marks roots deprecated (SEP-2577), but servers such as rexyMCP still check them"
+    reason = "rmcp 3.12 marks roots deprecated (SEP-2577), but some servers still check them"
 )]
 
 use rmcp::ClientHandler;

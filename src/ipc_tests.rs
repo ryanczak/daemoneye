@@ -1192,7 +1192,7 @@ fn ipc_mcp_list_round_trips() {
 
     let servers = vec![
         crate::ipc::McpServerInfo {
-            name: "rexymcp".to_string(),
+            name: "files".to_string(),
             transport: "stdio".to_string(),
             state: "connected".to_string(),
             detail: "pid 4242".to_string(),
@@ -1733,10 +1733,7 @@ fn factory_requests_round_trip() {
     }
 
     let check: Request = serde_json::from_str(r#"{"FactoryCheck":{}}"#).expect("no repo");
-    assert!(matches!(
-        roundtrip_req(&check),
-        Request::FactoryCheck { repo: None }
-    ));
+    assert!(matches!(roundtrip_req(&check), Request::FactoryCheck {}));
     let probe = crate::ipc::FactoryKeyProbe {
         role: "reviewer".to_string(),
         model: "openai".to_string(),
