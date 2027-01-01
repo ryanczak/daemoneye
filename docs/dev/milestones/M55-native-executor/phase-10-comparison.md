@@ -1,7 +1,7 @@
 # Phase 10: The comparison
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** review
 **Depends on:** 05, 06, 07, 08
 **Estimated diff:** ~150 lines, and what the runs show
 **Tags:** language=rust, kind=test, size=m
@@ -70,3 +70,36 @@ All twelve runs use one build, without what follows.
 - **The same test run again and again.** Phase 02c, native: one test failed, and the model ran it some 50 times with few changes between, often with `git stash` around it. Replies that only run the checks did not count as a stall, and the times in their output made each another call. They have a limit of their own now: told at 10 since the last change, ended at 25. The healthy runs had 6 at most: `checks_alone_end_the_step_when_nothing_comes_of_them`.
 - **Git's upkeep beside the next command.** CI, not a run: a fetch into a checkout in a sandbox could leave git's upkeep running, which made `.git/info` again under the next script, and what the command changed did not come back. The upkeep is off there: `git_starts_no_upkeep_in_a_checkout`.
 - **The date.** One test's fixture expired on 2026-12-31. Phase 02c was started again on both executors, and the OpenAI runs of 04, from a start with only that date changed.
+
+### Update — 2027-01-01 (architect, the results)
+
+Twelve runs with GLM-5.3-Flash, reviewed by deepseek-v4.1-flash, no assists. Times are those of the dispatch.
+
+| Phase | Native | rexyMCP |
+|---|---|---|
+| M54 02d repo-config | gates green, **approved** (32 min) | gates green, sent back (54 min) |
+| M52 11d localhost-shell | hard failure: stuck, no change (62 min) | gates green, **approved** (86 min) |
+| M52 03c2 tail-removal | gates green, sent back (53 min) | parked: committed on a branch of its own, nothing kept (59 min) |
+| M54 05a host-gates | gates green, sent back (77 min) | hard failure: 100 turns that only read (12 min) |
+| M54 04 driver | gates green, sent back (138 min) | hard failure: the tests never compiled (46 min) |
+| M52 02c sudo-reuse | gates green, sent back (260 min) | hard failure: its stall rule, turn 859 (321 min) |
+| **Gates green** | **5 of 6** | **2 of 6** |
+| **Approved at the first review** | **1** | **1** |
+
+By the rule above the native executor passes. What to know about that:
+
+- **The approvals are level, at one each.** Each is one reviewer's word, so the independent review of this phase looks at both again. If native's is not upheld, it does not pass.
+- **rexyMCP's 03c2 was done, and could not be kept.** By hand, its format, lint and tests pass: 3 of 6 if that is counted.
+- **rexyMCP's 02c was not idle when it was stopped.** Its stall rule does not see what bash writes, and there were 14 such writes in the last 100 turns. It had five of the nine named tests.
+- **None of these runs had the fixes listed above.** They come from these same phases, so a second comparison on them would not be a fair one.
+
+Why native's were sent back, each read in the code by the architect:
+
+- **02c:** a sudo edit picks the chat's authorized shell and then runs as another owner, which may not use it, so it fails just where it should reuse. The named test never runs an edit. A wait of 50 ms can lose part of a frame.
+- **04:** a ledger of one torn line is read wrong.
+- **05a:** a panic with exactly two paths; a private key is masked line by line; the cleanup takes other runs' checkouts.
+- **03c2:** the keepalive test no longer tests what it says.
+
+**The reviewer.** Seven reviews for $3.26, 24 minutes to 4 h 25 min each. 02c's alone took $1.50 and 1.1 million tokens. Every major finding about code or a test that the architect checked was real. What it misses is not known.
+
+**Phase 04 again with `gpt-6.2-sol`, medium** (asked for by the PE, outside the rule). Both had green gates. Native: 26 min, $0.44, sent back for its evidence, not its code. rexyMCP: 44 min, $0.84, approved. Each had one earlier try that does not count: native was blocked by the expired date, and rexyMCP by the translator between it and the model's API.
