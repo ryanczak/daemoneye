@@ -81,6 +81,14 @@ pub fn test_home_guard() -> TestHomeGuard {
     }
 }
 
+/// Sets when `path` was last changed.
+#[cfg(test)]
+pub(crate) fn set_mtime(path: &std::path::Path, at: std::time::SystemTime) {
+    let file = std::fs::File::options().write(true).open(path);
+    file.and_then(|file| file.set_modified(at))
+        .expect("the file's time is set");
+}
+
 /// A fresh temporary `HOME` for one test. The guard holds
 /// [`TEST_HOME_LOCK`] and restores `HOME` on drop; `HOME` points at the
 /// returned directory, and the daemon's directory tree is created in it.

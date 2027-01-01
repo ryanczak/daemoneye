@@ -1038,14 +1038,12 @@ mod tests {
             let until = since + chrono::Duration::hours(1);
 
             // Set mtime to inside the window
-            let mtime = filetime::FileTime::from_system_time(since.into());
-            filetime::set_file_mtime(&old, mtime).unwrap();
+            crate::set_mtime(&old, since.into());
 
             // Artifact with mtime == until (should be excluded — half-open)
             let new = dir.join("new.md");
             std::fs::write(&new, "content").unwrap();
-            let new_mtime = filetime::FileTime::from_system_time(until.into());
-            filetime::set_file_mtime(&new, new_mtime).unwrap();
+            crate::set_mtime(&new, until.into());
 
             // Test the helper directly
             let mut out = Vec::new();
@@ -1673,8 +1671,7 @@ mod tests {
                 .and_hms_opt(0, 0, 0)
                 .unwrap()
                 .and_utc();
-            let mtime = filetime::FileTime::from_system_time(since.into());
-            filetime::set_file_mtime(&file, mtime).unwrap();
+            crate::set_mtime(&file, since.into());
 
             let artifacts = scan_artifacts_span(since, until);
             let joined = artifacts.join("\n");

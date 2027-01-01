@@ -11,21 +11,9 @@ fn create_archive_file(
     path
 }
 
-fn set_file_mtime(path: &std::path::Path, days_ago: u64) {
-    let mtime = std::time::SystemTime::now() - std::time::Duration::from_secs(days_ago * 86_400);
-    let ft = filetime::FileTime::from_system_time(mtime);
-    filetime::set_file_mtime(path, ft).unwrap();
-}
-
-/// Backdate a file with std only. `filetime` is a dependency of this
-/// crate, but `FileTimes::set_modified` requires a writable handle —
-/// missing it fails on a read-only `.cast`, so go through an explicit
-/// `OpenOptions::write(true)` handle instead.
 fn backdate(path: &std::path::Path, days_ago: u64) {
-    let mtime = std::time::SystemTime::now() - std::time::Duration::from_secs(days_ago * 86_400);
-    let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_times(std::fs::FileTimes::new().set_modified(mtime))
-        .unwrap();
+    let ago = std::time::Duration::from_secs(days_ago * 86_400);
+    crate::set_mtime(path, std::time::SystemTime::now() - ago);
 }
 
 #[test]
@@ -44,9 +32,9 @@ fn sweep_archives_respects_active_and_zero() {
     create_archive_file(&sessions_dir, "recent-sess", "data");
 
     // Make expired-sess old (30 days)
-    set_file_mtime(&sessions_dir.join("expired-sess.archive.jsonl"), 30);
+    backdate(&sessions_dir.join("expired-sess.archive.jsonl"), 30);
     // Make active-sess old too (30 days) — should survive because active
-    set_file_mtime(&sessions_dir.join("active-sess.archive.jsonl"), 30);
+    backdate(&sessions_dir.join("active-sess.archive.jsonl"), 30);
     // recent-sess stays new (0 days)
 
     // Active set contains "active-sess"
@@ -70,7 +58,7 @@ fn sweep_archives_respects_active_and_zero() {
 
     // retention_days = 0: no-op (recreate the expired one first)
     create_archive_file(&sessions_dir, "expired-sess", "data");
-    set_file_mtime(&sessions_dir.join("expired-sess.archive.jsonl"), 30);
+    backdate(&sessions_dir.join("expired-sess.archive.jsonl"), 30);
     sweep_session_archives(days(0), &active);
     assert!(
         sessions_dir.join("expired-sess.archive.jsonl").exists(),
@@ -98,8 +86,8 @@ fn sweep_logs_deletes_expired_inactive_logs_and_their_meta() {
     let meta = sessions_dir.join("old.meta.json");
     std::fs::write(&log, "{\"turn\":1}\n").unwrap();
     std::fs::write(&meta, "{\"started_at\":0}\n").unwrap();
-    set_file_mtime(&log, 30);
-    set_file_mtime(&meta, 30);
+    backdate(&log, 30);
+    backdate(&meta, 30);
 
     let empty: HashSet<String> = HashSet::new();
     sweep_session_logs(days(14), &empty);
@@ -130,8 +118,8 @@ fn sweep_logs_never_touches_archives_or_epochs() {
     let epochs = sessions_dir.join("old.epochs.jsonl");
     std::fs::write(&archive, "{\"turn\":1}\n").unwrap();
     std::fs::write(&epochs, "{\"epoch\":1}\n").unwrap();
-    set_file_mtime(&archive, 30);
-    set_file_mtime(&epochs, 30);
+    backdate(&archive, 30);
+    backdate(&epochs, 30);
 
     let empty: HashSet<String> = HashSet::new();
     sweep_session_logs(days(14), &empty);
@@ -165,7 +153,7 @@ fn sweep_logs_respects_active_recent_and_zero() {
     let recent = sessions_dir.join("recent.jsonl");
     std::fs::write(&active, "{\"turn\":1}\n").unwrap();
     std::fs::write(&recent, "{\"turn\":1}\n").unwrap();
-    set_file_mtime(&active, 30);
+    backdate(&active, 30);
 
     let mut active_ids: HashSet<String> = HashSet::new();
     active_ids.insert("active".to_string());
@@ -179,7 +167,7 @@ fn sweep_logs_respects_active_recent_and_zero() {
 
     let stale = sessions_dir.join("stale.jsonl");
     std::fs::write(&stale, "{\"turn\":1}\n").unwrap();
-    set_file_mtime(&stale, 30);
+    backdate(&stale, 30);
     sweep_session_logs(days(0), &active_ids);
     assert!(stale.exists(), "retention_days=0 should be a no-op");
 
@@ -206,7 +194,7 @@ fn sweep_pane_logs_deletes_expired_keeps_recent() {
     std::fs::write(&recent_log, "recent data").unwrap();
     std::fs::write(&not_log, "not a log").unwrap();
 
-    set_file_mtime(&old_log, 30);
+    backdate(&old_log, 30);
 
     sweep_pane_logs(days(14));
 
@@ -233,7 +221,7 @@ fn sweep_pane_logs_zero_is_noop() {
 
     let old_log = panes_dir.join("old-pane.log");
     std::fs::write(&old_log, "old data").unwrap();
-    set_file_mtime(&old_log, 30);
+    backdate(&old_log, 30);
 
     sweep_pane_logs(days(0));
 
@@ -267,7 +255,7 @@ fn sweep_agent_mailboxes_deletes_expired_keeps_recent() {
     std::fs::write(&recent_entry, r#"{"job_id":"job-2"}"#).unwrap();
     std::fs::write(&not_json, "not json").unwrap();
 
-    set_file_mtime(&old_entry, 30);
+    backdate(&old_entry, 30);
 
     sweep_agent_mailboxes(days(14));
 
@@ -298,7 +286,7 @@ fn sweep_agent_mailboxes_zero_is_noop() {
 
     let old_entry = agent_mailbox.join("job-1.json");
     std::fs::write(&old_entry, r#"{"job_id":"job-1"}"#).unwrap();
-    set_file_mtime(&old_entry, 30);
+    backdate(&old_entry, 30);
 
     sweep_agent_mailboxes(days(0));
 
@@ -537,7 +525,7 @@ fn sweeping_an_archive_removes_its_turns_rows() {
 
     // Make the archive old enough to expire
     let archive_path = crate::daemon::session::archive_file(session_id);
-    set_file_mtime(&archive_path, 30);
+    backdate(&archive_path, 30);
 
     // Sweep with 14-day retention, no active sessions
     let active: HashSet<String> = HashSet::new();
@@ -602,7 +590,7 @@ fn sweeping_an_archive_leaves_other_sessions_indexed() {
     crate::daemon::session::append_archive_message("beta", &msg2);
 
     // Make alpha old, keep beta recent
-    set_file_mtime(&crate::daemon::session::archive_file("alpha"), 30);
+    backdate(&crate::daemon::session::archive_file("alpha"), 30);
 
     let active: HashSet<String> = HashSet::new();
     sweep_session_archives(days(14), &active);
@@ -669,7 +657,7 @@ fn active_session_archive_keeps_its_rows() {
     );
     crate::daemon::session::append_archive_message("active-keep", &msg);
 
-    set_file_mtime(&crate::daemon::session::archive_file("active-keep"), 30);
+    backdate(&crate::daemon::session::archive_file("active-keep"), 30);
 
     let mut active: HashSet<String> = HashSet::new();
     active.insert("active-keep".to_string());
@@ -725,7 +713,7 @@ fn zero_retention_removes_no_rows() {
     );
     crate::daemon::session::append_archive_message("zero-ret", &msg);
 
-    set_file_mtime(&crate::daemon::session::archive_file("zero-ret"), 30);
+    backdate(&crate::daemon::session::archive_file("zero-ret"), 30);
 
     let active: HashSet<String> = HashSet::new();
     sweep_session_archives(days(0), &active);
@@ -772,7 +760,7 @@ fn sweep_survives_unwritable_index() {
     );
     crate::daemon::session::append_archive_message("unwritable", &msg);
 
-    set_file_mtime(&crate::daemon::session::archive_file("unwritable"), 30);
+    backdate(&crate::daemon::session::archive_file("unwritable"), 30);
 
     // Make the index directory unwritable
     let index_path = crate::config::memory_index_path();
@@ -821,7 +809,7 @@ fn sweep_then_reconcile_agree() {
     crate::daemon::session::append_archive_message("recon-beta", &msg2);
 
     // Make alpha old
-    set_file_mtime(&crate::daemon::session::archive_file("recon-alpha"), 30);
+    backdate(&crate::daemon::session::archive_file("recon-alpha"), 30);
 
     let active: HashSet<String> = HashSet::new();
     sweep_session_archives(days(14), &active);

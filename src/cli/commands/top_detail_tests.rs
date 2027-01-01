@@ -25,8 +25,7 @@ fn a_detail_row_uses_the_daemons_in_flight_runs() {
         },
     });
     let stale = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    let ft = filetime::FileTime::from_system_time(stale);
-    filetime::set_file_mtime(turn_log_file(&id), ft).unwrap();
+    crate::set_mtime(&turn_log_file(&id), stale);
 
     let now = Utc::now();
     let log = crate::daemon::run::read_turn_log(&id);
