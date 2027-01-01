@@ -1584,7 +1584,7 @@ The [software factory](#-software-factory). All of it is optional.
 | `executor.max_turns` | integer | `1200` | Model turns the executor may take for a phase before the architect looks at it. |
 | `executor.stall_replies` | integer | `100` | Replies in a row that change no file but the phase doc, until the executor is stopped and the architect looks at the phase. It is told at half of them. Replies that only run the checks do not count: 45 of those stop it too. `0` turns both off. |
 | `executor.allow_host` | bool | `false` | With `[sandbox]` off, let the executor, and an architect who takes a phase over, run commands on this host as you. Nobody is asked before a command. Without it no run starts then. |
-| `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB. |
+| `sandboxes.local_profile` | string | `"factory"` | The sandbox profile of local sandboxes. `factory` is built in: Rust, the package registries, 8 GiB, half of the host's CPUs. |
 | `sandboxes.local` | integer | `2` | How many local sandboxes the runs may hold. `[sandbox] max_memory` can allow fewer: each `factory` one takes 8 GiB of it. |
 | `sandboxes.cloud_profile` | string | *(none)* | The profile of cloud sandboxes, one with a `cloud` table. Required when `cloud` is above 0. |
 | `sandboxes.cloud` | integer | `0` | How many cloud sandboxes the runs may hold. |

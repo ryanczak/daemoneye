@@ -195,7 +195,7 @@ runs across all configured repos.
 | `factory.sandboxes.cloud` | integer ≥ 0 | `0` | reload | How many cloud sandboxes factory runs may hold at once. Default: 0. |
 | `factory.sandboxes.cloud_profile` | string | none | reload | The `[sandbox.profile.<name>]` a factory run's cloud sandbox is created from. A cloud profile is a profile with a `cloud` table. Required when `cloud` is above zero. |
 | `factory.sandboxes.local` | integer ≥ 0 | `2` | reload | How many local sandboxes factory runs may hold at once. Default: 2. |
-| `factory.sandboxes.local_profile` | string | `factory` | reload | The `[sandbox.profile.<name>]` a factory run's local sandbox is created from. Default: `"factory"`, which needs no definition: the built-in one has Rust, the package registries and 8 GiB. Used only while `[sandbox] enabled` is on and `local` is above zero. |
+| `factory.sandboxes.local_profile` | string | `factory` | reload | The `[sandbox.profile.<name>]` a factory run's local sandbox is created from. Default: `"factory"`, which needs no definition: the built-in one has Rust, the package registries, 8 GiB and half of the host's CPUs. Used only while `[sandbox] enabled` is on and `local` is above zero. |
 | `factory.workspace_root` | string | `~/src/daemoneye-factory` | reload | Where run worktrees go: `<workspace_root>/<repo>/<run>`. A leading `~/` is the user's home. Default: `"~/src/daemoneye-factory"`. |
 
 ## `[ghost]`

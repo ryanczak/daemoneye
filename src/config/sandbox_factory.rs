@@ -12,14 +12,22 @@ pub const BUILTIN_FACTORY_PROFILE: &str = "factory";
 /// sandbox has no swap: with 4 GiB the compiler is killed.
 const MEMORY: u64 = 8 << 30;
 
+/// Its CPUs: half of the host's, since two sandboxes can be at work, and no
+/// fewer than the 2 that `[sandbox.limits]` gives.
+fn cpus() -> f64 {
+    let all = std::thread::available_parallelism().map_or(2, |n| n.get());
+    (all / 2).max(2) as f64
+}
+
 /// The built-in factory profile: the kit `daemoneye-factory`, which brings
-/// Rust and allows the package registries, and more memory than
+/// Rust and allows the package registries, and more memory and CPUs than
 /// `[sandbox.limits]` gives.
 pub fn builtin_factory_profile() -> SandboxProfile {
     SandboxProfile {
         network: SandboxNetwork::Proxy(ProxyRules::default()),
         mixins: vec![FACTORY_KIT.to_string()],
         memory: Some(ByteSize::from_bytes(MEMORY)),
+        cpus: Some(cpus()),
         ..Default::default()
     }
 }
@@ -44,6 +52,7 @@ mod tests {
         let built_in = config.factory_profile("factory").expect("built in");
         assert_eq!(built_in.mixins, [FACTORY_KIT]);
         assert_eq!(built_in.memory, Some(ByteSize::from_bytes(MEMORY)));
+        assert!(built_in.cpus.is_some_and(|cpus| cpus >= 2.0));
         assert!(config.factory_profile("other").is_none());
 
         let own = SandboxProfile::default();
