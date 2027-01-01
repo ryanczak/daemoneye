@@ -1,7 +1,7 @@
 **Active milestone:** M55 Native executor
 ([`README.md`](milestones/M55-native-executor/README.md)), 2.27.0: approved by
-the PE 2026-12-30, phases 01 to 09 done; 10 (the comparison) is in
-review. DaemonEye as an MCP server comes after it.
+the PE 2026-12-30, phases 01 to 10 done; 11 (the switch) is under
+way. DaemonEye as an MCP server comes after it.
 M54 Factory foundations
 ([`README.md`](milestones/M54-factory/README.md)) closed 2026-12-30 as
 `2.26.0`.
@@ -37,9 +37,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M55 phase 10 the comparison
+**Active phase:** M55 phase 11 the switch
+([`phase-11-the-switch.md`](milestones/M55-native-executor/phase-11-the-switch.md)),
+written by the architect, no dispatch.
+M55 phase 10 the comparison
 ([`phase-10-comparison.md`](milestones/M55-native-executor/phase-10-comparison.md)),
-its twelve runs done, in review, and
+passed 2027-01-01, approved_after_1, and
 08 results
 ([`phase-08-results.md`](milestones/M55-native-executor/phase-08-results.md)) and
 09 what a person sees

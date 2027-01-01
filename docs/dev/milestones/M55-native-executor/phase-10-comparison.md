@@ -1,7 +1,7 @@
 # Phase 10: The comparison
 
 **Milestone:** M55 Native executor
-**Status:** review
+**Status:** done
 **Depends on:** 05, 06, 07, 08
 **Estimated diff:** ~150 lines, and what the runs show
 **Tags:** language=rust, kind=test, size=m
@@ -52,9 +52,9 @@ The sandbox and the cloud (phase 13).
 
 ## Acceptance criteria
 
-- [ ] The twelve runs are in the Update Log, with how each that failed did so. For the reviewer
-- [ ] What they show is fixed, or listed with the reason why not. For the reviewer
-- [ ] `rexymcp.toml` has the thinking level. Check: test `the_thinking_level_reaches_rexymcp`
+- [x] The twelve runs are in the Update Log, with how each that failed did so. For the reviewer
+- [x] What they show is fixed, or listed with the reason why not. For the reviewer
+- [x] `rexymcp.toml` has the thinking level. Check: test `the_thinking_level_reaches_rexymcp`
 
 ## Update Log
 
@@ -117,3 +117,10 @@ Sent back with two findings in the code and two in this doc. All are put right:
 - The last look at finished work could be ended by the stall rule: `a_last_look_has_the_replies_it_needs`. On the last turn, or at the cost cap, it still can. Rare, and the work is kept as `wip`.
 - The prompt named the old limit of a command. It and the gates' limit are one now, and a test holds the prompt to it.
 - A sandbox shell's wait had no test: `a_sandbox_shell_whose_prompt_is_on_its_way_is_reused`.
+
+### Review verdict — 2027-01-01
+
+- **Verdict:** approved_after_1
+- **Reviewer:** Claude Opus, independent, at `b01d46bc`. A second one, not told who had built what, looked at the three reviews of 02d and 11d again.
+- **The comparison:** passed, 5 to 2 on green gates and 1 to 1 on approvals, with no margin on the approvals.
+- **Left:** the description of `run_terminal_command` tells a factory role another limit than its prompt does.

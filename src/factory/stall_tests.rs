@@ -45,6 +45,9 @@ fn checks_alone_end_the_step_when_nothing_comes_of_them() {
         matches!(last, Verdict::End(StallRule::NoChange, _)),
         "{last:?}"
     );
+    // A run of phase 10 had 30 of them, and came to green gates.
+    let mut recorded = Rules::new(100);
+    assert!((0..30).all(|n| !matches!(recorded.after(&run(n)), Verdict::End(..))));
     let mut off = Rules::new(0);
     assert!((0..60).all(|n| off.after(&run(n)) == Verdict::GoOn));
 }
