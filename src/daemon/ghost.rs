@@ -25,7 +25,7 @@ const GHOST_SHELL_RULES: &str = include_str!("../../assets/prompts/ghost-shell.t
 
 /// Write a mailbox entry when a ghost shell exits (clean or error).
 /// Best-effort: failures are logged but do not affect the caller.
-async fn write_mailbox_on_exit(
+pub(super) async fn write_mailbox_on_exit(
     session_id: &str,
     sessions: &SessionStore,
     error: Option<&anyhow::Error>,

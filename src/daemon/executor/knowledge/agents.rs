@@ -404,29 +404,6 @@ pub async fn await_agent_result(
         )));
     }
 
-    // The requested job ID, not the caller's session: a finished mailbox can
-    // outlive its ghost session, so a positive interactive identification is
-    // only consulted when nothing finished is on disk. A live ghost may still
-    // publish and an absent session proves nothing, so both keep polling.
-    if let Some(entry) = crate::agents::mailbox::read_mailbox(agent_name, job_id)
-        .ok()
-        .flatten()
-        && entry.status != crate::agents::mailbox::MailboxStatus::Pending
-    {
-        return Ok(mailbox_outcome(entry, None, agent_name));
-    }
-    if let Some(found) = crate::agents::mailbox::find_job_agent(job_id)
-        .ok()
-        .flatten()
-        .filter(|found| found != agent_name)
-        && let Some(entry) = read_under_job_agent(&found, job_id)
-    {
-        return Ok(mailbox_outcome(entry, Some(found), agent_name));
-    }
-    if let Some(message) = interactive_job_refusal(sessions, job_id) {
-        return Ok(ToolCallOutcome::Result(message));
-    }
-
     let result = tokio::time::timeout(deadline, async {
         loop {
             match crate::agents::mailbox::read_mailbox(agent_name, job_id) {
@@ -454,6 +431,16 @@ pub async fn await_agent_result(
             {
                 return Ok((entry, Some(found)));
             }
+            // The daemon's own answer to "can this job ever produce a
+            // result": only a positively identified interactive session is
+            // refused. Absence, or any store error, keeps polling — a live
+            // ghost without a finished mailbox can still publish, and an
+            // absent session does not prove impossibility. A finished
+            // mailbox can outlive its ghost session, which is why this sits
+            // after the mailbox lookups above.
+            if let Some(message) = interactive_job_refusal(sessions, job_id) {
+                return Err(message);
+            }
             tokio::time::sleep(poll_interval).await;
         }
     })
@@ -469,8 +456,6 @@ pub async fn await_agent_result(
     }
 }
 
-/// The pre-loop check's result: an entry read before the poll, saying whose
-/// mailbox held it when it was not the requested one.
 fn mailbox_outcome(
     entry: crate::agents::mailbox::MailboxResult,
     holder: Option<String>,
@@ -496,7 +481,7 @@ fn interactive_job_refusal(sessions: &SessionStore, job_id: &str) -> Option<Stri
     });
     interactive.then(|| {
         format!(
-            "Error: job_id '{}' is not a ghost shell; it is a live interactive \
+            "job_id '{}' is not a ghost shell; it is a live interactive \
              session and cannot produce an awaitable result.",
             job_id
         )
@@ -526,6 +511,7 @@ fn read_under_job_agent(
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
     use super::*;
+    use crate::daemon::session::SessionEntry;
     use crate::ipc::{ApprovalAnswer, Request, Response};
 
     #[test]
@@ -1325,5 +1311,151 @@ allow = [\"read_agent\"]
                 .expect("a validated name is found");
             assert_eq!(found, "reviewer", "the scan reports the validated name");
         });
+    }
+
+    // ── The await's timing and dispatch (issue #44) ──────────────────────
+
+    /// Drive production dispatch's `await_agent_result` arm through `route`,
+    /// with `NoClient` and an `ArtifactCtx` backed by `store`. This is the
+    /// call path the daemon's tool loop takes, keepalive included.
+    async fn dispatch_await(
+        job_id: &str,
+        agent_name: &str,
+        timeout_secs: u64,
+        store: &SessionStore,
+    ) -> anyhow::Result<ToolCallOutcome> {
+        let call = crate::ai::PendingCall {
+            id: "call-await".to_string(),
+            thought_signature: None,
+            kind: crate::ai::CallKind::Memory(crate::ai::MemoryCall::AwaitAgentResult {
+                job_id: job_id.to_string(),
+                agent_name: agent_name.to_string(),
+                timeout_secs,
+            }),
+        };
+        let mut client = crate::daemon::executor::client::NoClient;
+        let ctx = crate::daemon::executor::SessionCtx {
+            session_id: Some("sess-caller-absent"),
+            sessions: store,
+            bus: &std::sync::Arc::new(crate::bus::Bus::with_journal(|_| {})),
+            shells: &crate::shell::ShellRegistry::default(),
+            sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+            mcp: &crate::mcp::McpSupervisor::new(),
+            cancel: None,
+            runs: &crate::daemon::run::RunRegistry::default(),
+            human: false,
+            daemon: None,
+        };
+        crate::daemon::executor::execute_tool_call(
+            &call,
+            &mut client,
+            ctx,
+            &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+    }
+
+    /// The interactive refusal must come back before the first mailbox
+    /// polling interval: a wait on a job the store positively identifies as
+    /// an interactive session can never produce a result, and a two-poll
+    /// wait would burn half its timeout before saying so.
+    #[tokio::test(start_paused = true)]
+    async fn await_refuses_a_known_interactive_job_without_polling() {
+        let _guard = crate::test_home_guard();
+        let home = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", home.path()) };
+        crate::config::Config::ensure_dirs().expect("daemon tree");
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert(
+                "sess-interactive-1".to_string(),
+                SessionEntry::new_interactive(),
+            );
+        });
+
+        let t0 = tokio::time::Instant::now();
+        let out = dispatch_await("sess-interactive-1", "default", 30, &sessions)
+            .await
+            .expect("the refusal is a normal outcome, not an error");
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "the refusal must precede the first 2s polling interval, at {elapsed:?}"
+        );
+        match out {
+            ToolCallOutcome::Result(text) => {
+                assert!(
+                    text.starts_with("Error:"),
+                    "the refusal is a tool error: {text}"
+                );
+                assert!(
+                    text.contains("sess-interactive-1"),
+                    "the refusal names the job ID: {text}"
+                );
+                assert!(
+                    text.contains("not a ghost"),
+                    "the refusal says why no result can exist: {text}"
+                );
+            }
+            other => panic!("expected a Result outcome, got {other:?}"),
+        }
+        // The store lock is free again after the dispatch.
+        let _lock_still_free = sessions
+            .try_lock()
+            .expect("the dispatch must not hold the session lock");
+    }
+
+    /// An unknown job ID keeps its bounded wait: nothing is known about it,
+    /// so the await polls until the deadline and then reports the timeout
+    /// for that ID.
+    #[tokio::test(start_paused = true)]
+    async fn await_keeps_the_timeout_for_an_unknown_job() {
+        let _guard = crate::test_home_guard();
+        let home = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", home.path()) };
+        crate::config::Config::ensure_dirs().expect("daemon tree");
+        let sessions = SessionStore::new();
+
+        let t0 = tokio::time::Instant::now();
+        let mut wait = std::pin::pin!(await_agent_result(
+            "job-unknown-1",
+            "default",
+            5,
+            &[],
+            &sessions,
+        ));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            wait.as_mut().poll(&mut cx).is_pending(),
+            "an unknown job cannot resolve before its deadline"
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(2),
+            "still pending before the first polling interval"
+        );
+
+        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        let out = match wait.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => out.expect("the timeout is a normal outcome"),
+            std::task::Poll::Pending => panic!("the 5s deadline must resolve the wait"),
+        };
+        assert_eq!(
+            t0.elapsed(),
+            std::time::Duration::from_secs(5),
+            "the timeout is reported exactly at the deadline"
+        );
+        match out {
+            ToolCallOutcome::Result(text) => {
+                assert!(
+                    text.contains("timed out after 5 seconds"),
+                    "the timeout says the configured cap: {text}"
+                );
+                assert!(
+                    text.contains("job-unknown-1"),
+                    "the timeout names the job ID: {text}"
+                );
+            }
+            other => panic!("expected a Result outcome, got {other:?}"),
+        }
     }
 }
