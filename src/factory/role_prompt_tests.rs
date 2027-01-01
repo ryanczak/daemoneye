@@ -174,6 +174,11 @@ fn the_seeded_factory_agents_match_their_roles() {
         "factory.md is under 5,000 bytes: {}",
         rules.len()
     );
+    let most = crate::factory::role_tools::MAX_TIMEOUT_SECS;
+    assert!(
+        rules.contains(&format!("up to {most}.")),
+        "the limit: {most}"
+    );
 }
 
 #[test]

@@ -1908,6 +1908,29 @@ async fn a_remote_shell_whose_prompt_is_on_its_way_is_reused() {
     }
 }
 
+/// A sandbox's shell the same.
+#[tokio::test]
+async fn a_sandbox_shell_whose_prompt_is_on_its_way_is_reused() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let limit = Duration::from_secs(15);
+    let ask = || {
+        let owner = Owner::Chat("boxed-on-its-way".into());
+        shell_for_owner_in_sandbox(&reg, owner, "de-x", 5, limit, spawn_in_process_host)
+    };
+    let (id, socket) = ask().await.expect("the shell spawns");
+    crate::shell::send_input(&socket, b"sleep 0.5\r", Duration::from_secs(2))
+        .await
+        .expect("it is typed in");
+    let give_up = std::time::Instant::now() + Duration::from_secs(5);
+    while probe_foreground(&reg, &id, PROBE_TIMEOUT).await == Foreground::Prompt {
+        assert!(std::time::Instant::now() < give_up, "it never ran");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (again, _) = ask().await.expect("it is answered");
+    assert_eq!(again.as_str(), id.as_str());
+}
+
 /// `localhost` is a spelling of the implicit daemon host (M52 11d): the
 /// strict lookup refuses it with the same implicit-host sentence `local`
 /// gets — the model is pointed at the local path that already exists, never

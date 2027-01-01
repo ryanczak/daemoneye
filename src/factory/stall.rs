@@ -33,9 +33,10 @@ const NOT_FALLING_TOLD: usize = 6;
 const NOT_FALLING_END: usize = 15;
 
 /// Replies that only ran the checks, with no change since. The times in their
-/// output differ, so none is the same call. The most in a good run was 6.
+/// output differ, so none is the same call. Most good runs had 6 at most; one had
+/// 24, 28 and 30, and came out of each (M55 phase 10).
 const CHECKS_TOLD: usize = 10;
-const CHECKS_END: usize = 25;
+const CHECKS_END: usize = 45;
 
 /// So often a count of errors that rose is a new start: code that parses again
 /// shows errors that were there before. One that goes up and down is none.
@@ -308,6 +309,7 @@ pub struct WithRules<'a> {
     config: &'a RepoConfig,
     /// The phase doc, as the files name it.
     doc: String,
+    stall_replies: usize,
     rules: Mutex<Rules>,
     state: Mutex<State>,
 }
@@ -334,6 +336,7 @@ impl<'a> WithRules<'a> {
             files,
             config,
             doc,
+            stall_replies,
             rules: Mutex::new(Rules::new(stall_replies)),
             state: Mutex::new(state),
         }
@@ -374,6 +377,8 @@ impl<'a> WithRules<'a> {
             return None;
         }
         state.looked = true;
+        // It is asked to read, so what it read before does not end it.
+        *self.rules.lock().unwrap_or_log() = Rules::new(self.stall_replies);
         let names: String = changed.iter().map(|name| format!("- `{name}`\n")).collect();
         Some(format!("{LOOK_AGAIN}{names}"))
     }

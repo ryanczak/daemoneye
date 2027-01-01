@@ -2,6 +2,7 @@
 //! existing one. Pure text: nothing here reads or writes a file. 02f's
 //! The factory's setup and the phase-08 executor step are the callers.
 
+use crate::ai::ReasoningEffort;
 use crate::config::factory_repo::{RepoConfig, RepoPreset, resolve_factory_repo};
 use crate::config::models::ModelEntry;
 use crate::config::models::ModelProvider;
@@ -42,9 +43,12 @@ pub fn generate_rexymcp_toml(
     executor.insert("model".into(), entry.model.clone().into());
     executor.insert("base_url".into(), entry.effective_base_url().into());
     executor.insert("max_tokens".into(), entry.effective_max_tokens().into());
-    if let Some(effort) = &entry.reasoning_effort {
-        executor.insert("enable_thinking".into(), true.into());
-        executor.insert("reasoning_effort".into(), effort.as_str().into());
+    if let Some(effort) = entry.reasoning_effort {
+        let level = rexymcp_level(effort);
+        executor.insert("enable_thinking".into(), level.is_some().into());
+        if let Some(level) = level {
+            executor.insert("reasoning_effort".into(), level.into());
+        }
     }
     table.insert("executor".into(), executor.into());
 
@@ -62,6 +66,17 @@ pub fn generate_rexymcp_toml(
     table.insert("commands".into(), commands.into());
 
     toml::to_string(&table).map_err(|e| vec![format!("rexymcp.toml could not be serialized: {e}")])
+}
+
+/// The nearest of the three levels that rexyMCP has: its config does not load
+/// with another. `None` is no thinking.
+fn rexymcp_level(effort: ReasoningEffort) -> Option<&'static str> {
+    match effort {
+        ReasoningEffort::None => None,
+        ReasoningEffort::Minimal | ReasoningEffort::Low => Some("low"),
+        ReasoningEffort::Medium => Some("medium"),
+        ReasoningEffort::High | ReasoningEffort::Xhigh | ReasoningEffort::Max => Some("xhigh"),
+    }
 }
 
 /// The `[gates]` commands a preset text writes out: the imported ones when

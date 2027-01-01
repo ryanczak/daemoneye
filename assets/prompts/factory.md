@@ -49,7 +49,7 @@ person, with the network open. Fetching what the build needs is fine. Do not
 read, change or send anything outside the checkout and `$HOME` beyond that.
 
 A command gets 600 seconds by default. Pass `timeout_secs` when it needs more,
-up to 3600. What a command starts is killed when it ends, so a server or a
+up to 1800. What a command starts is killed when it ends, so a server or a
 watcher does not last into the next command.
 
 Output past a generous cap keeps only its first and last part, and the middle

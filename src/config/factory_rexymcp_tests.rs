@@ -80,6 +80,26 @@ fn the_thinking_level_reaches_rexymcp() {
     let said = executor(&model);
     assert_eq!(said["enable_thinking"].as_bool(), Some(true));
     assert_eq!(said["reasoning_effort"].as_str(), Some("medium"));
+    // It refuses a level that it does not have.
+    use crate::ai::ReasoningEffort::{High, Low, Max, Minimal, None as Off, Xhigh};
+    for (level, sent) in [
+        (Minimal, "low"),
+        (Low, "low"),
+        (High, "xhigh"),
+        (Xhigh, "xhigh"),
+        (Max, "xhigh"),
+    ] {
+        model.reasoning_effort = Some(level);
+        assert_eq!(
+            executor(&model)["reasoning_effort"].as_str(),
+            Some(sent),
+            "{level:?}"
+        );
+    }
+    model.reasoning_effort = Some(Off);
+    let said = executor(&model);
+    assert_eq!(said["enable_thinking"].as_bool(), Some(false));
+    assert!(said.get("reasoning_effort").is_none());
 }
 
 #[test]

@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::config::RepoConfig;
 use crate::factory::workspace::{add_checkout, remove_checkout};
 
-const DEFAULT_GATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub(crate) const DEFAULT_GATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const TAIL_LINES: usize = 40;
 
 /// The knobs a test or caller may set; production uses the daemon's own

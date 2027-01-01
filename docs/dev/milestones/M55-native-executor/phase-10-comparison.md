@@ -67,7 +67,7 @@ All twelve runs use one build, without what follows.
 - **A report pointed at what nobody can see, and a wrong edge case had green gates.** Phase 05a, native: the notes said that the evidence was "quoted above", in a conversation that the reviewer never gets, and a function panicked with exactly two paths. The first `done` that passes its checks is now answered once with the changed files and four things to look for, as the reviewer will read them; `submit_work` says that its readers see only its text: `work_that_passes_is_read_once_more_before_it_is_done`.
 - **An hour for a test that hangs.** Phase 04, native: the same test filter was given 600 s, 900 s and 3600 s in turn, the first two into `| tail`, which shows nothing of a command that is ended. A command has at most what a gate has now, 1800 s, and one that was ended with nothing shown is told why: `a_timed_out_command_keeps_its_output`.
 - **All of a phase on another branch.** Phase 03c2, rexyMCP: its executor made a branch `phase-03c2`, committed there, and the driver could keep nothing. The native executor without a sandbox could end the same way. A `done` from another branch is answered with the command that goes back and keeps the files: `work_on_a_branch_of_its_own_comes_back_to_the_runs`.
-- **The same test run again and again.** Phase 02c, native: one test failed, and the model ran it some 50 times with few changes between, often with `git stash` around it. Replies that only run the checks did not count as a stall, and the times in their output made each another call. They have a limit of their own now: told at 10 since the last change, ended at 25. The healthy runs had 6 at most: `checks_alone_end_the_step_when_nothing_comes_of_them`.
+- **The same test run again and again.** Phase 02c, native: one test failed, and the model ran it some 50 times with few changes between, often with `git stash` around it. Replies that only run the checks did not count as a stall, and the times in their output made each another call. They have a limit of their own now: told at 10 since the last change, ended at 45. Most runs had 6 at most; this one had 24, 28 and 30 and came out of each, so the first limit, 25, would have ended a run with green gates: `checks_alone_end_the_step_when_nothing_comes_of_them`.
 - **Git's upkeep beside the next command.** CI, not a run: a fetch into a checkout in a sandbox could leave git's upkeep running, which made `.git/info` again under the next script, and what the command changed did not come back. The upkeep is off there: `git_starts_no_upkeep_in_a_checkout`.
 - **The date.** One test's fixture expired on 2026-12-31. Phase 02c was started again on both executors, and the OpenAI runs of 04, from a start with only that date changed.
 
@@ -81,16 +81,20 @@ Twelve runs with GLM-5.3-Flash, reviewed by deepseek-v4.1-flash, no assists. Tim
 | M52 11d localhost-shell | hard failure: stuck, no change (62 min) | gates green, **approved** (86 min) |
 | M52 03c2 tail-removal | gates green, sent back (53 min) | parked: committed on a branch of its own, nothing kept (59 min) |
 | M54 05a host-gates | gates green, sent back (77 min) | hard failure: 100 turns that only read (12 min) |
-| M54 04 driver | gates green, sent back (138 min) | hard failure: the tests never compiled (46 min) |
+| M54 04 driver | gates green, sent back (138 min) | hard failure: 100 turns that only read, the tests not compiling (46 min) |
 | M52 02c sudo-reuse | gates green, sent back (260 min) | hard failure: its stall rule, turn 859 (321 min) |
 | **Gates green** | **5 of 6** | **2 of 6** |
 | **Approved at the first review** | **1** | **1** |
 
 By the rule above the native executor passes. What to know about that:
 
-- **The approvals are level, at one each.** Each is one reviewer's word, so the independent review of this phase looks at both again. If native's is not upheld, it does not pass.
+- **The approvals are level, at one each.** The independent review upheld both. There is no margin in it.
 - **rexyMCP's 03c2 was done, and could not be kept.** By hand, its format, lint and tests pass: 3 of 6 if that is counted.
-- **rexyMCP's 02c was not idle when it was stopped.** Its stall rule does not see what bash writes, and there were 14 such writes in the last 100 turns. It had five of the nine named tests.
+- **rexyMCP's 02c was stopped fairly.** Its last change of a file was 100 turns before, and it had five of the nine named tests. (An earlier version of this entry said otherwise, and was wrong.)
+- **rexyMCP's 02d was sent back for its evidence, not its code.** One of the two mutations that the doc asks for was not done, and another was shown in its place under a wrong description. Approved, it would have made the approvals 1 to 2, and the native executor would not pass. The independent reviewer, who was not told who had built what, sent it back for the same reason, and approved native's 02d and rexyMCP's 11d. It found no serious fault in the code of any of the three.
+- **The start commits have one or two commits on top of those in the table:** a test harness that waits for a stopped daemon, and for 02c and the OpenAI runs the date. A first native run of 02d was stopped at turn 34 and begun again for the first of these: a test of the start itself failed now and then.
+- **Some runs overlapped,** so the times are not exact. Turns, in the table's order: native 23, 177, 126, 164, 70, 422; rexyMCP 54, 248, 221, 100, 221, 859.
+- **Each clone had nothing after its start, but the other clones were readable** from a run. No command of any run went there.
 - **None of these runs had the fixes listed above.** They come from these same phases, so a second comparison on them would not be a fair one.
 
 Why native's were sent back, each read in the code by the architect:
@@ -103,3 +107,13 @@ Why native's were sent back, each read in the code by the architect:
 **The reviewer.** Seven reviews for $3.26, 24 minutes to 4 h 25 min each. 02c's alone took $1.50 and 1.1 million tokens. Every major finding about code or a test that the architect checked was real. What it misses is not known.
 
 **Phase 04 again with `gpt-6.2-sol`, medium** (asked for by the PE, outside the rule). Both had green gates. Native: 26 min, $0.44, sent back for its evidence, not its code. rexyMCP: 44 min, $0.84, approved. Each had one earlier try that does not count: native was blocked by the expired date, and rexyMCP by the translator between it and the model's API.
+
+### Update — 2027-01-01 (architect, after the first review)
+
+Sent back with two findings in the code and two in this doc. All are put right:
+
+- A thinking level that rexyMCP does not have made a config that it refuses. It gets the nearest of its three: `the_thinking_level_reaches_rexymcp`.
+- The limit for replies that only run the checks, and this doc's account of 02c and of the starts: above.
+- The last look at finished work could be ended by the stall rule: `a_last_look_has_the_replies_it_needs`. On the last turn, or at the cost cap, it still can. Rare, and the work is kept as `wip`.
+- The prompt named the old limit of a command. It and the gates' limit are one now, and a test holds the prompt to it.
+- A sandbox shell's wait had no test: `a_sandbox_shell_whose_prompt_is_on_its_way_is_reused`.

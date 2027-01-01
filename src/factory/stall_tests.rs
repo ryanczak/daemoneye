@@ -214,7 +214,7 @@ impl Files for World {
     }
 
     async fn first(&self) -> Result<String, String> {
-        Err("not asked".into())
+        Ok("begin".into())
     }
 
     async fn keep(&self, _: &str) -> Result<(), String> {
@@ -543,7 +543,7 @@ async fn calls_that_do_nothing_are_a_circle_too() {
     };
     let ended = async |stall: usize, reply: &dyn Fn(usize) -> PendingCall, refused: bool| {
         with_rules("preset = \"rust\"\n", stall, async |rules| {
-            for n in 0..30 {
+            for n in 0..60 {
                 match refused {
                     true => rules.refused(&reply(n), "it is not available"),
                     false => drop(rules.run(&reply(n)).await),
@@ -561,6 +561,32 @@ async fn calls_that_do_nothing_are_a_circle_too() {
     assert_eq!(ended(100, &|_| list(), true).await, Some(6));
     assert_eq!(ended(8, &|n| mcp("no_tool", n.into()), true).await, Some(8));
     assert_eq!(ended(8, &checks, false).await, Some(CHECKS_END));
+}
+
+/// It is asked to read its work, and reading changes nothing.
+#[tokio::test]
+async fn a_last_look_has_the_replies_it_needs() {
+    let gates = "preset = \"custom\"\n[gates]\nformat = \"true\"\nbuild = \"true\"\n\
+                 lint = \"true\"\ntest = \"true\"\n";
+    let done = StepEnd::Work(crate::factory::execute::WorkResult::Done {
+        summary: "s".into(),
+        notes: None,
+    });
+    with_rules(gates, 4, async |rules| {
+        for n in 0..3 {
+            rules.run(&command(&format!("cat {n}.rs"))).await;
+            rules.after_reply().await;
+        }
+        let said = rules.refuse_end(&done).await.expect("it looks again");
+        assert!(said.contains("Read it once as its reviewer will"), "{said}");
+        for n in 3..5 {
+            rules.after_reply().await;
+            assert!(rules.over().is_none(), "at {n}");
+            rules.run(&command(&format!("cat {n}.rs"))).await;
+        }
+        assert!(rules.refuse_end(&done).await.is_none());
+    })
+    .await;
 }
 
 /// The gates run again for each, and take another time.

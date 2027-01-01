@@ -63,10 +63,9 @@ pub trait CommandPlace: Send + Sync {
 const DEFAULT_LIMIT: u64 = 200;
 const MAX_LIMIT: u64 = 500;
 
-/// A command's wall-clock bound: 600 s by default, held to 1 through 1800, which
-/// is what a gate has.
+/// A command's wall-clock bound: 600 s by default, and at most what a gate has.
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
-const MAX_TIMEOUT_SECS: u64 = 1800;
+pub(crate) const MAX_TIMEOUT_SECS: u64 = crate::factory::gates::DEFAULT_GATE_TIMEOUT.as_secs();
 
 /// A command that has written more than this many bytes of output is ended.
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
