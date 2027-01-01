@@ -112,7 +112,8 @@ pub struct FactoryExecutor {
     pub max_turns: usize,
     /// Replies in a row that change no file but the phase doc, until the step
     /// ends and the architect looks at it. The executor is told at half of
-    /// them. Replies that only run the checks do not count. 0 turns it off.
+    /// them. Replies that only run the checks do not count: 25 of those end it
+    /// too. 0 turns both off.
     /// Default: 100.
     #[serde(default = "default_stall_replies")]
     pub stall_replies: usize,

@@ -10,6 +10,45 @@ fn called(same_as: u64, is_check: bool) -> Called {
     }
 }
 
+/// Each run of the checks says another time, so no two are the same call.
+#[test]
+fn checks_alone_end_the_step_when_nothing_comes_of_them() {
+    let run = |n: usize| Did {
+        calls: vec![called(5000 + n as u64, true)],
+        ..Did::default()
+    };
+    let mut rules = Rules::new(100);
+    for n in 1..CHECKS_TOLD {
+        assert_eq!(rules.after(&run(n)), Verdict::GoOn, "{n}");
+    }
+    let told = rules.after(&run(CHECKS_TOLD));
+    assert!(
+        matches!(&told, Verdict::Tell(t) if t.contains("only ran the checks")),
+        "{told:?}"
+    );
+    // A look at the code does not start the count again. A change does.
+    assert_eq!(rules.after(&looks(1)), Verdict::GoOn);
+    for n in CHECKS_TOLD + 1..CHECKS_END {
+        assert_eq!(rules.after(&run(n)), Verdict::GoOn, "{n}");
+    }
+    let changed = Did {
+        changed: vec!["a".into()],
+        ..Did::default()
+    };
+    assert_eq!(rules.after(&changed), Verdict::GoOn);
+    let mut last = Verdict::GoOn;
+    for n in 1..=CHECKS_END {
+        assert!(!matches!(last, Verdict::End(..)), "{n}");
+        last = rules.after(&run(n));
+    }
+    assert!(
+        matches!(last, Verdict::End(StallRule::NoChange, _)),
+        "{last:?}"
+    );
+    let mut off = Rules::new(0);
+    assert!((0..60).all(|n| off.after(&run(n)) == Verdict::GoOn));
+}
+
 /// A reply with one call that no other has.
 fn looks(n: usize) -> Did {
     Did {
@@ -491,8 +530,8 @@ fn mcp(name: &str, arguments: serde_json::Value) -> PendingCall {
     }
 }
 
-/// The repository's checks go on for as long as they are asked for, unless it
-/// is always the same.
+/// The repository's checks do not count as a stall, and have a limit of their
+/// own.
 #[tokio::test]
 async fn calls_that_do_nothing_are_a_circle_too() {
     let list = || mcp("update_tasks", serde_json::json!({}));
@@ -521,7 +560,7 @@ async fn calls_that_do_nothing_are_a_circle_too() {
     assert_eq!(ended(100, &|_| list(), false).await, Some(6));
     assert_eq!(ended(100, &|_| list(), true).await, Some(6));
     assert_eq!(ended(8, &|n| mcp("no_tool", n.into()), true).await, Some(8));
-    assert_eq!(ended(8, &checks, false).await, None);
+    assert_eq!(ended(8, &checks, false).await, Some(CHECKS_END));
 }
 
 /// The gates run again for each, and take another time.

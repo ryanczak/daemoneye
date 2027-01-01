@@ -32,6 +32,11 @@ const SAME_END: usize = 6;
 const NOT_FALLING_TOLD: usize = 6;
 const NOT_FALLING_END: usize = 15;
 
+/// Replies that only ran the checks, with no change since. The times in their
+/// output differ, so none is the same call. The most in a good run was 6.
+const CHECKS_TOLD: usize = 10;
+const CHECKS_END: usize = 25;
+
 /// So often a count of errors that rose is a new start: code that parses again
 /// shows errors that were there before. One that goes up and down is none.
 const RISES: usize = 3;
@@ -62,7 +67,8 @@ pub struct Called {
     pub same_as: u64,
     /// `grep -n foo src/lib.rs`
     pub what: String,
-    /// It ran the repository's checks: no progress, and no stall.
+    /// It ran the repository's checks: no progress, and a stall only when
+    /// nothing else comes of it.
     pub is_check: bool,
 }
 
@@ -100,6 +106,8 @@ pub struct Rules {
     /// Replies without a change until the step ends. 0 is never.
     stall_replies: usize,
     unchanged: usize,
+    /// Replies since the last change that only ran the checks.
+    checked: usize,
     same: HashMap<u64, usize>,
     edited: HashMap<String, Edited>,
 }
@@ -109,6 +117,7 @@ impl Rules {
         Rules {
             stall_replies,
             unchanged: 0,
+            checked: 0,
             same: HashMap::new(),
             edited: HashMap::new(),
         }
@@ -119,6 +128,7 @@ impl Rules {
             self.after_no_change(did)
         } else {
             self.unchanged = 0;
+            self.checked = 0;
             self.same.clear();
             self.after_change(did)
         }
@@ -147,7 +157,7 @@ impl Rules {
             }
         }
         if !did.calls.is_empty() && did.calls.iter().all(|call| call.is_check) {
-            return say(tell);
+            return self.after_checks_alone(tell);
         }
         self.unchanged += 1;
         let (n, most) = (self.unchanged, self.stall_replies);
@@ -161,6 +171,25 @@ impl Rules {
                  ends. When you know enough for one change, make it now, however small. When the \
                  work is done, submit it. When something keeps you from it, submit `blocked` and \
                  say what."
+            ));
+        }
+        say(tell)
+    }
+
+    fn after_checks_alone(&mut self, mut tell: Vec<String>) -> Verdict {
+        self.checked += 1;
+        let n = self.checked;
+        if self.stall_replies > 0 && n >= CHECKS_END {
+            let why = format!("{n} replies only ran the checks, with no change of the code");
+            return Verdict::End(StallRule::NoChange, why);
+        }
+        if self.stall_replies > 0 && n == CHECKS_TOLD {
+            tell.push(format!(
+                "{n} of your replies only ran the checks, and no file changed since the first of \
+                 them. At {CHECKS_END} the step ends. Another run will say the same. Read the \
+                 code that the failing test goes through, and the test, and name the cause: is \
+                 the code wrong, or does the test stand on something that the phase changes? Then \
+                 change that. When something keeps you from it, submit `blocked` and say what."
             ));
         }
         say(tell)
