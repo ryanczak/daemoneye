@@ -1202,6 +1202,7 @@ fn turn_inbox_guard_leaves_a_newer_turns_inbox_open() {
 
 #[test]
 fn mid_turn_inject_into_sessions_survives() {
+    let (_guard, _home) = crate::test_home();
     let sessions = SessionStore::new();
     with_sessions(&sessions, |store| {
         let mut entry = entry_with(std::time::Instant::now());

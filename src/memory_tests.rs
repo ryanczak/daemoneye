@@ -175,7 +175,7 @@ fn memory_frontmatter_summary_parsed() {
     with_home(&tmp, || {
         add_memory(
             "meta-key",
-            "---\ntags: [foo]\nsummary: \"A useful description\"\nrelates_to: [other-key, runbook-x]\ncreated: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-03-31T12:00:00Z\"\nexpires: \"2026-12-31\"\n---\nBody content",
+            "---\ntags: [foo]\nsummary: \"A useful description\"\nrelates_to: [other-key, runbook-x]\ncreated: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-03-31T12:00:00Z\"\nexpires: \"2999-12-31\"\n---\nBody content",
             MemoryCategory::Knowledge,
             "global",
         )
@@ -189,7 +189,7 @@ fn memory_frontmatter_summary_parsed() {
         assert_eq!(info.relates_to, vec!["other-key", "runbook-x"]);
         assert_eq!(info.created.as_deref(), Some("2026-01-01T00:00:00Z"));
         assert_eq!(info.updated.as_deref(), Some("2026-03-31T12:00:00Z"));
-        assert_eq!(info.expires.as_deref(), Some("2026-12-31"));
+        assert_eq!(info.expires.as_deref(), Some("2999-12-31"));
     });
 }
 
