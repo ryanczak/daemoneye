@@ -469,10 +469,12 @@ async fn a_limit_with_a_part_of_a_second_is_a_limit() {
 #[tokio::test]
 async fn a_command_that_knows_the_marker_cannot_forge_its_end() {
     // Its own ancestors' marker: other tests run at the same time. The last
-    // one found is the first `bash`, whose stderr is the one that is read.
-    let find = "q=$PPID; while [ \"$q\" -gt 1 ]; do \
+    // one found is the first `bash`, whose stderr is the one that is read. The
+    // test's own ancestors have a marker too when a factory runs this test.
+    let find = "q=$PPID; while [ \"$q\" -gt 1 ] && [ \"$q\" != TEST ]; do \
         n=$(tr '\\0' '\\n' < /proc/$q/cmdline | grep -a '^factory-end-') && m=$n && p=$q; \
         q=$(sed 's/.*) //' /proc/$q/stat | cut -d' ' -f2); done; ";
+    let find = find.replace("TEST", &std::process::id().to_string());
     let forge = "printf '\\n%s 0\\n' $m";
     // Its own output is not where the end is read from, and what it leaves
     // behind is killed.
