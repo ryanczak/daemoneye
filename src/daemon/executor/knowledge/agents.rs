@@ -2,7 +2,7 @@ use super::super::ToolCallOutcome;
 use super::artifact_gate::{Asker, ask, gate_call, writer_diff};
 use super::{ArtifactCtx, track_artifact};
 use crate::daemon::approval::gate::Gate;
-use crate::daemon::session::SessionStore;
+use crate::daemon::session::{SessionStore, with_sessions};
 use crate::daemon::utils::log_event;
 use anyhow::Context as _;
 
@@ -384,6 +384,7 @@ pub async fn await_agent_result(
     agent_name: &str,
     timeout_secs: u64,
     _namespaces: &[&str],
+    sessions: &SessionStore,
 ) -> anyhow::Result<ToolCallOutcome> {
     const MAX_TIMEOUT_SECS: u64 = 3600;
     let capped_secs = timeout_secs.min(MAX_TIMEOUT_SECS);
@@ -401,6 +402,29 @@ pub async fn await_agent_result(
             "Error: invalid job_id: {}",
             e
         )));
+    }
+
+    // The requested job ID, not the caller's session: a finished mailbox can
+    // outlive its ghost session, so a positive interactive identification is
+    // only consulted when nothing finished is on disk. A live ghost may still
+    // publish and an absent session proves nothing, so both keep polling.
+    if let Some(entry) = crate::agents::mailbox::read_mailbox(agent_name, job_id)
+        .ok()
+        .flatten()
+        && entry.status != crate::agents::mailbox::MailboxStatus::Pending
+    {
+        return Ok(mailbox_outcome(entry, None, agent_name));
+    }
+    if let Some(found) = crate::agents::mailbox::find_job_agent(job_id)
+        .ok()
+        .flatten()
+        .filter(|found| found != agent_name)
+        && let Some(entry) = read_under_job_agent(&found, job_id)
+    {
+        return Ok(mailbox_outcome(entry, Some(found), agent_name));
+    }
+    if let Some(message) = interactive_job_refusal(sessions, job_id) {
+        return Ok(ToolCallOutcome::Result(message));
     }
 
     let result = tokio::time::timeout(deadline, async {
@@ -436,23 +460,47 @@ pub async fn await_agent_result(
     .await;
 
     match result {
-        Ok(Ok((entry, holder))) => {
-            let mut text = serde_json::to_string_pretty(&entry).unwrap_or_else(|_| {
-                format!("job_id: {}, status: {:?}", entry.job_id, entry.status)
-            });
-            if let Some(agent) = holder {
-                text = format!(
-                    "Note: the result was found in agent '{agent}'s mailbox, not '{agent_name}'s.\n{text}"
-                );
-            }
-            Ok(ToolCallOutcome::Result(text))
-        }
+        Ok(Ok((entry, holder))) => Ok(mailbox_outcome(entry, holder, agent_name)),
         Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {}", e))),
         Err(_) => Ok(ToolCallOutcome::Result(format!(
             "Error: await_agent_result timed out after {} seconds for job_id: {}",
             capped_secs, job_id
         ))),
     }
+}
+
+/// The pre-loop check's result: an entry read before the poll, saying whose
+/// mailbox held it when it was not the requested one.
+fn mailbox_outcome(
+    entry: crate::agents::mailbox::MailboxResult,
+    holder: Option<String>,
+    agent_name: &str,
+) -> ToolCallOutcome {
+    let mut text = serde_json::to_string_pretty(&entry)
+        .unwrap_or_else(|_| format!("job_id: {}, status: {:?}", entry.job_id, entry.status));
+    if let Some(agent) = holder {
+        text = format!(
+            "Note: the result was found in agent '{agent}'s mailbox, not '{agent_name}'s.\n{text}"
+        );
+    }
+    ToolCallOutcome::Result(text)
+}
+
+/// The daemon's own answer to "can this job ever produce a result": the
+/// session store positively identifies the job as an interactive session.
+/// Absence, or any store error, stays `None` — only a known interactive
+/// session can be refused without a wait.
+fn interactive_job_refusal(sessions: &SessionStore, job_id: &str) -> Option<String> {
+    let interactive = with_sessions(sessions, |store| {
+        store.get(job_id).map(|e| !e.is_ghost()).unwrap_or_default()
+    });
+    interactive.then(|| {
+        format!(
+            "Error: job_id '{}' is not a ghost shell; it is a live interactive \
+             session and cannot produce an awaitable result.",
+            job_id
+        )
+    })
 }
 
 /// Read a job's mailbox entry under the agent it actually ran as. The
@@ -576,7 +624,7 @@ mod tests {
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt.block_on(async {
-                await_agent_result("job-1", "../evil-agent", 1, &[])
+                await_agent_result("job-1", "../evil-agent", 1, &[], &SessionStore::new())
                     .await
                     .unwrap()
             });
@@ -600,7 +648,7 @@ mod tests {
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt.block_on(async {
-                await_agent_result("../evil-job", "test-agent", 1, &[])
+                await_agent_result("../evil-job", "test-agent", 1, &[], &SessionStore::new())
                     .await
                     .unwrap()
             });
@@ -1192,7 +1240,9 @@ allow = [\"read_agent\"]
 
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt
-                .block_on(async { await_agent_result("job-11a-1", "default", 5, &[]).await })
+                .block_on(async {
+                    await_agent_result("job-11a-1", "default", 5, &[], &SessionStore::new()).await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => {
@@ -1223,7 +1273,10 @@ allow = [\"read_agent\"]
             let rt = tokio::runtime::Runtime::new().unwrap();
 
             let out = rt
-                .block_on(async { await_agent_result("../evil-job", "reviewer", 1, &[]).await })
+                .block_on(async {
+                    await_agent_result("../evil-job", "reviewer", 1, &[], &SessionStore::new())
+                        .await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => assert!(
@@ -1237,7 +1290,10 @@ allow = [\"read_agent\"]
             }
 
             let out = rt
-                .block_on(async { await_agent_result("job-11a-2", "../evil-agent", 1, &[]).await })
+                .block_on(async {
+                    await_agent_result("job-11a-2", "../evil-agent", 1, &[], &SessionStore::new())
+                        .await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => assert!(

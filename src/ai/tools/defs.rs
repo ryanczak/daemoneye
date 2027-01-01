@@ -2160,7 +2160,10 @@ pub static TOOLS: &[ToolDef] = &[
                       Polls the specified agent's mailbox for a `job_id` returned by `spawn_ghost_shell`. \
                       Blocks until the result is available or the timeout expires. \
                       Use this after spawning specialist agents to collect their findings. \
-                      The `agent_name` is the one the spawn result reported — use it exactly as returned.",
+                      The `agent_name` is the one the spawn result reported — use it exactly as returned, \
+                      including `default` for a ghost spawned without an agent. \
+                      If the daemon knows the job can never produce a result (the job ID names a live \
+                      interactive session, not a ghost), it returns that error immediately instead of waiting.",
         params: &[
             ParamDef {
                 name: "job_id",
@@ -2172,7 +2175,8 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "agent_name",
                 ty: ParamTy::Str,
                 required: true,
-                description: "Name of the agent to wait on: the agent the spawn result reported. \
+                description: "Name of the agent to wait on: the agent the spawn result reported, \
+                              including `default` for a ghost spawned without an agent. \
                               The child writes its result to this agent's mailbox directory.",
             },
             ParamDef {

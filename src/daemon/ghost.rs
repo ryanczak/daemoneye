@@ -31,16 +31,18 @@ async fn write_mailbox_on_exit(
     error: Option<&anyhow::Error>,
     run: Option<crate::daemon::run::RunResult>,
 ) {
-    let Some((agent_name, ghost_config)) = with_sessions(sessions, |store| {
+    let Some((configured_agent, ghost_config)) = with_sessions(sessions, |store| {
         let entry = store.get(session_id)?;
         let g = entry.as_ghost()?;
         Some((g.config.agent.clone(), g.config.clone()))
     }) else {
         return;
     };
-    let Some(agent_name) = agent_name else {
-        return;
-    };
+    // An unnamed ghost publishes under the mailbox label spawn reported, so
+    // `await_agent_result` can find it. It is only a label: the ghost keeps
+    // running without an agent and no `default` agent config is read.
+    let agent_name = configured_agent
+        .unwrap_or_else(|| crate::agents::mailbox::DEFAULT_MAILBOX_LABEL.to_string());
 
     let last_content = with_sessions(sessions, |store| {
         store
