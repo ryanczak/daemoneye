@@ -1,7 +1,7 @@
 # Phase 11: The switch
 
 **Milestone:** M55 Native executor
-**Status:** in-progress
+**Status:** done
 **Depends on:** 10
 **Estimated diff:** ~4,500 lines, nearly all removed
 **Tags:** language=rust, kind=refactor, size=l
@@ -37,11 +37,11 @@ History stays as it is. The workflow docs are phase 12's.
 
 ## Acceptance criteria
 
-- [ ] No production code names rexyMCP. Check: `! git grep -il rexymcp -- src assets README.md ':!*_tests.rs' ':!src/skills' ':!src/config/key_changes.rs' ':!src/ipc/run/result.rs' ':!src/daemon/factory/role_runner/put_back.rs'`
-- [ ] A dispatch runs the agent with no setting. Check: test `the_executors_work_is_one_commit_with_its_word_in_the_doc`
-- [ ] The old key says what to do. Check: test `the_executor_model_key_says_where_the_model_goes`
-- [ ] A dispatch of before, cut off by a restart, begins again. Check: test `a_dispatch_from_before_the_switch_begins_again`
-- [ ] The docs match. For the reviewer
+- [x] No production code names rexyMCP. Check: `! git grep -il rexymcp -- src assets README.md ':!*_tests.rs' ':!src/skills' ':!src/config/key_changes.rs' ':!src/ipc/run/result.rs' ':!src/daemon/factory/role_runner/put_back.rs'`
+- [x] A dispatch runs the agent with no setting. Check: test `the_executors_work_is_one_commit_with_its_word_in_the_doc`
+- [x] The old key says what to do. Check: test `the_executor_model_key_says_where_the_model_goes`
+- [x] A dispatch of before, cut off by a restart, begins again. Check: test `a_dispatch_from_before_the_switch_begins_again`
+- [x] The docs match. For the reviewer
 
 ## Out of scope
 
@@ -68,4 +68,4 @@ Known and left: ledgers of before keep "(rexyMCP)" in a model's name.
 - **Reviewer:** Claude Opus, independent, at `f8db9bda`: all gates green, and eleven of twelve mutations caught.
 - **Found, both minor, and fixed after it:** the key file above stayed on disk; no test held `doctor` to the executor (`doctor_sees_every_role`). Three comments were out of date.
 - **Not checked:** a real upgrade from 2.26, and the cloud. Phase 13 does both.
-- **Open:** the two lines of `docs/architecture.md`, which wait for the PE. The phase is done with them.
+- **`docs/architecture.md`:** its two lines are changed, with the PE's approval of 2027-01-01.

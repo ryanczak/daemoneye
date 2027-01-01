@@ -170,7 +170,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 08 | [results](phase-08-results.md): the ledger's fields, the kinds of finding, `factory results`, the brief's hints | done |
 | 09 | [what a person sees](phase-09-what-a-person-sees.md): the page, `top`, `factory log` | done |
 | 10 | [the comparison](phase-10-comparison.md) (below), and tuning by what it shows | done |
-| 11 | [the switch](phase-11-the-switch.md): the native executor is the only one; rexyMCP's code, config and docs go | in-progress |
+| 11 | [the switch](phase-11-the-switch.md): the native executor is the only one; rexyMCP's code, config and docs go | done |
 | 12 | DaemonEye's own `factory.toml` and workflow docs, and one real phase of DaemonEye built by the factory | todo |
 | 13 | live close | todo |
 

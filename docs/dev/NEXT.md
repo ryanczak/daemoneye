@@ -37,9 +37,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M55 phase 11 the switch
+**Active phase:** none drafted; M55 phase 12 is next (DaemonEye's own
+`factory.toml`, the workflow docs, one real phase built by the factory).
+M55 phase 11 the switch
 ([`phase-11-the-switch.md`](milestones/M55-native-executor/phase-11-the-switch.md)),
-written by the architect, no dispatch.
+done 2027-01-01, approved_first_try (written by the architect, no dispatch).
 M55 phase 10 the comparison
 ([`phase-10-comparison.md`](milestones/M55-native-executor/phase-10-comparison.md)),
 passed 2027-01-01, approved_after_1, and
