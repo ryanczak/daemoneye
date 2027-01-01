@@ -80,12 +80,12 @@ It says what must be true, not how to write the code. Name real files and real f
 - The `## Spec` heading and its numbered items with a bold name are what the executor makes its task list from. Keep that form.
 - An acceptance criterion does not hold yet when the phase starts. It ends with its check: a test by its name, a command that ends with 0 only when the criterion holds, or the reviewer. The executor's work is accepted only when the tests and commands pass. The gates always have to, so they need no criterion.
 - A new dependency needs a person. Name it in the phase doc, with the reason.
-- `## Update Log` stays last. The executor and the reviewer add their entries at its end, and nothing in it is rewritten.
+- `## Update Log` stays last. The driver writes the executor's and the reviewer's entries at its end, and nothing in it is rewritten.
 
 ## A phase's life
 
 1. **Draft.** The architect writes the doc.
-2. **Work.** The executor does what `## Spec` says, and adds an entry to the Update Log with what was done and the output that shows it.
+2. **Work.** The executor does what `## Spec` says, and reports what was done and the output that shows it. The driver writes that into the Update Log and makes the commit.
 3. **Gates.** The commands in `.daemoneye/factory.toml` run on a clean checkout of the commit.
 4. **Review.** The work is approved, or it goes back with the defects named.
 5. **Escalation.** When it comes back, the architect changes the plan or finishes the phase.

@@ -501,4 +501,4 @@ in 2.17.0: a config holding one refuses to load.
   gives it. **Refused:** an unresolved ghost `ssh_target` — a runbook
   target that names no configured host — in every mode.
 
-@REXYMCP.md
+@docs/dev/FACTORY.md

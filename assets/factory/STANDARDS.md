@@ -7,7 +7,7 @@ What every phase is held to, whoever writes it. The reviewer checks the work aga
 - Everything in the phase doc's `## Spec` is done, and each acceptance criterion holds.
 - The gates pass: the format, build, lint and test commands in `.daemoneye/factory.toml`. The build gives no new warning.
 - New behaviour has tests that fail without it.
-- What the phase ships was run for real, and the output is in the phase doc's Update Log, copied from the command.
+- What the phase ships was run for real where that is possible, and the report gives the output, copied from the command.
 - No debugging code, no commented-out code, and no `TODO` without a phase that takes it up.
 
 ## Code

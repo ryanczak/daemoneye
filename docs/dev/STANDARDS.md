@@ -1,109 +1,30 @@
-# Engineering Standards
+# Engineering standards
 
-**Read this at the start of every phase, before reading the phase doc.**
-
-This document is the contract between executor LLMs and the principal engineer.
-If you (the executor) follow these standards, your work will pass review. If you
-skip them, your work will bounce back with a bug report and you'll do it twice.
-
-The goal is not bureaucracy — it's so the principal engineer can review your
-output by checking a finite list, not by re-reading the whole architecture doc.
-
-> **Command resolution.** This document uses placeholders for the project's
-> commands, resolved per target project from configuration:
->
-> | Placeholder | Meaning |
-> |---|---|
-> | `cargo fmt --all` | Format-check command (verify only, no write) |
-> | `cargo build` | Build command |
-> | `cargo clippy --all-targets --all-features -- -D warnings` | Lint/static-analysis command |
-> | `cargo test` | Test command |
+What every change is held to, whoever makes it. The executor gets this text at the start of its step, and the reviewer checks the work against it and the phase doc.
 
 ---
 
 ## 1. Definition of Done
 
-A phase is **not** done until every box below is checked. If you cannot tick a
-box, the phase is **in-progress** or **blocked**, not done. Report blockers in
-the phase's Update Log — never silently mark a phase done.
+- [ ] Every task in the phase doc's `## Spec` is done, and every acceptance criterion holds.
+- [ ] The gates pass: format, build, lint and test, as `.daemoneye/factory.toml` has them. There is no new warning.
+- [ ] New behaviour is covered by tests, as §3 says.
+- [ ] Every new test **calls the function that production calls**. A test that drives a copy of production logic is a fake test, even when it passes. If the code is hard to reach from a test, add a seam that production also goes through.
+- [ ] What the phase ships was run for real where that is possible: the command, the file that the program loads, the page it draws. The report says what was run and what it printed, and that check could have failed (§1.1).
+- [ ] No `TODO`, `FIXME` or `XXX`, unless the phase doc allows one and names the phase that takes it up.
+- [ ] No debugging code and no commented-out code.
+- [ ] No `.unwrap()`, `.expect()` or `panic!()` in production code. Tests are exempt. See §2.
+- [ ] No `unsafe`. Work that needs one is a blocker for the principal engineer.
+- [ ] Nothing outside the phase's scope is changed.
 
-- [ ] All tasks in the phase doc's Spec section are implemented.
-- [ ] Every acceptance criterion in the phase doc is verifiably met.
-- [ ] Every acceptance criterion that references a real artifact the phase ships
-      (a checked-in file, a CLI behavior, a config the running binary loads) has
-      been **verified end-to-end against that real artifact** — not just against
-      a unit-test fake — and the actual output is quoted in the completion
-      Update Log entry under "End-to-end verification." A green `cargo test`
-      run that exercises a temp-directory-scoped fake is **not** by itself sufficient.
-- [ ] Every new test **calls the function production calls**. A test that
-      drives a `#[cfg(test)]` or test-module copy of production logic (a
-      duplicated predicate, a re-implemented opener, a private buffer standing
-      in for the real writer) is a fake test and fails this box, even when it
-      passes. If production code is hard to reach from a test, add a seam that
-      production also goes through. Don't copy the logic.
-- [ ] Every end-to-end transcript is **captured mechanically** — redirect the
-      command's output to a file and paste that file's contents. A transcript
-      that is retyped, paraphrased, summarised into prose, or assembled from more
-      than one run fails this box **even when every claim in it is true**. The
-      deliverable is the evidence, not the conclusion.
-- [ ] The end-to-end evidence lives in its **own Update Log entry, authored by
-      whoever ran the phase** — titled `### Update — <date> (end-to-end
-      verification)`. **The server-authored `(complete)` entry does not satisfy
-      this box.** Its "Command output tails" block is the standard gate capture
-      every phase receives automatically; it shows `build`/`lint`/`test` ran, not
-      that the phase's acceptance criteria were exercised against real artifacts.
-      A phase whose only new Update Log content is that block has not met this
-      requirement, however accurate its completion summary reads.
-- [ ] `cargo build` succeeds with **zero new warnings**.
-- [ ] `cargo clippy --all-targets --all-features -- -D warnings` passes.
-- [ ] `cargo fmt --all` passes.
-- [ ] `cargo test` passes (existing + new tests).
-- [ ] New code is covered by tests per the rules in §3.
-- [ ] No `TODO` / `FIXME` / `XXX` left in code, unless the phase doc explicitly
-      authorizes one (with a follow-up phase referenced).
-- [ ] No debug calls or commented-out code.
-- [ ] No error-suppressing idioms (`.unwrap()`, `.expect()`, `panic!()`, or
-      language equivalents) in production paths. Test code is exempt. See §2.
-- [ ] No `unsafe` blocks. (If you think you need one, stop and report a
-      blocker — `unsafe` requires principal-engineer review.)
-- [ ] Architecture doc updated **only if** the phase explicitly requires it.
-      Otherwise leave it alone.
-- [ ] Phase doc's Update Log filled in (see WORKFLOW.md).
-- [ ] One conventional commit per logical change (see §6).
+### 1.1 A check must be able to fail
 
-### 1.1 An end-to-end verification must prove it is live
+If the number you report is also the number you would get when nothing ran, you have verified nothing. So a check by hand has a positive control: something seen in the same session that would have come out differently if the check were not live.
 
-An end-to-end check has to be able to **fail**. If the number you report is also
-the number you would get when nothing ran, you have not verified anything — you
-have observed silence and called it success.
-
-So every end-to-end verification carries a **positive control**: an observation,
-in the same session, that would come out differently if the measurement were not
-live.
-
-- [ ] The end-to-end check includes a positive control, and its result is quoted
-      alongside the headline number in the Update Log.
-
-In practice:
-
-- **Seed a known-good starting state** so the first observation *must* be
-  non-zero. Harvesting into an empty store must append records; only then does a
-  second harvest appending none mean anything.
-- **Prefer a difference measured in one session** — before/after, or A/B against
-  the previous binary — over an absolute number carried in from another
-  environment. Absolute thresholds silently depend on a baseline you do not
-  control.
-- **Assert the subject exists and survived.** Confirm the process you sampled is
-  the one under test (`/proc/<pid>/comm`, a pidfile, `$!` — never a `pgrep -f`
-  substring that a wrapper like `script`/`sh -c`/`timeout` also matches), that it
-  was still alive at the end of the window, and that the file you measured is the
-  one the binary actually writes.
-- **Check exit status.** A command that errors produces no output and changes no
-  files, which reads identically to a clean pass on any "should be zero" metric.
-
-If the phase doc's stated criterion cannot be given a positive control, say so in
-the Update Log and report what you measured instead — do not report a bare zero
-as a pass.
+- Start from a state that must give a result. Only then does "nothing was added the second time" say anything.
+- Prefer a difference measured in one session to a number from elsewhere.
+- Look at the exit status. A command that fails prints nothing and changes nothing, which reads like a pass wherever zero is expected.
+- Report only what a command printed. Do not retype, shorten or combine outputs.
 
 ---
 
@@ -171,13 +92,11 @@ comments above every function. Doc comments on public APIs are fine.
 - **Runtime toolchain binaries are distinct from package dependencies.** A package
   dep is compiled/installed by the build; a *runtime* shell-out to a binary (a
   compiler, a linter, a language server) must exist on the executor host. If a
-  phase makes the code shell out to a **new** binary, declare it in the phase
-  doc's Authorizations/Pre-flight (the architect verifies availability at design
-  time). When a required binary is **absent at runtime**, degrade to a
+  phase makes the code shell out to a **new** binary, the phase doc names it
+  (the architect verifies that it is available). When a required binary is **absent at runtime**, degrade to a
   model-visible advisory result that names the missing binary and the remedy —
-  never a panic, never an opaque "spawn failed", and not a verifier-failure
-  outcome a governor counts as a strike (a missing tool is a *skipped* check, not
-  a failed one). A missing toolchain is a model-visible outcome, not an error.
+  never a panic and never an opaque "spawn failed". A missing tool is a *skipped*
+  check, not a failed one.
 
 ---
 
@@ -231,76 +150,39 @@ for one, gate it as ignored and document how to run it.
 
 ---
 
-## 4. Required Commands
+## 4. Files that need a person
 
-Run these locally before reporting a phase done. Output of the full sequence
-goes into the phase's Update Log.
+A change to one of these stops a factory run, and a person decides:
 
-```bash
-cargo fmt --all
-cargo build 2>&1 | tail -20
-cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -20
-cargo test 2>&1 | tail -30
-```
+- the dependency manifests, `Cargo.toml` and `Cargo.lock`
+- `docs/architecture.md`, `docs/dev/STANDARDS.md`, `docs/dev/WORKFLOW.md`, `docs/dev/FACTORY.md`
+- `.github`
 
-If any command fails, the phase is **not** done. Fix the issue or file a blocker;
-do not paper over.
+Leave the docs of other milestones and phases alone too.
 
 ---
 
-## 5. Files You Must Not Touch
+## 5. Commits
 
-Without explicit authorization in the phase doc:
+In a factory run the driver makes the commit. For work outside one:
 
-- Build and configuration files (package manifests, linter config, CI workflows).
-- The architecture doc (architecture changes go through the principal engineer).
-- `STANDARDS.md`, `WORKFLOW.md` (these documents).
-- Any milestone or phase doc other than the one you're executing.
-
-If you think one of these needs to change to complete the phase, **stop and
-report a blocker**.
+- One conventional commit for each logical change: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`.
+- The body says *why*. The diff shows what.
 
 ---
 
-## 6. Commits
+## 6. When something is missing
 
-- One conventional commit per logical change: `feat:`, `fix:`, `refactor:`,
-  `test:`, `docs:`, `chore:`.
-- The commit body explains *why*, not *what* (the diff shows what).
-- One phase usually = one commit. Multi-commit phases are fine when the changes
-  are genuinely independent.
+Take the sensible reading of a small gap, and say so in the report. Stop with a blocker, and do not improvise, when:
 
----
-
-## 7. When You Are Stuck
-
-Stop. Do not improvise around an unclear spec or a missing dependency. File a
-blocker in the phase doc's Update Log (template in WORKFLOW.md), then stop. The
-principal engineer resolves it on the next review pass.
-
-Always-blockers, never improvise:
-
-- Need to add a dependency.
-- Need to write `unsafe`.
-- Spec is ambiguous between two valid implementations.
-- An acceptance criterion is impossible as written.
-- A required file referenced by the spec doesn't exist.
-- A test reveals the design itself is wrong, not just your implementation.
+- the work needs a new dependency or `unsafe`;
+- two readings of the phase doc lead to different behaviour that a person would notice;
+- an acceptance criterion cannot be met as it is written;
+- a file that the phase doc relies on is not there;
+- a test shows that the design is wrong, and not only the code.
 
 ---
 
-## 8. Reporting Completion
+## 7. Which document wins
 
-1. Re-read this document, top to bottom.
-2. Run all required commands in §4 and capture their output.
-3. Fill in the phase's Update Log with the "complete" template (WORKFLOW.md).
-4. Commit and stop. **Do not start the next phase.** The principal engineer
-   reviews, then marks the phase **done** or files a bug report.
-
----
-
-## 9. Source of Truth
-
-When this document and the architecture doc disagree, the **architecture doc
-wins**. When the phase doc and the architecture doc disagree, **stop and report a
-blocker** — the phase doc has drifted from the design.
+The architecture doc wins over this one. When the phase doc speaks against the architecture, stop with a blocker: the phase doc has drifted from the design.

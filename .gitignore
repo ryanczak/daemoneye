@@ -24,5 +24,6 @@ Thumbs.db
 rexymcp.toml
 /doc/dev/
 
-# Runtime tree created by tests
-.daemoneye/
+# Runtime tree created by tests; the factory's settings are kept
+**/.daemoneye/*
+!/.daemoneye/factory.toml

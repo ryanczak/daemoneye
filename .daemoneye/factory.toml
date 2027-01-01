@@ -1,0 +1,11 @@
+# How DaemonEye's own factory builds DaemonEye (docs/dev/FACTORY.md).
+preset = "rust"
+
+[watch]                                  # a change to one of these asks a person
+protected = [
+    "docs/architecture.md",
+    "docs/dev/STANDARDS.md",
+    "docs/dev/WORKFLOW.md",
+    "docs/dev/FACTORY.md",
+    ".github",
+]

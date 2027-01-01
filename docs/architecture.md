@@ -750,7 +750,7 @@ What DaemonEye explicitly does **not** do:
 
 DaemonEye is an established codebase; the work below the line is **shipped** and
 forms the baseline. Forward milestones are intentionally left unscoped here —
-they are defined with the principal engineer (via `/rexymcp:architect`) before
+they are defined with the principal engineer before
 any phase doc is drafted, so the roadmap reflects real intent rather than
 speculation.
 
@@ -978,7 +978,7 @@ have since shipped.)
 
 ### Since 2.0
 
-Each milestone close bumps the minor version (`REXYMCP.md` § Versioning).
+Each milestone close bumps the minor version (`docs/dev/FACTORY.md` § Versioning).
 `CHANGELOG.md` has the detail, and each milestone README has the
 retrospective.
 
