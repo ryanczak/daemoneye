@@ -80,3 +80,13 @@ For the reviewer: Regression demonstrations (spec item 6), run this session with
 2. Interactive refusal removed from the poll loop in `src/daemon/executor/knowledge/agents.rs`: `cargo test --lib await_refuses_a_known_interactive` printed "test result: FAILED. 0 passed; 1 failed" with "the refusal must precede the first 2s polling interval, at 30s". After restoring the fix it printed "test result: ok. 1 passed; 0 failed".
 
 `git status` after the demos shows only the slot-release change in `src/daemon/executor/knowledge/ghost.rs`; the demo edits were reverted to the exact prior text, so the four gates' passing runs (see summary) hold on the submitted content. No protected path and no dependency manifest was touched.
+
+### Assist 3 — Test gate rerun
+
+The driver's format, build, and lint gates passed on `da36c735`. Its test gate failed at the post-drop assertion in `shell::registry::tests::registry_host_is_alive_reports_a_held_lock_as_alive`. The same unfiltered `cargo test` on the unchanged commit exited 0 on rerun: that test passed, the library had 5,917 passes and 12 ignores, and the remaining targets passed. The intermittent failure's cause is not established. The phase does not change the shell registry or its lock implementation. The slot cleanup is present: `spawn_from_fixture` takes the guard before parsing the reported name, and each caller holds exactly one guard.
+
+Resubmit the existing implementation for a fresh driver gate run and review. Do not change, skip, or serialize the shell registry test to obtain a pass, and do not broaden this phase to investigate it. If the driver fails again, report the failing test and commit to the person without marking the phase complete.
+
+### Escalation — 2027-01-01 (factory architect, gpt-6.2-sol)
+- **Decision:** refined, back to the executor
+Resubmit the existing phase implementation without product changes. The driver passed format, build, and lint on da36c735. Its only test failure was the shell registry lock test's post-drop assertion; unfiltered `cargo test` on the same commit passed that test and all suites on rerun. The cause is not established, and this phase does not change the shell registry or lock code. The named fixture now owns and releases exactly one slot. Run all four unchanged driver gates and proceed to review only if they pass. If the failure recurs, report it to the person without changing or skipping the unrelated test. Do not close or release anything.
