@@ -90,3 +90,18 @@ Resubmit the existing implementation for a fresh driver gate run and review. Do 
 ### Escalation — 2027-01-01 (factory architect, gpt-6.2-sol)
 - **Decision:** refined, back to the executor
 Resubmit the existing phase implementation without product changes. The driver passed format, build, and lint on da36c735. Its only test failure was the shell registry lock test's post-drop assertion; unfiltered `cargo test` on the same commit passed that test and all suites on rerun. The cause is not established, and this phase does not change the shell registry or lock code. The named fixture now owns and releases exactly one slot. Run all four unchanged driver gates and proceed to review only if they pass. If the failure recurs, report it to the person without changing or skipping the unrelated test. Do not close or release anything.
+
+### Executor — 2027-01-01 (factory executor, GLM-5.3-Flash)
+Resubmitted the existing Phase 01 implementation without product changes, per the architect's last Update Log entry.
+
+No file changed this step: the working tree was clean at 4da97ff5 (the phase implementation was already committed at da36c735, with the slot-release cleanup from the previous attempt). The task list was already fully complete.
+
+Verification this step — all four unchanged driver gates run via run_checks on the current content:
+- format (`cargo fmt --all -- --check`): passed
+- build (`cargo build`): passed
+- lint (`cargo clippy --all-targets -- -D warnings`): passed
+- test (`cargo test`): passed in 998 s across all targets, including the library suites ("test result: ok. 44 passed; 0 failed", then all later suites ok). The previously flaky `shell::registry::tests::registry_host_is_alive_reports_a_held_lock_as_alive` passed; it was not changed, skipped, or serialized.
+
+Phase 01 content in place (spec items 1–7 from prior attempts): the `default` mailbox label shared by `start_spawn_session` and the now-`pub(super)` `write_mailbox_on_exit` via `src/agents/mailbox.rs`; `await_agent_result` checking the requested job ID inside the existing poll loop (after mailbox read and cross-agent lookup, before sleeping), with read errors preserved, no lock held across I/O or delays, and the `SessionStore` supplied from `ArtifactCtx` in `dispatch_memory.rs`; the updated tool description in `src/ai/tools/defs.rs` with unchanged arguments and defaults; the paused-runtime await/dispatch tests; the regression demonstrations reported in the prior Update Log entry; and `spawn_from_fixture` taking the `GhostSlot::held()` guard before parsing the reported name, returning it to each caller so each spawn releases exactly one slot. The person's sandbox test fix in `src/daemon/factory/sandbox_tests.rs` is intact. No protected path and no dependency manifest was touched.
+
+For the reviewer: The intermittent shell-registry lock test failure from the prior driver run did not recur; its cause remains unestablished and no registry or lock code was changed. Regression demonstrations (spec item 6) were run in a prior attempt and are recorded in the phase doc's Update Log: restoring the old writer behavior failed both unnamed-ghost await tests, restoring the fix made them pass; removing the interactive-refusal check failed the refusal timing test, restoring it made it pass.
