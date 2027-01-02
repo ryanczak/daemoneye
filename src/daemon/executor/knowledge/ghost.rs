@@ -1065,7 +1065,7 @@ mod ghost_host_tests {
         runbook: &str,
         sessions: &SessionStore,
         bus: &crate::bus::Bus,
-    ) -> (String, String) {
+    ) -> (crate::daemon::stats::GhostSlot, String, String) {
         let outcome = crate::daemon::executor::knowledge::spawn_ghost(
             runbook, "task", None, None, None, None, sessions, bus, 0, None,
         )
@@ -1079,7 +1079,10 @@ mod ghost_host_tests {
         else {
             panic!("expected a SpawnGhostSession outcome");
         };
-        (job_id, reported_agent(&tool_result))
+        // The first turn that would release the committed slot never runs,
+        // so the helper takes it over and hands it to the caller.
+        let slot = crate::daemon::stats::GhostSlot::held();
+        (slot, job_id, reported_agent(&tool_result))
     }
 
     /// Put a fixture assistant answer in a session's history, so the exit
@@ -1114,14 +1117,13 @@ mod ghost_host_tests {
             .start_paused(true)
             .build()
             .expect("build runtime");
-        let (job_id, agent_name) = rt.block_on(spawn_from_fixture("rb12-unnamed", &sessions, &bus));
+        let (slot, job_id, agent_name) =
+            rt.block_on(spawn_from_fixture("rb12-unnamed", &sessions, &bus));
+        let _slot = slot;
         assert_eq!(
             agent_name, "default",
             "a ghost without an agent is advertised as default"
         );
-        // The turn that would release the slot never runs, so reclaim the
-        // committed slot here.
-        let _slot = crate::daemon::stats::GhostSlot::held();
 
         assert!(
             !crate::agents::config_path("default").exists(),
@@ -1233,8 +1235,9 @@ mod ghost_host_tests {
             .start_paused(true)
             .build()
             .expect("build runtime");
-        let (job_id, agent_name) = rt.block_on(spawn_from_fixture("rb12-failed", &sessions, &bus));
-        let _slot = crate::daemon::stats::GhostSlot::held();
+        let (slot, job_id, agent_name) =
+            rt.block_on(spawn_from_fixture("rb12-failed", &sessions, &bus));
+        let _slot = slot;
 
         rt.block_on(async {
             let error = anyhow::anyhow!("the ghost could not reach its target");
@@ -1298,7 +1301,9 @@ mod ghost_host_tests {
             .build()
             .expect("build runtime");
         rt.block_on(async {
-            let (job_id, agent_name) = spawn_from_fixture("rb12-named", &sessions, &bus).await;
+            let (slot, job_id, agent_name) =
+                spawn_from_fixture("rb12-named", &sessions, &bus).await;
+            let _slot = slot;
             assert_eq!(
                 agent_name, "reviewer",
                 "the spawn result names the runbook's agent"
