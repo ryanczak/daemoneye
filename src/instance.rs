@@ -10,12 +10,15 @@ use std::path::{Path, PathBuf};
 
 /// Exclusive instance lock backed by std's `File::try_lock` (`flock`).
 ///
-/// Owns the locked `File` for its entire lifetime — the lock releases when
-/// the file drops. Does not remove the PID file on drop to avoid a race
-/// with a successor that may already have created and locked its own.
+/// Owns the locked `File` for its entire lifetime and unlocks it on drop.
+/// Closing the file is not enough: a process that another thread is just
+/// starting has a copy of every descriptor until its `exec`, and a `flock`
+/// stays until the last copy is closed. Does not remove the PID file on drop,
+/// to avoid a race with a successor that may already have created and locked
+/// its own.
 #[derive(Debug)]
 pub struct InstanceLock {
-    _guard: File,
+    file: File,
     pid_path: PathBuf,
 }
 
@@ -99,16 +102,19 @@ impl InstanceLock {
 
     /// Stamp the PID payload into an already-locked file and wrap it. A
     /// failure to stamp it is an [`AcquireError::Io`].
-    fn locked(mut file: File, pid_path: &Path) -> Result<Self, AcquireError> {
+    fn locked(file: File, pid_path: &Path) -> Result<Self, AcquireError> {
         use std::io::{Seek, Write};
+        // Made first, so that a failure below unlocks the file too.
+        let lock = InstanceLock {
+            file,
+            pid_path: pid_path.to_path_buf(),
+        };
+        let mut file = &lock.file;
         file.set_len(0).map_err(AcquireError::Io)?;
         file.rewind().map_err(AcquireError::Io)?;
-        writeln!(&mut file, "{}", std::process::id()).map_err(AcquireError::Io)?;
+        writeln!(file, "{}", std::process::id()).map_err(AcquireError::Io)?;
         file.flush().map_err(AcquireError::Io)?;
-        Ok(InstanceLock {
-            _guard: file,
-            pid_path: pid_path.to_path_buf(),
-        })
+        Ok(lock)
     }
 
     /// Keep the lock until the process exits, when the kernel releases it.
@@ -125,6 +131,14 @@ impl InstanceLock {
     /// Path to the PID / lock file.
     pub fn pid_path(&self) -> &Path {
         &self.pid_path
+    }
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        if let Err(e) = self.file.unlock() {
+            log::warn!("could not unlock {}: {e}", self.pid_path.display());
+        }
     }
 }
 
@@ -149,9 +163,9 @@ pub fn wait_until_free(path: &Path, timeout: std::time::Duration) -> std::io::Re
     };
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        // Let go at once, when `file` is dropped.
         match file.try_lock_shared() {
-            Ok(()) => return Ok(true),
+            // Let go at once. Closing the file is not enough, see `InstanceLock`.
+            Ok(()) => return file.unlock().map(|()| true),
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
             Err(std::fs::TryLockError::WouldBlock) => {}
         }
@@ -182,6 +196,19 @@ fn read_pid_from_file(file: &std::fs::File) -> Option<u32> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// A process that is being started has a copy of the descriptor, which
+    /// `try_clone` stands for here.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_copy_of_its_file_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemoneye.pid");
+        let lock = InstanceLock::acquire(&path).unwrap();
+        let _copy = lock.file.try_clone().unwrap();
+        assert!(InstanceLock::acquire(&path).is_err(), "held until dropped");
+        drop(lock);
+        assert!(InstanceLock::acquire(&path).is_ok(), "free once dropped");
+    }
 
     #[test]
     fn acquire_writes_own_pid() {
