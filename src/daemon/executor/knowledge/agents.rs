@@ -405,6 +405,7 @@ pub async fn await_agent_result(
     }
 
     let result = tokio::time::timeout(deadline, async {
+        let mut was_gone = false;
         loop {
             match crate::agents::mailbox::read_mailbox(agent_name, job_id) {
                 Ok(Some(entry)) => {
@@ -431,15 +432,24 @@ pub async fn await_agent_result(
             {
                 return Ok((entry, Some(found)));
             }
-            // The daemon's own answer to "can this job ever produce a
-            // result": only a positively identified interactive session is
-            // refused. Absence, or any store error, keeps polling — a live
-            // ghost without a finished mailbox can still publish, and an
-            // absent session does not prove impossibility. A finished
-            // mailbox can outlive its ghost session, which is why this sits
-            // after the mailbox lookups above.
-            if let Some(message) = interactive_job_refusal(sessions, job_id) {
-                return Err(message);
+            // Asked after the mailboxes, since a result outlives its session.
+            match job_session(sessions, job_id) {
+                JobSession::Ghost => was_gone = false,
+                JobSession::Interactive => {
+                    return Err(format!(
+                        "job_id '{job_id}' is not a ghost shell; it is a live interactive \
+                         session and cannot produce an awaitable result."
+                    ));
+                }
+                // The exit writer needs the session, so without one no result
+                // comes. One that it was just writing is there at the next look.
+                JobSession::Gone if was_gone => {
+                    return Err(format!(
+                        "no ghost shell has the job_id '{job_id}', and it left no result, so \
+                         none will come. The daemon may have restarted since it was spawned."
+                    ));
+                }
+                JobSession::Gone => was_gone = true,
             }
             tokio::time::sleep(poll_interval).await;
         }
@@ -471,20 +481,18 @@ fn mailbox_outcome(
     ToolCallOutcome::Result(text)
 }
 
-/// The daemon's own answer to "can this job ever produce a result": the
-/// session store positively identifies the job as an interactive session.
-/// Absence, or any store error, stays `None` — only a known interactive
-/// session can be refused without a wait.
-fn interactive_job_refusal(sessions: &SessionStore, job_id: &str) -> Option<String> {
-    let interactive = with_sessions(sessions, |store| {
-        store.get(job_id).map(|e| !e.is_ghost()).unwrap_or_default()
-    });
-    interactive.then(|| {
-        format!(
-            "job_id '{}' is not a ghost shell; it is a live interactive \
-             session and cannot produce an awaitable result.",
-            job_id
-        )
+/// What the session store says of a job.
+enum JobSession {
+    Ghost,
+    Interactive,
+    Gone,
+}
+
+fn job_session(sessions: &SessionStore, job_id: &str) -> JobSession {
+    with_sessions(sessions, |store| match store.get(job_id) {
+        Some(entry) if entry.is_ghost() => JobSession::Ghost,
+        Some(_) => JobSession::Interactive,
+        None => JobSession::Gone,
     })
 }
 
@@ -1425,57 +1433,47 @@ allow = [\"read_agent\"]
         assert!(text.starts_with("Error: Error reading mailbox"), "{text}");
     }
 
-    /// An unknown job ID keeps its bounded wait: nothing is known about it,
-    /// so the await polls until the deadline and then reports the timeout
-    /// for that ID.
+    /// A job that no session has and that left no result never gets one. The
+    /// second look is for a result that was just being written.
     #[tokio::test(start_paused = true)]
-    async fn await_keeps_the_timeout_for_an_unknown_job() {
-        let _guard = crate::test_home_guard();
-        let home = tempfile::tempdir().expect("tempdir");
-        unsafe { std::env::set_var("HOME", home.path()) };
-        crate::config::Config::ensure_dirs().expect("daemon tree");
-        let sessions = SessionStore::new();
-
+    async fn await_says_at_once_that_a_job_is_not_there() {
+        let (_guard, _home) = crate::test_home();
         let t0 = tokio::time::Instant::now();
-        let mut wait = std::pin::pin!(await_agent_result(
-            "job-unknown-1",
-            "default",
-            5,
-            &[],
-            &sessions,
-        ));
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(
-            wait.as_mut().poll(&mut cx).is_pending(),
-            "an unknown job cannot resolve before its deadline"
-        );
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(2),
-            "still pending before the first polling interval"
-        );
-
-        tokio::time::advance(std::time::Duration::from_secs(5)).await;
-        let out = match wait.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(out) => out.expect("the timeout is a normal outcome"),
-            std::task::Poll::Pending => panic!("the 5s deadline must resolve the wait"),
+        let out = await_agent_result("job-unknown-1", "default", 30, &[], &SessionStore::new())
+            .await
+            .unwrap();
+        assert_eq!(t0.elapsed(), std::time::Duration::from_secs(2));
+        let ToolCallOutcome::Result(text) = out else {
+            panic!("expected a Result outcome, got {out:?}");
         };
-        assert_eq!(
-            t0.elapsed(),
-            std::time::Duration::from_secs(5),
-            "the timeout is reported exactly at the deadline"
+        assert!(
+            text.contains("no ghost shell has the job_id 'job-unknown-1'"),
+            "{text}"
         );
-        match out {
-            ToolCallOutcome::Result(text) => {
-                assert!(
-                    text.contains("timed out after 5 seconds"),
-                    "the timeout says the configured cap: {text}"
-                );
-                assert!(
-                    text.contains("job-unknown-1"),
-                    "the timeout names the job ID: {text}"
-                );
-            }
-            other => panic!("expected a Result outcome, got {other:?}"),
-        }
+    }
+
+    /// A ghost that is still there is waited for until the deadline.
+    #[tokio::test(start_paused = true)]
+    async fn await_waits_for_a_ghost_until_the_deadline() {
+        let (_guard, _home) = crate::test_home();
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            let ghost = SessionEntry::new_ghost(
+                "disk".to_string(),
+                crate::ipc::GhostConfig::default(),
+                crate::daemon::ghost::GhostTrigger::Webhook,
+                Vec::new(),
+            );
+            store.insert("ghost-disk-1".to_string(), ghost);
+        });
+        let t0 = tokio::time::Instant::now();
+        let out = await_agent_result("ghost-disk-1", "default", 5, &[], &sessions)
+            .await
+            .unwrap();
+        assert_eq!(t0.elapsed(), std::time::Duration::from_secs(5));
+        let ToolCallOutcome::Result(text) = out else {
+            panic!("expected a Result outcome, got {out:?}");
+        };
+        assert!(text.contains("timed out after 5 seconds"), "{text}");
     }
 }

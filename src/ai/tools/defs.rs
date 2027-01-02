@@ -2162,8 +2162,8 @@ pub static TOOLS: &[ToolDef] = &[
                       Use this after spawning specialist agents to collect their findings. \
                       The `agent_name` is the one the spawn result reported — use it exactly as returned, \
                       including `default` for a ghost spawned without an agent. \
-                      If the daemon knows the job can never produce a result (the job ID names a live \
-                      interactive session, not a ghost), it returns that error immediately instead of waiting.",
+                      A job that can have no result, because it is no ghost or is gone without one, \
+                      is an error within seconds instead of a wait.",
         params: &[
             ParamDef {
                 name: "job_id",

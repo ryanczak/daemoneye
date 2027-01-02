@@ -37,3 +37,4 @@
 
 - “No agent” means no effective agent after the existing runbook and spawn-option selection, not merely an omitted `agent:` field when the spawn supplies a valid agent. “At once” means no timeout wait once the daemon has evidence that a result cannot arrive, not that every unrecognized ID is rejected.
 - The factory built this in the directory `M56-fix-issue-44-await-agent`, which the phase doc still names. It was renamed at the merge.
+- After the run: the plan left an unresolved ID to the timeout, since its result might still come. The independent review showed that it cannot: only a ghost's exit writes a result, and that needs the ghost's session. So a job with neither a session nor a result is an error after one more look, 2 seconds later.
