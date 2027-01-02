@@ -117,7 +117,13 @@ where
         } => {
             crate::daemon::executor::client::with_keepalive_client(
                 client,
-                knowledge::await_agent_result(job_id, agent_name, *timeout_secs, memory_namespaces),
+                knowledge::await_agent_result(
+                    job_id,
+                    agent_name,
+                    *timeout_secs,
+                    memory_namespaces,
+                    artifact_ctx.sessions,
+                ),
             )
             .await?
         }

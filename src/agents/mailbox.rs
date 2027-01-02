@@ -43,6 +43,13 @@ pub fn mailbox_path(agent_name: &str, job_id: &str) -> PathBuf {
     mailbox_dir(agent_name).join(format!("{}.json", job_id))
 }
 
+/// The mailbox label a ghost with no effective agent publishes and reports:
+/// `spawn_ghost_shell` advertises it and `write_mailbox_on_exit` writes the
+/// result under it, so `await_agent_result` sees the same name both ways.
+/// It is only a mailbox directory label — no `default` agent config exists
+/// or is created for it.
+pub const DEFAULT_MAILBOX_LABEL: &str = "default";
+
 /// Ensure the mailbox directory exists for an agent.
 pub fn ensure_mailbox_dir(agent_name: &str) -> Result<()> {
     let dir = mailbox_dir(agent_name);

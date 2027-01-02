@@ -320,7 +320,10 @@ async fn start_spawn_session(
     // tool argument merged — is what `write_mailbox_on_exit` writes the
     // mailbox under, so it is what the model must pass to
     // `await_agent_result`. Not the tool's raw argument.
-    let effective_agent = ghost_config.agent.as_deref().unwrap_or("(default)");
+    let effective_agent = ghost_config
+        .agent
+        .clone()
+        .unwrap_or_else(|| crate::agents::mailbox::DEFAULT_MAILBOX_LABEL.to_string());
     let tool_result = format!(
         "Ghost shell started (session: {}, job_id: {}, agent: {}). It will run autonomously in the background \
          and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. \
@@ -604,6 +607,7 @@ mod ghost_narrow_tests {
 mod ghost_host_tests {
     use super::spawn_host_target;
     use crate::daemon::policy::GhostPolicy;
+    use crate::daemon::session::SessionStore;
     use crate::daemon::session::with_sessions;
     use crate::ipc::GhostConfig;
 
@@ -873,6 +877,8 @@ mod ghost_host_tests {
             "an explicit host override replaces the runbook ssh_target, so the \
              narrowed ssh_target check must not fire: {text}"
         );
+        // The turn that releases the ghost's slot never runs, so reclaim it.
+        let _slot = crate::daemon::stats::GhostSlot::held();
         drop(guard);
     }
 
@@ -910,6 +916,8 @@ mod ghost_host_tests {
         else {
             panic!("expected a SpawnGhostSession outcome");
         };
+        // The turn that releases the ghost's slot never runs, so reclaim it.
+        let _slot = crate::daemon::stats::GhostSlot::held();
 
         let prefix = "[Ghost Shell Started] AI-requested ghost shell started for runbook:";
         let mut started = Vec::new();
@@ -981,6 +989,8 @@ mod ghost_host_tests {
         else {
             panic!("expected a SpawnGhostSession outcome");
         };
+        // The turn that releases the ghost's slot never runs, so reclaim it.
+        let _slot = crate::daemon::stats::GhostSlot::held();
 
         assert!(
             tool_result.contains("agent: reviewer"),
@@ -1003,5 +1013,336 @@ mod ghost_host_tests {
             Some("reviewer"),
             "the ghost session runs as the runbook's agent"
         );
+    }
+
+    // ── The unnamed ghost's publication and await round trip (issue #44) ──
+
+    /// Write the fixture tree the await round-trip tests spawn from: the
+    /// ghost concurrency cap off (`0` disables the cap, so the spawn never
+    /// contends with slots other tests hold) and one enabled runbook.
+    fn write_await_fixture(runbook_stem: &str, agent: Option<&str>) {
+        crate::config::Config::ensure_dirs().expect("daemon tree");
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "[ghost]\nmax_concurrent_ghosts = 0\n",
+        )
+        .expect("write config");
+        let frontmatter = match agent {
+            Some(name) => format!("---\nenabled: true\nagent: {name}\n---\n"),
+            None => "---\nenabled: true\n---\n".to_string(),
+        };
+        std::fs::write(
+            crate::config::runbooks_dir().join(format!("{runbook_stem}.md")),
+            format!("{frontmatter}# Runbook: {runbook_stem}\n\n## Alert Criteria\n- x\n"),
+        )
+        .expect("write runbook");
+    }
+
+    /// The agent name the spawn result tells the model to await with: the
+    /// `agent: <name>` field of the spawn sentence.
+    fn reported_agent(tool_result: &str) -> String {
+        let start = tool_result
+            .find("agent: ")
+            .expect("the spawn result names the agent")
+            + "agent: ".len();
+        let rest = &tool_result[start..];
+        let end = rest
+            .find(')')
+            .expect("the agent name ends the parenthesized list");
+        rest[..end].to_string()
+    }
+
+    fn poll_outcome<F: Future>(fut: &mut std::pin::Pin<Box<F>>) -> std::task::Poll<F::Output> {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        fut.as_mut().poll(&mut cx)
+    }
+
+    /// Spawn through production `spawn_ghost` on a private bus. A ghost's
+    /// first turn never runs here, so the returned session just sits in the
+    /// store with its history — which is what the exit writer publishes
+    /// from.
+    async fn spawn_from_fixture(
+        runbook: &str,
+        sessions: &SessionStore,
+        bus: &crate::bus::Bus,
+    ) -> (crate::daemon::stats::GhostSlot, String, String) {
+        let outcome = crate::daemon::executor::knowledge::spawn_ghost(
+            runbook, "task", None, None, None, None, sessions, bus, 0, None,
+        )
+        .await
+        .expect("spawn_ghost");
+        let crate::daemon::executor::ToolCallOutcome::SpawnGhostSession {
+            job_id,
+            tool_result,
+            ..
+        } = outcome
+        else {
+            panic!("expected a SpawnGhostSession outcome");
+        };
+        // The first turn that would release the committed slot never runs,
+        // so the helper takes it over and hands it to the caller.
+        let slot = crate::daemon::stats::GhostSlot::held();
+        (slot, job_id, reported_agent(&tool_result))
+    }
+
+    /// Put a fixture assistant answer in a session's history, so the exit
+    /// writer has an output to publish.
+    fn push_assistant_answer(sessions: &SessionStore, session_id: &str, answer: &str) {
+        with_sessions(sessions, |store| {
+            let entry = store.get_mut(session_id).expect("the ghost session");
+            entry.history.messages.push(crate::ai::Message {
+                role: "assistant".to_string(),
+                content: answer.to_string(),
+                tool_calls: None,
+                tool_results: None,
+                turn: Some(1),
+            });
+        });
+    }
+
+    /// The pair `spawn_ghost_shell` reports collects an unnamed ghost's
+    /// result: `default` is advertised, no `default` agent config exists or
+    /// is created, the ghost session keeps no agent, the production exit
+    /// writer's publication comes back on the next polling interval before
+    /// the timeout — and the stored result is returned again after the
+    /// session is evicted.
+    #[test]
+    fn await_returns_an_unnamed_ghost_result_after_publication() {
+        let (_guard, _home) = crate::test_home();
+        write_await_fixture("rb12-unnamed", None);
+        let sessions = SessionStore::new();
+        let bus = crate::bus::Bus::with_journal(|_| {});
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("build runtime");
+        let (slot, job_id, agent_name) =
+            rt.block_on(spawn_from_fixture("rb12-unnamed", &sessions, &bus));
+        let _slot = slot;
+        assert_eq!(
+            agent_name, "default",
+            "a ghost without an agent is advertised as default"
+        );
+
+        assert!(
+            !crate::agents::config_path("default").exists(),
+            "no default agent config is created for a mailbox label"
+        );
+        assert!(
+            crate::agents::load_agent("default").is_err(),
+            "no default agent config is required"
+        );
+        let session_agent = with_sessions(&sessions, |store| {
+            store
+                .get(&job_id)
+                .and_then(|e| e.ghost_config().and_then(|g| g.agent.clone()))
+        });
+        assert_eq!(
+            session_agent, None,
+            "default is only a mailbox label: the ghost session keeps no agent"
+        );
+        assert!(
+            with_sessions(&sessions, |store| {
+                store.get(&job_id).map(|e| e.is_ghost()).unwrap_or_default()
+            }),
+            "the spawned session is a ghost"
+        );
+
+        rt.block_on(async {
+            let t0 = tokio::time::Instant::now();
+            let mut wait = Box::pin(crate::daemon::executor::knowledge::await_agent_result(
+                &job_id,
+                &agent_name,
+                30,
+                &[],
+                &sessions,
+            ));
+            assert!(
+                poll_outcome(&mut wait).is_pending(),
+                "nothing is published yet, so the wait is pending"
+            );
+
+            push_assistant_answer(&sessions, &job_id, "the unnamed finding");
+            crate::daemon::ghost::write_mailbox_on_exit(&job_id, &sessions, None, None).await;
+
+            tokio::time::advance(std::time::Duration::from_secs(2)).await;
+            let out = match poll_outcome(&mut wait) {
+                std::task::Poll::Ready(out) => out.expect("publication yields a result"),
+                std::task::Poll::Pending => {
+                    panic!("the published result must be collected on the next polling interval")
+                }
+            };
+            let elapsed = t0.elapsed();
+            assert!(
+                elapsed >= std::time::Duration::from_secs(2),
+                "the result arrives on a polling interval, at {elapsed:?}"
+            );
+            assert!(
+                elapsed < std::time::Duration::from_secs(30),
+                "the result arrives well before the 30s deadline, at {elapsed:?}"
+            );
+            match out {
+                crate::daemon::executor::ToolCallOutcome::Result(text) => {
+                    assert!(
+                        text.contains("Complete"),
+                        "a published success reads back Complete: {text}"
+                    );
+                    assert!(
+                        text.contains("the unnamed finding"),
+                        "the assistant output is the result: {text}"
+                    );
+                }
+                other => panic!("expected a Result outcome, got {other:?}"),
+            }
+
+            // A finished mailbox outlives its session: evict and await again.
+            with_sessions(&sessions, |store| {
+                store.remove(&job_id).expect("the ghost session is evicted");
+            });
+            let out = crate::daemon::executor::knowledge::await_agent_result(
+                &job_id,
+                &agent_name,
+                5,
+                &[],
+                &sessions,
+            )
+            .await
+            .expect("await after eviction");
+            match out {
+                crate::daemon::executor::ToolCallOutcome::Result(text) => {
+                    assert!(
+                        text.contains("the unnamed finding"),
+                        "the stored result is returned after eviction: {text}"
+                    );
+                }
+                other => panic!("expected a Result outcome after eviction, got {other:?}"),
+            }
+        });
+    }
+
+    /// An unnamed ghost whose production exit writer reports an error
+    /// publishes a Failed entry, and the await returns that failure instead
+    /// of a timeout.
+    #[test]
+    fn await_returns_an_unnamed_ghost_failure() {
+        let (_guard, _home) = crate::test_home();
+        write_await_fixture("rb12-failed", None);
+        let sessions = SessionStore::new();
+        let bus = crate::bus::Bus::with_journal(|_| {});
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("build runtime");
+        let (slot, job_id, agent_name) =
+            rt.block_on(spawn_from_fixture("rb12-failed", &sessions, &bus));
+        let _slot = slot;
+
+        rt.block_on(async {
+            let error = anyhow::anyhow!("the ghost could not reach its target");
+            crate::daemon::ghost::write_mailbox_on_exit(&job_id, &sessions, Some(&error), None)
+                .await;
+            let out = crate::daemon::executor::knowledge::await_agent_result(
+                &job_id,
+                &agent_name,
+                5,
+                &[],
+                &sessions,
+            )
+            .await
+            .expect("await returns the failure");
+            match out {
+                crate::daemon::executor::ToolCallOutcome::Result(text) => {
+                    assert!(
+                        text.contains("Failed"),
+                        "the failure status is reported: {text}"
+                    );
+                    assert!(
+                        text.contains("the ghost could not reach its target"),
+                        "the ghost's error is reported: {text}"
+                    );
+                    assert!(
+                        !text.contains("timed out"),
+                        "a failed result is not a timeout: {text}"
+                    );
+                }
+                other => panic!("expected a Result outcome, got {other:?}"),
+            }
+        });
+    }
+
+    /// A runbook that names an agent still publishes and returns its result
+    /// under the name the spawn reported.
+    #[test]
+    fn await_returns_a_named_ghost_result_under_its_reported_name() {
+        let (_guard, _home) = crate::test_home();
+        crate::agents::save_agent(&crate::agents::AgentConfig {
+            name: "reviewer".to_string(),
+            description: String::new(),
+            prompt: String::new(),
+            model: None,
+            sandbox: None,
+            memory_namespace: String::new(),
+            max_turns: None,
+            auto_approve_read_only: false,
+            auto_approve_scripts: Vec::new(),
+            read_namespaces: Vec::new(),
+            skills: Vec::new(),
+            tools: None,
+        })
+        .expect("save the reviewer agent");
+        write_await_fixture("rb12-named", Some("reviewer"));
+        let sessions = SessionStore::new();
+        let bus = crate::bus::Bus::with_journal(|_| {});
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("build runtime");
+        rt.block_on(async {
+            let (slot, job_id, agent_name) =
+                spawn_from_fixture("rb12-named", &sessions, &bus).await;
+            let _slot = slot;
+            assert_eq!(
+                agent_name, "reviewer",
+                "the spawn result names the runbook's agent"
+            );
+            let session_agent = with_sessions(&sessions, |store| {
+                store
+                    .get(&job_id)
+                    .and_then(|e| e.ghost_config().and_then(|g| g.agent.clone()))
+            });
+            assert_eq!(
+                session_agent.as_deref(),
+                Some("reviewer"),
+                "the reported name and the session agent agree"
+            );
+
+            push_assistant_answer(&sessions, &job_id, "the reviewer's answer");
+            crate::daemon::ghost::write_mailbox_on_exit(&job_id, &sessions, None, None).await;
+            let out = crate::daemon::executor::knowledge::await_agent_result(
+                &job_id,
+                &agent_name,
+                5,
+                &[],
+                &sessions,
+            )
+            .await
+            .expect("await returns the named ghost's result");
+            match out {
+                crate::daemon::executor::ToolCallOutcome::Result(text) => {
+                    assert!(
+                        text.contains("Complete"),
+                        "a published success reads back Complete: {text}"
+                    );
+                    assert!(
+                        text.contains("the reviewer's answer"),
+                        "the result is collected under the advertised name: {text}"
+                    );
+                }
+                other => panic!("expected a Result outcome, got {other:?}"),
+            }
+        });
     }
 }

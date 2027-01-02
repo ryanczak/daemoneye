@@ -2,7 +2,7 @@ use super::super::ToolCallOutcome;
 use super::artifact_gate::{Asker, ask, gate_call, writer_diff};
 use super::{ArtifactCtx, track_artifact};
 use crate::daemon::approval::gate::Gate;
-use crate::daemon::session::SessionStore;
+use crate::daemon::session::{SessionStore, with_sessions};
 use crate::daemon::utils::log_event;
 use anyhow::Context as _;
 
@@ -384,6 +384,7 @@ pub async fn await_agent_result(
     agent_name: &str,
     timeout_secs: u64,
     _namespaces: &[&str],
+    sessions: &SessionStore,
 ) -> anyhow::Result<ToolCallOutcome> {
     const MAX_TIMEOUT_SECS: u64 = 3600;
     let capped_secs = timeout_secs.min(MAX_TIMEOUT_SECS);
@@ -430,29 +431,61 @@ pub async fn await_agent_result(
             {
                 return Ok((entry, Some(found)));
             }
+            // The daemon's own answer to "can this job ever produce a
+            // result": only a positively identified interactive session is
+            // refused. Absence, or any store error, keeps polling — a live
+            // ghost without a finished mailbox can still publish, and an
+            // absent session does not prove impossibility. A finished
+            // mailbox can outlive its ghost session, which is why this sits
+            // after the mailbox lookups above.
+            if let Some(message) = interactive_job_refusal(sessions, job_id) {
+                return Err(message);
+            }
             tokio::time::sleep(poll_interval).await;
         }
     })
     .await;
 
     match result {
-        Ok(Ok((entry, holder))) => {
-            let mut text = serde_json::to_string_pretty(&entry).unwrap_or_else(|_| {
-                format!("job_id: {}, status: {:?}", entry.job_id, entry.status)
-            });
-            if let Some(agent) = holder {
-                text = format!(
-                    "Note: the result was found in agent '{agent}'s mailbox, not '{agent_name}'s.\n{text}"
-                );
-            }
-            Ok(ToolCallOutcome::Result(text))
-        }
+        Ok(Ok((entry, holder))) => Ok(mailbox_outcome(entry, holder, agent_name)),
         Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {}", e))),
         Err(_) => Ok(ToolCallOutcome::Result(format!(
             "Error: await_agent_result timed out after {} seconds for job_id: {}",
             capped_secs, job_id
         ))),
     }
+}
+
+fn mailbox_outcome(
+    entry: crate::agents::mailbox::MailboxResult,
+    holder: Option<String>,
+    agent_name: &str,
+) -> ToolCallOutcome {
+    let mut text = serde_json::to_string_pretty(&entry)
+        .unwrap_or_else(|_| format!("job_id: {}, status: {:?}", entry.job_id, entry.status));
+    if let Some(agent) = holder {
+        text = format!(
+            "Note: the result was found in agent '{agent}'s mailbox, not '{agent_name}'s.\n{text}"
+        );
+    }
+    ToolCallOutcome::Result(text)
+}
+
+/// The daemon's own answer to "can this job ever produce a result": the
+/// session store positively identifies the job as an interactive session.
+/// Absence, or any store error, stays `None` — only a known interactive
+/// session can be refused without a wait.
+fn interactive_job_refusal(sessions: &SessionStore, job_id: &str) -> Option<String> {
+    let interactive = with_sessions(sessions, |store| {
+        store.get(job_id).map(|e| !e.is_ghost()).unwrap_or_default()
+    });
+    interactive.then(|| {
+        format!(
+            "job_id '{}' is not a ghost shell; it is a live interactive \
+             session and cannot produce an awaitable result.",
+            job_id
+        )
+    })
 }
 
 /// Read a job's mailbox entry under the agent it actually ran as. The
@@ -478,6 +511,7 @@ fn read_under_job_agent(
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
     use super::*;
+    use crate::daemon::session::SessionEntry;
     use crate::ipc::{ApprovalAnswer, Request, Response};
 
     #[test]
@@ -576,7 +610,7 @@ mod tests {
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt.block_on(async {
-                await_agent_result("job-1", "../evil-agent", 1, &[])
+                await_agent_result("job-1", "../evil-agent", 1, &[], &SessionStore::new())
                     .await
                     .unwrap()
             });
@@ -600,7 +634,7 @@ mod tests {
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt.block_on(async {
-                await_agent_result("../evil-job", "test-agent", 1, &[])
+                await_agent_result("../evil-job", "test-agent", 1, &[], &SessionStore::new())
                     .await
                     .unwrap()
             });
@@ -1192,7 +1226,9 @@ allow = [\"read_agent\"]
 
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt
-                .block_on(async { await_agent_result("job-11a-1", "default", 5, &[]).await })
+                .block_on(async {
+                    await_agent_result("job-11a-1", "default", 5, &[], &SessionStore::new()).await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => {
@@ -1223,7 +1259,10 @@ allow = [\"read_agent\"]
             let rt = tokio::runtime::Runtime::new().unwrap();
 
             let out = rt
-                .block_on(async { await_agent_result("../evil-job", "reviewer", 1, &[]).await })
+                .block_on(async {
+                    await_agent_result("../evil-job", "reviewer", 1, &[], &SessionStore::new())
+                        .await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => assert!(
@@ -1237,7 +1276,10 @@ allow = [\"read_agent\"]
             }
 
             let out = rt
-                .block_on(async { await_agent_result("job-11a-2", "../evil-agent", 1, &[]).await })
+                .block_on(async {
+                    await_agent_result("job-11a-2", "../evil-agent", 1, &[], &SessionStore::new())
+                        .await
+                })
                 .unwrap();
             match out {
                 ToolCallOutcome::Result(s) => assert!(
@@ -1269,5 +1311,151 @@ allow = [\"read_agent\"]
                 .expect("a validated name is found");
             assert_eq!(found, "reviewer", "the scan reports the validated name");
         });
+    }
+
+    // ── The await's timing and dispatch (issue #44) ──────────────────────
+
+    /// Drive production dispatch's `await_agent_result` arm through `route`,
+    /// with `NoClient` and an `ArtifactCtx` backed by `store`. This is the
+    /// call path the daemon's tool loop takes, keepalive included.
+    async fn dispatch_await(
+        job_id: &str,
+        agent_name: &str,
+        timeout_secs: u64,
+        store: &SessionStore,
+    ) -> anyhow::Result<ToolCallOutcome> {
+        let call = crate::ai::PendingCall {
+            id: "call-await".to_string(),
+            thought_signature: None,
+            kind: crate::ai::CallKind::Memory(crate::ai::MemoryCall::AwaitAgentResult {
+                job_id: job_id.to_string(),
+                agent_name: agent_name.to_string(),
+                timeout_secs,
+            }),
+        };
+        let mut client = crate::daemon::executor::client::NoClient;
+        let ctx = crate::daemon::executor::SessionCtx {
+            session_id: Some("sess-caller-absent"),
+            sessions: store,
+            bus: &std::sync::Arc::new(crate::bus::Bus::with_journal(|_| {})),
+            shells: &crate::shell::ShellRegistry::default(),
+            sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+            mcp: &crate::mcp::McpSupervisor::new(),
+            cancel: None,
+            runs: &crate::daemon::run::RunRegistry::default(),
+            human: false,
+            daemon: None,
+        };
+        crate::daemon::executor::execute_tool_call(
+            &call,
+            &mut client,
+            ctx,
+            &std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+    }
+
+    /// The interactive refusal must come back before the first mailbox
+    /// polling interval: a wait on a job the store positively identifies as
+    /// an interactive session can never produce a result, and a two-poll
+    /// wait would burn half its timeout before saying so.
+    #[tokio::test(start_paused = true)]
+    async fn await_refuses_a_known_interactive_job_without_polling() {
+        let _guard = crate::test_home_guard();
+        let home = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", home.path()) };
+        crate::config::Config::ensure_dirs().expect("daemon tree");
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert(
+                "sess-interactive-1".to_string(),
+                SessionEntry::new_interactive(),
+            );
+        });
+
+        let t0 = tokio::time::Instant::now();
+        let out = dispatch_await("sess-interactive-1", "default", 30, &sessions)
+            .await
+            .expect("the refusal is a normal outcome, not an error");
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "the refusal must precede the first 2s polling interval, at {elapsed:?}"
+        );
+        match out {
+            ToolCallOutcome::Result(text) => {
+                assert!(
+                    text.starts_with("Error:"),
+                    "the refusal is a tool error: {text}"
+                );
+                assert!(
+                    text.contains("sess-interactive-1"),
+                    "the refusal names the job ID: {text}"
+                );
+                assert!(
+                    text.contains("not a ghost"),
+                    "the refusal says why no result can exist: {text}"
+                );
+            }
+            other => panic!("expected a Result outcome, got {other:?}"),
+        }
+        // The store lock is free again after the dispatch.
+        let _lock_still_free = sessions
+            .try_lock()
+            .expect("the dispatch must not hold the session lock");
+    }
+
+    /// An unknown job ID keeps its bounded wait: nothing is known about it,
+    /// so the await polls until the deadline and then reports the timeout
+    /// for that ID.
+    #[tokio::test(start_paused = true)]
+    async fn await_keeps_the_timeout_for_an_unknown_job() {
+        let _guard = crate::test_home_guard();
+        let home = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", home.path()) };
+        crate::config::Config::ensure_dirs().expect("daemon tree");
+        let sessions = SessionStore::new();
+
+        let t0 = tokio::time::Instant::now();
+        let mut wait = std::pin::pin!(await_agent_result(
+            "job-unknown-1",
+            "default",
+            5,
+            &[],
+            &sessions,
+        ));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            wait.as_mut().poll(&mut cx).is_pending(),
+            "an unknown job cannot resolve before its deadline"
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(2),
+            "still pending before the first polling interval"
+        );
+
+        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        let out = match wait.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => out.expect("the timeout is a normal outcome"),
+            std::task::Poll::Pending => panic!("the 5s deadline must resolve the wait"),
+        };
+        assert_eq!(
+            t0.elapsed(),
+            std::time::Duration::from_secs(5),
+            "the timeout is reported exactly at the deadline"
+        );
+        match out {
+            ToolCallOutcome::Result(text) => {
+                assert!(
+                    text.contains("timed out after 5 seconds"),
+                    "the timeout says the configured cap: {text}"
+                );
+                assert!(
+                    text.contains("job-unknown-1"),
+                    "the timeout names the job ID: {text}"
+                );
+            }
+            other => panic!("expected a Result outcome, got {other:?}"),
+        }
     }
 }
