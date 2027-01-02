@@ -171,7 +171,7 @@ rexyMCP kept a long record for each run in a store of its own, and a second one 
 | 09 | [what a person sees](phase-09-what-a-person-sees.md): the page, `top`, `factory log` | done |
 | 10 | [the comparison](phase-10-comparison.md) (below), and tuning by what it shows | done |
 | 11 | [the switch](phase-11-the-switch.md): the native executor is the only one; rexyMCP's code, config and docs go | done |
-| 12 | [built by the factory](phase-12-built-by-the-factory.md): DaemonEye's own `factory.toml` and workflow docs, and one real phase of DaemonEye built by the factory | in-progress |
+| 12 | [built by the factory](phase-12-built-by-the-factory.md): DaemonEye's own `factory.toml` and workflow docs, and one real phase of DaemonEye built by the factory | done |
 | 13 | live close | todo |
 
 Until phase 12 the milestone is built as M54 was: the `/rexymcp` workflow, with a skeleton committed before a dispatch and the wiring written by the architect.

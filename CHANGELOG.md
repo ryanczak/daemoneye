@@ -3,8 +3,8 @@
 All notable changes to DaemonEye are documented here.
 
 From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
-2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
-§ Versioning.
+2.2.0, …); fixes between closes are patch releases. See
+`docs/dev/FACTORY.md` § Versioning.
 
 ## [Unreleased]
 
@@ -14,6 +14,16 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
   the sandbox on (`[sandbox] enabled = true`), or set `[factory.executor]
   allow_host = true`. A run that is under way parks at its next executor step
   or takeover. `daemoneye doctor` warns.
+
+- The sandbox profile `factory` that is built in has half of the host's CPUs,
+  from 2 to 8, and no longer the 2 of `[sandbox.limits]`.
+
+### Fixed
+- `await_agent_result` returns the result of a ghost whose runbook names no
+  agent. It waited its full time. A job that is no ghost, or that is gone
+  without a result, is an error within seconds. (#44)
+- A shell that had ended could be read as alive for a moment, while the daemon
+  was starting another process.
 
 ## [2.26.1] — 2026-12-30
 

@@ -30,7 +30,7 @@
 
 - Spawn a ghost from a runbook with no `agent:` and pass no agent argument. Without a configured `default` agent, pass the returned job ID and `default` unchanged to `await_agent_result`. Start the wait while the ghost runs and verify it returns the ghost's result on completion, before the configured timeout. Waiting after completion also returns the stored result.
 - An unnamed ghost that fails yields its failure result rather than an await timeout. A ghost with a valid named agent still reports its effective name and returns its result through that name.
-- A well-formed ID known to identify a non-ghost session returns an explanatory no-result error without a polling delay. An unresolved ID is not declared impossible merely because its mailbox is absent, and invalid names or IDs are still refused.
+- A well-formed ID known to identify a non-ghost session returns an explanatory no-result error without a polling delay. An unresolved ID is not declared impossible merely because its mailbox is absent, and invalid names or IDs are still refused. (Changed after the run, see the last note.)
 - Regression tests exercise the production spawn, result publication, and await paths, and the repository gates pass.
 
 ## Notes

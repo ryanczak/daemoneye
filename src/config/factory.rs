@@ -209,7 +209,7 @@ pub struct FactorySandboxes {
     /// The `[sandbox.profile.<name>]` a factory run's local sandbox is
     /// created from. Default: `"factory"`, which needs no definition: the
     /// built-in one has Rust, the package registries, 8 GiB and half of the
-    /// host's CPUs. Used only while `[sandbox] enabled` is on and `local` is
+    /// host's CPUs (2 to 8). Used only while `[sandbox] enabled` is on and `local` is
     /// above zero.
     #[serde(default = "default_local_profile")]
     pub local_profile: String,

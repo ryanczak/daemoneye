@@ -428,9 +428,12 @@ pub async fn await_agent_result(
                 .ok()
                 .flatten()
                 .filter(|found| found != agent_name)
-                && let Some(entry) = read_under_job_agent(&found, job_id)
             {
-                return Ok((entry, Some(found)));
+                match read_under_job_agent(&found, job_id) {
+                    Ok(Some(entry)) => return Ok((entry, Some(found))),
+                    Ok(None) => {}
+                    Err(e) => return Err(format!("Error reading mailbox: {e}")),
+                }
             }
             // Asked after the mailboxes, since a result outlives its session.
             match job_session(sessions, job_id) {
@@ -503,16 +506,12 @@ fn job_session(sessions: &SessionStore, job_id: &str) -> JobSession {
 fn read_under_job_agent(
     agent: &str,
     job_id: &str,
-) -> Option<crate::agents::mailbox::MailboxResult> {
+) -> anyhow::Result<Option<crate::agents::mailbox::MailboxResult>> {
     if crate::agents::validate_agent_name(agent).is_err() {
-        return None;
+        return Ok(None);
     }
-    match crate::agents::mailbox::read_mailbox(agent, job_id) {
-        Ok(Some(entry)) if entry.status != crate::agents::mailbox::MailboxStatus::Pending => {
-            Some(entry)
-        }
-        _ => None,
-    }
+    let entry = crate::agents::mailbox::read_mailbox(agent, job_id)?;
+    Ok(entry.filter(|entry| entry.status != crate::agents::mailbox::MailboxStatus::Pending))
 }
 
 #[cfg(test)]
@@ -1413,24 +1412,25 @@ allow = [\"read_agent\"]
             .expect("the dispatch must not hold the session lock");
     }
 
-    /// A result that cannot be read is an error at once, also when another
-    /// agent's mailbox holds a file for the same job.
+    /// A result that cannot be read is an error at once, in the named agent's
+    /// mailbox and in another's.
     #[tokio::test(start_paused = true)]
     async fn await_reports_a_result_that_cannot_be_read() {
         let (_guard, _home) = crate::test_home();
-        for (agent, text) in [("default", "{ not json"), ("other", "{}")] {
-            crate::agents::mailbox::ensure_mailbox_dir(agent).unwrap();
-            std::fs::write(crate::agents::mailbox::mailbox_path(agent, "job-1"), text).unwrap();
+        crate::agents::mailbox::ensure_mailbox_dir("default").unwrap();
+        let path = crate::agents::mailbox::mailbox_path("default", "job-1");
+        std::fs::write(path, "{ not json").unwrap();
+        for asked in ["default", "other"] {
+            let t0 = tokio::time::Instant::now();
+            let out = await_agent_result("job-1", asked, 30, &[], &SessionStore::new())
+                .await
+                .unwrap();
+            assert_eq!(t0.elapsed(), std::time::Duration::ZERO, "{asked}");
+            let ToolCallOutcome::Result(text) = out else {
+                panic!("expected a Result outcome, got {out:?}");
+            };
+            assert!(text.starts_with("Error: Error reading mailbox"), "{text}");
         }
-        let t0 = tokio::time::Instant::now();
-        let out = await_agent_result("job-1", "default", 30, &[], &SessionStore::new())
-            .await
-            .unwrap();
-        assert_eq!(t0.elapsed(), std::time::Duration::ZERO);
-        let ToolCallOutcome::Result(text) = out else {
-            panic!("expected a Result outcome, got {out:?}");
-        };
-        assert!(text.starts_with("Error: Error reading mailbox"), "{text}");
     }
 
     /// A job that no session has and that left no result never gets one. The

@@ -31,15 +31,15 @@ A caller can pass the job ID and name from `spawn_ghost_shell` straight to `awai
 
 ## Acceptance criteria
 
-- [ ] The exact pair returned by spawn collects an unnamed ghost's result before timeout, without an agent assignment or config, and can read the stored result after session eviction. Check: test `await_returns_an_unnamed_ghost_result_after_publication`
-- [ ] An unnamed ghost's failure is reported as a failed result, not an await error or timeout. Check: test `await_returns_an_unnamed_ghost_failure`
-- [ ] An explicitly named ghost still publishes and returns its result under the name spawn reported. Check: test `await_returns_a_named_ghost_result_under_its_reported_name`
-- [ ] The named fixture releases exactly one committed ghost slot, including if a result assertion fails; the other fixtures do not release twice. Check: reviewer
-- [ ] Existing cross-mailbox lookup still finds a finished result. Check: test `await_finds_a_result_under_the_jobs_agent`
-- [ ] A known interactive job returns a no-result error without a mailbox polling delay. Check: test `await_refuses_a_known_interactive_job_without_polling`
-- [ ] An unknown valid ID retains its bounded wait. Check: test `await_keeps_the_timeout_for_an_unknown_job`
-- [ ] Invalid names and IDs are still rejected. Check: test `await_still_refuses_a_traversal_name`
-- [ ] The tool description matches the result contract, with unchanged arguments and defaults. Check: reviewer
+- [x] The exact pair returned by spawn collects an unnamed ghost's result before timeout, without an agent assignment or config, and can read the stored result after session eviction. Check: test `await_returns_an_unnamed_ghost_result_after_publication`
+- [x] An unnamed ghost's failure is reported as a failed result, not an await error or timeout. Check: test `await_returns_an_unnamed_ghost_failure`
+- [x] An explicitly named ghost still publishes and returns its result under the name spawn reported. Check: test `await_returns_a_named_ghost_result_under_its_reported_name`
+- [x] The named fixture releases exactly one committed ghost slot, including if a result assertion fails; the other fixtures do not release twice. Check: reviewer
+- [x] Existing cross-mailbox lookup still finds a finished result. Check: test `await_finds_a_result_under_the_jobs_agent`
+- [x] A known interactive job returns a no-result error without a mailbox polling delay. Check: test `await_refuses_a_known_interactive_job_without_polling`
+- [x] An unknown valid ID retains its bounded wait. Check: test `await_keeps_the_timeout_for_an_unknown_job`. (Changed after the run, see the last note of the README.)
+- [x] Invalid names and IDs are still rejected. Check: test `await_still_refuses_a_traversal_name`
+- [x] The tool description matches the result contract, with unchanged arguments and defaults. Check: reviewer
 
 ## Out of scope
 

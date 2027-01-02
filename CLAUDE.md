@@ -442,7 +442,7 @@ in 2.17.0: a config holding one refuses to load.
   checkout is made the same as the worktree, and what a command changes comes
   back in a takeover alone. The built-in profile
   `factory` (`config/sandbox_factory.rs`: the daemon-owned kit
-  `daemoneye-factory`, 8 GiB, half of the host's CPUs) needs no definition. A local one has the
+  `daemoneye-factory`, 8 GiB, half of the host's CPUs (2 to 8)) needs no definition. A local one has the
   repository's build cache at `/cache` (`daemon/factory/cache.rs`,
   `[factory.sandboxes] cache_max`).
 - **Factory executor** (M55, `daemon/factory/role_runner/execute.rs`): the agent
