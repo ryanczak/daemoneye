@@ -1405,6 +1405,26 @@ allow = [\"read_agent\"]
             .expect("the dispatch must not hold the session lock");
     }
 
+    /// A result that cannot be read is an error at once, also when another
+    /// agent's mailbox holds a file for the same job.
+    #[tokio::test(start_paused = true)]
+    async fn await_reports_a_result_that_cannot_be_read() {
+        let (_guard, _home) = crate::test_home();
+        for (agent, text) in [("default", "{ not json"), ("other", "{}")] {
+            crate::agents::mailbox::ensure_mailbox_dir(agent).unwrap();
+            std::fs::write(crate::agents::mailbox::mailbox_path(agent, "job-1"), text).unwrap();
+        }
+        let t0 = tokio::time::Instant::now();
+        let out = await_agent_result("job-1", "default", 30, &[], &SessionStore::new())
+            .await
+            .unwrap();
+        assert_eq!(t0.elapsed(), std::time::Duration::ZERO);
+        let ToolCallOutcome::Result(text) = out else {
+            panic!("expected a Result outcome, got {out:?}");
+        };
+        assert!(text.starts_with("Error: Error reading mailbox"), "{text}");
+    }
+
     /// An unknown job ID keeps its bounded wait: nothing is known about it,
     /// so the await polls until the deadline and then reports the timeout
     /// for that ID.

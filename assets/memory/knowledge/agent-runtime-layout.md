@@ -106,8 +106,10 @@ Use dedicated CRUD tools for all daemoneye-managed artifacts:
 ### Agent mailbox
 When a coordinator spawns a specialist with `spawn_ghost_shell(agent: "name", …)`,
 the specialist writes its result to `agents/<name>/mailbox/<job_id>.json` on exit.
-The coordinator reads it with `await_agent_result(job_id, agent_name)`. Mailbox files
-are masked before write and persist until the coordinator reads them.
+A ghost without an agent does so under the name `default`; no agent of that name is
+needed. The coordinator reads the result with `await_agent_result(job_id, agent_name)`, with
+the name that the spawn reported. Mailbox files are kept after they are read, until the
+daemon's cleanup removes old ones.
 
 ### Named session store vs. ephemeral session log
 - `var/sessions/<name>/` — persistent named sessions (saved via `/session save`).

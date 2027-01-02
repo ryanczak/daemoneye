@@ -320,10 +320,7 @@ async fn start_spawn_session(
     // tool argument merged — is what `write_mailbox_on_exit` writes the
     // mailbox under, so it is what the model must pass to
     // `await_agent_result`. Not the tool's raw argument.
-    let effective_agent = ghost_config
-        .agent
-        .clone()
-        .unwrap_or_else(|| crate::agents::mailbox::DEFAULT_MAILBOX_LABEL.to_string());
+    let effective_agent = crate::agents::mailbox::mailbox_name(ghost_config.agent.as_deref());
     let tool_result = format!(
         "Ghost shell started (session: {}, job_id: {}, agent: {}). It will run autonomously in the background \
          and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. \

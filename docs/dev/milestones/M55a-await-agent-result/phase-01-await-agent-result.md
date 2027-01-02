@@ -1,7 +1,7 @@
 # Phase 01: Return results from ghosts without a named agent
 
 **Milestone:** M55a Await ghost results without a named agent  
-**Status:** todo  
+**Status:** done  
 **Depends on:** none  
 **Tags:** language=rust, kind=bugfix, size=s
 

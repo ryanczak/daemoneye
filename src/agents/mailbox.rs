@@ -43,12 +43,16 @@ pub fn mailbox_path(agent_name: &str, job_id: &str) -> PathBuf {
     mailbox_dir(agent_name).join(format!("{}.json", job_id))
 }
 
-/// The mailbox label a ghost with no effective agent publishes and reports:
-/// `spawn_ghost_shell` advertises it and `write_mailbox_on_exit` writes the
-/// result under it, so `await_agent_result` sees the same name both ways.
-/// It is only a mailbox directory label — no `default` agent config exists
-/// or is created for it.
-pub const DEFAULT_MAILBOX_LABEL: &str = "default";
+/// The name a ghost's result is kept under: its agent's, or `default` for a
+/// ghost without one and for a name that is no agent's name, which a runbook
+/// can hold and `await_agent_result` would refuse. `spawn_ghost_shell` reports it and
+/// `write_mailbox_on_exit` writes under it, so `await_agent_result` finds the
+/// result. `default` is a directory's name only; no such agent is made.
+pub fn mailbox_name(agent: Option<&str>) -> &str {
+    agent
+        .filter(|name| crate::agents::validate_agent_name(name).is_ok())
+        .unwrap_or("default")
+}
 
 /// Ensure the mailbox directory exists for an agent.
 pub fn ensure_mailbox_dir(agent_name: &str) -> Result<()> {
@@ -217,6 +221,14 @@ mod tests {
             error: None,
             completed_at: Some(1712937600),
             run: None,
+        }
+    }
+
+    #[test]
+    fn a_mailbox_is_named_after_an_agent_or_default() {
+        assert_eq!(mailbox_name(Some("reviewer")), "reviewer");
+        for none in [None, Some(""), Some("\"reviewer\""), Some("../../x")] {
+            assert_eq!(mailbox_name(none), "default", "{none:?}");
         }
     }
 

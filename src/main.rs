@@ -719,7 +719,8 @@ fn run_agent_show(name: &str) -> anyhow::Result<()> {
 fn run_agent_create(name: &str) -> anyhow::Result<()> {
     agents::validate_agent_name(name)?;
     let dir = agents::agent_dir(name);
-    if dir.exists() {
+    // A directory alone can be the mailbox of ghosts without an agent.
+    if agents::config_path(name).exists() {
         anyhow::bail!(
             "Agent '{}' already exists. Use `daemoneye agent show {}` to view it.",
             name,
@@ -765,8 +766,7 @@ prompt = ""
 }
 
 fn run_agent_delete(name: &str) -> anyhow::Result<()> {
-    let dir = agents::agent_dir(name);
-    if !dir.exists() {
+    if !agents::config_path(name).exists() {
         anyhow::bail!("Agent '{}' does not exist.", name);
     }
     print!("Delete agent '{}'? [y/N] ", name);

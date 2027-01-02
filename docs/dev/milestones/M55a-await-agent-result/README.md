@@ -2,7 +2,7 @@
 
 **Goal:** A person can ask chat to start a ghost from a runbook with or without a named agent and collect its result using the job ID and agent name returned by `spawn_ghost_shell`. Chat gets the result when it is ready instead of waiting out the timeout. If the daemon knows no result can arrive, chat gets an error instead of waiting.
 
-**Status:** todo — scope awaiting approval.
+**Status:** done, 2027-01-01. Released with M55.
 
 **Release:** 2.27.0, with M55.
 
@@ -24,7 +24,7 @@
 
 | # | Phase | Status |
 |---|---|---|
-| 01 | Fix issue #44: make unnamed ghost results retrievable, fail fast for known no-result jobs, and cover both paths with regression tests. | todo |
+| 01 | Fix issue #44: make unnamed ghost results retrievable, fail fast for known no-result jobs, and cover both paths with regression tests. | done |
 
 ## Exit criteria
 
@@ -36,4 +36,4 @@
 ## Notes
 
 - “No agent” means no effective agent after the existing runbook and spawn-option selection, not merely an omitted `agent:` field when the spawn supplies a valid agent. “At once” means no timeout wait once the daemon has evidence that a result cannot arrive, not that every unrecognized ID is rejected.
-- The requested milestone name is `M55a-await-agent-result`. This plan is stored at the explicitly requested `docs/dev/milestones/M56-fix-issue-44-await-agent/README.md`; it is not a separate M56 milestone.
+- The factory built this in the directory `M56-fix-issue-44-await-agent`, which the phase doc still names. It was renamed at the merge.

@@ -41,8 +41,7 @@ pub(super) async fn write_mailbox_on_exit(
     // An unnamed ghost publishes under the mailbox label spawn reported, so
     // `await_agent_result` can find it. It is only a label: the ghost keeps
     // running without an agent and no `default` agent config is read.
-    let agent_name = configured_agent
-        .unwrap_or_else(|| crate::agents::mailbox::DEFAULT_MAILBOX_LABEL.to_string());
+    let agent_name = crate::agents::mailbox::mailbox_name(configured_agent.as_deref());
 
     let last_content = with_sessions(sessions, |store| {
         store
@@ -108,7 +107,7 @@ pub(super) async fn write_mailbox_on_exit(
 
     let mailbox_entry = crate::agents::mailbox::MailboxResult {
         job_id: session_id.to_string(),
-        agent: agent_name.clone(),
+        agent: agent_name.to_string(),
         task: task_desc,
         status,
         result: result_text,
@@ -117,7 +116,7 @@ pub(super) async fn write_mailbox_on_exit(
         run,
     };
 
-    if let Err(e) = crate::agents::mailbox::write_mailbox(&agent_name, &mailbox_entry) {
+    if let Err(e) = crate::agents::mailbox::write_mailbox(agent_name, &mailbox_entry) {
         log::warn!(
             "Failed to write mailbox result for agent '{}': {}",
             agent_name,
